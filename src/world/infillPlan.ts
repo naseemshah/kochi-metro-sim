@@ -78,9 +78,9 @@ const QUIET_FRONTAGE: ReadonlyArray<readonly [number, number]> = [[1000, 2300]];
  * those move.
  */
 const DRAWN_SITES: ReadonlyArray<readonly [number, number, number, number]> = [
+  [10690, 10835, 44, 36], // LuLu Mall's forecourt, under the skywalk
   [205, 270, -34, 20], // forecourt at Aluva
   [7065, 7190, -50, 28],
-  [10705, 10765, 98, 26],
   [12110, 12215, 46, 32],
   [13145, 13215, -76, 70], // footbridge to the stadium
   [15555, 15695, 12, 114], // railway crossing at Ernakulam Town

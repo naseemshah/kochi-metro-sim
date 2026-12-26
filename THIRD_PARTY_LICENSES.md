@@ -31,10 +31,12 @@ upstream license as documented below:
 
 This is an unofficial fan-made entertainment prototype. "Kochi Metro", station
 names, river trainset names, and corridor landmark names (such as `LuLu Mall`,
-`Kochi Marriott`, `SEEMATTI`, `Centre Square Mall`, `The Chennai Silks`, `CUSAT`,
+`Kochi Marriott`, `Pothys`, `SEEMATTI`, `Centre Square Mall`, `The Chennai Silks`, `CUSAT`,
 `Lisie Hospital`, `GCDA Complex`, `Rajiv Gandhi Indoor Stadium`,
 `Vyttila Mobility Hub`, `Choice Paradise`, and Indian Railways station names)
 are depicted solely as nominative geographic/architectural references using
 original procedural 3D geometry and typography. No affiliation or endorsement is
-implied. Official KMRL logos, Tata Elxsi proprietary station murals, third-party
-trademark logo files, real shop brands, and copyrighted KMRL audio recordings are not included.
+implied. The signs of LuLu Mall, LuLu Hypermarket, Pothys and Seematti are redrawn in
+code to resemble the real ones; those names and marks belong to their owners and are
+not covered by this project's licence. Official KMRL logos, Tata Elxsi proprietary station murals, third-party
+trademark logo files, other real shop brands, and copyrighted KMRL audio recordings are not included.

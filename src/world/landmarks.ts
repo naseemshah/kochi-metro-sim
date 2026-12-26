@@ -2,10 +2,12 @@
 // Copyright (c) 2026 siddharth2798 and Kochi Metro Blue Line Simulator contributors
 // Procedural 3D architectural landmarks along the Kochi Metro Blue Line (Aluva ↔ Thrippunithura).
 // Real-world landmark names are used strictly as nominative geographic references in this
-// unofficial fan prototype; no third-party trademark logo assets or copyrighted murals are copied.
+// unofficial fan prototype; no third-party logo files or copyrighted murals are copied. Shop signs in
+// malls.ts are redrawn in code to resemble the real ones.
 
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
+import { buildMalls, mallZones } from './malls';
 import { setPieceZones } from './streetscape';
 import type { TrackSpline } from '../sim/spline';
 
@@ -281,11 +283,9 @@ export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: numbe
     [7120, -52, 48], // HMT east
     [7180, 48, 48], // Kalamassery industrial west
     [8200, -48, 46], // CUSAT east
-    [10815, 92, 92], // LuLu Mall + Marriott
     [12160, 48, 46], // Changampuzha Park
     [14270, -108, 92], // JLN Stadium Kaloor
     [16100, 56, 48], // Lisie Hospital
-    [16705, 42, 34], // Seematti Flagship bend
     [17560, -56, 44], // Centre Square Mall
     [17560, 48, 36], // Chennai Silks
     [18125, 86, 86], // Maharaja's College Ground + heritage blocks
@@ -299,6 +299,7 @@ export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: numbe
       return { x: p.x + p.rx * off, z: p.z + p.rz * off, r };
     }),
     ...setPieceZones(spline),
+    ...mallZones(),
   ];
 }
 
@@ -567,88 +568,9 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
     group.add(g);
   }
 
-  // =========================================================================
-  // #6 LuLu International Shopping Mall, Skywalk & Kochi Marriott (s = 10815m, west/right — HERO!)
-  // =========================================================================
-  {
-    const { g } = placeAlongSpline(spline, 10845, 86, 0);
-    const luluGlassTex = makeCurtainWallTex('#2a6c94', '#16384d', '#fef08a', 12, 8, 606, textures, false);
-    const luluGlassEmit = makeCurtainWallTex('#000000', '#000000', '#fef08a', 12, 8, 606, textures, true);
-    const luluGlassMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        map: luluGlassTex,
-        emissiveMap: luluGlassEmit,
-        emissive: new THREE.Color(0xfff1c1),
-        emissiveIntensity: 0.14,
-        roughness: 0.14,
-        metalness: 0.72,
-      })
-    );
-    glowMaterials.push({ mat: luluGlassMat, day: 0.12, monsoon: 0.65, night: 1.35 });
-    const luluTanMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xd6bfa2, roughness: 0.62 }));
-    const luluNavyMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x0b2e59, roughness: 0.35, metalness: 0.35 }));
-
-    // Mega-mall footprint: tan sandstone fins + massive curved blue-glass atrium
-    const mallBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(84, 27, 138)), luluTanMat);
-    mallBody.position.set(0, 13.5, 0);
-    const atrium = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6, 23, 86)), luluGlassMat);
-    atrium.position.set(42.2, 12.2, 0);
-    const crownBand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(86, 3.6, 140)), luluNavyMat);
-    crownBand.position.set(0, 26.2, 0);
-    // Horizontal architectural sunshade louvers
-    for (const ly of [7, 14, 21]) {
-      const fin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(86.2, 0.85, 136)), whiteWallMat);
-      fin.position.set(0, ly, 0);
-      g.add(fin);
-    }
-    const luluSign = makeSignMat({ bg: '#0b2e59', fg: '#f8fafc', accent: '#facc15', title: 'LuLu Mall', subtitle: 'KOCHI · INTERNATIONAL SHOPPING MALL', w: 1024, h: 200 });
-    const lSign = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(46, 8.8)), luluSign);
-    lSign.position.set(43.4, 29.8, 0);
-    lSign.rotation.y = Math.PI / 2;
-    const lSignSide = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(34, 6.8)), luluSign);
-    lSignSide.position.set(16, 29.5, -70.4);
-    lSignSide.rotation.y = Math.PI;
-    g.add(mallBody, atrium, crownBand, lSign, lSignSide);
-
-    // Enclosed glass pedestrian skywalk linking LuLu Mall 2nd floor straight to Edappally Metro west side!
-    // (In local yardGroup coords: mall east edge is +42, track west edge is +86-8 = +78 -> span = 36m!)
-    const walkDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(36, 0.65, 5.2)), concreteMat);
-    walkDeck.position.set(60, 12.1, -6);
-    const walkGlass = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(36, 3.2, 4.9)), luluGlassMat);
-    walkGlass.position.set(60, 13.9, -6);
-    const walkRoof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(36.4, 0.5, 5.6)), luluNavyMat);
-    walkRoof.position.set(60, 15.65, -6);
-    g.add(walkDeck, walkGlass, walkRoof);
-
-    // Adjacent 84 m Kochi Marriott Hotel Tower + rooftop helipad!
-    const marGlassTex = makeCurtainWallTex('#203140', '#94a3b8', '#ffe4b5', 8, 22, 707, textures, false);
-    const marGlassEmit = makeCurtainWallTex('#000000', '#000000', '#ffe4b5', 8, 22, 707, textures, true);
-    const marMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        map: marGlassTex,
-        emissiveMap: marGlassEmit,
-        emissive: new THREE.Color(0xffdca0),
-        emissiveIntensity: 0.14,
-        roughness: 0.16,
-        metalness: 0.72,
-      })
-    );
-    glowMaterials.push({ mat: marMat, day: 0.12, monsoon: 0.75, night: 1.5 });
-    const marTower = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(28, 84, 24)), marMat);
-    marTower.position.set(-14, 42, -92);
-    const marPodium = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(38, 12, 34)), luluTanMat);
-    marPodium.position.set(-14, 6, -92);
-    const marSign = makeSignMat({ bg: '#1a1f26', fg: '#ffffff', accent: '#b91c1c', title: 'MARRIOTT', subtitle: 'KOCHI', w: 768, h: 160 });
-    const mSign = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(22, 4.6)), marSign);
-    mSign.position.set(0.4, 79, -92);
-    mSign.rotation.y = Math.PI / 2;
-    const mHeli = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(8.5, 8.5, 0.4, 20)), helipadMat);
-    mHeli.position.set(-14, 84.3, -92);
-    const mBeacon = new THREE.Mesh(beaconGeo, beaconMat);
-    mBeacon.position.set(-2.5, 85.4, -82);
-    g.add(marTower, marPodium, mSign, mHeli, mBeacon);
-    group.add(g);
-  }
+  // #6 LuLu Mall and its skywalk, #13 Seematti and Pothys at Kaloor
+  const malls = buildMalls(spline);
+  group.add(...malls.groups);
 
   // =========================================================================
   // #7 Edappally Flyover & NH 66 / NH 544 Interchange (s = 10920m)
@@ -810,51 +732,6 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
     hs.position.set(18.3, 33, 0);
     hs.rotation.y = Math.PI / 2;
     g.add(mainW, wing, hs);
-    group.add(g);
-  }
-
-  // =========================================================================
-  // #13 Seematti Textiles Flagship Building (s = 16705m, sharp Banerji Rd-MG Rd bend — HERO!)
-  // =========================================================================
-  {
-    const { g } = placeAlongSpline(spline, 16710, 42, 0);
-    const darkPanelMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.25, metalness: 0.62 }));
-    const redAccentMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0xc8102e, emissive: new THREE.Color(0xc8102e), emissiveIntensity: 0.25, roughness: 0.3 })
-    );
-    glowMaterials.push({ mat: redAccentMat, day: 0.22, monsoon: 0.75, night: 1.4 });
-    const winTex = makeCurtainWallTex('#202630', '#475569', '#fde68a', 6, 5, 909, textures, false);
-    const winEmit = makeCurtainWallTex('#000000', '#000000', '#fde68a', 6, 5, 909, textures, true);
-    const winMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        map: winTex,
-        emissiveMap: winEmit,
-        emissive: new THREE.Color(0xffe7a8),
-        emissiveIntensity: 0.25,
-        roughness: 0.12,
-        metalness: 0.72,
-      })
-    );
-    glowMaterials.push({ mat: winMat, day: 0.25, monsoon: 0.95, night: 1.85 });
-
-    const body = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(28, 28, 52)), darkPanelMat);
-    body.position.y = 14;
-    const glassFront = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.6, 20, 44)), winMat);
-    glassFront.position.set(14.1, 12.5, 0);
-    const glassNorth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(22, 20, 0.6)), winMat);
-    glassNorth.position.set(0, 12.5, -26.1);
-    const edgeV1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 28.4, 1.1)), redAccentMat);
-    edgeV1.position.set(14.1, 14.2, -26.1);
-    const edgeV2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 28.4, 1.1)), redAccentMat);
-    edgeV2.position.set(14.1, 14.2, 26.1);
-    const sSign = makeSignMat({ bg: '#c8102e', fg: '#ffffff', title: 'SEEMATTI', subtitle: 'SILKS & TEXTILES · MG ROAD', w: 1024, h: 210, border: '#ffffff' }, 0.28, 1.8);
-    const sf1 = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(34, 6.8)), sSign);
-    sf1.position.set(14.6, 24.5, 0);
-    sf1.rotation.y = Math.PI / 2;
-    const sf2 = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(24, 5.2)), sSign);
-    sf2.position.set(0, 24.5, -26.6);
-    sf2.rotation.y = Math.PI;
-    g.add(body, glassFront, glassNorth, edgeV1, edgeV2, sf1, sf2);
     group.add(g);
   }
 
@@ -1104,6 +981,7 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   }
 
   function setWeather(mode: WeatherMode): void {
+    malls.setWeather(mode);
     for (const g of glowMaterials) {
       g.mat.emissiveIntensity = mode === 'night' ? g.night : mode === 'monsoon' ? g.monsoon : g.day;
     }
@@ -1138,6 +1016,7 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   }
 
   function dispose(): void {
+    malls.dispose();
     geos.forEach((g) => g.dispose());
     mats.forEach((m) => m.dispose());
     textures.forEach((t) => t.dispose());

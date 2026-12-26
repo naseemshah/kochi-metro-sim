@@ -916,6 +916,7 @@ async function bootstrap(): Promise<void> {
 
     depot3d.update({
       camera: rig.camera.position,
+      elapsedSec: elapsedRenderSec,
       yardS: isYardRun && !inLaunch ? sim.s : null,
       starterRed: isYardRun && !inLaunch && (!muttomDone || holdRedSignal),
       interlocking,

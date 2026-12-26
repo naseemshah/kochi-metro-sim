@@ -10,6 +10,7 @@ import type { WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import {
   YARD_LIMITS,
+  WASH_LENGTH_M,
   YARD_RAIL_Y,
   buildPlanPath,
   yardTrackPoints,
@@ -19,10 +20,12 @@ import {
 } from '../sim/yardRoute';
 import { MAINLINE_RAIL, YARD_BOUNDARY, YARD_TRACKS, type YardTrackName } from '../sim/yardOsm';
 import { buildSculptedCoachGeos, makeRealKochiCoachSideTex } from './metroCoachGeometry';
+import { buildTrainWash } from './trainWash';
 import { Bucket, cutViaductForTracks, flattenTerrain, insidePolygon, type Line } from './yardGeometry';
 
 export interface DepotFrame {
   camera: THREE.Vector3;
+  elapsedSec: number;
   /** Train position on the yard route, or null on the other routes. */
   yardS: number | null;
   /** Muttom northbound starter signal is held at red. */
@@ -164,6 +167,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
   const cladTex = tex(cladTexture());
   const concreteMat = std({ color: 0xc4c6c2, roughness: 0.88, side: DS });
   const bedMat = std({ color: 0x9c9b95, roughness: 0.94, side: DS });
+  const apronMat = std({ map: tex(speckle('#a9aaa4', 158, 22, [0, 0, -4], 900)), roughness: 0.55, side: DS });
   const ballastMat = std({ map: tex(speckle('#77726a', 82, 66, [4, 0, -8], 4200)), roughness: 0.97, side: DS });
   const earthMat = std({ map: tex(speckle('#77785c', 104, 26, [2, 6, -20], 3600)), roughness: 1, side: DS });
   const pavingMat = std({ color: 0x8d8f8c, roughness: 0.93, side: DS });
@@ -173,6 +177,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
   const thirdRailMat = std({ color: 0xd8d3c4, roughness: 0.6 });
   const blueMat = std({ map: cladTex, color: 0x3f79b5, roughness: 0.55, metalness: 0.2, side: DS });
   const paleMat = std({ color: 0xe4e2da, roughness: 0.82, side: DS });
+  const washPanelMat = std({ color: 0xc3c9c8, roughness: 0.6, side: DS });
   const roofMat = std({ map: cladTex, color: 0xaeb9c0, roughness: 0.55, metalness: 0.3, side: DS });
   const solarMat = std({ map: tex(solarTexture()), roughness: 0.3, metalness: 0.4, side: DS });
   const steelMat = std({ color: 0x8e999f, roughness: 0.55, metalness: 0.55 });
@@ -291,8 +296,8 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
     return Math.sqrt(best);
   };
 
-  const deckPts = Array.from({ length: 81 }, (_, i) => {
-    const s = 4300 + i * 5;
+  const deckPts = Array.from({ length: 95 }, (_, i) => {
+    const s = route.turnoutFwdS - 300 + i * 5;
     return { ...main.sampleAt(s), half: main.getTrackCentreAt(s) / 2 };
   });
   /** Distance to the side of the main viaduct's centre line. */
@@ -310,7 +315,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
   };
 
   // ---------------------------------------------------------------- rails, sleepers, ballast
-  const spurB = { concrete: new Bucket(), bed: new Bucket(), rail: new Bucket(), web: new Bucket(), third: new Bucket(), steel: new Bucket() };
+  const spurB = { concrete: new Bucket(), apron: new Bucket(), bed: new Bucket(), rail: new Bucket(), web: new Bucket(), third: new Bucket(), steel: new Bucket() };
   const yardB = {
     ballast: new Bucket(), paving: new Bucket(), rail: new Bucket(), web: new Bucket(), third: new Bucket(),
     concrete: new Bucket(), blue: new Bucket(), pale: new Bucket(), roof: new Bucket(), solar: new Bucket(),
@@ -350,7 +355,23 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
     for (let d = 0; d < l.lengthM; d += 1) if (l.at(d).y < YARD_RAIL_Y + 0.02) return d;
     return l.lengthM;
   };
-  const spurs = [drive, south].map((l, i) => ({ l, i, foot: footD(l) }));
+  // Both ramp tracks share one wide slab through the washer
+  const slabFrom = spline.sampleAt(route.washS - 16);
+  const slabTo = spline.sampleAt(route.washS + WASH_LENGTH_M + 16);
+  const nearestD = (l: Line, p: { x: number; z: number }): number => {
+    let best = Infinity;
+    let at = 0;
+    for (let d = 0; d < l.lengthM; d += 0.5) {
+      const q = l.at(d);
+      const d2 = (q.x - p.x) ** 2 + (q.z - p.z) ** 2;
+      if (d2 < best) {
+        best = d2;
+        at = d;
+      }
+    }
+    return at;
+  };
+  const spurs = [drive, south].map((l, i) => ({ l, i, foot: footD(l), slab: [nearestD(l, slabFrom), nearestD(l, slabTo)] }));
   for (const { l, i, foot } of spurs) {
     layTrack(l, i, 0, foot, false);
     layTrack(l, i, foot, l.lengthM, true);
@@ -371,7 +392,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
 
   // ---------------------------------------------------------------- spur viaduct
   const HALF_DECK = 2.45;
-  for (const { l, i, foot } of spurs) {
+  for (const { l, i, foot, slab } of spurs) {
     const start = i === 0 ? 8 : 4;
     const dy = i * 0.006;
     spurB.bed.ribbon(l, 0, foot, 5, [[-1.35, -0.3], [-1.3, -0.075], [1.3, -0.075], [1.35, -0.3]]);
@@ -390,10 +411,39 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
         const z = p.z + p.rz * side * 2.4;
         return trackDist(x, z, i) > 2.05 && deckLateral(x, z) > 4.62;
       };
-      spurB.concrete.ribbon(l, 0, foot, 2.5, wall, { closed: true, keep: clearOfOthers });
-      spurB.steel.ribbon(l, 0, foot, 2.5, [[side * 2.33, 1.2], [side * 2.33, 1.26], [side * 2.39, 1.26], [side * 2.39, 1.2]], { closed: true, keep: clearOfOthers });
-      // The bottom of the ramp stands on solid side walls
-      spurB.concrete.ribbon(l, 0, foot, 2.5, [[outer, -0.3], [outer, -99]], { groundY: 0, keep: (p) => p.y < 3.6 });
+      for (const [d0, d1] of [[0, slab[0]], [slab[1], foot]]) {
+        spurB.concrete.ribbon(l, d0, d1, 2.5, wall, { closed: true, keep: clearOfOthers });
+        spurB.steel.ribbon(l, d0, d1, 2.5, [[side * 2.33, 1.2], [side * 2.33, 1.26], [side * 2.39, 1.26], [side * 2.39, 1.2]], { closed: true, keep: clearOfOthers });
+        // The bottom of the ramp stands on solid side walls
+        spurB.concrete.ribbon(l, d0, d1, 2.5, [[outer, -0.3], [outer, -99]], { groundY: 0, keep: (p) => p.y < 3.6 });
+      }
+    }
+    // Washer slab: open outer edge with a railing, solid wall below, closed off at both ends
+    const edge = i === 0 ? -5.3 : 4.4;
+    const inside = i === 0 ? 4.6 : -4.6;
+    const top: Array<[number, number]> = [[Math.min(edge, inside), -0.29 - dy], [Math.max(edge, inside), -0.29 - dy]];
+    spurB.apron.ribbon(l, slab[0], slab[1], 2.5, top, { uvPerM: 0.2 });
+    spurB.concrete.ribbon(l, slab[0], slab[1], 2.5, [[edge, -0.29], [edge, -99]], { groundY: 0 });
+    for (const h of [0.35, 0.85]) {
+      spurB.steel.ribbon(l, slab[0], slab[1], 2.5, [[edge - 0.03, h], [edge - 0.03, h + 0.06], [edge + 0.03, h + 0.06], [edge + 0.03, h]], { closed: true });
+    }
+    for (let d = slab[0]; d <= slab[1]; d += 2.5) {
+      const p = l.at(d);
+      spurB.steel.box(p.x + p.rx * edge, p.y - 0.3, p.z + p.rz * edge, 0.06, 1.2, 0.06, p.yaw);
+    }
+    for (const d of slab) {
+      const p = l.at(d);
+      const pt = (r: number, y: number): number[] => [p.x + p.rx * r, y, p.z + p.rz * r];
+      spurB.concrete.quad(pt(edge, 0), pt(inside, 0), pt(inside, p.y - 0.3), pt(edge, p.y - 0.3));
+      // Railing along the slab's end, outside the track
+      const mid = (edge + Math.sign(edge) * 2.4) / 2;
+      const w = Math.abs(edge) - 2.4;
+      for (const h of [0.35, 0.85]) spurB.steel.box(p.x + p.rx * mid, p.y + h, p.z + p.rz * mid, w, 0.06, 0.06, p.yaw);
+    }
+    // Rail fastenings, in plain sight on the slab
+    for (let d = slab[0]; d < slab[1]; d += 0.7) {
+      const p = l.at(d);
+      for (const c of [-RAIL_X, RAIL_X]) spurB.web.box(p.x + p.rx * c, p.y - 0.09, p.z + p.rz * c, 0.36, 0.06, 0.2, p.yaw);
     }
     spurB.concrete.ribbon(l, 0, foot, 2.5, [[-HALF_DECK, -0.3 - dy], [HALF_DECK, -0.3 - dy]], { keep: (p) => p.y < 3.6 });
   }
@@ -585,7 +635,25 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
   block(-1285, 4003, 28, 32, 10, YARD_YAW, true);
   block(-1213, 3909, 24, 26, 8, YARD_YAW);
   block(-1338, 3961, 20, 22, 7, YARD_YAW);
-  // Wash plant over the line beside the sheds
+  // Offices along the workshop wall that faces the washer
+  {
+    const yaw = Math.atan2(106, -94.5);
+    const ax = { x: Math.sin(yaw), z: Math.cos(yaw) };
+    const n = { x: -ax.z, z: ax.x };
+    block(-1191 + ax.x * 60 - n.x * 19.4, 3903.5 + ax.z * 60 - n.z * 19.4, 7.6, 106, 7, yaw);
+  }
+  // Washer's pump room, water tank and service road on the fence side of the ramp
+  {
+    const p = spline.sampleAt(route.washS + 4);
+    block(p.x - p.rx * 19, p.z - p.rz * 19, 9, 14, 5, p.yaw);
+    const tank = new THREE.Mesh(geo(new THREE.CylinderGeometry(2.4, 2.4, 2.6, 20)), std({ color: 0x2b3135, roughness: 0.7 }));
+    const q = spline.sampleAt(route.washS + 19);
+    tank.position.set(q.x - q.rx * 18, 1.3, q.z - q.rz * 18);
+    yardGroup.add(tank);
+    const road: Line = { name: 'road', lengthM: 200, at: (d) => ({ ...spline.sampleAt(route.washS - 60 + d), y: GROUND_Y + 0.02 }) };
+    yardB.paving.ribbon(road, 0, 200, 5, [[-11.6, 0], [-7, 0]]);
+  }
+  // Small shed over the line beside the main sheds (use unknown)
   {
     const f = { a: { x: -767, z: 3445 }, b: { x: -748, z: 3421 }, w: 9 };
     const c = corners(f);
@@ -616,7 +684,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
   solarField(-862, 3506, 44, 34);
   solarField(-990, 3600, 46, 50);
   solarField(-1078, 3568, 36, 60);
-  solarField(-1140, 3750, 44, 34);
+  solarField(-1150, 3738, 44, 24);
   solarField(-1112, 3650, 60, 60);
   solarField(-1058, 3668, 34, 40);
 
@@ -634,6 +702,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
   }
 
   addBucket(spurGroup, spurB.concrete, concreteMat);
+  addBucket(spurGroup, spurB.apron, apronMat);
   addBucket(spurGroup, spurB.bed, bedMat);
   addBucket(spurGroup, spurB.rail, railMat);
   addBucket(spurGroup, spurB.web, webMat);
@@ -762,10 +831,10 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = `900 ${Math.round(h * (sub ? 0.42 : 0.62))}px Inter, sans-serif`;
-      ctx.fillText(text, w / 2, sub ? h * 0.38 : h * 0.54);
+      ctx.fillText(text, w / 2, sub ? h * 0.38 : h * 0.54, w - 40);
       if (sub) {
         ctx.font = `700 ${Math.round(h * 0.2)}px Inter, "Noto Sans Malayalam", sans-serif`;
-        ctx.fillText(sub, w / 2, h * 0.76);
+        ctx.fillText(sub, w / 2, h * 0.76, w - 40);
       }
     });
 
@@ -795,6 +864,11 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
   const muttomS = route.stations[1].s;
   const setStarter = makeSignal(muttomS + 18, -1.85, 'MT2', 0.2);
   // The ramp foot signal stands on the ground outside the ramp wall
+  const wash = buildTrainWash(spline, route.washS, steelMat, washPanelMat);
+  spurGroup.add(wash.group);
+  const washBoard = post(route.washS - 24, -3.4);
+  pole(washBoard, 0.8, 1.7);
+  board(washBoard, 1.1, 0.62, 2, plate('TRAIN WASH', 'ട്രെയിൻ വാഷ്', '#0b5fa5', '#ffffff', 448, 256));
   const setYardSignals = [
     makeSignal(route.rampFootS - 15, -2.85, 'MY1', GROUND_Y - spline.sampleAt(route.rampFootS - 15).y),
     makeSignal(route.throatS - 22, -2.45, 'MY2', GROUND_Y - YARD_RAIL_Y),
@@ -806,8 +880,11 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
     pole(g, low, 1.95);
     board(g, 0.72, 0.72, 2.25, plate(String(kmh), 'km/h', '#ffd21f', '#14181b', 160, 160));
   };
-  speedBoard(route.turnoutS - 4, YARD_LIMITS.spur, -1.95);
-  speedBoard(route.rampFootS, YARD_LIMITS.yard, -2.4);
+  speedBoard(route.turnoutS - 4, YARD_LIMITS.spur, -2.02);
+  speedBoard(route.rampSlowS, YARD_LIMITS.yard, -2.02);
+  speedBoard(route.washSlowS, YARD_LIMITS.washApproach, -2.02);
+  speedBoard(route.washS - 5, YARD_LIMITS.wash, -2.02);
+  speedBoard(route.washClearS, YARD_LIMITS.yard, -2.02);
   speedBoard(route.canopyS, YARD_LIMITS.stabling, -2.4);
 
   const name = post(route.rampFootS + 34, -4.2);
@@ -845,6 +922,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
     if (!yardGroup.visible && !spurGroup.visible) return;
 
     setStarter(!f.starterRed);
+    wash.update(f.yardS, f.elapsedSec);
     f.interlocking.signals.forEach((sig, i) => setYardSignals[i](sig.clear));
 
     const under = f.yardS !== null && f.yardS > route.throatS - 60 && f.camera.y > 7.5;
@@ -869,11 +947,12 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute): DepotSyst
   setWeather('day');
 
   function fitIntoWorld(scene: THREE.Object3D, viaduct: THREE.Object3D): void {
-    cutViaductForTracks(viaduct, main, [drive, south], [4380, 4640]);
+    cutViaductForTracks(viaduct, main, [drive, south], [route.turnoutFwdS - 220, route.turnoutFwdS + 120]);
     flattenTerrain(scene, fence);
   }
 
   function dispose(): void {
+    wash.dispose();
     geometries.forEach((g) => g.dispose());
     materials.forEach((m) => m.dispose());
     textures.forEach((t) => t.dispose());

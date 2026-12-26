@@ -27,7 +27,7 @@ const ROUTE_INFO: Record<RouteScope, string> = {
   demo: 'Aluva to Kalamassery Town, 6 stations.',
   full: 'Aluva to Thrippunithura Terminal, 25 stations.',
   return: 'Thrippunithura Terminal to Aluva, 25 stations.',
-  yard: 'Kalamassery Town to Muttom, then down the spur to a stabling line in Muttom Yard. About 6 minutes.',
+  yard: 'Kalamassery Town to Muttom, then down the spur and through the train washer to Muttom Yard. About 7 minutes.',
 };
 
 /**

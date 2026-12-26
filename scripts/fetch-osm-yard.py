@@ -32,7 +32,7 @@ TRACKS = {
     "yardSouth": 640297487,
     "throatA": 640297463,  # scissors crossover at the throat
     "throatB": 640297462,
-    "washLine": 640297465,
+    "sideLine": 640297465,
     "shed1": 640297471,
     "shed2": 640297467,
     "shed3": 640297469,

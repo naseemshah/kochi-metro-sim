@@ -51,18 +51,20 @@ export class YardGuide {
       if (d.s < r.stations[0].s + 60) {
         return [
           'Taking the train to the yard',
-          `Stop at Muttom, then follow the spur right and down the ramp. Limits: ${YARD_LIMITS.spur} km/h on the spur, ${YARD_LIMITS.yard} in the yard, ${YARD_LIMITS.stabling} on the stabling line.`,
+          `Stop at Muttom, then follow the spur right and down the ramp. Limits: ${YARD_LIMITS.spur} km/h on the spur, ${YARD_LIMITS.wash} through the washer, ${YARD_LIMITS.yard} in the yard, ${YARD_LIMITS.stabling} on the stabling line.`,
         ];
       }
       return ['To Muttom', 'Stop at the 3C board for the last passengers.'];
     }
     const red = d.interlocking.nextRed(d.s);
-    if (red && red.s - d.s < 230) {
+    if (red && red.s - d.s < (d.s < r.washClearS ? 60 : 230)) {
       return [`Signal ${red.id} is red`, 'Slow down. It clears once the points ahead are set.'];
     }
     if (d.s < r.turnoutS + 66) return ['Yard turnout', `The points are set for the yard. Keep to ${YARD_LIMITS.spur} km/h.`];
     if (d.s < r.rampTopS) return ['Yard spur', 'The viaduct crosses over the Indian Railways main line.'];
-    if (d.s < r.rampFootS) return ['Ramp down', `About 2% downhill. Be at ${YARD_LIMITS.yard} km/h by the foot of the ramp.`];
+    if (d.s < r.washS - 30) return ['Ramp down', `About 3% downhill. Slow to ${YARD_LIMITS.yard}, then ${YARD_LIMITS.wash} km/h for the train washer.`];
+    if (d.s < r.washClearS) return ['Train washer', `The brushes start on their own. Hold ${YARD_LIMITS.wash} km/h until the last coach is clear.`];
+    if (d.s < r.rampFootS) return ['Washer clear', `You can go up to ${YARD_LIMITS.yard} km/h into the yard.`];
     if (d.s < r.canopyS) return ['Yard throat', `Cross to the stabling lines at ${YARD_LIMITS.yard} km/h or less.`];
     return ['Stabling line 1', `${YARD_LIMITS.stabling} km/h. Stop at the 3C board, then press E to secure the train.`];
   }

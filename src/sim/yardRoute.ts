@@ -14,13 +14,22 @@ export const YARD_STATION_CODE = 'YARD';
 export const YARD_RAIL_Y = 0.75;
 
 /** km/h. 25 is the usual Restricted Manual cap in Indian metro depots; the others are assumed. */
-export const YARD_LIMITS = { spur: 35, yard: 25, stabling: 15 };
+export const YARD_LIMITS = { spur: 35, washApproach: 15, wash: 10, yard: 25, stabling: 15 };
 
 const STEP_M = 5;
-/** Label on the forward (Aluva -> Thrippunithura) spline where the spur turnout begins. */
-const TURNOUT_FWD_S = 4560;
-/** Forward label where the spur deck has parted from the main deck and runs level. */
-const SPUR_LEVEL_FWD_S = 4470;
+// Points on the main line are kept as map positions, not distances along it, so they stay put if the
+// track data is ever sampled again.
+/** Where the spur turnout begins. */
+const TURNOUT_XZ = { x: -1586, z: 4015.6 };
+/** Where the spur deck has parted from the main deck and runs level. */
+const SPUR_LEVEL_XZ = { x: -1515.7, z: 3947.9 };
+/** First brushes of the drive-through washer, on the ramp beside the workshop. */
+const WASH_XZ = { x: -1150, z: 3803 };
+/** Rail height where the ramp eases off through the washer. */
+const WASH_RAIL_Y = 2.6;
+/** From the first to the last pair of washer brushes. */
+export const WASH_LENGTH_M = 18;
+const TRAIN_LENGTH_M = 66.55;
 /** Distance from a platform's centre to the front of a 66.5 m train standing centrally in it. */
 const FRONT_FROM_PLATFORM_CENTRE_M = 33;
 /** Real stabling-line spacing under the solar roof (OSM draws the lines ~3.5 m apart). */
@@ -173,6 +182,14 @@ export interface YardRoute {
   stations: StationData[];
   /** Key positions along the route (m). */
   turnoutS: number;
+  /** The turnout's position on the forward Blue Line spline. */
+  turnoutFwdS: number;
+  /** First washer brushes, and where the whole train is clear of the last ones. */
+  washS: number;
+  washClearS: number;
+  /** Where the limit drops to yard speed on the ramp, then again just before the washer. */
+  rampSlowS: number;
+  washSlowS: number;
   rampTopS: number;
   rampFootS: number;
   throatS: number;
@@ -189,9 +206,24 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
   const klmt = stations.find((s) => s.code === 'KLMT')!;
   const mutt = stations.find((s) => s.code === 'MUTT')!;
 
+  const labelNear = (q: PathPoint): number => {
+    let best = Infinity;
+    let label = 0;
+    for (const m of main.samples) {
+      const d2 = (m.x - q.x) ** 2 + (m.z - q.z) ** 2;
+      if (d2 < best) {
+        best = d2;
+        label = m.s;
+      }
+    }
+    return label;
+  };
+  const turnoutFwdS = labelNear(TURNOUT_XZ);
+  const spurLevelFwdS = labelNear(SPUR_LEVEL_XZ);
+
   // 1. Main line, northbound: from behind the Kalamassery Town platform to the turnout
   const pts: PathPoint[] = [];
-  for (let s = klmt.s + 260; s > TURNOUT_FWD_S; s -= main.stepM) {
+  for (let s = klmt.s + 260; s > turnoutFwdS; s -= main.stepM) {
     const p = main.sampleOffset(s, -main.getTrackCentreAt(s));
     pts.push({ x: p.x, z: p.z });
   }
@@ -215,6 +247,10 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
   const locate = (x: number, z: number): number => plan.nearest(x, z).d;
   const turnoutS = locate(mainFine[join - 1].x, mainFine[join - 1].z);
   const rampTopS = locate(-1372, 3950.5);
+  const washS = locate(WASH_XZ.x, WASH_XZ.z);
+  const rampSlowS = washS - 130;
+  const washSlowS = washS - 55;
+  const washClearS = washS + WASH_LENGTH_M + TRAIN_LENGTH_M;
   const rampFootS = locate(-998.8, 3688.6);
   const throatS = locate(-886, 3585.8);
   const canopyS = locate(-678, 3436.3);
@@ -225,8 +261,8 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
     const onMain = i * STEP_M <= turnoutS;
     let best = Infinity;
     let label = 0;
-    const from = onMain ? TURNOUT_FWD_S - 20 : 3700;
-    const to = onMain ? klmt.s + 300 : TURNOUT_FWD_S + 40;
+    const from = onMain ? turnoutFwdS - 20 : turnoutFwdS - 860;
+    const to = onMain ? klmt.s + 300 : turnoutFwdS + 40;
     for (let k = Math.floor(from / main.stepM); k <= Math.ceil(to / main.stepM); k++) {
       const m = main.samples[Math.min(main.lastIndex, k)];
       const d2 = (m.x - p.x) ** 2 + (m.z - p.z) ** 2;
@@ -238,8 +274,8 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
     return label;
   });
 
-  // 4. Rail height: the viaduct's own profile, then level over the railway, then the ramp down
-  const levelY = main.sampleAt(SPUR_LEVEL_FWD_S).y;
+  // 4. Rail height: the viaduct's own profile, then level over the railway, then the ramp
+  const levelY = main.sampleAt(spurLevelFwdS).y;
   const rawY = plan.pts.map((p, i) => {
     const s = i * STEP_M;
     if (s <= turnoutS) {
@@ -252,9 +288,20 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
       return main.sampleAt(a.s + (b.s - a.s) * t).y;
     }
     // Share the main deck's height until the two decks part
-    if (fwd[i] > SPUR_LEVEL_FWD_S && s < rampTopS) return main.sampleAt(fwd[i]).y;
-    const f = Math.max(0, Math.min(1, (s - rampTopS) / (rampFootS - rampTopS)));
-    return levelY + (YARD_RAIL_Y - levelY) * f;
+    if (fwd[i] > spurLevelFwdS && s < rampTopS) return main.sampleAt(fwd[i]).y;
+    // Down the main ramp, almost level through the washer, then the last short drop to the yard
+    const knots: Array<[number, number]> = [
+      [rampTopS, levelY],
+      [washS - 14, WASH_RAIL_Y],
+      [washS + WASH_LENGTH_M + 14, WASH_RAIL_Y - 0.1],
+      [rampFootS, YARD_RAIL_Y],
+    ];
+    if (s <= rampTopS) return levelY;
+    const k = knots.findIndex(([ks]) => s < ks);
+    if (k < 0) return YARD_RAIL_Y;
+    const [s0, y0] = knots[k - 1];
+    const [s1, y1] = knots[k];
+    return y0 + ((y1 - y0) * (s - s0)) / (s1 - s0);
   });
   // Vertical curves on the spur only; the main line keeps the height its rails are drawn at
   const ys = rawY.map((y, i) => {
@@ -288,7 +335,10 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
     const radius = onMain ? m.radius : Math.min(10000, turn > 1e-4 ? 30 / turn : 10000);
     let limitKmh = main.limitAt(fwd[i]);
     if (s >= canopyS) limitKmh = YARD_LIMITS.stabling;
-    else if (s >= rampFootS) limitKmh = YARD_LIMITS.yard;
+    else if (s >= washClearS) limitKmh = YARD_LIMITS.yard;
+    else if (s >= washS - 5) limitKmh = YARD_LIMITS.wash;
+    else if (s >= washSlowS) limitKmh = YARD_LIMITS.washApproach;
+    else if (s >= rampSlowS) limitKmh = YARD_LIMITS.yard;
     else if (s >= turnoutS) limitKmh = YARD_LIMITS.spur;
     return {
       s,
@@ -327,7 +377,7 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
       tx: round(plan.at(stopS).tx),
       tz: round(plan.at(stopS).tz),
       hasIsland: false,
-      schedSec: 350,
+      schedSec: 405,
       isDemoEnd: false,
       isTerminal: true,
       isYard: true,
@@ -353,6 +403,11 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
     spline: new TrackSpline(track),
     stations: routeStations,
     turnoutS,
+    turnoutFwdS,
+    washS,
+    washClearS,
+    rampSlowS,
+    washSlowS,
     rampTopS,
     rampFootS,
     throatS,

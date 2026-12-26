@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { configDefaults, defineConfig } from 'vitest/config';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
@@ -10,5 +10,10 @@ export default defineConfig({
   server: {
     port: 5173,
     open: false,
+    // Other checkouts of this repo can live under .claude/worktrees
+    watch: { ignored: ['**/.claude/**', '**/graphify-out/**'] },
+  },
+  test: {
+    exclude: [...configDefaults.exclude, '**/.claude/**'],
   },
 });

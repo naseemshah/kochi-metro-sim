@@ -32,7 +32,7 @@ function runFullLineAto(monsoon: boolean): { scores: StationScore[]; atpTrips: n
   const maxTicks = 60 * 60 * 80; // 80 sim minutes safety cap
   for (let tick = 0; tick < maxTicks; tick++) {
     const st = stations[targetIdx];
-    const pose = spline.sampleAt(sim.s);
+    const under = spline.profileUnderTrain(sim.s, 66.55);
     const cb = cbtc.update(sim.s, sim.speedMs, st.s, spline, monsoon);
     const out = ato.update(
       FIXED_DT,
@@ -71,7 +71,9 @@ function runFullLineAto(monsoon: boolean): { scores: StationScore[]; atpTrips: n
 
     stepPhysics(sim, {
       notch: out.notch,
-      grade: pose.grade,
+      demandMs2: out.demandMs2,
+      grade: under.grade,
+      radiusM: under.radius,
       atpIntervention: cb.interventionActive,
       monsoon,
       maxS: spline.totalLengthM,

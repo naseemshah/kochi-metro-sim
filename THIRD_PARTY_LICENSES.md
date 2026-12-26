@@ -14,8 +14,10 @@ upstream license as documented below:
 | --- | --- | --- | --- |
 | `src/`, `scripts/`, `index.html`, `README.md` (incl. procedural 3D scenery, landmarks, depot, stations, rolling stock, shaders, textures) | Original project work | **GPL-3.0-or-later** (see [LICENSE](LICENSE)) | Copyleft: derivative works distributed must remain GPL-3.0-or-later with source code available |
 | `public/audio/chime*.mp3` | Synthesized acoustic bell tones generated procedurally | **GPL-3.0-or-later / CC0** (original) | Same as project |
-| `public/audio/horn.mp3` | Trimmed & pitch-shifted from [Wikimedia Commons `File:Nathan_P5.ogg`](https://commons.wikimedia.org/wiki/File:Nathan_P5.ogg) | **CC0 1.0 Public Domain** | Fully compatible with GPL-3.0-or-later |
-| `data/raw/export.geojson`, `public/data/osm_corridor.json`, `data/processed/track_blue_line.json`, `public/data/track_blue_line.json`, `data/processed/stations.json`, `public/data/stations.json` | [OpenStreetMap](https://www.openstreetmap.org/copyright) | **ODbL 1.0** | **Separate database license** (not relicensed as GPL). Treated as an independent database / Produced Work; keep `© OpenStreetMap contributors` attribution & share-alike on derivative databases |
+| `src/audio/railSignals.ts` (train horn, guard's whistle) | Synthesized in the browser, no recordings | **GPL-3.0-or-later** (original) | Same as project |
+| `public/people/*`, `tools/people/` | Original figures sculpted and baked with Blender by the scripts in `tools/people/` | **GPL-3.0-or-later** (original) | Same as project |
+| `public/audio/horn.mp3` (no longer used by the game) | Trimmed & pitch-shifted from [Wikimedia Commons `File:Nathan_P5.ogg`](https://commons.wikimedia.org/wiki/File:Nathan_P5.ogg) | **CC0 1.0 Public Domain** | Fully compatible with GPL-3.0-or-later |
+| `data/raw/export.geojson`, `public/data/osm_corridor.json`, `public/data/railway.json`, `data/processed/track_blue_line.json`, `public/data/track_blue_line.json`, `data/processed/stations.json`, `public/data/stations.json` | [OpenStreetMap](https://www.openstreetmap.org/copyright) | **ODbL 1.0** | **Separate database license** (not relicensed as GPL). Treated as an independent database / Produced Work; keep `© OpenStreetMap contributors` attribution & share-alike on derivative databases |
 | `public/data/ms_buildings.json` | [Microsoft Global ML Building Footprints](https://github.com/microsoft/GlobalMLBuildingFootprints) | **ODbL 1.0** | **Separate database license**; keep `Microsoft footprints (ODbL)` attribution & share-alike on derivative databases |
 | `public/data/dem_kochi.bin`, `public/data/geo_meta.json` | [Copernicus GLO-30 DEM](https://registry.opendata.aws/copernicus-dem/) | **Copernicus DEM License** | Free, full, open; attribute `© DLR and Airbus` (not relicensed as GPL) |
 | `public/data/worldcover_kochi.bin` | [ESA WorldCover 10 m 2021 v200](https://esa-worldcover.org/) | **CC BY 4.0** | One-way compatible with GPL-3.0; attribution required |
@@ -35,4 +37,4 @@ names, river trainset names, and corridor landmark names (such as `LuLu Mall`,
 are depicted solely as nominative geographic/architectural references using
 original procedural 3D geometry and typography. No affiliation or endorsement is
 implied. Official KMRL logos, Tata Elxsi proprietary station murals, third-party
-trademark logo files, and copyrighted KMRL audio recordings are not included.
+trademark logo files, real shop brands, and copyrighted KMRL audio recordings are not included.

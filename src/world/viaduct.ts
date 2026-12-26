@@ -2,77 +2,33 @@
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
+import { TRAIN_CONSTANTS } from '../sim/physics';
 import { makeConcretePbrSet } from './pbrTextures';
+import { CANTILEVER_SPAN, TRUSS_BRIDGE, platformZone, type Zone } from './corridor';
+import {
+  GeoBatch,
+  at,
+  canvasTexture,
+  disposeGroup,
+  frameAt,
+  ribbonSteps,
+  seededRandom,
+  type Profile,
+} from './geoKit';
 
 export interface ViaductSystem {
   group: THREE.Group;
   setWeather: (mode: WeatherMode) => void;
+  /** Builds and drops detail around the viewpoint. Call every frame with the train's chainage. */
+  update: (worldS: number, budget?: number) => void;
   updateSignals: (
-    trainS: number,
+    worldS: number,
     targetStationIdx: number,
-    stations: StationData[],
     holdRedSignal: boolean,
-    scoredIndices: Set<number>
+    scoredIndices: Set<number>,
+    reversed: boolean
   ) => void;
   dispose: () => void;
-}
-
-/**
- * Generates a continuous curved ribbon geometry along the spline given a 2D cross-section
- * profile in (rightOffset, upOffset). Outward/upward winding is mathematically verified
- * for our right-handed (+east, +up, +south) frame where `rx = -htz, rz = htx`.
- */
-function buildExtrudedRibbon(
-  spline: TrackSpline,
-  sStart: number,
-  sEnd: number,
-  stepM: number,
-  profile: Array<[number, number]>,
-  closed: boolean,
-  offsetFn?: (s: number) => number,
-  uvLengthScale = 0.08
-): THREE.BufferGeometry {
-  const count = Math.max(2, Math.ceil((sEnd - sStart) / stepM) + 1);
-  const pLen = profile.length;
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  for (let i = 0; i < count; i++) {
-    const s = Math.min(sEnd, sStart + i * stepM);
-    const pose = spline.sampleAt(s);
-    const latShift = offsetFn ? offsetFn(s) : 0;
-    const bx = pose.x + pose.rx * latShift;
-    const by = pose.y;
-    const bz = pose.z + pose.rz * latShift;
-
-    for (let j = 0; j < pLen; j++) {
-      const [pr, pu] = profile[j];
-      positions.push(bx + pose.rx * pr, by + pu, bz + pose.rz * pr);
-      uvs.push(j / Math.max(1, pLen - 1), (s - sStart) * uvLengthScale);
-    }
-  }
-
-  const segs = closed ? pLen : pLen - 1;
-  for (let i = 0; i < count - 1; i++) {
-    const rowA = i * pLen;
-    const rowB = (i + 1) * pLen;
-    for (let j = 0; j < segs; j++) {
-      const jNext = (j + 1) % pLen;
-      const a = rowA + j;
-      const b = rowA + jNext;
-      const c = rowB + jNext;
-      const d = rowB + j;
-      indices.push(a, c, d, a, b, c);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
 }
 
 /**
@@ -180,622 +136,560 @@ function makeSpeedSignTexture(limitKmh: number): THREE.CanvasTexture {
   return tex;
 }
 
-interface SignalPost {
-  s: number;
-  greenMesh: THREE.Mesh;
-  redMesh: THREE.Mesh;
+/** Hand-painted geometric mural that KMRL uses around the feet of its piers. */
+function makePierMuralTexture(): THREE.CanvasTexture {
+  return canvasTexture(512, 128, (ctx) => {
+    ctx.fillStyle = '#c9c6bd';
+    ctx.fillRect(0, 0, 512, 128);
+    const rand = seededRandom(5);
+    const cols = ['#2fa8a0', '#e8a33a', '#5b9e4d', '#d7d3c6', '#3d7f9c', '#c8653c'];
+    for (let i = 0; i < 16; i++) {
+      const x = i * 32;
+      ctx.fillStyle = cols[Math.floor(rand() * cols.length)];
+      ctx.beginPath();
+      ctx.moveTo(x, 128);
+      ctx.lineTo(x + 32, 128);
+      ctx.lineTo(x + (i % 2 ? 32 : 0), 34 + rand() * 40);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(70,62,50,0.16)';
+    for (let i = 0; i < 160; i++) ctx.fillRect(rand() * 512, rand() * 128, 2 + rand() * 12, 1 + rand() * 3);
+  }, true);
 }
 
+interface StarterSignal {
+  s: number;
+  stationIdx: number;
+  reversed: boolean;
+  green: THREE.MeshBasicMaterial;
+  red: THREE.MeshBasicMaterial;
+  group: THREE.Group;
+}
+
+interface Chunk {
+  from: number;
+  to: number;
+  far: THREE.Group;
+  near: THREE.Group | null;
+}
+
+const HALF_GAUGE = 1.435 / 2 + 0.036;
+const CHUNK_M = 250;
+const NEAR_RANGE_M = 620;
+const PIER_SPACING_M = 25;
+
 /**
- * Builds the procedural Kochi Metro elevated U-girder viaduct (9.0m wide),
- * twin standard-gauge tracks (1,435mm) with photorealistic concrete slab sleepers,
- * central raised cable trough/walkway, slim yellow 750V DC third rails with insulator brackets
- * (NO overhead wires), instanced 28m concrete piers, and glowing starter signals.
+ * Kochi Metro elevated viaduct: concrete deck on four precast I-girders, round hammerhead piers,
+ * ballastless twin standard-gauge track and a covered 750 V DC third rail on the inner side of
+ * each track (away from the platforms). A light version of the whole line is always present;
+ * full detail is built around the train and dropped behind it.
  */
 export function buildViaduct(spline: TrackSpline, stations: StationData[] = []): ViaductSystem {
   const group = new THREE.Group();
   group.name = 'viaduct';
+  const total = spline.totalLengthM;
+  const centre = (s: number) => -spline.getTrackCentreAt(s) * 0.5;
+  const opposite = (s: number) => -spline.getTrackCentreAt(s);
 
   const concretePbr = makeConcretePbrSet(256);
+  for (const t of [concretePbr.map, concretePbr.normalMap, concretePbr.roughnessMap]) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  }
   const trackBedTex = makeTrackBedTexture();
-  const concreteMat = new THREE.MeshStandardMaterial({
-    map: concretePbr.map,
-    normalMap: concretePbr.normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    roughnessMap: concretePbr.roughnessMap,
-    color: 0xe6e8e6,
-    roughness: 1.0,
-    metalness: 0.04,
-    side: THREE.DoubleSide,
-  });
-  const capMat = new THREE.MeshStandardMaterial({
-    color: 0xebeef0,
-    roughness: 0.68,
-    metalness: 0.06,
-    side: THREE.DoubleSide,
-  });
-  const plinthMat = new THREE.MeshStandardMaterial({
-    map: trackBedTex,
-    bumpMap: trackBedTex,
-    bumpScale: 0.06,
-    color: 0xffffff,
-    roughness: 0.82,
-    metalness: 0.05,
-    side: THREE.DoubleSide,
-  });
-  const railTopMat = new THREE.MeshStandardMaterial({
-    color: 0xe2e8f0,
-    roughness: 0.16,
-    metalness: 0.94,
-    side: THREE.DoubleSide,
-  });
-  const railWebMat = new THREE.MeshStandardMaterial({
-    color: 0x5c3e2e,
-    roughness: 0.72,
-    metalness: 0.45,
-    side: THREE.DoubleSide,
-  });
-  const thirdRailMat = new THREE.MeshStandardMaterial({
-    color: 0xd8d5cc,
-    roughness: 0.48,
-    metalness: 0.22,
-    side: THREE.DoubleSide,
-  });
-  const thirdRailBracketMat = new THREE.MeshStandardMaterial({
-    color: 0x3b4248,
-    roughness: 0.65,
-    metalness: 0.62,
-  });
-  const handrailMat = new THREE.MeshStandardMaterial({
-    color: 0x9bb2c2,
-    roughness: 0.42,
-    metalness: 0.6,
-  });
-  const cabinetMat = new THREE.MeshStandardMaterial({
-    color: 0xeef2f4,
-    roughness: 0.52,
-    metalness: 0.18,
-  });
-  const tealTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xbfc7cb,
-    roughness: 0.68,
-    metalness: 0.08,
-    side: THREE.DoubleSide,
-  });
-  const nightLampMat = new THREE.MeshStandardMaterial({
-    color: 0xfff8dc,
-    emissive: new THREE.Color(0xffe7a8),
-    emissiveIntensity: 0.35,
-  });
-  const walkwayMat = new THREE.MeshStandardMaterial({
-    color: 0xcbd0d2,
-    roughness: 0.88,
-    metalness: 0.04,
-    side: THREE.DoubleSide,
-  });
+  const muralTex = makePierMuralTexture();
+  const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
+  const mats = {
+    concrete: std({
+      map: concretePbr.map,
+      normalMap: concretePbr.normalMap,
+      normalScale: new THREE.Vector2(0.22, 0.22),
+      roughnessMap: concretePbr.roughnessMap,
+      color: 0xc4c1b8,
+      roughness: 1,
+      metalness: 0,
+    }),
+    deck: std({ map: concretePbr.map, color: 0xa9a69d, roughness: 0.95, metalness: 0 }),
+    plinth: std({ map: concretePbr.map, color: 0xb9b6ac, roughness: 0.92, metalness: 0 }),
+    bedFar: std({ map: trackBedTex, color: 0xe2dfd6, roughness: 0.9, metalness: 0 }),
+    railHead: std({ color: 0xdfe5ea, roughness: 0.18, metalness: 0.95 }),
+    railWeb: std({ color: 0x54382a, roughness: 0.78, metalness: 0.4 }),
+    third: std({ color: 0x9a9d9a, roughness: 0.55, metalness: 0.25 }),
+    galv: std({ color: 0xa8b0b2, roughness: 0.45, metalness: 0.6 }),
+    cable: std({ color: 0x23272a, roughness: 0.8, metalness: 0.1 }),
+    mural: std({ map: muralTex, roughness: 0.9, metalness: 0 }),
+    lamp: std({ color: 0xfff8dc, emissive: 0xffe7a8, emissiveIntensity: 0.2 }),
+    clip: std({ color: 0x2c2724, roughness: 0.7, metalness: 0.5 }),
+    bridgeSteel: std({ color: 0xc3c6c0, vertexColors: true, roughness: 0.55, metalness: 0.35 }),
+    bridgeDeck: std({ color: 0x7b7f7c, roughness: 0.75, metalness: 0.3 }),
+  };
 
-  const deckCentreOffset = (s: number) => -spline.getTrackCentreAt(s) * 0.5;
-  const totalLen = spline.totalLengthM;
-  const deckStep = 10;
+  const platforms = stations.map((st) => platformZone(st, spline));
+  const inZone = (z: Zone, s: number) => s >= z.from && s <= z.to;
+  type Kind = 'open' | 'station' | 'truss' | 'cantilever';
+  const kindAt = (s: number): Kind =>
+    platforms.some((z) => inZone(z, s))
+      ? 'station'
+      : inZone(TRUSS_BRIDGE, s)
+        ? 'truss'
+        : inZone(CANTILEVER_SPAN, s)
+          ? 'cantilever'
+          : 'open';
+  const zoneEdges = [...platforms, TRUSS_BRIDGE, CANTILEVER_SPAN].flatMap((z) => [z.from, z.to]);
 
-  // U-shaped girder deck cross-section (9.0m outer width, raised concrete parapets)
-  const uGirderProfile: Array<[number, number]> = [
-    [-4.55, 1.08],
-    [-4.22, 1.08],
-    [-4.12, -0.32],
-    [4.12, -0.32],
-    [4.22, 1.08],
-    [4.55, 1.08],
-    [4.32, -0.58],
-    [3.35, -1.65],
-    [-3.35, -1.65],
-    [-4.32, -0.58],
-  ];
-
-  // Crisp bright coping caps along both parapet tops
-  const rightCapProfile: Array<[number, number]> = [
-    [4.19, 1.12],
-    [4.58, 1.12],
-    [4.58, 1.06],
-    [4.19, 1.06],
-  ];
-  const leftCapProfile: Array<[number, number]> = [
-    [-4.58, 1.12],
-    [-4.19, 1.12],
-    [-4.19, 1.06],
-    [-4.58, 1.06],
-  ];
-
-  const rightTrimProfile: Array<[number, number]> = [
-    [4.52, 0.86],
-    [4.6, 0.86],
-    [4.58, 0.52],
-    [4.49, 0.52],
-  ];
-  const leftTrimProfile: Array<[number, number]> = [
-    [-4.49, 0.52],
-    [-4.58, 0.52],
-    [-4.6, 0.86],
-    [-4.52, 0.86],
-  ];
-
-  // Central concrete emergency walkway & cable trough dividing the twin tracks
-  const walkwayProfile: Array<[number, number]> = [
-    [-0.42, 0.24],
-    [0.42, 0.24],
-    [0.46, -0.25],
-    [-0.46, -0.25],
-  ];
-
-  const chunkLen = 2000;
-  const geometries: THREE.BufferGeometry[] = [];
-  const materials: THREE.Material[] = [
-    concreteMat,
-    capMat,
-    plinthMat,
-    railTopMat,
-    railWebMat,
-    thirdRailMat,
-    thirdRailBracketMat,
-    handrailMat,
-    cabinetMat,
-    tealTrimMat,
-    nightLampMat,
-    walkwayMat,
-  ];
-  const trackHalfGauge = 1.435 / 2;
-
-  // Rusted web sides + bright polished metallic running head on every rail!
-  const railWebProfile = (centre: number): Array<[number, number]> => [
-    [centre - 0.048, 0.045],
-    [centre + 0.048, 0.045],
-    [centre + 0.068, -0.075],
-    [centre - 0.068, -0.075],
-  ];
-  const railHeadProfile = (centre: number): Array<[number, number]> => [
-    [centre - 0.042, 0.062],
-    [centre + 0.042, 0.062],
-  ];
-
-  // Authentic slim yellow insulated 750V DC third rail beside each track
-  const thirdRailProfile = (centre: number): Array<[number, number]> => [
-    [centre - 0.065, 0.22],
-    [centre + 0.065, 0.22],
-    [centre + 0.065, 0.07],
-    [centre - 0.065, 0.07],
-  ];
-
-  // Flat top ribbon for sleeper/plinth texture (0.20 tiles/m -> ~0.625 m real sleeper pitch!)
-  const bedTopProfile = (centre: number): Array<[number, number]> => [
-    [centre - 1.32, -0.07],
-    [centre + 1.32, -0.07],
-  ];
-
-  for (let s0 = 0; s0 < totalLen; s0 += chunkLen) {
-    const s1 = Math.min(totalLen, s0 + chunkLen);
-
-    const deckGeo = buildExtrudedRibbon(spline, s0, s1, deckStep, uGirderProfile, true, deckCentreOffset);
-    const deckMesh = new THREE.Mesh(deckGeo, concreteMat);
-    deckMesh.receiveShadow = true;
-    group.add(deckMesh);
-    geometries.push(deckGeo);
-
-    for (const prof of [rightCapProfile, leftCapProfile]) {
-      const cg = buildExtrudedRibbon(spline, s0, s1, deckStep, prof, true, deckCentreOffset);
-      group.add(new THREE.Mesh(cg, capMat));
-      geometries.push(cg);
-    }
-
-    const trimRGeo = buildExtrudedRibbon(spline, s0, s1, deckStep, rightTrimProfile, true, deckCentreOffset);
-    group.add(new THREE.Mesh(trimRGeo, tealTrimMat));
-    geometries.push(trimRGeo);
-
-    const trimLGeo = buildExtrudedRibbon(spline, s0, s1, deckStep, leftTrimProfile, true, deckCentreOffset);
-    group.add(new THREE.Mesh(trimLGeo, tealTrimMat));
-    geometries.push(trimLGeo);
-
-    const walkGeo = buildExtrudedRibbon(spline, s0, s1, deckStep, walkwayProfile, true, deckCentreOffset);
-    const walkMesh = new THREE.Mesh(walkGeo, walkwayMat);
-    walkMesh.receiveShadow = true;
-    group.add(walkMesh);
-    geometries.push(walkGeo);
-
-    // Precast concrete slab sleepers & Pandrol clips
-    const pMainGeo = buildExtrudedRibbon(spline, s0, s1, deckStep, bedTopProfile(0), false, undefined, 0.2);
-    const pMain = new THREE.Mesh(pMainGeo, plinthMat);
-    pMain.receiveShadow = true;
-    group.add(pMain);
-    geometries.push(pMainGeo);
-
-    const pAltGeo = buildExtrudedRibbon(
-      spline,
-      s0,
-      s1,
-      deckStep,
-      bedTopProfile(0),
-      false,
-      (s) => -spline.getTrackCentreAt(s),
-      0.2
-    );
-    const pAlt = new THREE.Mesh(pAltGeo, plinthMat);
-    pAlt.receiveShadow = true;
-    group.add(pAlt);
-    geometries.push(pAltGeo);
-
-    // Standard-gauge rails (rusted web + gleaming steel head!)
-    for (const rOff of [-trackHalfGauge, trackHalfGauge]) {
-      const wGeo = buildExtrudedRibbon(spline, s0, s1, deckStep, railWebProfile(rOff), true);
-      group.add(new THREE.Mesh(wGeo, railWebMat));
-      geometries.push(wGeo);
-
-      const hGeo = buildExtrudedRibbon(spline, s0, s1, deckStep, railHeadProfile(rOff), false);
-      group.add(new THREE.Mesh(hGeo, railTopMat));
-      geometries.push(hGeo);
-
-      const wAltGeo = buildExtrudedRibbon(
-        spline,
-        s0,
-        s1,
-        deckStep,
-        railWebProfile(rOff),
-        true,
-        (s) => -spline.getTrackCentreAt(s)
-      );
-      group.add(new THREE.Mesh(wAltGeo, railWebMat));
-      geometries.push(wAltGeo);
-
-      const hAltGeo = buildExtrudedRibbon(
-        spline,
-        s0,
-        s1,
-        deckStep,
-        railHeadProfile(rOff),
-        false,
-        (s) => -spline.getTrackCentreAt(s)
-      );
-      group.add(new THREE.Mesh(hAltGeo, railTopMat));
-      geometries.push(hAltGeo);
-    }
-
-    // 750V DC Third Rail (authentic light-grey/beige composite protective shroud — NO overhead wires)
-    const trMainGeo = buildExtrudedRibbon(spline, s0, s1, deckStep, thirdRailProfile(1.08), true);
-    group.add(new THREE.Mesh(trMainGeo, thirdRailMat));
-    geometries.push(trMainGeo);
-
-    const trAltGeo = buildExtrudedRibbon(
-      spline,
-      s0,
-      s1,
-      deckStep,
-      thirdRailProfile(-1.08),
-      true,
-      (s) => -spline.getTrackCentreAt(s)
-    );
-    group.add(new THREE.Mesh(trAltGeo, thirdRailMat));
-    geometries.push(trAltGeo);
-
-    // Sleek galvanized metal safety handrail crowning both outer concrete U-girder parapets
-    const railRTop = buildExtrudedRibbon(
-      spline,
-      s0,
-      s1,
-      deckStep,
-      [
-        [4.36, 1.56],
-        [4.44, 1.56],
-        [4.44, 1.5],
-        [4.36, 1.5],
-      ],
-      true,
-      deckCentreOffset
-    );
-    const railLTop = buildExtrudedRibbon(
-      spline,
-      s0,
-      s1,
-      deckStep,
-      [
-        [-4.44, 1.5],
-        [-4.36, 1.5],
-        [-4.36, 1.56],
-        [-4.44, 1.56],
-      ],
-      true,
-      deckCentreOffset
-    );
-    group.add(new THREE.Mesh(railRTop, handrailMat), new THREE.Mesh(railLTop, handrailMat));
-    geometries.push(railRTop, railLTop);
+  /** Splits a chunk wherever the structure underneath changes. */
+  function sections(from: number, to: number): Array<Zone & { kind: Kind }> {
+    const cuts = [from, ...zoneEdges.filter((e) => e > from + 0.01 && e < to - 0.01).sort((a, b) => a - b), to];
+    return cuts.slice(0, -1).map((a, i) => ({ from: a, to: cuts[i + 1], kind: kindAt((a + cuts[i + 1]) / 2) }));
   }
 
-  // Instanced 28m concrete piers + parapet night reflectors + subtle yellow third-rail insulator brackets
-  const pierSpacing = 28;
-  const pierPositions: Array<{ x: number; y: number; z: number; yaw: number }> = [];
-  for (let s = 14; s < totalLen - 14; s += pierSpacing) {
-    const pose = spline.sampleAt(s);
-    const shift = deckCentreOffset(s);
-    pierPositions.push({
-      x: pose.x + pose.rx * shift,
-      y: pose.y - 1.65,
-      z: pose.z + pose.rz * shift,
-      yaw: pose.yaw,
-    });
+  // --- Cross-sections --------------------------------------------------------------------------
+  const slab: Profile = [[-4.35, -0.42], [4.35, -0.42], [4.35, -0.7], [-4.35, -0.7]];
+  const parapet = (side: 1 | -1): Profile => {
+    const p: Profile = [[4.24, 1.02], [4.5, 1.02], [4.62, -0.85], [4.24, -0.85]];
+    return side === 1 ? p : p.map(([r, u]) => [-r, u] as [number, number]).reverse();
+  };
+  const iGirder = (r: number): Profile => [
+    [r - 0.4, -0.7], [r + 0.4, -0.7], [r + 0.4, -0.84], [r + 0.11, -1.0], [r + 0.11, -1.85],
+    [r + 0.31, -2.02], [r + 0.31, -2.3], [r - 0.31, -2.3], [r - 0.31, -2.02], [r - 0.11, -1.85],
+    [r - 0.11, -1.0], [r - 0.4, -0.84],
+  ];
+  const tube = (r: number, u: number, d = 0.05): Profile => [
+    [r - d / 2, u + d / 2], [r + d / 2, u + d / 2], [r + d / 2, u - d / 2], [r - d / 2, u - d / 2],
+  ];
+  const plinthAt = (r: number): Profile => [[r - 0.3, -0.12], [r + 0.3, -0.12], [r + 0.34, -0.42], [r - 0.34, -0.42]];
+  const railWeb = (r: number): Profile => [
+    [r - 0.036, 0.056], [r + 0.036, 0.056], [r + 0.036, 0.022], [r + 0.009, 0.004], [r + 0.009, -0.09],
+    [r + 0.075, -0.118], [r - 0.075, -0.118], [r - 0.009, -0.09], [r - 0.009, 0.004], [r - 0.036, 0.022],
+  ];
+  const railTop = (r: number): Profile => [[r - 0.034, 0.062], [r + 0.034, 0.062]];
+  const thirdCover = (r: number): Profile => [
+    [r - 0.09, 0.24], [r + 0.09, 0.24], [r + 0.1, 0.1], [r + 0.075, 0.1], [r + 0.06, 0.2], [r - 0.06, 0.2],
+    [r - 0.075, 0.1], [r - 0.1, 0.1],
+  ];
+  const contactRail = (r: number): Profile => [[r - 0.035, 0.17], [r + 0.035, 0.17], [r + 0.035, 0.09], [r - 0.035, 0.09]];
+  const trough: Profile = [[-0.42, -0.08], [0.42, -0.08], [0.42, -0.42], [-0.42, -0.42]];
+
+  /** Box girder that deepens over its piers and is slim at midspan. */
+  const cantDepth = (s: number) => {
+    const { from, to } = CANTILEVER_SPAN;
+    const pierA = from + 30;
+    const pierB = to - 30;
+    const d = Math.min(Math.abs(s - pierA), Math.abs(s - pierB));
+    const t = Math.min(1, d / ((pierB - pierA) / 2));
+    return 1.9 + 3.3 * (1 - t) * (1 - t);
+  };
+  const cantGirder = (s: number): Profile => {
+    const b = -0.7 - cantDepth(s);
+    return [[-3.0, -0.7], [3.0, -0.7], [2.4, b], [-2.4, b]];
+  };
+
+  const piers: Array<{ s: number; tall: boolean }> = [];
+  for (let s = 12; s < total - 12; s += PIER_SPACING_M) {
+    if (kindAt(s) !== 'open') continue;
+    if ([TRUSS_BRIDGE, CANTILEVER_SPAN].some((z) => s > z.from - 10 && s < z.to + 10)) continue;
+    piers.push({ s, tall: false });
+  }
+  for (const s of [TRUSS_BRIDGE.from - 1.2, TRUSS_BRIDGE.to + 1.2]) piers.push({ s, tall: false });
+  for (const s of [CANTILEVER_SPAN.from + 30, CANTILEVER_SPAN.to - 30]) piers.push({ s, tall: true });
+  for (const s of [CANTILEVER_SPAN.from - 1, CANTILEVER_SPAN.to + 1]) piers.push({ s, tall: false });
+
+  const hammerhead = (() => {
+    const sh = new THREE.Shape();
+    sh.moveTo(-4.1, 0);
+    sh.lineTo(4.1, 0);
+    sh.lineTo(4.1, -0.75);
+    sh.lineTo(1.25, -1.75);
+    sh.lineTo(-1.25, -1.75);
+    sh.lineTo(-4.1, -0.75);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 2.1, bevelEnabled: false });
+    g.translate(0, 0, -1.05);
+    return g;
+  })();
+  const column = new THREE.CylinderGeometry(0.95, 0.95, 1, 20, 1, true).translate(0, 0.5, 0);
+  const columnFar = new THREE.CylinderGeometry(0.95, 0.95, 1, 7, 1, true).translate(0, 0.5, 0);
+  const muralRing = new THREE.CylinderGeometry(0.965, 0.965, 2.4, 20, 1, true).translate(0, 1.2, 0);
+  const geometries: THREE.BufferGeometry[] = [hammerhead, column, columnFar, muralRing];
+
+  function addPier(b: GeoBatch, s: number, tall: boolean, far: boolean): void {
+    const y = spline.sampleAt(s).y;
+    const m = frameAt(spline, s, centre(s), 0);
+    const ground = m.clone().multiply(at(0, -y, 0));
+    if (tall) {
+      const h = y - 0.7 - cantDepth(s);
+      b.box('concrete', 4.6, h, 2.4, ground.clone().multiply(at(0, h / 2, 0)));
+      return;
+    }
+    const top = -2.3;
+    b.add('concrete', hammerhead, m.clone().multiply(at(0, top, 0)));
+    const h = y + top - 1.6;
+    b.add('concrete', far ? columnFar : column, ground.clone().multiply(new THREE.Matrix4().makeScale(1, h, 1)));
+    if (far) return;
+    b.add('mural', muralRing, ground);
+    b.box('concrete', 3.4, 0.5, 3.4, ground.clone().multiply(at(0, 0.25, 0)));
   }
 
-  const pierCount = pierPositions.length;
-  const colGeo = new THREE.CylinderGeometry(1.05, 1.18, 1, 12);
-  colGeo.translate(0, 0.5, 0);
-  const pierCapGeo = new THREE.BoxGeometry(6.8, 1.25, 2.2);
-  const baseGeo = new THREE.BoxGeometry(3.8, 0.7, 3.8);
-  const bollardGeo = new THREE.BoxGeometry(0.14, 0.08, 0.36);
-
-  const colInst = new THREE.InstancedMesh(colGeo, concreteMat, pierCount);
-  const capInst = new THREE.InstancedMesh(pierCapGeo, concreteMat, pierCount);
-  const baseInst = new THREE.InstancedMesh(baseGeo, concreteMat, pierCount);
-  const reflectorInst = new THREE.InstancedMesh(bollardGeo, nightLampMat, pierCount * 2);
-  const railPostGeo = new THREE.BoxGeometry(0.06, 0.48, 0.06);
-  const railPostInst = new THREE.InstancedMesh(railPostGeo, handrailMat, pierCount * 8);
-  const bracketGeo = new THREE.BoxGeometry(0.28, 0.09, 0.08);
-  const bracketInst = new THREE.InstancedMesh(bracketGeo, thirdRailBracketMat, pierCount * 8);
-  geometries.push(railPostGeo, bracketGeo);
-
-  colInst.receiveShadow = true;
-  capInst.receiveShadow = true;
-  baseInst.receiveShadow = true;
-
-  const dummy = new THREE.Object3D();
-  let postIdx = 0;
-  let brIdx = 0;
-  for (let i = 0; i < pierCount; i++) {
-    const p = pierPositions[i];
-    const colH = Math.max(4, p.y - 1.1);
-    dummy.position.set(p.x, 0, p.z);
-    dummy.rotation.set(0, p.yaw, 0);
-    dummy.scale.set(1, colH, 1);
-    dummy.updateMatrix();
-    colInst.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(p.x, p.y - 0.55, p.z);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    capInst.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(p.x, 0.35, p.z);
-    dummy.updateMatrix();
-    baseInst.setMatrixAt(i, dummy.matrix);
-
-    const s = 14 + i * pierSpacing;
-    const pose = spline.sampleAt(s);
-    const shift = deckCentreOffset(s);
-    dummy.position.set(pose.x + pose.rx * (shift + 4.35), pose.y + 1.16, pose.z + pose.rz * (shift + 4.35));
-    dummy.rotation.set(0, pose.yaw, 0);
-    dummy.updateMatrix();
-    reflectorInst.setMatrixAt(i * 2, dummy.matrix);
-
-    dummy.position.set(pose.x + pose.rx * (shift - 4.35), pose.y + 1.16, pose.z + pose.rz * (shift - 4.35));
-    dummy.updateMatrix();
-    reflectorInst.setMatrixAt(i * 2 + 1, dummy.matrix);
-
-    // Sub-spaced handrail vertical stanchions & dark steel 750V gooseneck brackets every ~7m
-    for (let k = 0; k < 4; k++) {
-      const sk = Math.min(totalLen - 10, s + k * 7);
-      const pk = spline.sampleAt(sk);
-      const sh = deckCentreOffset(sk);
-      dummy.rotation.set(0, pk.yaw, 0);
-      dummy.position.set(pk.x + pk.rx * (sh + 4.4), pk.y + 1.32, pk.z + pk.rz * (sh + 4.4));
-      dummy.updateMatrix();
-      railPostInst.setMatrixAt(postIdx++, dummy.matrix);
-      dummy.position.set(pk.x + pk.rx * (sh - 4.4), pk.y + 1.32, pk.z + pk.rz * (sh - 4.4));
-      dummy.updateMatrix();
-      railPostInst.setMatrixAt(postIdx++, dummy.matrix);
-
-      dummy.position.set(pk.x + pk.rx * 0.98, pk.y + 0.08, pk.z + pk.rz * 0.98);
-      dummy.updateMatrix();
-      bracketInst.setMatrixAt(brIdx++, dummy.matrix);
-      const opp = -spline.getTrackCentreAt(sk);
-      dummy.position.set(pk.x + pk.rx * (opp - 0.98), pk.y + 0.08, pk.z + pk.rz * (opp - 0.98));
-      dummy.updateMatrix();
-      bracketInst.setMatrixAt(brIdx++, dummy.matrix);
-    }
-  }
-  colInst.instanceMatrix.needsUpdate = true;
-  capInst.instanceMatrix.needsUpdate = true;
-  baseInst.instanceMatrix.needsUpdate = true;
-  reflectorInst.instanceMatrix.needsUpdate = true;
-  railPostInst.instanceMatrix.needsUpdate = true;
-  bracketInst.instanceMatrix.needsUpdate = true;
-  group.add(colInst, capInst, baseInst, reflectorInst, railPostInst, bracketInst);
-  geometries.push(colGeo, pierCapGeo, baseGeo, bollardGeo);
-
-  // Authentic Kochi Metro CBTC Starter Signal mast (black hood, glowing white 'M' box,
-  // deep aspect visors, white signal ID plaque, plus trackside white relay cabinets!)
-  const signals: SignalPost[] = [];
-  const sigPoleGeo = new THREE.CylinderGeometry(0.06, 0.075, 4.1, 8);
-  const sigHeadGeo = new THREE.BoxGeometry(0.46, 1.18, 0.3);
-  const sigMBoxGeo = new THREE.BoxGeometry(0.46, 0.42, 0.28);
-  const sigVisorGeo = new THREE.CylinderGeometry(0.155, 0.155, 0.22, 14, 1, true);
-  sigVisorGeo.rotateX(Math.PI / 2);
-  const sigLensGeo = new THREE.CircleGeometry(0.135, 14);
-  const sigPlaqueGeo = new THREE.PlaneGeometry(0.42, 0.28);
-  const sigCabGeo = new THREE.BoxGeometry(0.72, 1.25, 0.56);
-  const sigBodyMat = new THREE.MeshStandardMaterial({ color: 0x11161c, roughness: 0.5, metalness: 0.52 });
-  const sigOffMat = new THREE.MeshBasicMaterial({ color: 0x181c22 });
-  const mCanvas = document.createElement('canvas');
-  mCanvas.width = 64;
-  mCanvas.height = 64;
-  const mCtx = mCanvas.getContext('2d')!;
-  mCtx.fillStyle = '#090d12';
-  mCtx.fillRect(0, 0, 64, 64);
-  mCtx.fillStyle = '#f8fafc';
-  mCtx.font = '900 44px Inter, sans-serif';
-  mCtx.textAlign = 'center';
-  mCtx.textBaseline = 'middle';
-  mCtx.fillText('M', 32, 34);
-  const mTex = new THREE.CanvasTexture(mCanvas);
-  mTex.colorSpace = THREE.SRGBColorSpace;
-  const mMat = new THREE.MeshBasicMaterial({ map: mTex });
-  geometries.push(sigPoleGeo, sigHeadGeo, sigMBoxGeo, sigVisorGeo, sigLensGeo, sigPlaqueGeo, sigCabGeo);
-  materials.push(sigBodyMat, sigOffMat, mMat);
-
-  stations.forEach((st, stIdx) => {
-    if (st.isTerminal) return;
-    const sigS = Math.min(totalLen - 30, st.s + 18);
-    const sp = spline.sampleAt(sigS);
-    const sg = new THREE.Group();
-    const sigShift = deckCentreOffset(sigS);
-    sg.position.set(sp.x + sp.rx * sigShift, sp.y, sp.z + sp.rz * sigShift);
-    sg.rotation.y = sp.yaw + Math.PI;
-
-    const pole = new THREE.Mesh(sigPoleGeo, handrailMat);
-    pole.position.y = 2.05;
-    const head = new THREE.Mesh(sigHeadGeo, sigBodyMat);
-    head.position.y = 3.25;
-    const mBox = new THREE.Mesh(sigMBoxGeo, [sigBodyMat, sigBodyMat, sigBodyMat, sigBodyMat, mMat, sigBodyMat]);
-    mBox.position.y = 4.08;
-
-    const greenMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
-    const redMat = new THREE.MeshBasicMaterial({ color: 0x450a0a });
-    materials.push(greenMat, redMat);
-
-    const greenMesh = new THREE.Mesh(sigLensGeo, greenMat);
-    greenMesh.position.set(0, 3.6, 0.16);
-    const midOff = new THREE.Mesh(sigLensGeo, sigOffMat);
-    midOff.position.set(0, 3.25, 0.16);
-    const redMesh = new THREE.Mesh(sigLensGeo, redMat);
-    redMesh.position.set(0, 2.9, 0.16);
-    for (const vy of [3.6, 3.25, 2.9]) {
-      const visor = new THREE.Mesh(sigVisorGeo, sigBodyMat);
-      visor.position.set(0, vy, 0.25);
-      sg.add(visor);
-    }
-
-    // Crisp white signal ID plaque below housing (e.g. A101 / M3)
-    const idC = document.createElement('canvas');
-    idC.width = 96;
-    idC.height = 64;
-    const ictx = idC.getContext('2d')!;
-    ictx.fillStyle = '#f1f5f9';
-    ictx.fillRect(0, 0, 96, 64);
-    ictx.fillStyle = '#0f172a';
-    ictx.font = '800 22px Inter, sans-serif';
-    ictx.textAlign = 'center';
-    ictx.fillText(`S${101 + stIdx}`, 48, 28);
-    ictx.font = '700 18px Inter, sans-serif';
-    ictx.fillText(`M${(stIdx % 4) + 1}`, 48, 52);
-    const idTex = new THREE.CanvasTexture(idC);
-    idTex.colorSpace = THREE.SRGBColorSpace;
-    const idMat = new THREE.MeshBasicMaterial({ map: idTex });
-    materials.push(idMat);
-    const plaque = new THREE.Mesh(sigPlaqueGeo, idMat);
-    plaque.position.set(0, 2.48, 0.11);
-
-    sg.add(pole, head, mBox, greenMesh, midOff, redMesh, plaque);
-    group.add(sg);
-    signals.push({ s: sigS, greenMesh, redMesh });
-
-    // White trackside CBTC axle-counter relay cabinet along central inter-track walkway
-    const cabS = Math.min(totalLen - 18, st.s + 28);
-    const cp = spline.sampleAt(cabS);
-    const cShift = deckCentreOffset(cabS);
-    const cabMesh = new THREE.Mesh(sigCabGeo, cabinetMat);
-    cabMesh.position.set(cp.x + cp.rx * cShift, cp.y + 0.85, cp.z + cp.rz * cShift);
-    cabMesh.rotation.y = cp.yaw;
-    group.add(cabMesh);
-  });
-
-  // Trackside Curve Speed Limit Boards wherever speed limit drops below previous sample
-  const signTexCache = new Map<number, THREE.CanvasTexture>();
-  const signPoleGeo = new THREE.CylinderGeometry(0.055, 0.055, 2.5, 6);
-  const signDiscGeo = new THREE.CircleGeometry(0.54, 20);
-  geometries.push(signPoleGeo, signDiscGeo);
-  const signPoleMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6, metalness: 0.6 });
-  materials.push(signPoleMat);
-
-  let prevLimit = 80;
-  let lastSignS = -100;
-  for (let i = 0; i < spline.samples.length; i++) {
-    const sp = spline.samples[i];
-    if (sp.limitKmh < prevLimit && sp.limitKmh < 80 && sp.s - lastSignS > 60) {
-      let tex = signTexCache.get(sp.limitKmh);
-      if (!tex) {
-        tex = makeSpeedSignTexture(sp.limitKmh);
-        signTexCache.set(sp.limitKmh, tex);
+  // --- Whole-line light version ----------------------------------------------------------------
+  function buildFar(from: number, to: number): THREE.Group {
+    const b = new GeoBatch();
+    for (const sec of sections(from, to)) {
+      const steps = ribbonSteps(spline, sec.from, sec.to, 25);
+      if (sec.kind === 'open' || sec.kind === 'cantilever') {
+        b.ribbon('concrete', spline, steps, [
+          [-4.6, -0.85], [-4.5, 1.02], [-4.24, 1.02], [-4.24, -0.42], [4.24, -0.42], [4.24, 1.02],
+          [4.5, 1.02], [4.6, -0.85], [3.6, -2.3], [-3.6, -2.3],
+        ], { closed: true, offset: centre });
+      } else {
+        b.ribbon('deck', spline, steps, slab, { closed: true, offset: centre });
       }
-      const signMat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
-      materials.push(signMat);
-      const pose = spline.sampleAt(sp.s);
-      const sg = new THREE.Group();
-      sg.position.set(pose.x + pose.rx * 2.2, pose.y + 0.9, pose.z + pose.rz * 2.2);
-      sg.rotation.y = pose.yaw + Math.PI;
-      const pole = new THREE.Mesh(signPoleGeo, signPoleMat);
-      pole.position.y = 0.85;
-      const disc = new THREE.Mesh(signDiscGeo, signMat);
-      disc.position.y = 2.05;
-      sg.add(pole, disc);
-      group.add(sg);
-      lastSignS = sp.s;
+      for (const off of [undefined, opposite]) {
+        b.ribbon('bedFar', spline, steps, [[-1.32, -0.05], [1.32, -0.05]], { offset: off, uv: [1 / 2.64, 0.2] });
+      }
     }
-    prevLimit = sp.limitKmh;
+    for (const p of piers) if (p.s >= from && p.s < to) addPier(b, p.s, p.tall, true);
+    return b.build(mats);
   }
 
-  // Buffer stops at north and south dead ends
-  const bufMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45, metalness: 0.25 });
-  const bufGeo = new THREE.BoxGeometry(2.2, 1.35, 0.7);
-  geometries.push(bufGeo);
-  materials.push(bufMat);
-  for (const bs of [4, totalLen - 0.5]) {
-    const bp = spline.sampleAt(bs);
-    const bm = new THREE.Mesh(bufGeo, bufMat);
-    bm.position.set(bp.x, bp.y + 0.65, bp.z);
-    bm.rotation.y = bp.yaw;
-    group.add(bm);
+  // --- Full detail -----------------------------------------------------------------------------
+  function buildNear(from: number, to: number): THREE.Group {
+    const b = new GeoBatch();
+    for (const sec of sections(from, to)) {
+      const steps = ribbonSteps(spline, sec.from, sec.to);
+      const C = { closed: true, offset: centre };
+      const endCaps = { ...C, caps: true };
+      b.ribbon('deck', spline, steps, slab, endCaps);
+      if (sec.kind === 'open' || sec.kind === 'cantilever') {
+        for (const side of [1, -1] as const) {
+          b.ribbon('concrete', spline, steps, parapet(side), endCaps);
+          for (const u of [1.3, 1.58, 1.86]) b.ribbon('galv', spline, steps, tube(side * 4.37, u, 0.045), C);
+          for (const u of [0.35, 0.5, 0.65]) b.ribbon('cable', spline, steps, tube(side * 4.19, u, 0.07), C);
+        }
+        for (let s = Math.ceil(sec.from / 2) * 2; s < sec.to; s += 2) {
+          for (const side of [1, -1]) {
+            b.box('galv', 0.05, 0.86, 0.05, frameAt(spline, s, centre(s) + side * 4.37, 1.45));
+          }
+        }
+        for (let s = Math.ceil(sec.from / 25) * 25; s < sec.to; s += 25) {
+          for (const side of [1, -1]) b.box('lamp', 0.1, 0.07, 0.3, frameAt(spline, s, centre(s) + side * 4.18, 0.88));
+        }
+      }
+      if (sec.kind === 'open') {
+        for (const r of [-3.3, -1.1, 1.1, 3.3]) b.ribbon('concrete', spline, steps, iGirder(r), C);
+      } else if (sec.kind === 'cantilever') {
+        const fine: number[] = [];
+        for (let s = sec.from; s < sec.to; s += 5) fine.push(s);
+        fine.push(sec.to);
+        b.ribbon('concrete', spline, fine, cantGirder, endCaps);
+      }
+      b.ribbon('plinth', spline, steps, trough, C);
+      for (const [off, inner] of [[undefined, -1], [opposite, 1]] as const) {
+        for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+          b.ribbon('plinth', spline, steps, plinthAt(r), { closed: true, offset: off });
+          b.ribbon('railWeb', spline, steps, railWeb(r), { closed: true, offset: off });
+          b.ribbon('railHead', spline, steps, railTop(r), { offset: off });
+        }
+        b.ribbon('third', spline, steps, thirdCover(inner * 1.2), { closed: true, offset: off });
+        b.ribbon('railHead', spline, steps, contactRail(inner * 1.2), { closed: true, offset: off });
+      }
+    }
+    for (const p of piers) if (p.s >= from && p.s < to) addPier(b, p.s, p.tall, false);
+    if (TRUSS_BRIDGE.from >= from && TRUSS_BRIDGE.from < to) addTruss(b);
+    return b.build(mats, ['railHead', 'cable', 'lamp', 'deck']);
+  }
+
+  /**
+   * The bridge itself is straight and the track curves through it, as on the real span: ten bays,
+   * raked end posts, lattice over the tracks, pale grey paint.
+   */
+  function addTruss(b: GeoBatch): void {
+    const { from, to } = TRUSS_BRIDGE;
+    const mid = (from + to) / 2;
+    const end = (s: number) => {
+      const p = spline.sampleOffset(s, centre(s));
+      return new THREE.Vector3(p.x, p.y, p.z);
+    };
+    const a = end(from);
+    const z = end(to);
+    const bow = end(mid).sub(a.clone().add(z).multiplyScalar(0.5));
+    const axis = z.clone().sub(a);
+    const len = Math.hypot(axis.x, axis.z);
+    const fwd = new THREE.Vector3(axis.x / len, 0, axis.z / len);
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    const shift = (bow.x * right.x + bow.z * right.z) * 0.55;
+    const half = 5.75;
+    const low = -0.95;
+    const high = 6.9;
+    const bays = 10;
+    const P = (i: number, side: number, up: number) =>
+      new THREE.Vector3(a.x, (a.y + z.y) / 2 + up, a.z)
+        .addScaledVector(fwd, (len * i) / bays)
+        .addScaledVector(right, shift + side * half);
+    const S = 'bridgeSteel';
+    for (const side of [-1, 1]) {
+      b.beam(S, P(0, side, low), P(bays, side, low), 0.5, 0.62);
+      b.beam(S, P(1, side, high), P(bays - 1, side, high), 0.5, 0.55);
+      b.beam(S, P(0, side, low), P(1, side, high), 0.5, 0.5);
+      b.beam(S, P(bays, side, low), P(bays - 1, side, high), 0.5, 0.5);
+      for (let i = 1; i < bays; i++) {
+        b.beam(S, P(i, side, low), P(i, side, high), 0.34, 0.4, 0xf4f6f2);
+        // Diagonals fall towards midspan from both ends
+        const right2 = i < bays / 2 ? i + 1 : i - 1;
+        if (i !== bays / 2) b.beam(S, P(i, side, high), P(right2, side, low), 0.36, 0.3);
+      }
+      const plate = (i: number, up: number) => {
+        const m = new THREE.Matrix4().makeBasis(right, new THREE.Vector3(0, 1, 0), fwd.clone().negate());
+        m.setPosition(P(i, side, up).addScaledVector(right, side * 0.27));
+        b.box(S, 0.03, 1.15, 1.5, m, 0xb4b8b2);
+      };
+      for (let i = 0; i <= bays; i++) plate(i, low + 0.25);
+      for (let i = 1; i < bays; i++) plate(i, high - 0.25);
+      for (const u of [0.2, 0.65, 1.1]) b.beam('galv', P(0, side * 0.93, u), P(bays, side * 0.93, u), 0.05);
+    }
+    for (let i = 0; i <= bays; i++) b.beam('bridgeDeck', P(i, -1, low - 0.15), P(i, 1, low - 0.15), 0.4, 0.75);
+    for (const r of [-0.62, -0.2, 0.2, 0.62]) b.beam('bridgeDeck', P(0, r, low), P(bays, r, low), 0.3, 0.5);
+    for (let i = 0; i < bays; i++) {
+      b.beam('bridgeDeck', P(i, -1, low - 0.4), P(i + 1, 1, low - 0.4), 0.18, 0.14);
+      b.beam('bridgeDeck', P(i, 1, low - 0.4), P(i + 1, -1, low - 0.4), 0.18, 0.14);
+    }
+    for (let i = 1; i < bays; i++) {
+      b.beam(S, P(i, -1, high), P(i, 1, high), 0.3, 0.34);
+      if (i < bays - 1) {
+        b.beam(S, P(i, -1, high), P(i + 1, 1, high), 0.16, 0.16);
+        b.beam(S, P(i, 1, high), P(i + 1, -1, high), 0.16, 0.16);
+      }
+    }
+    // Portal bracing across the raked ends
+    for (const [i0, i1] of [[0, 1], [bays, bays - 1]]) {
+      const on = (side: number, t: number) => P(i0, side, low).lerp(P(i1, side, high), t);
+      b.beam(S, on(-1, 0.8), on(1, 0.8), 0.24, 0.3);
+      b.beam(S, on(-1, 0.8), on(0, 1), 0.16, 0.16);
+      b.beam(S, on(1, 0.8), on(0, 1), 0.16, 0.16);
+    }
+    // Steel walkway plate between the trusses, under the track slab
+    const m = new THREE.Matrix4().makeBasis(right, new THREE.Vector3(0, 1, 0), fwd.clone().negate());
+    m.setPosition(P(bays / 2, 0, -0.74));
+    b.box('bridgeDeck', half * 2 - 0.6, 0.06, len, m);
+  }
+
+  const chunks: Chunk[] = [];
+  for (let s = 0; s < total; s += CHUNK_M) {
+    const c: Chunk = { from: s, to: Math.min(total, s + CHUNK_M), far: buildFar(s, Math.min(total, s + CHUNK_M)), near: null };
+    chunks.push(c);
+    group.add(c.far);
+  }
+
+  // Rail fastenings and third-rail brackets only matter close up, so one small set follows the train
+  const NEAR_CLIPS_M = 150;
+  const clipGeo = new THREE.BoxGeometry(0.34, 0.05, 0.16);
+  const bracketGeo = new THREE.BoxGeometry(0.3, 0.34, 0.07).translate(0, -0.06, 0);
+  geometries.push(clipGeo, bracketGeo);
+  const clips = new THREE.InstancedMesh(clipGeo, mats.clip, Math.ceil((NEAR_CLIPS_M * 2) / 0.65) * 4 + 8);
+  const brackets = new THREE.InstancedMesh(bracketGeo, mats.third, Math.ceil((NEAR_CLIPS_M * 2) / 3) * 2 + 4);
+  clips.frustumCulled = brackets.frustumCulled = false;
+  clips.receiveShadow = true;
+  group.add(clips, brackets);
+  let clipsAt = -1e9;
+  function placeFastenings(worldS: number): void {
+    if (Math.abs(worldS - clipsAt) < 25) return;
+    clipsAt = worldS;
+    let n = 0;
+    const s0 = Math.ceil(Math.max(0, worldS - NEAR_CLIPS_M) / 0.65) * 0.65;
+    for (let s = s0; s < Math.min(total, worldS + NEAR_CLIPS_M); s += 0.65) {
+      for (const off of [0, opposite(s)]) {
+        for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+          if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, frameAt(spline, s, off + r, -0.098));
+        }
+      }
+    }
+    clips.count = n;
+    clips.instanceMatrix.needsUpdate = true;
+    let k = 0;
+    for (let s = Math.ceil(Math.max(0, worldS - NEAR_CLIPS_M) / 3) * 3; s < Math.min(total, worldS + NEAR_CLIPS_M); s += 3) {
+      for (const r of [-1.32, opposite(s) + 1.32]) {
+        if (k < brackets.instanceMatrix.count) brackets.setMatrixAt(k++, frameAt(spline, s, r, -0.02));
+      }
+    }
+    brackets.count = k;
+    brackets.instanceMatrix.needsUpdate = true;
+  }
+
+  function update(worldS: number, budget = 1): void {
+    placeFastenings(worldS);
+    let left = budget;
+    const ordered = chunks
+      .map((c) => ({ c, d: Math.max(0, c.from - worldS, worldS - c.to) }))
+      .sort((p, q) => p.d - q.d);
+    for (const { c, d } of ordered) {
+      if (d < NEAR_RANGE_M && !c.near && left > 0) {
+        c.near = buildNear(c.from, c.to);
+        group.add(c.near);
+        left--;
+      } else if (c.near && d > NEAR_RANGE_M + 200) {
+        group.remove(c.near);
+        disposeGroup(c.near);
+        c.near = null;
+      }
+      c.far.visible = !c.near;
+    }
+  }
+
+  // --- Starter signals, one per direction at each station -----------------------------------------
+  const signals: StarterSignal[] = [];
+  const sigMats: THREE.Material[] = [];
+  const sigBody = std({ color: 0x11161c, roughness: 0.5, metalness: 0.5 });
+  const mTex = canvasTexture(64, 64, (ctx) => {
+    ctx.fillStyle = '#090d12';
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '900 44px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('M', 32, 34);
+  });
+  const mMat = new THREE.MeshBasicMaterial({ map: mTex });
+  sigMats.push(sigBody, mMat);
+  const lensGeo = new THREE.CircleGeometry(0.13, 18);
+  geometries.push(lensGeo);
+  const textures: THREE.Texture[] = [mTex, muralTex];
+  const sigShell = (() => {
+    const b = new GeoBatch();
+    b.box('galv', 0.12, 4.0, 0.12, at(0, 1.6, 0));
+    b.box('body', 0.44, 1.2, 0.26, at(0, 3.25, 0));
+    b.box('body', 0.44, 0.42, 0.24, at(0, 4.1, 0));
+    const visor = new THREE.CylinderGeometry(0.15, 0.15, 0.2, 16, 1, true, -Math.PI * 0.62, Math.PI * 1.24);
+    visor.rotateX(Math.PI / 2);
+    for (const y of [3.62, 3.25, 2.88]) b.add('body', visor, at(0, y, 0.23));
+    b.add('m', new THREE.PlaneGeometry(0.36, 0.34), at(0, 4.1, 0.125));
+    visor.dispose();
+    return b.geometries();
+  })();
+  sigShell.forEach((g) => geometries.push(g));
+  stations.forEach((st, i) => {
+    for (const reversed of [false, true]) {
+      if (i === (reversed ? 0 : stations.length - 1)) continue;
+      const s = reversed ? st.s - TRAIN_CONSTANTS.lengthM - 18 : st.s + 18;
+      const g = new THREE.Group();
+      g.applyMatrix4(frameAt(spline, s, centre(s), -0.1, reversed ? Math.PI : 0));
+      for (const [key, geo] of sigShell) {
+        g.add(new THREE.Mesh(geo, key === 'galv' ? mats.galv : key === 'm' ? mMat : sigBody));
+      }
+      const green = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+      const red = new THREE.MeshBasicMaterial({ color: 0x450a0a });
+      sigMats.push(green, red);
+      const gl = new THREE.Mesh(lensGeo, green);
+      gl.position.set(0, 3.62, 0.14);
+      const rl = new THREE.Mesh(lensGeo, red);
+      rl.position.set(0, 2.88, 0.14);
+      g.add(gl, rl);
+      group.add(g);
+      signals.push({ s, stationIdx: i, reversed, green, red, group: g });
+    }
+  });
+
+  // --- Speed boards where a lower limit starts, for both directions ---------------------------------
+  const boardGeo = new THREE.CircleGeometry(0.42, 28);
+  const boardPole = new THREE.BoxGeometry(0.07, 2.1, 0.07);
+  geometries.push(boardGeo, boardPole);
+  const boardMats = new Map<number, THREE.MeshBasicMaterial>();
+  const boards: Array<{ s: number; group: THREE.Group }> = [];
+  function addBoard(s: number, limit: number, reversed: boolean): void {
+    const z = platforms.find((p) => s > p.from - 3 && s < p.to + 3);
+    if (z) s = reversed ? z.to + 4 : z.from - 4;
+    let m = boardMats.get(limit);
+    if (!m) {
+      const tex = makeSpeedSignTexture(limit);
+      textures.push(tex);
+      m = new THREE.MeshBasicMaterial({ map: tex });
+      boardMats.set(limit, m);
+      sigMats.push(m);
+    }
+    const lateral = reversed ? centre(s) - 4.0 : centre(s) + 4.0;
+    const g = new THREE.Group();
+    g.applyMatrix4(frameAt(spline, s, lateral, 0, reversed ? Math.PI : 0));
+    const pole = new THREE.Mesh(boardPole, mats.galv);
+    pole.position.set(0, 0.63, -0.05);
+    const disc = new THREE.Mesh(boardGeo, m);
+    disc.position.y = 1.95;
+    g.add(pole, disc);
+    group.add(g);
+    boards.push({ s, group: g });
+  }
+  for (let i = 1; i < spline.samples.length; i++) {
+    const a = spline.samples[i - 1];
+    const b = spline.samples[i];
+    if (b.limitKmh < a.limitKmh) addBoard(b.s, b.limitKmh, false);
+    if (a.limitKmh < b.limitKmh) addBoard(a.s, a.limitKmh, true);
+  }
+
+  // --- Buffer stops ---------------------------------------------------------------------------------
+  {
+    const b = new GeoBatch();
+    for (const [s, dir] of [[2.5, 1], [total - 1.5, -1]] as const) {
+      for (const off of [0, opposite(s)]) {
+        const m = frameAt(spline, s, off, 0, dir === 1 ? Math.PI : 0);
+        b.box('buffer', 2.3, 0.45, 0.35, m.clone().multiply(at(0, 0.95, 0)));
+        b.box('clip', 0.2, 1.1, 0.25, m.clone().multiply(at(-0.75, 0.45, -0.1)));
+        b.box('clip', 0.2, 1.1, 0.25, m.clone().multiply(at(0.75, 0.45, -0.1)));
+        for (const x of [-0.75, 0.75]) b.box('clip', 0.16, 1.7, 0.16, m.clone().multiply(at(x, 0.45, -0.75, 0.95)));
+        b.box('lamp', 0.22, 0.22, 0.08, m.clone().multiply(at(0, 1.35, 0.1)));
+      }
+    }
+    const buffer = std({ color: 0xc8202b, roughness: 0.5, metalness: 0.2 });
+    sigMats.push(buffer);
+    group.add(b.build({ ...mats, buffer }));
   }
 
   function setWeather(mode: WeatherMode): void {
-    if (mode === 'night') {
-      nightLampMat.emissiveIntensity = 2.8;
-      concreteMat.color.setHex(0xb8c0c4);
-      concreteMat.roughness = 0.95;
-      capMat.color.setHex(0xcbd5e1);
-    } else if (mode === 'monsoon') {
-      nightLampMat.emissiveIntensity = 1.6;
-      concreteMat.color.setHex(0x9ea8ad);
-      concreteMat.roughness = 0.48;
-      capMat.color.setHex(0xb2bdc2);
-    } else {
-      nightLampMat.emissiveIntensity = 0.2;
-      concreteMat.color.setHex(0xe6e8e6);
-      concreteMat.roughness = 1.0;
-      capMat.color.setHex(0xebeef0);
-    }
+    const wet = mode === 'monsoon';
+    mats.lamp.emissiveIntensity = mode === 'night' ? 2.8 : wet ? 1.4 : 0.2;
+    mats.concrete.color.setHex(wet ? 0x98978f : 0xc4c1b8);
+    mats.concrete.roughness = wet ? 0.6 : 1;
+    mats.deck.color.setHex(wet ? 0x74736d : 0xa9a69d);
+    mats.deck.roughness = wet ? 0.35 : 0.95;
+    mats.plinth.roughness = wet ? 0.45 : 0.92;
+    mats.bridgeSteel.roughness = wet ? 0.3 : 0.55;
   }
 
   function updateSignals(
-    trainS: number,
+    worldS: number,
     targetStationIdx: number,
-    stations: StationData[],
     holdRedSignal: boolean,
-    scoredIndices: Set<number>
+    scoredIndices: Set<number>,
+    reversed: boolean
   ): void {
-    const targetSt = stations[targetStationIdx];
+    const n = stations.length;
     for (const sig of signals) {
-      // Every station where the train still needs to stop holds its starter signal STRICTLY RED
-      // on approach, during stop, while doors are open, and during the 1.4s post-close clearance delay!
-      const isTargetStationSignal =
-        !!targetSt && !scoredIndices.has(targetSt.index) && Math.abs(sig.s - (targetSt.s + 18)) < 4;
-      const isHoldAfterClose = holdRedSignal && sig.s > trainS - 8 && sig.s - trainS < 60;
-      const showRed = isTargetStationSignal || isHoldAfterClose;
-      (sig.greenMesh.material as THREE.MeshBasicMaterial).color.setHex(showRed ? 0x064e3b : 0x22c55e);
-      (sig.redMesh.material as THREE.MeshBasicMaterial).color.setHex(showRed ? 0xff3b30 : 0x450a0a);
+      const near = Math.abs(sig.s - worldS) < 1500;
+      sig.group.visible = near;
+      if (!near) continue;
+      let showRed = false;
+      if (sig.reversed === reversed) {
+        // Red on the approach to a booked stop, while berthed, and until the route is set again
+        const idx = reversed ? n - 1 - sig.stationIdx : sig.stationIdx;
+        const ahead = reversed ? worldS - sig.s : sig.s - worldS;
+        showRed =
+          (idx === targetStationIdx && !scoredIndices.has(idx)) ||
+          (holdRedSignal && ahead > -8 && ahead < 60);
+      }
+      sig.green.color.setHex(showRed ? 0x05281a : 0x2bff8a);
+      sig.red.color.setHex(showRed ? 0xff3626 : 0x2a0606);
     }
+    for (const b of boards) b.group.visible = Math.abs(b.s - worldS) < 700;
   }
 
   function dispose(): void {
+    for (const c of chunks) {
+      disposeGroup(c.far);
+      if (c.near) disposeGroup(c.near);
+    }
+    clips.dispose();
+    brackets.dispose();
     geometries.forEach((g) => g.dispose());
     concretePbr.dispose();
     trackBedTex.dispose();
-    signTexCache.forEach((t) => t.dispose());
-    materials.forEach((m) => m.dispose());
+    textures.forEach((t) => t.dispose());
+    sigMats.forEach((m) => m.dispose());
+    Object.values(mats).forEach((m) => m.dispose());
   }
 
-  return { group, setWeather, updateSignals, dispose };
+  return { group, setWeather, update, updateSignals, dispose };
 }

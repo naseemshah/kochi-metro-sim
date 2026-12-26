@@ -10,7 +10,7 @@ export interface HudCallbacks {
   onToggleDirection: () => void;
   onToggleAto: () => void;
   onToggleDoors: () => void;
-  onHorn: () => void;
+  onHorn: (down: boolean) => void;
   onEmergencyBrake: () => void;
   onCycleCamera: () => void;
   onToggleMute: () => void;
@@ -25,6 +25,7 @@ export interface HudUpdateData {
   permittedKmh: number;
   staticLimitKmh: number;
   overspeedWarning: boolean;
+  brakeSoon: boolean;
   interventionActive: boolean;
   direction: 1 | -1;
   nextRestriction: { distM: number; limitKmh: number } | null;
@@ -44,6 +45,8 @@ export interface HudUpdateData {
   runElapsedSec: number;
   signalState: 'green' | 'red';
   cameraMode: CameraMode;
+  /** The cab's own displays are in view, so speed and lever need not be repeated. */
+  facingDesk: boolean;
   muted: boolean;
   gradePct: number;
   weather: WeatherMode;
@@ -78,7 +81,8 @@ export class HudController {
   private cb: HudCallbacks;
 
   private topSubLeftEl!: HTMLElement;
-  private topSubRightEl!: HTMLElement;
+  private distValEl!: HTMLElement;
+  private distUnitEl!: HTMLElement;
   private stationNameEl!: HTMLElement;
   private stationActionEl!: HTMLElement;
   private dotRailEl!: HTMLElement;
@@ -121,6 +125,7 @@ export class HudController {
   constructor(container: HTMLElement, cb: HudCallbacks) {
     this.cb = cb;
     this.root = document.createElement('div');
+    this.root.id = 'hud-root';
     this.root.className = 'pointer-events-none fixed inset-0 z-10 hidden';
     this.root.innerHTML = this.template();
     container.appendChild(this.root);
@@ -147,17 +152,37 @@ export class HudController {
 
       <!-- Top-Center Route Progress Pill (Reference Style with Dotted Station Rail!) -->
       <div class="fixed top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 max-w-[460px] w-[92vw] sm:w-auto">
-        <div class="glass-pill rounded-2xl px-4 py-2.5 min-w-[300px] sm:min-w-[380px]">
-          <div class="flex items-center justify-between text-[11px] font-medium text-slate-300/90 mb-0.5">
-            <span id="hud-top-sub-left">Next station</span>
-            <span id="hud-top-sub-right" class="tabular-nums text-teal-200">0 m</span>
+        <div class="glass-pill rounded-2xl px-4 py-2.5 min-w-[300px] sm:min-w-[420px]">
+          <div class="flex items-center justify-between gap-4 text-[11px] font-medium text-slate-300/90 mb-0.5 h-4">
+            <span id="hud-top-sub-left" class="truncate">Next station</span>
+            <span id="hud-st-action" class="whitespace-nowrap shrink-0"></span>
           </div>
-          <div class="flex items-baseline justify-between gap-4">
-            <span id="hud-st-name" class="text-lg font-extrabold text-white tracking-tight truncate">Pulinchodu</span>
-            <span id="hud-st-action" class="text-base font-bold text-slate-100 whitespace-nowrap shrink-0"></span>
+          <div class="flex items-end justify-between gap-5">
+            <span id="hud-st-name" class="text-xl font-extrabold text-white tracking-tight truncate leading-8">Pulinchodu</span>
+            <span class="flex items-baseline gap-1 whitespace-nowrap shrink-0 tabular-nums" aria-label="Distance to the stop">
+              <span id="hud-dist" class="text-[34px] font-extrabold leading-8 text-white tracking-tight">0</span>
+              <span id="hud-dist-unit" class="text-sm font-bold text-slate-300">m</span>
+            </span>
           </div>
           <div id="hud-dot-rail" class="flex items-center justify-between gap-1 mt-2.5 px-0.5"></div>
         </div>
+
+        <!-- How far the cab is from the stop board, over the last 45 m -->
+        <div id="hud-align-wrap" class="hidden glass-pill rounded-2xl px-4 py-2 w-[296px]">
+          <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider mb-1.5">
+            <span class="text-slate-400">-15m</span>
+            <span id="hud-align-text" class="text-amber-300 tabular-nums"></span>
+            <span class="text-slate-400">+15m</span>
+          </div>
+          <div class="relative h-2 rounded-full bg-white/15">
+            <div class="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[7%] bg-emerald-400/55 rounded-full"></div>
+            <div class="absolute -top-1 -bottom-1 left-1/2 -translate-x-1/2 w-0.5 bg-white"></div>
+            <div id="hud-align-marker" class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-amber-300 border-2 border-slate-950 shadow" style="left: 0%"></div>
+          </div>
+        </div>
+
+        <!-- Score for the stop just made -->
+        <div id="hud-toast" class="hidden transition-opacity duration-300" style="opacity: 0"></div>
 
         <!-- Contextual subtle coach tip pill (hidden while cruising cleanly) -->
         <div id="hud-coach-tip" class="hidden glass-pill rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white/95 shadow-lg text-center"></div>
@@ -180,27 +205,8 @@ export class HudController {
         </div>
       </div>
 
-      <!-- Stop Score Toast (compact pill strictly centered via inline transform to avoid Tailwind v4 double-translate!) -->
-      <div id="hud-toast" class="fixed top-[148px] left-1/2 transition-all duration-300 opacity-0 pointer-events-none" style="transform: translate(-50%, -8px)"></div>
-
-      <!-- Contextual Platform Alignment Bar (-15m to +15m, positioned cleanly below top pill so cab screens stay 100% clear!) -->
-      <div id="hud-align-wrap" class="fixed top-[124px] left-1/2 -translate-x-1/2 transition-opacity duration-300 opacity-0 pointer-events-none">
-        <div class="glass-pill rounded-2xl px-4 py-2 w-[296px]">
-          <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider mb-1.5">
-            <span class="text-slate-400">-15m</span>
-            <span id="hud-align-text" class="text-amber-300 tabular-nums">APPROACHING 3C STOP</span>
-            <span class="text-slate-400">+15m</span>
-          </div>
-          <div class="relative h-2 rounded-full bg-white/15">
-            <div class="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[7%] bg-emerald-400/55 rounded-full"></div>
-            <div class="absolute -top-1 -bottom-1 left-1/2 -translate-x-1/2 w-0.5 bg-white"></div>
-            <div id="hud-align-marker" class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-amber-300 border-2 border-slate-950 shadow" style="left: 0%"></div>
-          </div>
-        </div>
-      </div>
-
       <!-- Bottom-Left Circular Radar Minimap + Dismissible Keybind Strip -->
-      <div class="fixed bottom-7 left-4 flex items-end gap-2.5">
+      <div id="hud-left" class="fixed bottom-7 left-4 flex items-end gap-2.5">
         <div class="relative w-[108px] h-[108px] rounded-full overflow-hidden border-2 border-white/20 shadow-2xl bg-slate-950/80 backdrop-blur-md shrink-0">
           <canvas id="hud-minimap" width="216" height="216" class="w-full h-full block"></canvas>
           <span class="absolute bottom-1 left-1/2 -translate-x-1/2 text-[9px] font-black text-white/85 pointer-events-none">N</span>
@@ -229,7 +235,7 @@ export class HudController {
       </div>
 
       <!-- Bottom-Center Ultra-Clean Speed + Limit + Vertical Throttle Pill -->
-      <div class="fixed bottom-7 left-1/2 -translate-x-1/2">
+      <div id="hud-drive" class="fixed bottom-7 left-1/2 -translate-x-1/2">
         <div class="glass-pill rounded-2xl px-4 py-2 flex items-center gap-3.5 shadow-2xl">
           <div class="flex items-baseline gap-1 min-w-[74px] justify-end">
             <span id="hud-speed" class="text-4xl font-extrabold leading-none text-white tabular-nums tracking-tight">0</span>
@@ -253,7 +259,7 @@ export class HudController {
       </div>
 
       <!-- Bottom-Right Sleek Square Icon Controls -->
-      <div class="fixed bottom-7 right-4 flex items-center gap-1.5">
+      <div id="hud-actions" class="fixed bottom-7 right-4 flex items-center gap-1.5">
         <button id="hud-cam-btn" title="Camera (C)" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
           <span id="hud-cam-label" class="text-[9px] font-bold text-slate-300">Cab</span>
@@ -261,6 +267,10 @@ export class HudController {
         <button id="hud-ato-btn" title="Autopilot (A)" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5">
           <span class="w-4 h-4 rounded-full border border-current text-[9px] font-black flex items-center justify-center">A</span>
           <span id="hud-ato-label" class="text-[9px] font-bold text-slate-300">Off</span>
+        </button>
+        <button id="hud-horn-btn" title="Hold to sound the horn (H)" class="pointer-events-auto cursor-pointer select-none touch-none glass-pill hover:bg-white/15 active:bg-amber-400/40 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M3 10v4h4l12 5V5L7 10z"/><path d="M22 10v4"/></svg>
+          <span class="text-[9px] font-bold text-slate-300">Horn</span>
         </button>
         <button id="hud-mute-btn" title="Mute (M)" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
@@ -291,7 +301,8 @@ export class HudController {
   private bindElements(): void {
     const q = <T extends HTMLElement>(sel: string) => this.root.querySelector(sel) as T;
     this.topSubLeftEl = q('#hud-top-sub-left');
-    this.topSubRightEl = q('#hud-top-sub-right');
+    this.distValEl = q('#hud-dist');
+    this.distUnitEl = q('#hud-dist-unit');
     this.stationNameEl = q('#hud-st-name');
     this.stationActionEl = q('#hud-st-action');
     this.dotRailEl = q('#hud-dot-rail');
@@ -331,6 +342,14 @@ export class HudController {
     q('#hud-cam-btn').addEventListener('click', () => this.cb.onCycleCamera());
     this.atoBtnEl.addEventListener('click', () => this.cb.onToggleAto());
     this.muteBtnEl.addEventListener('click', () => this.cb.onToggleMute());
+    const horn = q('#hud-horn-btn');
+    horn.addEventListener('pointerdown', (e) => {
+      horn.setPointerCapture(e.pointerId);
+      this.cb.onHorn(true);
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+      horn.addEventListener(ev, () => this.cb.onHorn(false));
+    }
     q('#hud-map-btn').addEventListener('click', () => this.cb.onOpenMap());
     q('#hud-settings-btn').addEventListener('click', () => this.cb.onOpenSettings());
     q('#hud-fs-btn').addEventListener('click', () => {
@@ -507,59 +526,60 @@ export class HudController {
   }
 
   update(d: HudUpdateData): void {
-    const distRounded = Math.round(d.distToStopM);
-    const distText =
-      Math.abs(distRounded) >= 1000 ? `${(distRounded / 1000).toFixed(2)} km` : `${Math.max(0, distRounded)} m`;
+    const m = d.distToStopM;
+    const far = m >= 1000;
+    // Tens of metres while running, single metres for the last stretch, tenths at the board
+    this.distValEl.textContent = far
+      ? (m / 1000).toFixed(2)
+      : m >= 200
+        ? String(Math.round(m / 10) * 10)
+        : m > 10
+          ? String(Math.round(m))
+          : Math.abs(m).toFixed(1);
+    this.distUnitEl.textContent = far ? 'km' : m < -0.05 ? 'm over' : 'm';
+    this.distValEl.style.color = m < -1 ? '#fca5a5' : m <= 180 ? '#fde68a' : '#ffffff';
 
     this.stationNameEl.textContent = d.nextStation.name;
 
-    // Top-center action cue & contextual tip (matching reference clarity!)
+    let left = `${d.nextStation.code} · ${d.nextStation.nameMl}`;
+    let action = '';
+    let tone = 'text-slate-300';
     let tip = '';
     if (d.interventionActive) {
-      this.topSubLeftEl.textContent = 'CBTC ATP Active';
-      this.topSubRightEl.textContent = `Limit ${Math.round(d.permittedKmh)} km/h`;
-      this.stationActionEl.textContent = 'Slow down';
-      this.stationActionEl.className = 'text-base font-extrabold text-red-400 whitespace-nowrap shrink-0';
-      tip = 'ATP overspeed intervention — braking automatically until safe speed.';
+      left = 'Automatic protection braking';
+      action = `Limit ${Math.round(d.permittedKmh)} km/h`;
+      tone = 'text-red-400 font-bold';
+      tip = 'Over the speed limit. The train is braking itself to a safe speed.';
     } else if (d.doorsOpen) {
-      this.topSubLeftEl.textContent = 'At the platform';
-      this.topSubRightEl.textContent =
-        d.dwellRemainingSec !== null ? `Leaves in ${fmtCountdown(d.dwellRemainingSec)}` : 'Boarding';
+      left = d.dwellRemainingSec !== null ? `At the platform · leaves in ${fmtCountdown(d.dwellRemainingSec)}` : 'At the platform';
       if (d.boardingPct !== null && d.boardingPct < 100) {
-        this.stationActionEl.textContent = `Boarding ${Math.round(d.boardingPct)}%`;
-        this.stationActionEl.className = 'text-base font-extrabold text-white whitespace-nowrap shrink-0 tabular-nums';
-        tip = d.atoEnabled ? '' : 'Passengers boarding — doors close when boarding hits 100%.';
+        action = `Boarding ${Math.round(d.boardingPct)}%`;
+        tone = 'text-white font-bold tabular-nums';
       } else {
-        this.stationActionEl.textContent = d.atoEnabled ? 'Closing doors' : 'Shut the doors (E)';
-        this.stationActionEl.className = 'text-base font-extrabold text-amber-300 whitespace-nowrap shrink-0';
-        tip = d.atoEnabled ? '' : 'Boarding 100% — press E to shut the doors.';
+        action = d.atoEnabled ? 'Closing doors' : 'Shut the doors (E)';
+        tone = 'text-amber-300 font-bold';
       }
     } else if (d.signalState === 'red') {
-      this.topSubLeftEl.textContent = 'Departure signal';
-      this.topSubRightEl.textContent = 'Route clearing…';
-      this.stationActionEl.textContent = 'Hold · Red signal';
-      this.stationActionEl.className = 'text-base font-extrabold text-red-400 whitespace-nowrap shrink-0';
-      tip = 'Doors shut. Waiting for starter signal to turn green before accelerating.';
-    } else if (d.stoppedCleanly && d.speedKmh < 0.5 && d.distToStopM < 20) {
-      this.topSubLeftEl.textContent = 'At the platform';
-      this.topSubRightEl.textContent = `${d.nextStation.code}`;
-      this.stationActionEl.textContent = 'Open doors (E)';
-      this.stationActionEl.className = 'text-base font-extrabold text-emerald-300 whitespace-nowrap shrink-0';
-      tip = 'Aligned at platform. Press E to open doors and score your stop.';
-    } else if (d.distToStopM <= 180 && d.distToStopM >= -15) {
-      this.topSubLeftEl.textContent = 'Approaching 3C STOP';
-      this.topSubRightEl.textContent = distText;
-      this.stationActionEl.textContent = 'Brake smoothly';
-      this.stationActionEl.className = 'text-base font-bold text-amber-200 whitespace-nowrap shrink-0';
-    } else {
-      this.topSubLeftEl.textContent = `${d.nextStation.code} · ${d.nextStation.nameMl}`;
-      this.topSubRightEl.textContent = distText;
-      this.stationActionEl.textContent =
-        d.nextRestriction && d.nextRestriction.limitKmh < 80
-          ? `${d.nextRestriction.limitKmh} km/h in ${Math.round(d.nextRestriction.distM)}m`
-          : '';
-      this.stationActionEl.className = 'text-xs font-bold text-amber-300 whitespace-nowrap shrink-0 tabular-nums';
+      left = 'Doors shut';
+      action = 'Hold · red signal';
+      tone = 'text-red-400 font-bold';
+    } else if (d.stoppedCleanly && d.speedKmh < 0.5 && m < 20) {
+      left = 'At the platform';
+      action = 'Open doors (E)';
+      tone = 'text-emerald-300 font-bold';
+    } else if (d.brakeSoon && d.notch >= 0) {
+      action = 'Brake now';
+      tone = 'text-amber-300 font-bold';
+    } else if (m <= 180 && m >= -15) {
+      action = 'Stop at the 3C board';
+      tone = 'text-amber-200 font-bold';
+    } else if (d.nextRestriction && d.nextRestriction.limitKmh < 80) {
+      action = `${d.nextRestriction.limitKmh} km/h in ${Math.round(d.nextRestriction.distM / 10) * 10} m`;
+      tone = 'text-amber-300 font-bold tabular-nums';
     }
+    this.topSubLeftEl.textContent = left;
+    this.stationActionEl.textContent = action;
+    this.stationActionEl.className = `whitespace-nowrap shrink-0 ${tone}`;
 
     if (tip) {
       this.coachTipEl.textContent = tip;
@@ -635,6 +655,8 @@ export class HudController {
     // Bottom-right button states
     this.camBtnLabelEl.textContent =
       d.cameraMode === 'cab' ? 'Cab' : d.cameraMode === 'chase' ? 'Chase' : 'Track';
+    this.root.classList.toggle('in-cab', d.cameraMode === 'cab');
+    this.root.classList.toggle('facing-desk', d.cameraMode === 'cab' && d.facingDesk);
     this.atoBtnLabelEl.textContent = d.atoEnabled ? 'On' : 'Off';
     this.atoBtnEl.className = d.atoEnabled
       ? 'pointer-events-auto cursor-pointer rounded-xl w-12 h-12 flex flex-col items-center justify-center gap-0.5 bg-teal-500/85 border border-teal-200/60 text-slate-950 font-black transition'
@@ -644,7 +666,7 @@ export class HudController {
 
     // Contextual Platform Alignment Bar (-15m to +15m, fades in within 45m while braking before doors open!)
     const showAlign = !d.doorsOpen && d.distToStopM <= 45 && d.distToStopM >= -20;
-    this.alignWrapEl.style.opacity = showAlign ? '1' : '0';
+    this.alignWrapEl.classList.toggle('hidden', !showAlign);
     if (showAlign) {
       const errM = -d.distToStopM;
       const pct = Math.max(0, Math.min(100, ((errM + 15) / 30) * 100));
@@ -694,13 +716,13 @@ export class HudController {
         </div>
       </div>
     `;
-    this.toastEl.style.opacity = '1';
-    this.toastEl.style.transform = 'translate(-50%, 0)';
+    this.toastEl.classList.remove('hidden');
+    requestAnimationFrame(() => (this.toastEl.style.opacity = '1'));
 
     if (this.toastTimeout !== null) window.clearTimeout(this.toastTimeout);
     this.toastTimeout = window.setTimeout(() => {
       this.toastEl.style.opacity = '0';
-      this.toastEl.style.transform = 'translate(-50%, -8px)';
+      window.setTimeout(() => this.toastEl.classList.add('hidden'), 320);
     }, 4200);
   }
 

@@ -6,13 +6,14 @@
 
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
+import { setPieceZones } from './streetscape';
 import type { TrackSpline } from '../sim/spline';
 
 export interface LandmarkSystem {
   group: THREE.Group;
   exclusionZones: Array<{ x: number; z: number; r: number }>;
   setWeather: (mode: WeatherMode) => void;
-  update: (elapsedSec: number) => void;
+  update: (elapsedSec: number, eye: THREE.Vector3) => void;
   dispose: () => void;
 }
 
@@ -291,16 +292,18 @@ export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: numbe
     [20440, 72, 62], // GCDA + Rajiv Gandhi Indoor Stadium
     [22580, -82, 74], // Vyttila Mobility Hub + Water Metro
     [27335, -66, 36], // Choice Paradise tower
-    [27850, 48, 42], // Tripunithura Railway Station
   ];
-  return pts.map(([s, off, r]) => {
-    const p = spline.sampleAt(s);
-    return { x: p.x + p.rx * off, z: p.z + p.rz * off, r };
-  });
+  return [
+    ...pts.map(([s, off, r]) => {
+      const p = spline.sampleAt(s);
+      return { x: p.x + p.rx * off, z: p.z + p.rz * off, r };
+    }),
+    ...setPieceZones(spline),
+  ];
 }
 
 /**
- * Builds all 22 real-world Kochi Metro Blue Line corridor landmarks from
+ * Builds the real-world Kochi Metro Blue Line corridor landmarks from
  * `kochi_metro_scenery_landmarks.pdf`, aligned accurately to the track spline.
  */
 export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
@@ -353,7 +356,6 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   const asphaltMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2a2f34, roughness: 0.88 }));
   const steelMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.38, metalness: 0.72 }));
   const darkSteelMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x28323b, roughness: 0.48, metalness: 0.75 }));
-  const railMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xc5cfd6, roughness: 0.25, metalness: 0.88 }));
   const redBufMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42 }));
   const yellowBufMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42 }));
   const tileRoofMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x9d422d, roughness: 0.78 }));
@@ -364,9 +366,6 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   const ksrtcYellowMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.38 }));
   const privGreenMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.36 }));
   const privBlueMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.36 }));
-  const irLhbRedMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.34, metalness: 0.25 }));
-  const irSilverMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xd8dee3, roughness: 0.28, metalness: 0.45 }));
-  const irBlueMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1e40af, roughness: 0.38, metalness: 0.2 }));
   const glassDarkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x0e2a3a, roughness: 0.12, metalness: 0.78 }));
   const goldMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xd4a02c, roughness: 0.32, metalness: 0.72 }));
   const brickMat = trackMat(new THREE.MeshStandardMaterial({ map: makeBrickTex(textures), roughness: 0.85 }));
@@ -387,9 +386,6 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // Reusable small vehicle helpers
   const busBodyGeo = trackGeo(new THREE.BoxGeometry(2.55, 2.75, 10.6));
   const busWinGeo = trackGeo(new THREE.BoxGeometry(2.6, 0.9, 9.2));
-  const irCoachGeo = trackGeo(new THREE.BoxGeometry(3.2, 3.45, 21.8));
-  const irRoofGeo = trackGeo(new THREE.BoxGeometry(3.0, 0.4, 21.6));
-  const irWinGeo = trackGeo(new THREE.BoxGeometry(3.24, 0.72, 18.8));
   const beaconGeo = trackGeo(new THREE.SphereGeometry(0.9, 8, 8));
 
   const addBus = (parent: THREE.Group, x: number, y: number, z: number, yaw: number, mat: THREE.Material) => {
@@ -402,85 +398,6 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
     w.position.y = 2.0;
     bg.add(b, w);
     parent.add(bg);
-  };
-
-  const addRailwayCorridor = (
-    parent: THREE.Group,
-    trackCount: number,
-    lengthM: number,
-    hasPlatform: boolean,
-    stationTitle: string,
-    livery: 'lhb' | 'icf' | 'vb',
-    trainOffsetZ = 0
-  ) => {
-    const spacing = 4.9;
-    const totalW = trackCount * spacing + (hasPlatform ? 12 : 4);
-    const bed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(totalW, 0.35, lengthM)), concreteDarkMat);
-    bed.position.y = 0.18;
-    parent.add(bed);
-
-    const startX = -((trackCount - 1) * spacing) / 2;
-    const railLenGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.14, lengthM));
-    for (let i = 0; i < trackCount; i++) {
-      const tx = startX + i * spacing;
-      for (const dx of [-0.84, 0.84]) {
-        const r = new THREE.Mesh(railLenGeo, railMat);
-        r.position.set(tx + dx, 0.42, 0);
-        parent.add(r);
-      }
-    }
-
-    // 25 kV Indian Railways OHE steel portals every 42 m (distinct visual contrast vs Kochi Metro third rail!)
-    const mastGeo = trackGeo(new THREE.BoxGeometry(0.32, 7.6, 0.32));
-    const boomGeo = trackGeo(new THREE.BoxGeometry(totalW - 1, 0.28, 0.28));
-    const wireGeo = trackGeo(new THREE.BoxGeometry(0.06, 0.06, lengthM));
-    for (let pz = -lengthM / 2 + 12; pz <= lengthM / 2 - 12; pz += 42) {
-      const mL = new THREE.Mesh(mastGeo, steelMat);
-      mL.position.set(-totalW / 2 + 1.1, 3.8, pz);
-      const mR = new THREE.Mesh(mastGeo, steelMat);
-      mR.position.set(totalW / 2 - 1.1, 3.8, pz);
-      const boom = new THREE.Mesh(boomGeo, steelMat);
-      boom.position.set(0, 7.1, pz);
-      parent.add(mL, mR, boom);
-    }
-    for (let i = 0; i < trackCount; i++) {
-      const tx = startX + i * spacing;
-      const cat = new THREE.Mesh(wireGeo, darkSteelMat);
-      cat.position.set(tx, 6.2, 0);
-      parent.add(cat);
-    }
-
-    if (hasPlatform) {
-      const platGeo = trackGeo(new THREE.BoxGeometry(4.4, 1.0, Math.min(lengthM - 16, 150)));
-      const roofGeo = trackGeo(new THREE.BoxGeometry(4.8, 0.35, Math.min(lengthM - 30, 118)));
-      const signM = makeSignMat({ bg: '#facc15', fg: '#111827', title: stationTitle, w: 768, h: 128, border: '#111827' }, 0.05, 0.65);
-      const sGeo = trackGeo(new THREE.PlaneGeometry(8.6, 1.5));
-      for (const sx of [-totalW / 2 + 2.4, totalW / 2 - 2.4]) {
-        const plat = new THREE.Mesh(platGeo, concreteMat);
-        plat.position.set(sx, 0.55, 0);
-        const roof = new THREE.Mesh(roofGeo, irBlueMat);
-        roof.position.set(sx, 4.35, 0);
-        const sign = new THREE.Mesh(sGeo, signM);
-        sign.position.set(sx, 2.9, 14);
-        sign.rotation.y = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
-        parent.add(plat, roof, sign);
-      }
-    }
-
-    // Parked mainline Indian Railways consist
-    const bodyMat = livery === 'lhb' ? irLhbRedMat : livery === 'vb' ? whiteWallMat : irBlueMat;
-    const stripeMat = livery === 'lhb' ? irSilverMat : livery === 'vb' ? irBlueMat : irSilverMat;
-    const tX = startX + Math.min(1, trackCount - 1) * spacing;
-    for (let ci = -2; ci <= 2; ci++) {
-      const cz = trainOffsetZ + ci * 22.3;
-      const body = new THREE.Mesh(irCoachGeo, bodyMat);
-      body.position.set(tX, 2.35, cz);
-      const roof = new THREE.Mesh(irRoofGeo, stripeMat);
-      roof.position.set(tX, 4.22, cz);
-      const win = new THREE.Mesh(irWinGeo, glassDarkMat);
-      win.position.set(tX, 2.6, cz);
-      parent.add(body, roof, win);
-    }
   };
 
   // Helper: 4-lane concrete highway flyover passing cleanly beneath the metro viaduct
@@ -565,8 +482,8 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // #2 Aluva Flyover & Private Bus Stand (s = 220m)
   // =========================================================================
   {
-    addFlyoverUnder(260, 140, 'NH 544  ↑ ANGAMALY  ·  ALUVA BYPASS');
-    const { g } = placeAlongSpline(spline, 240, -34, 0);
+    addFlyoverUnder(265, 140, 'NH 544  ↑ ANGAMALY  ·  ALUVA BYPASS');
+    const { g } = placeAlongSpline(spline, 235, -34, 0);
     const roof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(26, 0.5, 58)), tealMat);
     roof.position.y = 5.4;
     const base = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(28, 0.3, 62)), asphaltMat);
@@ -588,7 +505,7 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // #4 Kalamassery Industrial Corridor & HMT Stretch (s = 7070m)
   // =========================================================================
   {
-    const { g } = placeAlongSpline(spline, 7120, -48, 0);
+    const { g } = placeAlongSpline(spline, 7130, -48, 0);
     const hmtShed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(44, 11.5, 96)), concreteMat);
     hmtShed.position.y = 5.75;
     const sawGeo = trackGeo(new THREE.CylinderGeometry(7, 7, 44, 3));
@@ -626,7 +543,7 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // #5 CUSAT Campus Gate & Academic Blocks (s = 8200m, east/left)
   // =========================================================================
   {
-    const { g } = placeAlongSpline(spline, 8200, -40, 0);
+    const { g } = placeAlongSpline(spline, 8210, -40, 0);
     // Grand entrance arch
     const colGeo = trackGeo(new THREE.BoxGeometry(2.2, 10.5, 2.2));
     const c1 = new THREE.Mesh(colGeo, creamWallMat);
@@ -654,7 +571,7 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // #6 LuLu International Shopping Mall, Skywalk & Kochi Marriott (s = 10815m, west/right — HERO!)
   // =========================================================================
   {
-    const { g } = placeAlongSpline(spline, 10815, 86, 0);
+    const { g } = placeAlongSpline(spline, 10845, 86, 0);
     const luluGlassTex = makeCurtainWallTex('#2a6c94', '#16384d', '#fef08a', 12, 8, 606, textures, false);
     const luluGlassEmit = makeCurtainWallTex('#000000', '#000000', '#fef08a', 12, 8, 606, textures, true);
     const luluGlassMat = trackMat(
@@ -736,13 +653,13 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // =========================================================================
   // #7 Edappally Flyover & NH 66 / NH 544 Interchange (s = 10920m)
   // =========================================================================
-  addFlyoverUnder(10960, 190, 'NH 66 / NH 544  EDAPPALLY JUNCTION');
+  addFlyoverUnder(11005, 190, 'NH 66 / NH 544  EDAPPALLY JUNCTION');
 
   // =========================================================================
   // #8 Changampuzha Park & Cultural Complex (s = 12160m, west/right)
   // =========================================================================
   {
-    const { g } = placeAlongSpline(spline, 12160, 46, 0);
+    const { g } = placeAlongSpline(spline, 12170, 46, 0);
     const lawn = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(54, 88)), pitchMat);
     lawn.rotation.x = -Math.PI / 2;
     lawn.position.y = 0.08;
@@ -778,9 +695,9 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // #9 Palarivattom Flyover & Phase 2 Pink Line Junction (s = 13000m..13171m)
   // =========================================================================
   {
-    addFlyoverUnder(12960, 175, 'NH 66  PALARIVATTOM FLYOVER');
+    addFlyoverUnder(12965, 175, 'NH 66  PALARIVATTOM FLYOVER');
     // Under-construction Pink Line branch curving EAST (-rx) toward Kakkanad!
-    const { g } = placeAlongSpline(spline, 13171, -18, 0);
+    const { g } = placeAlongSpline(spline, 13190, -18, 0);
     const barMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.55 }));
     const pinkSign = makeSignMat({ bg: '#db2777', fg: '#ffffff', title: 'PHASE II · PINK LINE', subtitle: 'TO KAKKANAD / INFOPARK', w: 768, h: 140 });
     const rebarGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 2.8, 6));
@@ -834,7 +751,7 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // #10 Jawaharlal Nehru International Stadium (Kaloor) (s = 14270m, east/left — HERO!)
   // =========================================================================
   {
-    const { g } = placeAlongSpline(spline, 14270, -108, 0);
+    const { g } = placeAlongSpline(spline, 14250, -108, 0);
     const bowlOuter = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(72, 62, 21, 28, 1, true)), concreteMat);
     bowlOuter.position.y = 10.5;
     bowlOuter.material = trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e7ea, roughness: 0.78, side: THREE.DoubleSide }));
@@ -878,19 +795,10 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   }
 
   // =========================================================================
-  // #11 Ernakulam Town (North) Railway Station & North Overbridge (s = 15630m)
-  // =========================================================================
-  {
-    const { g } = placeAlongSpline(spline, 15630, 12, 0, 1.18);
-    addRailwayCorridor(g, 3, 220, true, 'ERNAKULAM TOWN  ·  ERN', 'icf', 26);
-    group.add(g);
-  }
-
-  // =========================================================================
   // #12 Lisie Hospital Campus (s = 16100m, west/right off Banerji Road)
   // =========================================================================
   {
-    const { g } = placeAlongSpline(spline, 16100, 56, 0);
+    const { g } = placeAlongSpline(spline, 16105, 56, 0);
     const hGlass = makeCurtainWallTex('#d8e6ef', '#7ba4bd', '#ffffff', 10, 8, 808, textures, false);
     const hMat = trackMat(new THREE.MeshStandardMaterial({ map: hGlass, roughness: 0.4 }));
     const mainW = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(36, 36, 62)), hMat);
@@ -909,7 +817,7 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // #13 Seematti Textiles Flagship Building (s = 16705m, sharp Banerji Rd-MG Rd bend — HERO!)
   // =========================================================================
   {
-    const { g } = placeAlongSpline(spline, 16705, 42, 0);
+    const { g } = placeAlongSpline(spline, 16710, 42, 0);
     const darkPanelMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.25, metalness: 0.62 }));
     const redAccentMat = trackMat(
       new THREE.MeshStandardMaterial({ color: 0xc8102e, emissive: new THREE.Color(0xc8102e), emissiveIntensity: 0.25, roughness: 0.3 })
@@ -992,7 +900,7 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // #15 Maharaja's College Ground & Heritage Campus (s = 18125m, west/right)
   // =========================================================================
   {
-    const { g } = placeAlongSpline(spline, 18125, 86, 0);
+    const { g } = placeAlongSpline(spline, 18100, 86, 0);
     const field = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(110, 128)), pitchMat);
     field.rotation.x = -Math.PI / 2;
     field.position.y = 0.09;
@@ -1015,56 +923,10 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   }
 
   // =========================================================================
-  // #16 Ernakulam Junction (South) Railway Station & Cantilever Bridge (s = 19185m)
-  // =========================================================================
-  {
-    // 6 electrified broad-gauge tracks crossing diagonally underneath high-span balanced cantilever bridge
-    const { g } = placeAlongSpline(spline, 19185, 8, 0, 1.24);
-    addRailwayCorridor(g, 6, 260, true, 'ERNAKULAM JN (SOUTH) · ERS', 'lhb', -10);
-    group.add(g);
-
-    // Balanced cantilever bridge arch/portal framing the metro viaduct over the railway lines
-    const { g: cg, poseY } = placeAlongSpline(spline, 19185, -1.85, 0);
-    const portalGeo = trackGeo(new THREE.BoxGeometry(1.5, poseY + 11.5, 2.2));
-    for (const px of [-6.8, 6.8]) {
-      for (const pz of [-26, 26]) {
-        const leg = new THREE.Mesh(portalGeo, concreteMat);
-        leg.position.set(px, (poseY + 11.5) * 0.5, pz);
-        cg.add(leg);
-      }
-      // Sculpted steel-blue cantilever tie chord running along both viaduct flanks!
-      const chord = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.2, 2.4, 58)), steelMat);
-      chord.position.set(px, poseY + 9.2, 0);
-      cg.add(chord);
-    }
-    for (const pz of [-26, 26]) {
-      const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(15.2, 2.2, 2.4)), tealMat);
-      cap.position.set(0, poseY + 10.6, pz);
-      cg.add(cap);
-    }
-    group.add(cg);
-
-    // ERS classic heritage station building beside metro right flank
-    const { g: sb } = placeAlongSpline(spline, 19150, 62, 0);
-    const ersBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(24, 12, 56)), creamWallMat);
-    ersBody.position.y = 6;
-    const ersRoof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(28, 6.5, 4)), tileRoofMat);
-    ersRoof.rotation.y = Math.PI / 4;
-    ersRoof.scale.set(0.68, 1, 1.5);
-    ersRoof.position.set(0, 15.2, 0);
-    const ersSign = makeSignMat({ bg: '#991b1b', fg: '#facc15', title: 'ERNAKULAM JUNCTION', subtitle: 'SOUTH RAILWAY STATION · ERS', w: 1024, h: 176 });
-    const es = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(24, 4.2)), ersSign);
-    es.position.set(12.3, 10.2, 0);
-    es.rotation.y = Math.PI / 2;
-    sb.add(ersBody, ersRoof, es);
-    group.add(sb);
-  }
-
-  // =========================================================================
   // #17 GCDA Complex & Rajiv Gandhi Indoor Stadium (Kadavanthra, s = 20440m, south/right)
   // =========================================================================
   {
-    const { g } = placeAlongSpline(spline, 20440, 72, 0);
+    const { g } = placeAlongSpline(spline, 20460, 72, 0);
     const gcda = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(34, 18, 48)), brickMat);
     gcda.position.set(-14, 9, -30);
     const gSign = makeSignMat({ bg: '#7f1d1d', fg: '#ffffff', title: 'GCDA COMPLEX', subtitle: 'KADAVANTHRA · SA ROAD', w: 768, h: 150 });
@@ -1093,7 +955,7 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // =========================================================================
   {
     addFlyoverUnder(22760, 210, 'NH 66  VYTTILA FLYOVER  (717 m)');
-    const { g } = placeAlongSpline(spline, 22580, -82, 0);
+    const { g } = placeAlongSpline(spline, 22590, -82, 0);
     const pad = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(92, 128)), asphaltMat);
     pad.rotation.x = -Math.PI / 2;
     pad.position.y = 0.14;
@@ -1150,7 +1012,7 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // #19 Kaniyampuzha River Bridge & Pettah Crossing (s = 24840m)
   // =========================================================================
   {
-    const { g, poseY } = placeAlongSpline(spline, 24840, -1.85, 0);
+    const { g, poseY } = placeAlongSpline(spline, 24830, -1.85, 0);
     // Flanking riverfront parapet trim & pier abutments framing the backwater view
     const abGeo = trackGeo(new THREE.BoxGeometry(11.8, Math.max(1, poseY), 4.2));
     for (const pz of [-46, 46]) {
@@ -1175,7 +1037,7 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // #20 Choice Paradise (Choice Towers) — 40-Story 137 m Skyscraper (s = 27335m, NE/left — HERO!)
   // =========================================================================
   {
-    const { g } = placeAlongSpline(spline, 27335, -66, 0);
+    const { g } = placeAlongSpline(spline, 27340, -66, 0);
     const cpTex = makeCurtainWallTex('#d8e1e8', '#7e90a0', '#fff7d6', 6, 30, 1212, textures, false);
     const cpEmit = makeCurtainWallTex('#000000', '#000000', '#fff7d6', 6, 30, 1212, textures, true);
     const cpMat = trackMat(
@@ -1212,20 +1074,11 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   }
 
   // =========================================================================
-  // #21 Tripunithura Railway Station (parallel, s = 27850m, west/right)
-  // =========================================================================
-  {
-    const { g } = placeAlongSpline(spline, 27850, 48, 0);
-    addRailwayCorridor(g, 2, 195, true, 'TRIPUNITHURA  ·  TRTR', 'vb', 0);
-    group.add(g);
-  }
-
-  // =========================================================================
   // #22 Tripunithura Terminal — Kerala Heritage Roof & Southern Buffer (s = 27918m)
   // =========================================================================
   {
     addTerminusBuffers(spline.totalLengthM - 1.5, -1);
-    const { g, poseY } = placeAlongSpline(spline, 27908, -1.85, 0);
+    const { g, poseY } = placeAlongSpline(spline, 27895, -1.85, 0);
     // Iconic sloped terracotta Kerala royal-heritage roof flanks flanking the terminus station
     for (const sx of [-11.5, 11.5]) {
       const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.5, 6.2, 68)), creamWallMat);
@@ -1259,7 +1112,18 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
     }
   }
 
-  function update(elapsedSec: number): void {
+  // Each landmark is shown from as far away as its height makes it worth seeing
+  const box = new THREE.Box3();
+  group.updateMatrixWorld(true);
+  const reach = group.children.map((o) => {
+    box.setFromObject(o);
+    const c = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    return { o, x: c.x, z: c.z, d: 800 + size.y * 14 + Math.max(size.x, size.z) / 2 };
+  });
+
+  function update(elapsedSec: number, eye: THREE.Vector3): void {
+    for (const r of reach) r.o.visible = Math.hypot(eye.x - r.x, eye.z - r.z) < r.d;
     // Aviation red obstruction beacon pulse
     const pulse = 0.55 + 0.45 * Math.sin(elapsedSec * 4.2);
     beaconMat.color.setRGB(pulse > 0.7 ? 1 : 0.35, 0.08, 0.08);

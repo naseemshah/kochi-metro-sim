@@ -194,6 +194,42 @@ function haversineDistM(lat1: number, lon1: number, lat2: number, lon2: number):
   return 2 * EARTH_R * Math.asin(Math.sqrt(a));
 }
 
+function resampleUniform(path: THREE.Vector2[], stepM: number): { points: THREE.Vector2[]; lengthM: number } {
+  const cum = new Float64Array(path.length);
+  for (let i = 1; i < path.length; i++) cum[i] = cum[i - 1] + path[i].distanceTo(path[i - 1]);
+  const lengthM = cum[path.length - 1];
+  const points: THREE.Vector2[] = [];
+  let j = 0;
+  for (let s = 0; s <= lengthM; s += stepM) {
+    while (j < path.length - 2 && cum[j + 1] < s) j++;
+    const seg = cum[j + 1] - cum[j];
+    points.push(path[j].clone().lerp(path[j + 1], seg > 1e-9 ? (s - cum[j]) / seg : 0));
+  }
+  return { points, lengthM };
+}
+
+/** Two box passes of ±halfWinAt(p) samples; the window shrinks at the ends so both termini stay put. */
+function smoothPath(points: THREE.Vector2[], halfWinAt: (p: THREE.Vector2) => number): THREE.Vector2[] {
+  // Ease the window itself so a change of smoothing strength never kinks the track.
+  const raw = points.map(halfWinAt);
+  const win = raw.map((_, i) => {
+    let sum = 0;
+    let n = 0;
+    for (let k = Math.max(0, i - 20); k <= Math.min(raw.length - 1, i + 20); k++, n++) sum += raw[k];
+    return Math.round(sum / n);
+  });
+  let cur = points;
+  for (let pass = 0; pass < 2; pass++) {
+    cur = cur.map((_, i) => {
+      const h = Math.min(win[Math.min(i, win.length - 1)], i, cur.length - 1 - i);
+      const sum = new THREE.Vector2();
+      for (let k = i - h; k <= i + h; k++) sum.add(cur[k]);
+      return sum.multiplyScalar(1 / (2 * h + 1));
+    });
+  }
+  return cur;
+}
+
 function speedLimitFromRadius(radiusM: number): number {
   if (radiusM >= 400) return 80;
   if (radiusM >= 300) return 70;
@@ -201,15 +237,6 @@ function speedLimitFromRadius(radiusM: number): number {
   if (radiusM >= 150) return 45;
   if (radiusM >= 100) return 40;
   return 35;
-}
-
-function lookupDprGradient(chainageM: number, profile: DprProfiles['table_5_6_vertical_profile']): number {
-  for (const seg of profile) {
-    if (chainageM >= seg.fromM && chainageM < seg.toM) {
-      return seg.gradientPct / 100;
-    }
-  }
-  return 0;
 }
 
 function round(v: number, digits = 3): number {
@@ -258,28 +285,26 @@ function main(): void {
 
   // Fit centripetal CatmullRomCurve3 in XZ
   const curve = new THREE.CatmullRomCurve3(controlPts, false, 'centripetal', 0.5);
-  // High-resolution arc-length lookup (every ~2.5m)
-  const arcDivs = Math.max(12000, Math.ceil(controlPts.length * 30));
-  const arcPoints = curve.getSpacedPoints(arcDivs);
-  const totalLength = curve.getLength();
-  const sampleCount = Math.floor(totalLength / SAMPLE_STEP_M) + 1;
-
-  // Build uniformly spaced XZ samples at 5m
-  const samples: Array<{ s: number; x: number; z: number }> = [];
-  for (let i = 0; i < sampleCount; i++) {
-    const s = Math.min(i * SAMPLE_STEP_M, totalLength);
-    const frac = (s / totalLength) * arcDivs;
-    const idx0 = Math.min(arcDivs - 1, Math.floor(frac));
-    const idx1 = idx0 + 1;
-    const t = frac - idx0;
-    const p0 = arcPoints[idx0];
-    const p1 = arcPoints[idx1];
-    samples.push({
-      s,
-      x: p0.x + (p1.x - p0.x) * t,
-      z: p0.z + (p1.z - p0.z) * t,
-    });
+  // True arc-length resampling. Three's own getSpacedPoints() measures the whole 28 km with only
+  // 200 chords by default, which left "5 m" steps anywhere from 0.3 m to 15 m apart: the world
+  // rushed and crawled past at constant train speed, and coaches bunched up or drifted apart.
+  const dense: THREE.Vector2[] = [];
+  const denseCount = controlPts.length * 80;
+  for (let i = 0; i <= denseCount; i++) {
+    const p = curve.getPoint(i / denseCount);
+    dense.push(new THREE.Vector2(p.x, p.z));
   }
+  const first = resampleUniform(dense, SAMPLE_STEP_M);
+  // OSM nodes are hand-placed, so take the corner-to-corner jitter out of the alignment, then
+  // resample again because smoothing shortens the inside of each curve slightly.
+  // The steel bridge before Thrippunithura was built on a 152 m radius; OSM draws it as a corner.
+  const bridge = projectToLocal(76.34958, 9.95538);
+  const eased = resampleUniform(
+    smoothPath(first.points, (p) => (Math.hypot(p.x - bridge.x, p.y - bridge.z) < 240 ? 21 : 4)),
+    SAMPLE_STEP_M
+  );
+  const totalLength = eased.lengthM;
+  const samples = eased.points.map((p, i) => ({ s: i * SAMPLE_STEP_M, x: p.x, z: p.y }));
 
   // Extract strictly the 25 Kochi Metro stops on relation 7752157
   const stopFeatures = geo.features.filter((f) => {
@@ -340,7 +365,8 @@ function main(): void {
       nameMl,
       nameHi,
       code,
-      s: refinedS,
+      // Keep room for the front of the platform and the buffer stop beyond a terminal stop
+      s: Math.min(refinedS, totalLength - 32),
       lat,
       lon,
       offsetDist: minD,
@@ -348,7 +374,6 @@ function main(): void {
   });
 
   rawStations.sort((a, b) => a.s - b.s);
-  const aluvaS = rawStations[0].s;
 
   // Compute smoothed horizontal tangents and curvature radius at each 5m sample
   const halfWin = 3; // ±15m chord smoothing reduces OSM node jitter
@@ -371,123 +396,75 @@ function main(): void {
     const i0 = Math.max(0, i - curWin);
     const i1 = Math.min(samples.length - 1, i + curWin);
     const ds = samples[i1].s - samples[i0].s;
-    if (ds < 5) {
-      rawRadius[i] = 10000;
+    const cross = txArr[i0] * tzArr[i1] - tzArr[i0] * txArr[i1];
+    const dot = txArr[i0] * txArr[i1] + tzArr[i0] * tzArr[i1];
+    const dTheta = Math.abs(Math.atan2(cross, dot));
+    // Clamp mapping artefacts tighter than the 90 m minimum used on the line
+    rawRadius[i] = dTheta < ds / 10000 ? 10000 : Math.max(90, ds / dTheta);
+  }
+
+  // One speed board per curve: each unbroken restricted stretch runs at its tightest limit,
+  // instead of stepping 70/55/45/40 within a few metres as the radius estimate tapers.
+  const limitArr = Float64Array.from(rawRadius, speedLimitFromRadius);
+  for (let i = 0; i < samples.length; ) {
+    if (limitArr[i] >= 80) {
+      i++;
       continue;
     }
-    const dot = Math.max(-1, Math.min(1, txArr[i0] * txArr[i1] + tzArr[i0] * tzArr[i1]));
-    const dTheta = Math.acos(dot);
-    if (dTheta < 1e-4) {
-      rawRadius[i] = 10000;
-    } else {
-      const r = ds / dTheta;
-      // Sanity check per spec: clamp OSM mapping artifacts < 90m to 90m minimum
-      rawRadius[i] = Math.min(10000, Math.max(90, r));
-    }
+    let j = i;
+    let zoneMin = 80;
+    while (j < samples.length && limitArr[j] < 80) zoneMin = Math.min(zoneMin, limitArr[j++]);
+    limitArr.fill(zoneMin, i, j);
+    i = j;
   }
 
-  // Smooth curve speed limit conservatively (±10m rolling minimum) so zones aren't noisy
-  const baseLimit = new Float64Array(samples.length);
-  for (let i = 0; i < samples.length; i++) {
-    baseLimit[i] = speedLimitFromRadius(rawRadius[i]);
-  }
-  const limitArr = new Float64Array(samples.length);
-  for (let i = 0; i < samples.length; i++) {
-    let minL = baseLimit[i];
-    for (let k = Math.max(0, i - 2); k <= Math.min(samples.length - 1, i + 2); k++) {
-      if (baseLimit[k] < minL) minL = baseLimit[k];
-    }
-    limitArr[i] = minL;
-  }
-
-  // Also limit terminal approach/departure speeds slightly for realism
+  // Rail height y(s) above the flat ground plane. DPR Sec. 5.2.2 puts stations at 12.5 m (concourse
+  // below) and the viaduct between them at 8.5-9.0 m, i.e. a "hump" profile: trains climb into a
+  // station, which helps them brake, and roll downhill out of it.
   const stationLevelHalf = dpr.engineering.stationLevelHalfWindowM;
-  const rawGrades = new Float64Array(samples.length);
-  for (let i = 0; i < samples.length; i++) {
-    const s = samples[i].s;
-    const nearStation = rawStations.some((st) => Math.abs(st.s - s) <= stationLevelHalf);
-    if (nearStation) {
-      rawGrades[i] = 0;
-    } else {
-      const chainage = s - aluvaS;
-      rawGrades[i] = lookupDprGradient(chainage, dpr.table_5_6_vertical_profile);
-    }
-  }
-
-  // Smooth gradients with a ±35m box filter to form gentle vertical curves
-  const smoothGrades = new Float64Array(samples.length);
-  const gradeHalfWin = 7; // ±35m
-  for (let i = 0; i < samples.length; i++) {
-    const s = samples[i].s;
-    const strictlyAtStation = rawStations.some((st) => Math.abs(st.s - s) <= stationLevelHalf - 10);
-    if (strictlyAtStation) {
-      smoothGrades[i] = 0;
-      continue;
-    }
-    let sum = 0;
-    let cnt = 0;
-    for (let k = Math.max(0, i - gradeHalfWin); k <= Math.min(samples.length - 1, i + gradeHalfWin); k++) {
-      sum += rawGrades[k];
-      cnt++;
-    }
-    smoothGrades[i] = sum / cnt;
-  }
-
-  // Compute realistic 3D rail elevation y(s) above flat ground plane y=0:
-  // DPR Sec. 5.2.2: 8.5-9.0m mid-section viaduct, 12.5m at stations (concourse below).
-  // Modulate gently around those levels using the integrated DPR gradient profile so
-  // grades like +/-1.95% around Muttom are visually palpable while maintaining >= 8.5m clearance.
+  const stationY = dpr.engineering.stationRailElevationM;
+  const viaductBaseY = dpr.engineering.viaductRailElevationM + 0.5;
+  // The steel bridge clears a road flyover that is itself already off the ground
+  const bridgeClearanceY = 14.5;
+  const smooth01 = (t: number) => {
+    const c = Math.max(0, Math.min(1, t));
+    return c * c * (3 - 2 * c);
+  };
   const yArr = new Float64Array(samples.length);
-  const stationY = dpr.engineering.stationRailElevationM; // 12.5m
-  const viaductBaseY = dpr.engineering.viaductRailElevationM + 0.5; // 9.0m
-  yArr[0] = stationY;
-
   for (let i = 0; i < samples.length; i++) {
-    const s = samples[i].s;
-    // Compute distance to nearest station
     let nearestDist = Infinity;
     for (const st of rawStations) {
-      const d = Math.abs(st.s - s);
-      if (d < nearestDist) nearestDist = d;
+      nearestDist = Math.min(nearestDist, Math.abs(st.s - 33 - samples[i].s));
     }
-    // Smooth blend weight: 1 at station (±70m), 0 far mid-section (>250m)
-    const tRaw = Math.max(0, Math.min(1, (nearestDist - 70) / 180));
-    const midWeight = tRaw * tRaw * (3 - 2 * tRaw);
-    // Gentle terrain-adjusted elevation combining station concourse height and mid-section height
-    const baseElevation = stationY * (1 - midWeight) + viaductBaseY * midWeight;
-    // Subtle physical hill relief from DPR gradient (±1.95% around Muttom produces distinct crest/dip)
-    const gradeRelief = smoothGrades[i] * 85; // ~±1.65m extra visual variation
-    yArr[i] = Math.max(8.5, Math.min(15.2, baseElevation + gradeRelief * midWeight));
+    const bridgeDist = Math.hypot(samples[i].x - bridge.x, samples[i].z - bridge.z);
+    const midY = viaductBaseY + (bridgeClearanceY - viaductBaseY) * (1 - smooth01((bridgeDist - 90) / 260));
+    yArr[i] = stationY + (midY - stationY) * smooth01((nearestDist - 65) / 260);
   }
 
-  // Smooth y(s) slightly so track pitch transitions are buttery smooth
-  const ySmooth = new Float64Array(samples.length);
-  const yWin = 6; // ±30m
-  for (let i = 0; i < samples.length; i++) {
-    let sum = 0;
-    let cnt = 0;
-    for (let k = Math.max(0, i - yWin); k <= Math.min(samples.length - 1, i + yWin); k++) {
-      sum += yArr[k];
-      cnt++;
-    }
-    ySmooth[i] = sum / cnt;
+  // Vertical curves, then dead level through every platform
+  let ySmooth = yArr;
+  for (let pass = 0; pass < 2; pass++) {
+    const src = ySmooth;
+    ySmooth = src.map((_, i) => {
+      const h = Math.min(8, i, src.length - 1 - i);
+      let sum = 0;
+      for (let k = i - h; k <= i + h; k++) sum += src[k];
+      return sum / (2 * h + 1);
+    });
   }
-
-  // Force exact flat 12.5m right across each station platform (±60m)
   for (const st of rawStations) {
     for (let i = 0; i < samples.length; i++) {
-      const d = Math.abs(samples[i].s - st.s);
-      if (d <= 60) {
-        ySmooth[i] = stationY;
-        smoothGrades[i] = 0;
-      } else if (d <= 120) {
-        const u = (d - 60) / 60;
-        const w = u * u * (3 - 2 * u);
-        ySmooth[i] = stationY * (1 - w) + ySmooth[i] * w;
-        smoothGrades[i] *= w;
-      }
+      const w = smooth01((Math.abs(samples[i].s - (st.s - 33)) - stationLevelHalf) / 90);
+      if (w < 1) ySmooth[i] = stationY + (ySmooth[i] - stationY) * w;
     }
   }
+
+  // The gradient the train feels is the slope of the track you can see
+  const smoothGrades = ySmooth.map((_, i) => {
+    const i0 = Math.max(0, i - 1);
+    const i1 = Math.min(samples.length - 1, i + 1);
+    return (ySmooth[i1] - ySmooth[i0]) / Math.max(1, samples[i1].s - samples[i0].s);
+  });
 
   // Compute final 3D unit tangents (tx, ty, tz)
   const trackSamples: TrackSample[] = [];

@@ -6,6 +6,7 @@ import {
   type AnnouncementLangMode,
   type AnnouncementPayload,
 } from './announcements';
+import { blowWhistle, makeEcho, startHorn, type HeldHorn } from './railSignals';
 
 export type CaptionListener = (payload: AnnouncementPayload | null) => void;
 
@@ -35,8 +36,9 @@ export class SoundEngine {
   private rumbleFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
   private lastAtpBeepTime = 0;
-  private hornBuffer: AudioBuffer | null = null;
-  private hornLoading = false;
+  private horn: HeldHorn | null = null;
+  private hornBus: GainNode | null = null;
+  private whistleBus: StereoPannerNode | null = null;
 
   // Strict single-channel FIFO PA queue
   private paQueue: QueuedAnnouncement[] = [];
@@ -140,8 +142,21 @@ export class SoundEngine {
       this.rainGain.connect(this.masterGain);
       rainSrc.start();
 
+      // The horn rings off the buildings beside the line, the whistle off the station roof
+      this.hornBus = this.ctx.createGain();
+      this.hornBus.connect(this.masterGain);
+      const street = makeEcho(this.ctx, 1.1, 0.35);
+      const streetLevel = this.ctx.createGain();
+      streetLevel.gain.value = 0.16;
+      this.hornBus.connect(streetLevel).connect(street).connect(this.masterGain);
+      this.whistleBus = this.ctx.createStereoPanner();
+      this.whistleBus.connect(this.masterGain);
+      const roof = makeEcho(this.ctx, 1.5, 0.8);
+      const roofLevel = this.ctx.createGain();
+      roofLevel.gain.value = 0.2;
+      this.whistleBus.connect(roofLevel).connect(roof).connect(this.masterGain);
+
       this.unlocked = true;
-      void this.loadHornBuffer();
     } catch {
       // Web Audio unavailable — fail silently
     }
@@ -169,6 +184,7 @@ export class SoundEngine {
   }
 
   setPaused(paused: boolean): void {
+    if (paused) this.hornUp();
     if (this.ctx) {
       if (paused && this.ctx.state === 'running') void this.ctx.suspend();
       else if (!paused && this.ctx.state === 'suspended' && !this.muted) void this.ctx.resume();
@@ -212,7 +228,8 @@ export class SoundEngine {
     this.onCaption?.(null);
   }
 
-  update(speedMs: number, accelMs2: number, monsoon: boolean, atpWarning: boolean): void {
+  /** `effortMs2` is what the motors are pushing or holding back, not the train's net acceleration. */
+  update(speedMs: number, effortMs2: number, monsoon: boolean, atpWarning: boolean): void {
     if (
       !this.unlocked ||
       !this.ctx ||
@@ -227,11 +244,11 @@ export class SoundEngine {
     }
     const t = this.ctx.currentTime;
     const speedKmh = speedMs * 3.6;
-    const load = Math.min(1, Math.abs(accelMs2) / 1.0);
+    const load = Math.min(1, Math.abs(effortMs2));
 
     const vvvfVol =
       speedMs > 0.25 && speedKmh < 78
-        ? Math.min(0.1, (0.02 + load * 0.08) * Math.min(1, speedMs / 2.2))
+        ? Math.min(0.1, (0.006 + load * 0.094) * Math.min(1, speedMs / 1.2))
         : 0;
     const baseFreq = speedKmh < 24 ? 190 + speedKmh * 18 : 420 + (speedKmh - 24) * 9.5;
     this.vvvfOsc1.frequency.setTargetAtTime(baseFreq, t, 0.08);
@@ -326,40 +343,33 @@ export class SoundEngine {
     }
   }
 
-  private async loadHornBuffer(): Promise<void> {
-    if (this.hornLoading || this.hornBuffer || !this.ctx) return;
-    this.hornLoading = true;
-    try {
-      const resp = await fetch('/audio/horn.mp3');
-      if (!resp.ok) return;
-      const arr = await resp.arrayBuffer();
-      if (this.ctx) {
-        this.hornBuffer = await this.ctx.decodeAudioData(arr);
-      }
-    } catch {
-      // keep synthesized fallback
-    } finally {
-      this.hornLoading = false;
-    }
+  /** Sounds the horn until `hornUp`. */
+  hornDown(): void {
+    this.unlock();
+    if (!this.ctx || !this.hornBus || this.muted || this.horn) return;
+    this.horn = startHorn(this.ctx, this.hornBus);
   }
 
-  playHorn(): void {
-    this.unlock();
-    if (!this.ctx || !this.masterGain || this.muted) return;
-    if (this.hornBuffer) {
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.hornBuffer;
-      const g = this.ctx.createGain();
-      g.gain.value = 0.72;
-      src.connect(g);
-      g.connect(this.masterGain);
-      src.start();
-      return;
+  hornUp(): void {
+    this.horn?.release();
+    this.horn = null;
+  }
+
+  /**
+   * The platform guard's whistle: a short double as the train runs in, one long blast to send it off.
+   * `pan` is -1 for a platform on the left, 1 for the right; `distanceM` is how far off the guard is.
+   */
+  playGuardWhistle(kind: 'arrival' | 'departure', distanceM = 25, pan = 0.6): void {
+    if (!this.ctx || !this.whistleBus || this.muted) return;
+    const t = this.ctx.currentTime + 0.03;
+    this.whistleBus.pan.setValueAtTime(pan, t);
+    const level = 0.34 / (1 + Math.max(0, distanceM - 10) / 40);
+    if (kind === 'arrival') {
+      blowWhistle(this.ctx, this.whistleBus, t, 0.24, level * 0.9);
+      blowWhistle(this.ctx, this.whistleBus, t + 0.36, 0.55, level);
+    } else {
+      blowWhistle(this.ctx, this.whistleBus, t, 1.35, level);
     }
-    void this.loadHornBuffer();
-    this.playTone(349.23, 0.55, 0.22, 'sawtooth', 0);
-    this.playTone(440.0, 0.55, 0.15, 'sawtooth', 0);
-    this.playTone(349.23, 0.45, 0.17, 'triangle', 0.02);
   }
 
   playArrivalChime(): void {

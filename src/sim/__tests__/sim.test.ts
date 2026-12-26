@@ -168,6 +168,7 @@ describe('Kochi Metro Physics, CBTC & ATO', () => {
       if (out.requestDoorsClose) setDoorCommand(state, false);
       stepPhysics(state, {
         notch: out.notch,
+        demandMs2: out.demandMs2,
         grade: 0,
         atpIntervention: cb.interventionActive,
         monsoon: false,

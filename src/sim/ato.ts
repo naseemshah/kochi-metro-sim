@@ -4,7 +4,10 @@ import type { CbtcStatus } from './cbtc';
 import { TRAIN_CONSTANTS, type PhysicsState } from './physics';
 
 export interface AtoOutput {
+  /** Nearest master controller position, for the lever and displays. */
   notch: Notch;
+  /** Continuous drive/brake demand (m/s²) while driving; undefined when held at a stop. */
+  demandMs2?: number;
   requestDoorsOpen: boolean;
   requestDoorsClose: boolean;
   phase: 'cruising' | 'approaching' | 'stopping' | 'dwelling' | 'departing' | 'complete';
@@ -16,6 +19,8 @@ export interface AtoOutput {
  * stops accurately at the 3C STOP marker (±0.5m), cycles doors, and waits dwell time.
  */
 export class AtoController {
+  private lastCruiseMs: number | null = null;
+  private cruiseSlope = 0;
   private lastNotch: Notch = 0;
   private notchHoldTimer = 0;
   private stoppedAtStationIndex = -1;
@@ -23,6 +28,8 @@ export class AtoController {
   private hasDeparted = false;
 
   reset(): void {
+    this.lastCruiseMs = null;
+    this.cruiseSlope = 0;
     this.lastNotch = 0;
     this.notchHoldTimer = 0;
     this.stoppedAtStationIndex = -1;
@@ -127,84 +134,55 @@ export class AtoController {
 
     this.hasDeparted = true;
 
-    // Monsoon-aware comfortable service deceleration for target curve
-    const brakeFactor = state.monsoon ? TRAIN_CONSTANTS.monsoonBrakeFactor : 1.0;
-    const planDecel = TRAIN_CONSTANTS.maxServiceBrakeMs2 * brakeFactor * 0.72; // gentle comfort curve
-    const maxDecel = TRAIN_CONSTANTS.maxServiceBrakeMs2 * brakeFactor * 0.96;
+    const demand = this.driveDemand(dt, state, cbtc, dist);
+    const notch = this.displayNotch(demand);
+    const phase = dist < 45 ? 'stopping' : dist < 240 ? 'approaching' : 'cruising';
+    return { notch, demandMs2: demand, requestDoorsOpen: false, requestDoorsClose: false, phase };
+  }
 
-    // Desired speed from CBTC (stay comfortably below ATP permitted speed; extra margin in Monsoon!)
+  /** Tracks the lower of the cruise speed and the stopping curve with a smooth demand. */
+  private driveDemand(dt: number, state: PhysicsState, cbtc: CbtcStatus, dist: number): number {
+    const c = TRAIN_CONSTANTS;
+    const v = state.speedMs;
+    const wet = state.monsoon ? c.monsoonBrakeFactor : 1;
+    const planDecel = c.maxServiceBrakeMs2 * wet * 0.72;
+    const maxDecel = c.maxServiceBrakeMs2 * wet;
+
+    // The last ~0.4 m follow the soft stop in stepPhysics (decel = 0.3 + v), integrated here.
+    const settleDist = (speed: number) => speed - 0.3 * Math.log((0.3 + speed) / 0.3);
+    if (v < 0.8 && dist <= settleDist(v) + v * dt) return -maxDecel;
+    if (dist <= 0) return -maxDecel;
+
+    // Cruise: stay under the ATP speed, and follow it down when it falls towards a curve
     const marginKmh = state.monsoon ? 4.8 : 3.2;
-    const cbtcCruiseMs = Math.max(0, (cbtc.permittedSpeedKmh - marginKmh) / 3.6);
+    const cruiseMs = Math.max(0, (cbtc.permittedSpeedKmh - marginKmh) / 3.6);
+    const slope = this.lastCruiseMs === null ? 0 : (cruiseMs - this.lastCruiseMs) / dt;
+    this.lastCruiseMs = cruiseMs;
+    this.cruiseSlope += (Math.max(-maxDecel, Math.min(0, slope)) - this.cruiseSlope) * Math.min(1, dt * 6);
 
-    // Desired speed to glide smoothly to dist = 0
-    let stopCurveMs: number;
-    if (dist <= 0.05) {
-      stopCurveMs = 0;
-    } else if (dist < 4.5) {
-      // Gentle final flare: creep smoothly to the 3C STOP marker
-      stopCurveMs = Math.max(0, Math.min(2.2, Math.sqrt(2 * 0.45 * dist)));
-    } else {
-      stopCurveMs = Math.sqrt(2 * planDecel * Math.max(0, dist - 0.15));
-    }
+    // Stop curve, read slightly ahead to allow for the jerk-limited brake build-up
+    const lead = Math.max(0, dist - v * 0.35);
+    const settle = settleDist(0.8);
+    const stopMs = lead > settle ? Math.sqrt(0.64 + 2 * planDecel * (lead - settle)) : 0.35 + lead;
 
-    const targetMs = Math.min(cbtcCruiseMs, stopCurveMs);
-    const speedErr = targetMs - speedMs;
+    const stopping = stopMs < cruiseMs;
+    const targetMs = stopping ? stopMs : cruiseMs;
+    // Feed-forward only once the train is actually up against the curve
+    const onCurve = v > targetMs - 0.8;
+    const feedForward = !onCurve ? 0 : stopping ? (v > 0.8 ? -planDecel : 0) : this.cruiseSlope;
+    const demand = feedForward + 0.75 * (targetMs - v);
+    return Math.max(-maxDecel, Math.min(c.maxAccelMs2 * 0.95, demand));
+  }
 
-    // Final pinch-stop when practically at the 3C STOP sign
-    if (dist <= 0.35 && speedMs <= 0.9) {
-      this.lastNotch = -2;
-      return { notch: -2, requestDoorsOpen: false, requestDoorsClose: false, phase: 'stopping' };
-    }
-    if (dist <= 0.08) {
-      this.lastNotch = -3;
-      return { notch: -3, requestDoorsOpen: false, requestDoorsClose: false, phase: 'stopping' };
-    }
-
-    // Required deceleration right now to hit 0 at dist
-    const reqDecel = dist > 0.2 ? (speedMs * speedMs) / (2 * dist) : maxDecel;
-    let desiredNotch: Notch;
-
-    if (reqDecel > maxDecel * 0.88) {
-      desiredNotch = -3;
-    } else if (dist < 180 && speedMs > 1.2 && reqDecel > planDecel * 0.85) {
-      desiredNotch = reqDecel > planDecel * 1.15 ? -3 : -2;
-    } else if (speedErr < -2.2) {
-      desiredNotch = -3;
-    } else if (speedErr < -0.95) {
-      desiredNotch = -2;
-    } else if (speedErr < -0.25) {
-      desiredNotch = -1;
-    } else if (speedErr < 0.35) {
-      desiredNotch = 0;
-    } else if (dist < 25 && speedMs < 2.2) {
-      desiredNotch = speedErr > 0.8 ? 1 : 0;
-    } else if (speedErr > 3.2 && dist > 110) {
-      desiredNotch = 3;
-    } else if (speedErr > 1.3 && dist > 55) {
-      desiredNotch = 2;
-    } else {
-      desiredNotch = 1;
-    }
-
-    // Avoid rapid notch hunting unless we are in the final braking zone
-    const inFinalStop = dist < 45;
-    if (!inFinalStop && desiredNotch !== this.lastNotch && this.notchHoldTimer < 0.22) {
-      // Allow immediate stronger braking if needed for safety
-      if (desiredNotch >= this.lastNotch || desiredNotch > -2) {
-        desiredNotch = this.lastNotch;
-      }
-    }
-    if (desiredNotch !== this.lastNotch) {
-      this.lastNotch = desiredNotch;
+  private displayNotch(demand: number): Notch {
+    const steps: Array<[number, Notch]> = [
+      [0.84, 3], [0.5, 2], [0.1, 1], [-0.1, 0], [-0.55, -1], [-0.9, -2],
+    ];
+    const wanted = steps.find(([min]) => demand >= min)?.[1] ?? -3;
+    if (wanted !== this.lastNotch && this.notchHoldTimer > 0.4) {
+      this.lastNotch = wanted;
       this.notchHoldTimer = 0;
     }
-
-    const phase = dist < 45 ? 'stopping' : dist < 240 ? 'approaching' : 'cruising';
-    return {
-      notch: desiredNotch,
-      requestDoorsOpen: false,
-      requestDoorsClose: false,
-      phase,
-    };
+    return this.lastNotch;
   }
 }

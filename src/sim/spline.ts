@@ -1,5 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { TRAIN_CONSTANTS } from './physics';
 import type { SplinePose, StationData, TrackData, TrackSample } from '../types';
+
+export interface BogiePose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+}
+
+/**
+ * Track spacing is 3.7 m, widening to 4.0 m on tight curves (DPR Ch. 5). The change is eased
+ * over ~120 m of track: a step here would knock trains on the far track sideways.
+ */
+function smoothTrackCentres(samples: TrackSample[], stepM: number): Float32Array {
+  const n = samples.length;
+  const half = Math.max(1, Math.round(60 / stepM));
+  const prefix = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + (samples[i].radius < 200 ? 4.0 : 3.7);
+  const box = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - half);
+    const b = Math.min(n, i + half + 1);
+    box[i + 1] = box[i] + (prefix[b] - prefix[a]) / (b - a);
+  }
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - half);
+    const b = Math.min(n, i + half + 1);
+    out[i] = (box[b] - box[a]) / (b - a);
+  }
+  return out;
+}
 
 /**
  * O(1) arc-length spline evaluator over uniformly resampled track samples.
@@ -9,12 +42,14 @@ export class TrackSpline {
   readonly stepM: number;
   readonly totalLengthM: number;
   readonly lastIndex: number;
+  private readonly trackCentres: Float32Array;
 
   constructor(data: TrackData) {
     this.samples = data.samples;
     this.stepM = data.meta.stepM;
     this.lastIndex = this.samples.length - 1;
     this.totalLengthM = this.samples[this.lastIndex]?.s ?? data.meta.totalLengthM;
+    this.trackCentres = smoothTrackCentres(this.samples, this.stepM);
   }
 
   sampleAt(sInput: number): SplinePose {
@@ -59,8 +94,47 @@ export class TrackSpline {
 
   /** Returns track-centre offset between the two parallel tracks (DPR Ch. 5). */
   getTrackCentreAt(s: number): number {
-    const pose = this.sampleAt(s);
-    return pose.radius < 200 ? 4.0 : 3.7;
+    const f = Math.max(0, Math.min(this.lastIndex, s / this.stepM));
+    const i = Math.min(this.lastIndex - 1, Math.floor(f));
+    return this.trackCentres[i] + (this.trackCentres[i + 1] - this.trackCentres[i]) * (f - i);
+  }
+
+  /** Gradient and tightest radius under a whole train whose front is at `frontS`. */
+  profileUnderTrain(frontS: number, lengthM: number): { grade: number; radius: number } {
+    const n = 7;
+    let grade = 0;
+    let radius = Infinity;
+    for (let i = 0; i < n; i++) {
+      const pose = this.sampleAt(frontS - (lengthM * i) / (n - 1));
+      grade += pose.grade;
+      radius = Math.min(radius, pose.radius);
+    }
+    return { grade: grade / n, radius };
+  }
+
+  /**
+   * Pose of a rigid vehicle carried on two bogies. The body follows the chord between the
+   * bogies, as a real coach does, instead of pivoting about its own centre.
+   */
+  bogiePose(centreS: number, halfBogieM: number, lateralFn?: (s: number) => number): BogiePose {
+    const sF = Math.min(this.totalLengthM, centreS + halfBogieM);
+    const sR = Math.max(0, centreS - halfBogieM);
+    const f = this.sampleAt(sF);
+    const r = this.sampleAt(sR);
+    const lf = lateralFn ? lateralFn(sF) : 0;
+    const lr = lateralFn ? lateralFn(sR) : 0;
+    const fx = f.x + f.rx * lf;
+    const fz = f.z + f.rz * lf;
+    const rx = r.x + r.rx * lr;
+    const rz = r.z + r.rz * lr;
+    const run = Math.hypot(fx - rx, fz - rz) || 1;
+    return {
+      x: (fx + rx) * 0.5,
+      y: (f.y + r.y) * 0.5,
+      z: (fz + rz) * 0.5,
+      yaw: Math.atan2(fx - rx, fz - rz),
+      pitch: Math.atan2(f.y - r.y, run),
+    };
   }
 
   /** Returns a world point offset laterally from the main (Aluva -> Thrippunithura) track. */
@@ -113,6 +187,7 @@ export class TrackSpline {
 export function buildReversedTrackData(data: TrackData): TrackData {
   const src = data.samples;
   const totalLen = src[src.length - 1]?.s ?? data.meta.totalLengthM;
+  const centres = smoothTrackCentres(src, data.meta.stepM);
   const reversedSamples: TrackSample[] = [];
   for (let i = src.length - 1; i >= 0; i--) {
     const a = src[i];
@@ -121,7 +196,7 @@ export function buildReversedTrackData(data: TrackData): TrackData {
     const htz = a.tz / hLen;
     const rx = -htz;
     const rz = htx;
-    const shift = -(a.radius < 200 ? 4.0 : 3.7);
+    const shift = -centres[i];
     reversedSamples.push({
       s: totalLen - a.s,
       x: a.x + rx * shift,
@@ -154,7 +229,8 @@ export function buildReversedStations(stations: StationData[], totalLengthM: num
     .map((st, idx, arr) => ({
       ...st,
       index: idx,
-      s: Math.max(0, totalLengthM - st.s),
+      // Same berth, opposite end: the front of a return train stops where a forward train's tail does
+      s: Math.max(0, totalLengthM - st.s + TRAIN_CONSTANTS.lengthM),
       schedSec: Math.max(0, maxSched - st.schedSec),
       isDemoEnd: false,
       isTerminal: idx === 0 || idx === arr.length - 1,

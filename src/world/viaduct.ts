@@ -246,9 +246,9 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     metalness: 0.62,
   });
   const handrailMat = new THREE.MeshStandardMaterial({
-    color: 0xe6ebee,
+    color: 0x9bb2c2,
     roughness: 0.42,
-    metalness: 0.55,
+    metalness: 0.6,
   });
   const cabinetMat = new THREE.MeshStandardMaterial({
     color: 0xeef2f4,
@@ -256,9 +256,9 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     metalness: 0.18,
   });
   const tealTrimMat = new THREE.MeshStandardMaterial({
-    color: 0x009e9e,
-    roughness: 0.42,
-    metalness: 0.14,
+    color: 0xbfc7cb,
+    roughness: 0.68,
+    metalness: 0.08,
     side: THREE.DoubleSide,
   });
   const nightLampMat = new THREE.MeshStandardMaterial({
@@ -640,7 +640,8 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     const sigS = Math.min(totalLen - 30, st.s + 18);
     const sp = spline.sampleAt(sigS);
     const sg = new THREE.Group();
-    sg.position.set(sp.x - sp.rx * 1.5, sp.y, sp.z - sp.rz * 1.5);
+    const sigShift = deckCentreOffset(sigS);
+    sg.position.set(sp.x + sp.rx * sigShift, sp.y, sp.z + sp.rz * sigShift);
     sg.rotation.y = sp.yaw + Math.PI;
 
     const pole = new THREE.Mesh(sigPoleGeo, handrailMat);

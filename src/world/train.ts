@@ -335,7 +335,7 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
   });
   const doorMat = new THREE.MeshStandardMaterial({ color: 0xe2ebed, roughness: 0.28, metalness: 0.3 });
   const bogieMat = new THREE.MeshStandardMaterial({ color: 0x263138, roughness: 0.82, metalness: 0.5 });
-  const gangwayMat = new THREE.MeshStandardMaterial({ color: 0x1b2328, roughness: 0.9, metalness: 0.1 });
+  const gangwayMat = new THREE.MeshStandardMaterial({ color: 0x9aa4aa, roughness: 0.68, metalness: 0.25 });
   const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfff8dc });
   const taillightMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
   const coneMat = new THREE.MeshBasicMaterial({
@@ -411,7 +411,7 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
   const bogieGeo = new THREE.BoxGeometry(2.3, 0.72, 2.8);
   const doorGeo = new THREE.BoxGeometry(0.08, 1.98, 0.68);
   const winGeo = new THREE.BoxGeometry(coachW + 0.04, 1.0, 2.5);
-  const gangwayGeo = new THREE.BoxGeometry(2.15, 2.45, 1.35);
+  const gangwayGeo = new THREE.BoxGeometry(2.56, 2.82, 1.38);
 
   let headlightSpot: THREE.SpotLight | null = null;
   const cabRig: CabCockpitRig & { cctvOverlayMesh: THREE.Mesh } = buildCabCockpit(

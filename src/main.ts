@@ -105,6 +105,7 @@ async function bootstrap(): Promise<void> {
   let cameraMode: CameraMode = 'chase';
   let inLaunch = true;
   let runFinished = false;
+  let isPaused = false;
 
   // Active station list (Demo = Aluva -> Kalamassery Town, 6 stations; Full = all 25 stations)
   let activeStations: StationData[] = allStations.slice(0, 6);
@@ -344,6 +345,13 @@ async function bootstrap(): Promise<void> {
     }
   }
 
+  function setPaused(next: boolean): void {
+    isPaused = next;
+    hud.setPaused(next);
+    sound.setPaused(next);
+    lastFrameMs = performance.now();
+  }
+
   const mapModal = new MapModal(uiRoot, forwardSpline, allStations, osmData, {
     onSelectStation: (st, dir) => {
       const scope: RouteScope = dir === 'north' ? 'return' : 'full';
@@ -540,7 +548,13 @@ async function bootstrap(): Promise<void> {
         sound.setMuted(!sound.isMuted);
         break;
       case 'Escape':
-        settings.toggle();
+        if (!mapModal.root.classList.contains('hidden')) {
+          mapModal.close();
+          setPaused(false);
+        } else {
+          settings.toggle();
+          setPaused(!settings.root.classList.contains('hidden'));
+        }
         break;
     }
   });
@@ -661,14 +675,23 @@ async function bootstrap(): Promise<void> {
 
     const frameDt = Math.min(0.05, (nowMs - lastFrameMs) / 1000);
     lastFrameMs = nowMs;
-    elapsedRenderSec += frameDt;
+
+    // Auto-sync pause state with open Settings / Map overlays (Esc toggles cleanly!)
+    const overlayOpen =
+      !settings.root.classList.contains('hidden') || !mapModal.root.classList.contains('hidden');
+    if (isPaused !== overlayOpen && !inLaunch) {
+      setPaused(overlayOpen);
+    }
+
+    const simDt = isPaused ? 0 : frameDt;
+    elapsedRenderSec += simDt;
 
     const targetSt = activeStations[targetStationIdx] ?? activeStations[activeStations.length - 1];
     const isFinalSt = targetStationIdx >= activeStations.length - 1;
     let latestCbtc = cbtc.update(sim.s, sim.speedMs, targetSt.s, activeSpline, currentWeather === 'monsoon');
 
-    if (!inLaunch && !runFinished) {
-      accumulator += frameDt;
+    if (!inLaunch && !runFinished && !isPaused) {
+      accumulator += simDt;
       while (accumulator >= FIXED_DT) {
         const st = activeStations[targetStationIdx];
         const pose = activeSpline.sampleAt(sim.s);
@@ -808,7 +831,7 @@ async function bootstrap(): Promise<void> {
 
     train3d.update(trainUpdatePayload, activeSpline);
 
-    scenery.update(worldS, frameDt, elapsedRenderSec, isReversed);
+    scenery.update(worldS, simDt, elapsedRenderSec, isReversed);
 
     if (inLaunch) {
       // Gentle scenic orbit over the Aluva station & parked Alstom Metropolis

@@ -797,18 +797,18 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
     const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
     materials.push(signMat);
 
-    // Side platforms (main driving track on right, return track on left)
-    const platOffset = 3.25 + trackCentre * 0.5;
+    // Side platforms (main driving track on right, return track on left) — generous 0.37m clearance from 1.35m coach flank!
+    const platOffset = 3.62 + trackCentre * 0.5;
     for (const side of [-1, 1]) {
-      // Vitrified tiled platform deck
+      // Vitrified tiled platform deck (top at y = 1.12m, cleanly above viaduct parapet y = 1.08m)
       const plat = new THREE.Mesh(platGeo, platformMat);
-      plat.position.set(side * platOffset, 0.525, 0);
+      plat.position.set(side * platOffset, 0.595, 0);
       plat.receiveShadow = true;
       stGroup.add(plat);
 
       // Crisp yellow tactile paving edge strip
       const tactile = new THREE.Mesh(tactileGeo, tactileMat);
-      tactile.position.set(side * (platOffset - 1.54), 1.06, 0);
+      tactile.position.set(side * (platOffset - 1.54), 1.135, 0);
       stGroup.add(tactile);
 
       // Waist-high stainless-steel & glass outer parapet/safety railing along platform edge back
@@ -913,10 +913,10 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
     roof.scale.set(1.06, 1.02, 1.0);
     stGroup.add(roof);
 
-    // Rooftop Solar PV Panel Arrays (signature Kochi Metro green energy feature!)
+    // Rooftop Solar PV Panel Arrays perched cleanly OUTSIDE the curved arch roof (y = 8.98m -> zero ceiling bleed!)
     for (const side of [-1, 1]) {
       const solar = new THREE.Mesh(solarStripGeo, solarMat);
-      solar.position.set(side * 3.15, 8.72, 0);
+      solar.position.set(side * 3.15, 8.98, 0);
       solar.rotation.z = side * -0.26;
       stGroup.add(solar);
     }
@@ -999,27 +999,28 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
 
     group.add(stGroup);
 
-    // High-contrast yellow 3C STOP marker board placed at EXACTLY `st.s`
+    // High-contrast yellow 3C STOP marker board placed at EXACTLY `st.s` (pole tucked BEHIND board!)
     const stopGroup = new THREE.Group();
-    stopGroup.position.set(stopPose.x + stopPose.rx * 2.02, stopPose.y, stopPose.z + stopPose.rz * 2.02);
+    stopGroup.position.set(stopPose.x + stopPose.rx * 2.15, stopPose.y, stopPose.z + stopPose.rz * 2.15);
     stopGroup.rotation.y = stopPose.yaw + Math.PI;
     const pole = new THREE.Mesh(stopPoleGeo, stopPoleMat);
-    pole.position.y = 1.5;
+    pole.position.set(0, 1.5, -0.07);
     const board = new THREE.Mesh(stopSignGeo, stopMarkerMat);
-    board.position.y = 2.75;
+    board.position.set(0, 2.75, 0);
     const strip = new THREE.Mesh(targetStripGeo, targetStripMat);
-    strip.position.set(-0.22, 1.09, 0);
+    strip.position.set(-0.22, 1.15, 0);
     stopGroup.add(pole, board, strip);
     group.add(stopGroup);
 
     // Authentic Kochi Metro platform-end safety gate + red 'WARNING 750V DC' sign
-    // + circular convex safety mirror + suspended red digital LED clock!
+    // + circular convex safety mirror + suspended red digital LED clock on hanger rod!
     const endFenceGeo = new THREE.BoxGeometry(2.6, 1.15, 0.08);
     const warnSignGeo = new THREE.PlaneGeometry(0.68, 0.44);
     const mirrorGeo = new THREE.CircleGeometry(0.32, 18);
     const clockBoxGeo = new THREE.BoxGeometry(1.15, 0.34, 0.14);
+    const clockHangerGeo = new THREE.CylinderGeometry(0.03, 0.03, 2.8, 6);
     const fireBoxGeo = new THREE.BoxGeometry(0.45, 0.72, 0.24);
-    geometries.push(endFenceGeo, warnSignGeo, mirrorGeo, clockBoxGeo, fireBoxGeo);
+    geometries.push(endFenceGeo, warnSignGeo, mirrorGeo, clockBoxGeo, clockHangerGeo, fireBoxGeo);
 
     const wc = document.createElement('canvas');
     wc.width = 128;
@@ -1063,19 +1064,21 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
 
     for (const side of [-1, 1]) {
       const gate = new THREE.Mesh(endFenceGeo, darkSteelMat);
-      gate.position.set(side * 4.45, 1.62, platformLen / 2 - 0.1);
+      gate.position.set(side * (platOffset + 0.05), 1.68, platformLen / 2 - 0.1);
       const warn = new THREE.Mesh(warnSignGeo, warnMat);
-      warn.position.set(side * 4.45, 1.65, platformLen / 2 - 0.16);
+      warn.position.set(side * (platOffset + 0.05), 1.72, platformLen / 2 - 0.16);
       const mirror = new THREE.Mesh(mirrorGeo, mirrorMat);
-      mirror.position.set(side * 3.2, 3.15, platformLen / 2 - 1.2);
+      mirror.position.set(side * (platOffset - 1.15), 3.15, platformLen / 2 - 1.2);
       mirror.rotation.y = side * -0.45;
       const fireBox = new THREE.Mesh(fireBoxGeo, fireMat);
-      fireBox.position.set(side * 6.0, 2.2, platformLen / 2 - 3.5);
+      fireBox.position.set(side * (platOffset + 1.4), 2.25, platformLen / 2 - 3.5);
       stGroup.add(gate, warn, mirror, fireBox);
     }
+    const clockHanger = new THREE.Mesh(clockHangerGeo, darkSteelMat);
+    clockHanger.position.set(platOffset - 0.65, 6.45, platformLen / 2 - 4.0);
     const clock = new THREE.Mesh(clockBoxGeo, [darkSteelMat, darkSteelMat, darkSteelMat, darkSteelMat, clkMat, clkMat]);
-    clock.position.set(3.8, 4.95, platformLen / 2 - 4.0);
-    stGroup.add(clock);
+    clock.position.set(platOffset - 0.65, 5.05, platformLen / 2 - 4.0);
+    stGroup.add(clockHanger, clock);
   }
 
   // Dynamic warm station interior light pool — illuminates the nearest station brightly at Night/Monsoon!

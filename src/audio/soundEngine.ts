@@ -167,6 +167,17 @@ export class SoundEngine {
     return null;
   }
 
+  setPaused(paused: boolean): void {
+    if (this.ctx) {
+      if (paused && this.ctx.state === 'running') void this.ctx.suspend();
+      else if (!paused && this.ctx.state === 'suspended' && !this.muted) void this.ctx.resume();
+    }
+    if (this.currentAudioEl) {
+      if (paused) this.currentAudioEl.pause();
+      else if (!this.muted) void this.currentAudioEl.play().catch(() => {});
+    }
+  }
+
   setMuted(m: boolean): void {
     this.muted = m;
     if (this.masterGain && this.ctx) {

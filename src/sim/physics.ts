@@ -20,8 +20,8 @@ export const TRAIN_CONSTANTS = {
   maxServiceBrakeMs2: 1.1,
   emergencyBrakeMs2: 1.3,
   monsoonBrakeFactor: 0.78,
-  comfortJerkLimitMs3: 0.75,
-  emergencyJerkLimitMs3: 2.5,
+  comfortJerkLimitMs3: 1.85,
+  emergencyJerkLimitMs3: 3.2,
   gravityMs2: 9.81,
 };
 
@@ -173,13 +173,16 @@ export function stepPhysics(state: PhysicsState, input: PhysicsInput, dt: number
 
   const desiredTotalAccel = targetAccel + gradeAccel + dragAccel;
 
-  // Jerk limiter (EB & ATP intervene more firmly than normal passenger driving)
+  // Crisp real-metro response: cutting power to Coast releases traction immediately (no lingering push),
+  // while B1/B2/B3 brake firmly and EB engages sharply.
   const isEmergency = effectiveNotch === -4;
   const maxJerk = isEmergency
     ? c.emergencyJerkLimitMs3
     : input.atpIntervention
-      ? 1.4
-      : c.comfortJerkLimitMs3;
+      ? 2.2
+      : effectiveNotch === 0 && state.accelMs2 > 0
+        ? 2.8
+        : c.comfortJerkLimitMs3;
 
   const dAccel = desiredTotalAccel - state.accelMs2;
   const maxDelta = maxJerk * dt;

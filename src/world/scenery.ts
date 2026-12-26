@@ -685,13 +685,13 @@ export function buildScenery(
     metalness: 0.26,
     clearcoat: 0.7,
   });
-  const aiGangwayMat = new THREE.MeshStandardMaterial({ color: 0x1b232a, roughness: 0.9 });
+  const aiGangwayMat = new THREE.MeshStandardMaterial({ color: 0x99a4aa, roughness: 0.68, metalness: 0.25 });
   const aiBogieMat = new THREE.MeshStandardMaterial({ color: 0x263138, roughness: 0.82, metalness: 0.48 });
-  const aiCoachGeo = new THREE.BoxGeometry(2.7, 2.95, 21.1);
+  const aiCoachGeo = new THREE.BoxGeometry(2.7, 2.95, 21.25);
   const aiPodGeo = new THREE.BoxGeometry(1.9, 0.32, 4.4);
   const aiNoseGeo = new THREE.BoxGeometry(2.68, 2.86, 0.9);
   const aiBogieGeo = new THREE.BoxGeometry(2.2, 0.65, 2.6);
-  const aiGwGeo = new THREE.BoxGeometry(2.42, 2.72, 1.38);
+  const aiGwGeo = new THREE.BoxGeometry(2.58, 2.86, 0.78);
   const aiTrains: AiTrain[] = [];
 
   const coachMatMid = [aiSideMat, aiSideMat, aiRoofMat, aiBogieMat, aiGangwayMat, aiGangwayMat];
@@ -1066,7 +1066,7 @@ export function buildScenery(
       ai.s += (oppIsMainTrack ? 1 : -1) * ai.speedMs * dt;
       if (ai.s < 120) ai.s = spline.totalLengthM - 120;
       else if (ai.s > spline.totalLengthM - 120) ai.s = 120;
-      const pitch = 21.65;
+      const pitch = 21.55;
       ai.coaches.forEach((c, ci) => {
         const cs = Math.max(
           20,

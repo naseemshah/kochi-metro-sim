@@ -109,7 +109,7 @@ export class HudController {
 
   private toastEl!: HTMLElement;
   private toastTimeout: number | null = null;
-  private paCaptionEl!: HTMLElement;
+  private pausedBadgeEl!: HTMLElement;
   private summaryEl!: HTMLElement;
 
   private minimapCanvas!: HTMLCanvasElement;
@@ -161,8 +161,11 @@ export class HudController {
         <!-- Contextual subtle coach tip pill (hidden while cruising cleanly) -->
         <div id="hud-coach-tip" class="hidden glass-pill rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white/95 shadow-lg text-center"></div>
 
-        <!-- Live Trilingual PA Announcement Subtitle Caption (ML · EN · HI) -->
-        <div id="hud-pa-caption" class="hidden glass-pill-light rounded-2xl px-4 py-2 max-w-[440px] text-center transition-all duration-300 border border-teal-300/30"></div>
+        <!-- Compact pause status indicator (only visible when Esc pauses game) -->
+        <div id="hud-paused" class="hidden glass-pill rounded-full px-4 py-1 text-[11px] font-extrabold tracking-widest uppercase text-amber-300 border border-amber-300/40">Paused · Press Esc to resume</div>
+
+        <!-- Hidden PA caption node (kept for API compatibility; bulky 4-line box cleared per UX request) -->
+        <div id="hud-pa-caption" class="hidden"></div>
       </div>
 
       <!-- Top-Right Weather / Status Pill -->
@@ -176,8 +179,8 @@ export class HudController {
         </div>
       </div>
 
-      <!-- Stop Score Toast -->
-      <div id="hud-toast" class="fixed top-36 left-1/2 -translate-x-1/2 transition-all duration-300 opacity-0 -translate-y-2 pointer-events-none"></div>
+      <!-- Stop Score Toast (compact single-line pill, clears cleanly in 3.2s) -->
+      <div id="hud-toast" class="fixed top-[116px] left-1/2 -translate-x-1/2 transition-all duration-300 opacity-0 -translate-y-2 pointer-events-none"></div>
 
       <!-- Contextual Platform Alignment Bar (-15m to +15m, positioned cleanly below top pill so cab screens stay 100% clear!) -->
       <div id="hud-align-wrap" class="fixed top-[124px] left-1/2 -translate-x-1/2 transition-opacity duration-300 opacity-0 pointer-events-none">
@@ -318,7 +321,7 @@ export class HudController {
     this.alignTextEl = q('#hud-align-text');
 
     this.toastEl = q('#hud-toast');
-    this.paCaptionEl = q('#hud-pa-caption');
+    this.pausedBadgeEl = q('#hud-paused');
     this.summaryEl = q('#hud-summary');
 
     this.minimapCanvas = q('#hud-minimap');
@@ -764,20 +767,12 @@ export class HudController {
     });
   }
 
-  showPaCaption(payload: AnnouncementPayload | null): void {
-    if (!payload) {
-      this.paCaptionEl.classList.add('hidden');
-      this.paCaptionEl.innerHTML = '';
-      return;
-    }
-    this.paCaptionEl.innerHTML = /* html */ `
-      <div class="flex flex-col gap-0.5 leading-snug">
-        <div class="font-ml text-[11px] font-bold text-teal-200">${payload.captionMl}</div>
-        <div class="text-[11px] font-semibold text-white">${payload.captionEn}</div>
-        <div class="text-[10px] font-medium text-amber-200/90">${payload.captionHi}</div>
-      </div>
-    `;
-    this.paCaptionEl.classList.remove('hidden');
+  setPaused(paused: boolean): void {
+    this.pausedBadgeEl.classList.toggle('hidden', !paused);
+  }
+
+  showPaCaption(_payload: AnnouncementPayload | null): void {
+    // Intentionally kept clear so top station/score HUD stays uncluttered while trilingual audio plays!
   }
 
   hideRunSummary(): void {

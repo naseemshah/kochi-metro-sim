@@ -1,7 +1,16 @@
 export type WeatherMode = 'day' | 'night' | 'monsoon';
 export type CameraMode = 'cab' | 'chase' | 'trackside';
 export type GameMode = 'drive' | 'ato';
-export type RouteScope = 'demo' | 'full';
+export type RouteScope = 'demo' | 'full' | 'return';
+export type GraphicsQuality = 'performance' | 'balanced' | 'ultra';
+
+export interface GraphicsSettings {
+  quality: GraphicsQuality;
+  powerSaver: boolean;
+  maxFps: 30 | 45 | 60 | 90 | 120 | 0; // 0 = Unlimited
+  detailPct: number; // 50..150
+  shadows: boolean;
+}
 
 /** Master controller notch: -4=EB, -3=B3, -2=B2, -1=B1, 0=N, 1=P1, 2=P2, 3=P3 */
 export type Notch = -4 | -3 | -2 | -1 | 0 | 1 | 2 | 3;

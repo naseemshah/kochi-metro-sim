@@ -1,4 +1,4 @@
-import type { SplinePose, TrackData, TrackSample } from '../types';
+import type { SplinePose, StationData, TrackData, TrackSample } from '../types';
 
 /**
  * O(1) arc-length spline evaluator over uniformly resampled track samples.
@@ -102,4 +102,60 @@ export class TrackSpline {
     const idx2 = Math.min(this.lastIndex, idx + 1);
     return Math.min(this.samples[idx].limitKmh, this.samples[idx2].limitKmh);
   }
+}
+
+/**
+ * Builds an exact northbound (Thrippunithura -> Aluva) TrackData shifted cleanly onto the
+ * opposite parallel track inside the viaduct U-girder so physics, CBTC/ATP, ATO, and
+ * right-side platform doors work identically in both directions!
+ */
+export function buildReversedTrackData(data: TrackData): TrackData {
+  const src = data.samples;
+  const totalLen = src[src.length - 1]?.s ?? data.meta.totalLengthM;
+  const reversedSamples: TrackSample[] = [];
+  for (let i = src.length - 1; i >= 0; i--) {
+    const a = src[i];
+    const hLen = Math.hypot(a.tx, a.tz) || 1;
+    const htx = a.tx / hLen;
+    const htz = a.tz / hLen;
+    const rx = -htz;
+    const rz = htx;
+    const shift = -(a.radius < 200 ? 4.0 : 3.7);
+    reversedSamples.push({
+      s: totalLen - a.s,
+      x: a.x + rx * shift,
+      y: a.y,
+      z: a.z + rz * shift,
+      tx: -a.tx,
+      ty: -a.ty,
+      tz: -a.tz,
+      radius: a.radius,
+      grade: -a.grade,
+      limitKmh: a.limitKmh,
+    });
+  }
+  return {
+    meta: {
+      ...data.meta,
+      name: `${data.meta.name} (Return: Thrippunithura → Aluva)`,
+      totalLengthM: totalLen,
+    },
+    samples: reversedSamples,
+  };
+}
+
+/** Mirrors stations south-to-north (Thrippunithura = 0 .. Aluva = 24) with updated cumulative schedule. */
+export function buildReversedStations(stations: StationData[], totalLengthM: number): StationData[] {
+  const maxSched = stations[stations.length - 1]?.schedSec ?? 0;
+  return stations
+    .slice()
+    .reverse()
+    .map((st, idx, arr) => ({
+      ...st,
+      index: idx,
+      s: Math.max(0, totalLengthM - st.s),
+      schedSec: Math.max(0, maxSched - st.schedSec),
+      isDemoEnd: false,
+      isTerminal: idx === 0 || idx === arr.length - 1,
+    }));
 }

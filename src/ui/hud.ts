@@ -13,6 +13,7 @@ export interface HudCallbacks {
   onEmergencyBrake: () => void;
   onCycleCamera: () => void;
   onToggleMute: () => void;
+  onOpenMap: () => void;
   onOpenSettings: () => void;
   onRestart: () => void;
   onBackToLaunch: () => void;
@@ -264,6 +265,10 @@ export class HudController {
         <button id="hud-fs-btn" title="Fullscreen" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition hidden sm:flex w-12 h-12 rounded-xl flex-col items-center justify-center text-white">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
         </button>
+        <button id="hud-map-btn" title="Corridor Map" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+          <span class="text-[9px] font-bold text-slate-300">Map</span>
+        </button>
         <button id="hud-settings-btn" title="Settings (Esc)" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
@@ -322,6 +327,7 @@ export class HudController {
     q('#hud-cam-btn').addEventListener('click', () => this.cb.onCycleCamera());
     this.atoBtnEl.addEventListener('click', () => this.cb.onToggleAto());
     this.muteBtnEl.addEventListener('click', () => this.cb.onToggleMute());
+    q('#hud-map-btn').addEventListener('click', () => this.cb.onOpenMap());
     q('#hud-settings-btn').addEventListener('click', () => this.cb.onOpenSettings());
     q('#hud-fs-btn').addEventListener('click', () => {
       if (!document.fullscreenElement) {
@@ -718,7 +724,7 @@ export class HudController {
         <div class="p-5 pb-3 border-b border-white/10 flex items-center justify-between">
           <div>
             <div class="text-[11px] font-bold uppercase tracking-widest text-teal-300">Run Complete · ${summary.trainset}</div>
-            <h2 class="text-2xl font-extrabold text-white mt-0.5">${summary.routeScope === 'demo' ? 'Aluva → Kalamassery Town' : 'Aluva → Thrippunithura Terminal'}</h2>
+            <h2 class="text-2xl font-extrabold text-white mt-0.5">${summary.routeScope === 'demo' ? 'Aluva → Kalamassery Town' : summary.routeScope === 'return' ? 'Thrippunithura → Aluva' : 'Aluva → Thrippunithura Terminal'}</h2>
           </div>
           <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-teal-400 to-cyan-600 flex flex-col items-center justify-center text-slate-950 shadow-xl">
             <span class="text-3xl font-black leading-none">${summary.grade}</span>

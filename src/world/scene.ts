@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { CameraMode, SplinePose, WeatherMode } from '../types';
+import type { CameraMode, GraphicsSettings, SplinePose, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import { buildProceduralEnvMap } from './pbrTextures';
 import type { LoadedGeoLayers } from './geoLayers';
@@ -12,6 +12,7 @@ export interface SceneRig {
   weather: WeatherMode;
   applyWeather: (mode: WeatherMode) => void;
   applyLiveWeather: (info: LiveWeatherInfo) => void;
+  applyGraphics: (g: GraphicsSettings) => void;
   attachTerrain: (geo: LoadedGeoLayers, spline: TrackSpline) => void;
   updateEnvironment: (dt: number, focusPos: THREE.Vector3, elapsedSec: number) => void;
   updateCamera: (
@@ -355,7 +356,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       skyUniforms.uWindVec.value.set(0.014, 0.007);
 
       fog.color.set('#cfe4ea');
-      fog.density = 0.00058;
+      fog.density = 0.00058 / Math.max(0.55, currentDetailScale);
       hemiLight.color.set('#d2efff');
       hemiLight.groundColor.set('#445842');
       hemiLight.intensity = 1.02;
@@ -387,7 +388,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       skyUniforms.uWindVec.value.set(0.008, 0.005);
 
       fog.color.set('#0d2232');
-      fog.density = 0.00095;
+      fog.density = 0.00095 / Math.max(0.55, currentDetailScale);
       hemiLight.color.set('#376a8c');
       hemiLight.groundColor.set('#111d24');
       hemiLight.intensity = 0.72;
@@ -419,7 +420,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       skyUniforms.uWindVec.value.set(0.036, 0.015);
 
       fog.color.set('#5e757c');
-      fog.density = 0.00165;
+      fog.density = 0.00165 / Math.max(0.55, currentDetailScale);
       hemiLight.color.set('#9cbcc4');
       hemiLight.groundColor.set('#263630');
       hemiLight.intensity = 0.92;
@@ -439,6 +440,30 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       renderer.toneMappingExposure = 1.04;
       rebuildEnvMap('#334750', '#6d858c', '#24332c', '#d0e2e6', sDir);
     }
+  }
+
+  let currentDetailScale = 1.0;
+
+  function applyGraphics(g: GraphicsSettings): void {
+    const effQuality = g.powerSaver ? 'performance' : g.quality;
+    const maxPr = effQuality === 'performance' ? 1.0 : effQuality === 'balanced' ? 1.5 : 2.0;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPr));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+
+    const useShadows = !g.powerSaver && g.shadows && effQuality !== 'performance';
+    renderer.shadowMap.enabled = useShadows;
+    sunLight.castShadow = useShadows;
+    const shRes = effQuality === 'ultra' ? 2048 : 1024;
+    if (sunLight.shadow.mapSize.x !== shRes) {
+      sunLight.shadow.mapSize.set(shRes, shRes);
+      sunLight.shadow.map?.dispose();
+      sunLight.shadow.map = null;
+    }
+
+    currentDetailScale = Math.max(0.5, Math.min(1.5, g.detailPct / 100));
+    camera.far = Math.round(4500 * currentDetailScale + 2000);
+    camera.updateProjectionMatrix();
+    applyWeather(weather);
   }
 
   function applyLiveWeather(info: LiveWeatherInfo): void {
@@ -634,6 +659,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     },
     applyWeather,
     applyLiveWeather,
+    applyGraphics,
     attachTerrain,
     updateEnvironment,
     updateCamera,

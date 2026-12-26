@@ -116,8 +116,8 @@ export function stepPhysics(state: PhysicsState, input: PhysicsInput, dt: number
   state.monsoon = input.monsoon;
   state.elapsedSec += dt;
 
-  // Animate doors smoothly (~1.8s open/close)
-  const doorRate = 1 / 1.6;
+  // Animate doors smoothly (~2.2s open/close matching real Alstom sliding doors)
+  const doorRate = 1 / 2.2;
   if (state.doorProgress < state.doorTarget) {
     state.doorProgress = Math.min(state.doorTarget, state.doorProgress + doorRate * dt);
   } else if (state.doorProgress > state.doorTarget) {

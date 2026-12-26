@@ -281,6 +281,91 @@ interface AnimatedPassenger {
  * - Soft grounded contact shadow disc so every commuter feels physically anchored on the platform
  * - Varied natural poses (walking stride, looking down the track, holding phone/bag) + live sway/boarding animation
  */
+const faceMatCache = new Map<string, THREE.MeshStandardMaterial>();
+
+function getFaceMat(skinHex: number, isFemale: boolean): THREE.MeshStandardMaterial {
+  const faceKey = `face_${skinHex.toString(16)}_${isFemale ? 'f' : 'm'}`;
+  let faceMat = faceMatCache.get(faceKey);
+  if (faceMat) return faceMat;
+
+  const fc = document.createElement('canvas');
+  fc.width = 128;
+  fc.height = 128;
+  const fctx = fc.getContext('2d')!;
+  fctx.fillStyle = '#' + skinHex.toString(16).padStart(6, '0');
+  fctx.fillRect(0, 0, 128, 128);
+
+  const fGrad = fctx.createRadialGradient(64, 58, 10, 64, 64, 58);
+  fGrad.addColorStop(0, 'rgba(255, 224, 198, 0.28)');
+  fGrad.addColorStop(0.65, 'rgba(0, 0, 0, 0)');
+  fGrad.addColorStop(1, 'rgba(42, 22, 12, 0.24)');
+  fctx.fillStyle = fGrad;
+  fctx.fillRect(0, 0, 128, 128);
+
+  fctx.fillStyle = isFemale ? 'rgba(185, 72, 72, 0.18)' : 'rgba(165, 78, 62, 0.12)';
+  fctx.beginPath();
+  fctx.ellipse(46, 70, 9, 5, 0, 0, Math.PI * 2);
+  fctx.ellipse(82, 70, 9, 5, 0, 0, Math.PI * 2);
+  fctx.fill();
+
+  fctx.strokeStyle = '#1d1612';
+  fctx.lineWidth = isFemale ? 2.4 : 3.2;
+  fctx.lineCap = 'round';
+  fctx.beginPath();
+  fctx.moveTo(42, 50);
+  fctx.quadraticCurveTo(50, 46, 58, 49);
+  fctx.moveTo(70, 49);
+  fctx.quadraticCurveTo(78, 46, 86, 50);
+  fctx.stroke();
+
+  for (const ex of [50, 78]) {
+    fctx.fillStyle = '#f8f5f0';
+    fctx.beginPath();
+    fctx.ellipse(ex, 57, 6.2, 3.8, 0, 0, Math.PI * 2);
+    fctx.fill();
+    fctx.fillStyle = '#1c120d';
+    fctx.beginPath();
+    fctx.arc(ex, 57, 3.2, 0, Math.PI * 2);
+    fctx.fill();
+    fctx.fillStyle = '#ffffff';
+    fctx.beginPath();
+    fctx.arc(ex + 1.1, 55.9, 1.0, 0, Math.PI * 2);
+    fctx.fill();
+  }
+
+  fctx.strokeStyle = 'rgba(255, 232, 210, 0.34)';
+  fctx.lineWidth = 2.0;
+  fctx.beginPath();
+  fctx.moveTo(64, 54);
+  fctx.lineTo(64, 68);
+  fctx.stroke();
+  fctx.fillStyle = 'rgba(48, 24, 14, 0.42)';
+  fctx.beginPath();
+  fctx.ellipse(61, 70.5, 2.1, 1.4, 0, 0, Math.PI * 2);
+  fctx.ellipse(67, 70.5, 2.1, 1.4, 0, 0, Math.PI * 2);
+  fctx.fill();
+
+  fctx.strokeStyle = isFemale ? '#9b3c46' : '#7b3a34';
+  fctx.lineWidth = isFemale ? 3.2 : 2.6;
+  fctx.beginPath();
+  fctx.moveTo(55, 79);
+  fctx.quadraticCurveTo(64, 84.5, 73, 79);
+  fctx.stroke();
+
+  if (isFemale) {
+    fctx.fillStyle = '#b91c1c';
+    fctx.beginPath();
+    fctx.arc(64, 46, 1.6, 0, Math.PI * 2);
+    fctx.fill();
+  }
+
+  const fTex = new THREE.CanvasTexture(fc);
+  fTex.colorSpace = THREE.SRGBColorSpace;
+  faceMat = new THREE.MeshStandardMaterial({ map: fTex, roughness: 0.65, metalness: 0.02 });
+  faceMatCache.set(faceKey, faceMat);
+  return faceMat;
+}
+
 function buildPassenger(
   rand: () => number,
   g: PassengerGeos,
@@ -417,16 +502,16 @@ function buildPassenger(
     p.add(armP);
   }
 
-  // Neck, sculpted oval head, and varied hair style
+  // Neck, sculpted oval head WITH crisp painted human portrait face, and varied hair style
   const neck = new THREE.Mesh(g.neck, skinMat);
   neck.position.set(0, 1.41, 0);
   p.add(neck);
 
-  const head = new THREE.Mesh(g.head, skinMat);
+  const head = new THREE.Mesh(g.head, getFaceMat(skinMat.color.getHex(), isFemale));
   head.scale.set(0.92, 1.12, 1.0);
   head.position.set(0, 1.545, 0.01);
-  // Subtle natural head turn toward arriving train
-  head.rotation.y = (rand() - 0.5) * 0.45;
+  // Rotate -PI/2 so SphereGeometry UV center (u=0.5) faces strictly +Z forward toward camera/train!
+  head.rotation.y = -Math.PI / 2 + (rand() - 0.5) * 0.42;
   p.add(head);
 
   const hair = new THREE.Mesh(isFemale ? g.hairLong : g.hairShort, hairMat);

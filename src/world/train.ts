@@ -59,110 +59,211 @@ function fmtClock(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
-function makeFrontLedTexture(trainset: TrainsetInfo, destCode: string): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#070b0f';
-  ctx.fillRect(0, 0, 512, 128);
-  ctx.strokeStyle = '#00a8a8';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(3, 3, 506, 122);
-
-  ctx.fillStyle = '#48f5e6';
-  ctx.font = '800 44px Inter, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(trainset.name, 256, 46);
-
-  ctx.fillStyle = '#fbbf24';
-  ctx.font = '700 28px "Noto Sans Malayalam", Inter, sans-serif';
-  ctx.fillText(`${trainset.nameMl}  ·  ${destCode}`, 256, 94);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+function trainsetNum(info: TrainsetInfo): string {
+  const digits = info.id.replace(/\D+/g, '') || '13';
+  return digits.padStart(4, '0');
 }
 
-function makeBodyLiveryTexture(): THREE.CanvasTexture {
+function makeBodyLiveryTexture(coachLetter: 'A' | 'B' | 'C', info: TrainsetInfo): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
+  const num2 = (info.id.replace(/\D+/g, '') || '13').padStart(2, '0');
+  const lowerCode = `${coachLetter}0${num2}`;
+  const cantrailCode = `${coachLetter}1${num2}`;
 
-  // Pearl-white Alstom Metropolis aluminium shell with Kochi Metro turquoise wave & lemon-yellow accents
-  ctx.fillStyle = '#f2f6f7';
+  // Pearl-white / brushed aluminium Alstom Metropolis shell matching kmrl_hero.webp & kmrl_shutter.jpg
+  ctx.fillStyle = '#edf1f2';
   ctx.fillRect(0, 0, 512, 256);
+
+  // Dark cantrail header band right above doors/windows carrying coach number (e.g. C109 style!)
+  ctx.fillStyle = '#111820';
+  ctx.fillRect(0, 22, 512, 26);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '800 18px Inter, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(cantrailCode, 20, 35);
+  ctx.textAlign = 'right';
+  ctx.fillText(cantrailCode, 492, 35);
 
   // Dark flush panoramic window band
   ctx.fillStyle = '#0e1d24';
-  ctx.fillRect(0, 50, 512, 84);
+  ctx.fillRect(0, 50, 512, 82);
 
   // Signature Kochi Metro turquoise wave stripe
-  ctx.fillStyle = '#009e9c';
-  ctx.fillRect(0, 142, 512, 36);
+  ctx.fillStyle = '#00a3ad';
+  ctx.fillRect(0, 144, 512, 32);
   ctx.fillStyle = '#2dd4bf';
   ctx.beginPath();
-  ctx.moveTo(0, 168);
-  ctx.bezierCurveTo(140, 146, 360, 192, 512, 160);
-  ctx.lineTo(512, 180);
-  ctx.lineTo(0, 180);
+  ctx.moveTo(0, 166);
+  ctx.bezierCurveTo(140, 146, 360, 188, 512, 160);
+  ctx.lineTo(512, 176);
+  ctx.lineTo(0, 176);
   ctx.closePath();
   ctx.fill();
 
-  // Lemon-yellow accent line echoing real Kochi Metro coach interiors
+  // Crisp side car number & river name on the brushed lower panel (like A010 in kmrl_hero.webp!)
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '800 16px Inter, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(`${lowerCode} · ${info.name}`, 24, 198);
+  ctx.textAlign = 'right';
+  ctx.fillText(lowerCode, 488, 198);
+
+  // Lemon-yellow accent line
   ctx.fillStyle = '#facc15';
-  ctx.fillRect(0, 180, 512, 6);
+  ctx.fillRect(0, 176, 512, 5);
 
   // Lower metallic skirt
-  ctx.fillStyle = '#cfdadd';
-  ctx.fillRect(0, 212, 512, 44);
+  ctx.fillStyle = '#cdd6da';
+  ctx.fillRect(0, 214, 512, 42);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
 
-/** Iconic Kochi Metro turquoise front mask featuring swept elephant-tusk LED headlights! */
-function makeKochiFrontMaskTexture(isRear: boolean): THREE.CanvasTexture {
+/**
+ * Photo-accurate Kochi Metro turquoise nose mask (matching kmrl_hero.webp & kmrl_shutter.jpg):
+ * - Amber dot-matrix train number + destination LED INSIDE top windshield band (`0013  TRPT`)
+ * - Centered Malayalam + English river name on the glossy black V-bezel BELOW windshield
+ * - Teardrop dark headlight pods with segmented chevron LED dots (white front / red rear)
+ * - Ribbed dark lower bumper intake vents
+ */
+function makeKochiFrontMaskTexture(
+  isRear: boolean,
+  trainset: TrainsetInfo,
+  destCode: string
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#008c8a');
-  grad.addColorStop(0.55, '#00aba8');
-  grad.addColorStop(1, '#094c52');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
+  const num4 = trainsetNum(trainset);
 
-  // Dark panoramic windshield area
-  ctx.fillStyle = '#0a141a';
+  // Sleek metallic turquoise shell
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0, '#00b6c6');
+  grad.addColorStop(0.55, '#009fa8');
+  grad.addColorStop(1, '#085963');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Signature glossy black curved U/V windshield bezel wrapping glass + name area!
+  ctx.fillStyle = '#080e12';
   ctx.beginPath();
-  ctx.roundRect(20, 28, 216, 108, 22);
+  ctx.moveTo(84, 34);
+  ctx.quadraticCurveTo(256, 12, 428, 34);
+  ctx.quadraticCurveTo(458, 120, 412, 240);
+  ctx.quadraticCurveTo(340, 355, 256, 372);
+  ctx.quadraticCurveTo(172, 355, 100, 240);
+  ctx.quadraticCurveTo(54, 120, 84, 34);
+  ctx.closePath();
   ctx.fill();
 
-  // Iconic curved elephant-tusk LED headlight cluster
-  ctx.strokeStyle = isRear ? '#ff3b30' : '#fffdf2';
-  ctx.lineWidth = 14;
-  ctx.lineCap = 'round';
-  ctx.shadowColor = isRear ? '#ef4444' : '#fff3b0';
-  ctx.shadowBlur = 18;
+  // Inner laminated front glass pane reflection
+  const glassGrad = ctx.createLinearGradient(110, 68, 400, 232);
+  glassGrad.addColorStop(0, '#18323e');
+  glassGrad.addColorStop(0.5, '#0d1d26');
+  glassGrad.addColorStop(1, '#091318');
+  ctx.fillStyle = glassGrad;
   ctx.beginPath();
-  ctx.moveTo(52, 200);
-  ctx.quadraticCurveTo(32, 174, 28, 136);
-  ctx.stroke();
+  ctx.roundRect(102, 100, 308, 138, 20);
+  ctx.fill();
+
+  // Top amber dot-matrix LED display INSIDE windshield (exact kmrl_hero.webp look: `0013  TRPT`!)
+  ctx.fillStyle = '#040608';
   ctx.beginPath();
-  ctx.moveTo(204, 200);
-  ctx.quadraticCurveTo(224, 174, 228, 136);
-  ctx.stroke();
+  ctx.roundRect(114, 48, 284, 46, 8);
+  ctx.fill();
+  ctx.fillStyle = '#ff9f1c';
+  ctx.shadowColor = '#f59e0b';
+  ctx.shadowBlur = 10;
+  ctx.font = '800 30px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${num4}  ${destCode}`, 256, 72);
   ctx.shadowBlur = 0;
 
-  ctx.fillStyle = '#facc15';
-  ctx.fillRect(60, 224, 136, 8);
+  // Wiper silhouette resting cleanly across bottom of front glass
+  ctx.strokeStyle = '#1f2933';
+  ctx.lineWidth = 8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(256, 246);
+  ctx.lineTo(132, 224);
+  ctx.stroke();
+
+  // Centered Trainset River Name RIGHT below windshield on glossy black V-bezel (kmrl_shutter.jpg!)
+  ctx.fillStyle = '#e5f2f3';
+  ctx.font = '700 28px "Noto Sans Malayalam", Inter, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(trainset.nameMl, 256, 286);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 30px Inter, sans-serif';
+  ctx.fillText(trainset.name, 256, 324);
+
+  // Subtle decorative chevron bar (original geometric accent — no official KMRL logo copied)
+  ctx.strokeStyle = '#2dd4bf';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(222, 349);
+  ctx.lineTo(290, 349);
+  ctx.stroke();
+
+  // Teardrop dark headlight pods with segmented chevron LED dots (kmrl_hero.webp!)
+  const drawPod = (leftSide: boolean) => {
+    ctx.save();
+    if (!leftSide) {
+      ctx.translate(512, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.fillStyle = '#090e12';
+    ctx.beginPath();
+    ctx.moveTo(46, 336);
+    ctx.quadraticCurveTo(106, 356, 134, 412);
+    ctx.quadraticCurveTo(138, 434, 114, 434);
+    ctx.quadraticCurveTo(72, 412, 44, 354);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(203, 213, 225, 0.35)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Segmented LED dots curving like elephant tusks
+    ctx.fillStyle = isRear ? '#ff3b30' : '#f8fbff';
+    ctx.shadowColor = isRear ? '#ef4444' : '#e0f2fe';
+    ctx.shadowBlur = 12;
+    for (let i = 0; i < 8; i++) {
+      const t = i / 7;
+      const dx = 62 + t * 56;
+      const dy = 356 + Math.pow(t, 1.35) * 66;
+      ctx.beginPath();
+      ctx.arc(dx, dy, 6.2 - t * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+  drawPod(true);
+  drawPod(false);
+
+  // Dark ribbed lower bumper apron vents flanking the central Scharfenberg coupler!
+  ctx.fillStyle = '#11161b';
+  ctx.fillRect(0, 446, 512, 66);
+  ctx.fillStyle = '#2c353d';
+  for (let y = 456; y < 504; y += 10) {
+    ctx.fillRect(18, y, 108, 4);
+    ctx.fillRect(386, y, 108, 4);
+  }
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -211,10 +312,13 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
   const group = new THREE.Group();
   group.name = 'train-alstom-metropolis';
 
-  const bodyTex = makeBodyLiveryTexture();
-  const frontMaskTex = makeKochiFrontMaskTexture(false);
-  const rearMaskTex = makeKochiFrontMaskTexture(true);
-  const bodyMat = new THREE.MeshStandardMaterial({ map: bodyTex, roughness: 0.28, metalness: 0.26 });
+  const coachLetters: Array<'A' | 'B' | 'C'> = ['A', 'B', 'C'];
+  let bodyTexes = coachLetters.map((ch) => makeBodyLiveryTexture(ch, initialTrainset));
+  const bodyMats = bodyTexes.map(
+    (t) => new THREE.MeshStandardMaterial({ map: t, roughness: 0.28, metalness: 0.28 })
+  );
+  let frontMaskTex = makeKochiFrontMaskTexture(false, initialTrainset, 'TRPT');
+  let rearMaskTex = makeKochiFrontMaskTexture(true, initialTrainset, 'TRPT');
   const frontMaskMat = new THREE.MeshBasicMaterial({ map: frontMaskTex });
   const rearMaskMat = new THREE.MeshBasicMaterial({ map: rearMaskTex });
   const whiteShellMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f6, roughness: 0.25, metalness: 0.22 });
@@ -243,11 +347,6 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
     blending: THREE.AdditiveBlending,
   });
 
-  // Dynamic Front LED display
-  let ledTex = makeFrontLedTexture(initialTrainset, 'TRPT');
-  const ledMat = new THREE.MeshBasicMaterial({ map: ledTex });
-
-  // 3 Razor-Sharp Cab Console Screens (Left TCMS, Center Speedo, Right Platform CCTV)
   const tcmsCanvas = document.createElement('canvas');
   tcmsCanvas.width = 512;
   tcmsCanvas.height = 360;
@@ -331,7 +430,7 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
     const isLead = idx === 0;
     const isRear = idx === 2;
 
-    const body = new THREE.Mesh(bodyGeo, [bodyMat, bodyMat, roofMat, bogieMat, whiteShellMat, whiteShellMat]);
+    const body = new THREE.Mesh(bodyGeo, [bodyMats[idx], bodyMats[idx], roofMat, bogieMat, whiteShellMat, whiteShellMat]);
     body.position.set(0, 0.92 + coachH / 2, isLead ? -0.4 : isRear ? 0.4 : 0);
     body.castShadow = true;
     body.receiveShadow = true;
@@ -401,11 +500,7 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
       cg.add(coupler);
       if (isLead) leadExteriorMeshes.push(coupler);
 
-      const ledPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 0.34), ledMat);
-      ledPlane.position.set(0, 3.48, dir * (coachLen / 2 + 0.38));
-      if (isRear) ledPlane.rotation.y = Math.PI;
-      cg.add(ledPlane);
-      if (isLead) leadExteriorMeshes.push(ledPlane);
+      // (Train number & destination LED now renders inside the curved nose windshield bezel!)
 
       if (isLead) {
         // Volumetric headlight beam cones
@@ -781,13 +876,30 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
     if (cctvOverlayMesh) cctvOverlayMesh.visible = true;
   }
 
+  function refreshIdentityTextures(info: TrainsetInfo, destCode: string): void {
+    const oldFront = frontMaskTex;
+    const oldRear = rearMaskTex;
+    frontMaskTex = makeKochiFrontMaskTexture(false, info, destCode);
+    rearMaskTex = makeKochiFrontMaskTexture(true, info, destCode);
+    frontMaskMat.map = frontMaskTex;
+    rearMaskMat.map = rearMaskTex;
+    frontMaskMat.needsUpdate = true;
+    rearMaskMat.needsUpdate = true;
+    oldFront.dispose();
+    oldRear.dispose();
+
+    const oldBodies = bodyTexes;
+    bodyTexes = coachLetters.map((ch) => makeBodyLiveryTexture(ch, info));
+    bodyTexes.forEach((t, i) => {
+      bodyMats[i].map = t;
+      bodyMats[i].needsUpdate = true;
+    });
+    oldBodies.forEach((t) => t.dispose());
+  }
+
   function setTrainset(info: TrainsetInfo): void {
     currentTrainset = info;
-    const oldTex = ledTex;
-    ledTex = makeFrontLedTexture(info, lastDestCode);
-    ledMat.map = ledTex;
-    ledMat.needsUpdate = true;
-    oldTex.dispose();
+    refreshIdentityTextures(info, lastDestCode);
   }
 
   function setWeather(mode: WeatherMode): void {
@@ -852,11 +964,7 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
 
     if (input.nextStation.code !== lastDestCode) {
       lastDestCode = input.nextStation.code;
-      const oldTex = ledTex;
-      ledTex = makeFrontLedTexture(currentTrainset, lastDestCode);
-      ledMat.map = ledTex;
-      ledMat.needsUpdate = true;
-      oldTex.dispose();
+      refreshIdentityTextures(currentTrainset, lastDestCode);
     }
 
     // Refresh cockpit displays cleanly at ~8 Hz when in Cab view
@@ -872,10 +980,9 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
 
   function dispose(): void {
     cabRig?.dispose();
-    bodyTex.dispose();
+    bodyTexes.forEach((t) => t.dispose());
     frontMaskTex.dispose();
     rearMaskTex.dispose();
-    ledTex.dispose();
     tcmsTex.dispose();
     speedoTex.dispose();
     cctvTex.dispose();
@@ -883,7 +990,7 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
     cctvRT.dispose();
     cctvScreenMat.dispose();
     brakeGaugeTex.dispose();
-    bodyMat.dispose();
+    bodyMats.forEach((m) => m.dispose());
     frontMaskMat.dispose();
     rearMaskMat.dispose();
     whiteShellMat.dispose();
@@ -898,7 +1005,6 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
     headlightMat.dispose();
     taillightMat.dispose();
     coneMat.dispose();
-    ledMat.dispose();
     bodyGeo.dispose();
     roofPodGeo.dispose();
     bogieGeo.dispose();

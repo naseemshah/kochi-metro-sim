@@ -34,6 +34,8 @@ export class SoundEngine {
   private rumbleFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
   private lastAtpBeepTime = 0;
+  private hornBuffer: AudioBuffer | null = null;
+  private hornLoading = false;
 
   // Strict single-channel FIFO PA queue
   private paQueue: QueuedAnnouncement[] = [];
@@ -138,6 +140,7 @@ export class SoundEngine {
       rainSrc.start();
 
       this.unlocked = true;
+      void this.loadHornBuffer();
     } catch {
       // Web Audio unavailable — fail silently
     }
@@ -311,9 +314,37 @@ export class SoundEngine {
     }
   }
 
+  private async loadHornBuffer(): Promise<void> {
+    if (this.hornLoading || this.hornBuffer || !this.ctx) return;
+    this.hornLoading = true;
+    try {
+      const resp = await fetch('/audio/horn.mp3');
+      if (!resp.ok) return;
+      const arr = await resp.arrayBuffer();
+      if (this.ctx) {
+        this.hornBuffer = await this.ctx.decodeAudioData(arr);
+      }
+    } catch {
+      // keep synthesized fallback
+    } finally {
+      this.hornLoading = false;
+    }
+  }
+
   playHorn(): void {
     this.unlock();
     if (!this.ctx || !this.masterGain || this.muted) return;
+    if (this.hornBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.hornBuffer;
+      const g = this.ctx.createGain();
+      g.gain.value = 0.72;
+      src.connect(g);
+      g.connect(this.masterGain);
+      src.start();
+      return;
+    }
+    void this.loadHornBuffer();
     this.playTone(349.23, 0.55, 0.22, 'sawtooth', 0);
     this.playTone(440.0, 0.55, 0.15, 'sawtooth', 0);
     this.playTone(349.23, 0.45, 0.17, 'triangle', 0.02);
@@ -384,13 +415,13 @@ export class SoundEngine {
       }
 
       if (!this.muted) {
-        // 1. Optional door chime played strictly BEFORE door voice clip
+        // 1. Optional door chime played strictly BEFORE door voice clip (tight 80ms lead-in!)
         if (precedeWithDoorChime && (kind === 'doors_open' || kind === 'doors_closing')) {
           const chimeKey = kind === 'doors_open' ? 'chime_open' : 'chime_close';
           const ok = await this.playAudioFile(chimeKey, token);
           if (!ok) await this.playCleanBell(kind === 'doors_open' ? 'door_open' : 'door_close');
           if (token !== this.paAbortToken) break;
-          await new Promise((r) => window.setTimeout(r, 180));
+          await new Promise((r) => window.setTimeout(r, 80));
         }
 
         // 2. Play pre-made neural trilingual MP3 file when available

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import type { StationData } from '../types';
 
 export type AnnouncementKind = 'next' | 'arriving' | 'doors_open' | 'doors_closing' | 'welcome';

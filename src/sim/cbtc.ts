@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import { TRAIN_CONSTANTS } from './physics';
 import type { TrackSpline } from './spline';
 

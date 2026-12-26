@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
@@ -16,6 +17,7 @@ import {
   type VehicleKind,
   type VehicleRig,
 } from './vehicles';
+import { buildSculptedCoachGeos, makeRealKochiCoachSideTex } from './metroCoachGeometry';
 
 export interface OsmCorridorData {
   meta: {
@@ -75,48 +77,7 @@ function mulberry32(seed: number): () => number {
 }
 
 function makeAiTrainSideTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 192;
-  const ctx = canvas.getContext('2d')!;
-  // Brushed pearl-silver stainless Alstom Metropolis flank matching ie_kochi_coach.jpg
-  ctx.fillStyle = '#dde3e6';
-  ctx.fillRect(0, 0, 512, 192);
-  // Dark upper cantrail stripe
-  ctx.fillStyle = '#121920';
-  ctx.fillRect(0, 12, 512, 22);
-  // 3 recessed flush sliding double doors + 4 rectangular dark tinted side windows
-  for (const wx of [24, 152, 286, 418]) {
-    ctx.fillStyle = '#0f1d24';
-    ctx.beginPath();
-    ctx.roundRect(wx, 44, 68, 62, 6);
-    ctx.fill();
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  }
-  for (const dx of [98, 228, 362]) {
-    ctx.fillStyle = '#cfd7db';
-    ctx.fillRect(dx, 36, 48, 128);
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(dx, 36, 48, 128);
-    ctx.fillStyle = '#0f1d24';
-    ctx.fillRect(dx + 6, 46, 15, 50);
-    ctx.fillRect(dx + 27, 46, 15, 50);
-    ctx.fillStyle = '#009e9c';
-    ctx.fillRect(dx + 22.5, 36, 3, 128);
-  }
-  // Subtle lower skirt line & turquoise wave accent
-  ctx.fillStyle = '#00a1a8';
-  ctx.fillRect(0, 128, 512, 16);
-  ctx.fillStyle = '#facc15';
-  ctx.fillRect(0, 144, 512, 3);
-  ctx.fillStyle = '#bcc6cb';
-  ctx.fillRect(0, 166, 512, 26);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return makeRealKochiCoachSideTex('B104', 'B004 · NARMADA', false);
 }
 
 function makeAiTrainFrontTexture(isRear: boolean): THREE.CanvasTexture {
@@ -437,10 +398,21 @@ function makeCurvedPalmTrunkGeo(): THREE.BufferGeometry {
 export function buildScenery(
   spline: TrackSpline,
   osmData: OsmCorridorData | null,
-  geoLayers: LoadedGeoLayers | null = null
+  geoLayers: LoadedGeoLayers | null = null,
+  exclusionZones: Array<{ x: number; z: number; r: number }> = []
 ): ScenerySystem {
   const group = new THREE.Group();
   group.name = 'scenery-stream';
+
+  const isExcluded = (px: number, pz: number): boolean => {
+    for (let i = 0; i < exclusionZones.length; i++) {
+      const z = exclusionZones[i];
+      const dx = px - z.x;
+      const dz = pz - z.z;
+      if (dx * dx + dz * dz < z.r * z.r) return true;
+    }
+    return false;
+  };
 
   const maxChunk = Math.floor(spline.totalLengthM / CHUNK_SIZE_M);
   const loadedChunks = new Map<number, ChunkHandle>();
@@ -478,6 +450,9 @@ export function buildScenery(
         if (z > maxZ) maxZ = z;
       }
       const areaApprox = (maxX - minX) * (maxZ - minZ);
+      const cxApprox = (minX + maxX) * 0.5;
+      const czApprox = (minZ + maxZ) * 0.5;
+      if (isExcluded(cxApprox, czApprox)) continue;
       const roofStyle = h <= 8.0 && areaApprox >= 30 && areaApprox <= 210 && cidx !== 3 && cidx !== 1 ? 1 : 0;
       pushChunk(bldgByChunk, sApprox, { sApprox, h, cidx, roofStyle, flat });
     }
@@ -488,6 +463,14 @@ export function buildScenery(
 
   if (geoLayers?.msBuildings?.length) {
     for (const [sApprox, h, cidx, roofStyle, flat] of geoLayers.msBuildings) {
+      let cxApprox = 0;
+      let czApprox = 0;
+      const n = flat.length >> 1;
+      for (let i = 0; i < n; i++) {
+        cxApprox += flat[i * 2];
+        czApprox += flat[i * 2 + 1];
+      }
+      if (n > 0 && isExcluded(cxApprox / n, czApprox / n)) continue;
       pushChunk(bldgByChunk, sApprox, { sApprox, h, cidx, roofStyle, flat });
     }
   }
@@ -665,76 +648,74 @@ export function buildScenery(
     });
   }
 
-  // Animated oncoming AI Alstom Metropolis Kochi Metro trains
+  // Animated oncoming AI Alstom Metropolis Kochi Metro trains (sculpted rounded stainless coaches!)
   const aiSideTex = makeAiTrainSideTexture();
   const aiFrontTex = makeAiTrainFrontTexture(false);
   const aiRearTex = makeAiTrainFrontTexture(true);
   const aiSideMat = new THREE.MeshPhysicalMaterial({
     map: aiSideTex,
     roughness: 0.24,
-    metalness: 0.28,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.16,
+    metalness: 0.56,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.2,
   });
-  const aiRoofMat = new THREE.MeshStandardMaterial({ color: 0xd6e0e2, roughness: 0.56, metalness: 0.24 });
-  const aiFrontMat = new THREE.MeshBasicMaterial({ map: aiFrontTex });
-  const aiRearMat = new THREE.MeshBasicMaterial({ map: aiRearTex });
-  const aiTurqMat = new THREE.MeshPhysicalMaterial({
-    color: 0x009e9c,
+  const aiShellMat = new THREE.MeshPhysicalMaterial({
+    color: 0xd8dfe2,
     roughness: 0.26,
-    metalness: 0.26,
-    clearcoat: 0.7,
+    metalness: 0.55,
+    clearcoat: 0.45,
   });
-  const aiGangwayMat = new THREE.MeshStandardMaterial({ color: 0x99a4aa, roughness: 0.68, metalness: 0.25 });
-  const aiBogieMat = new THREE.MeshStandardMaterial({ color: 0x263138, roughness: 0.82, metalness: 0.48 });
-  const aiCoachGeo = new THREE.BoxGeometry(2.7, 2.95, 21.25);
-  const aiPodGeo = new THREE.BoxGeometry(1.9, 0.32, 4.4);
-  const aiNoseGeo = new THREE.BoxGeometry(2.68, 2.86, 0.9);
+  const aiRoofMat = new THREE.MeshStandardMaterial({ color: 0xd0d8dc, roughness: 0.46, metalness: 0.34 });
+  const aiFrontMat = new THREE.MeshBasicMaterial({ map: aiFrontTex, side: THREE.DoubleSide });
+  const aiRearMat = new THREE.MeshBasicMaterial({ map: aiRearTex, side: THREE.DoubleSide });
+  const aiTurqMat = new THREE.MeshPhysicalMaterial({
+    color: 0x00a4ad,
+    roughness: 0.2,
+    metalness: 0.16,
+    clearcoat: 0.85,
+  });
+  const aiGangwayMat = new THREE.MeshStandardMaterial({ color: 0x2c343a, roughness: 0.78, metalness: 0.22 });
+  const aiBogieMat = new THREE.MeshStandardMaterial({ color: 0x1d252b, roughness: 0.82, metalness: 0.48 });
+  const aiSculpted = buildSculptedCoachGeos(20.6);
   const aiBogieGeo = new THREE.BoxGeometry(2.2, 0.65, 2.6);
-  const aiGwGeo = new THREE.BoxGeometry(2.58, 2.86, 0.78);
   const aiTrains: AiTrain[] = [];
-
-  const coachMatMid = [aiSideMat, aiSideMat, aiRoofMat, aiBogieMat, aiGangwayMat, aiGangwayMat];
-  const coachMatLead = [aiSideMat, aiSideMat, aiRoofMat, aiBogieMat, aiFrontMat, aiGangwayMat];
-  const coachMatRear = [aiSideMat, aiSideMat, aiRoofMat, aiBogieMat, aiGangwayMat, aiRearMat];
 
   for (let ti = 0; ti < 3; ti++) {
     const coaches: THREE.Group[] = [];
     for (let ci = 0; ci < 3; ci++) {
       const c = new THREE.Group();
-      const matSet = ci === 0 ? coachMatLead : ci === 2 ? coachMatRear : coachMatMid;
-      const b = new THREE.Mesh(aiCoachGeo, matSet);
-      b.position.y = 2.4;
-      c.add(b);
+      const shell = new THREE.Mesh(aiSculpted.shellGeo, aiShellMat);
+      const flank = new THREE.Mesh(aiSculpted.sidePanelGeo, aiSideMat);
+      const skirt = new THREE.Mesh(aiSculpted.skirtGeo, aiBogieMat);
+      skirt.position.set(0, 0.86, 0);
+      c.add(shell, flank, skirt);
       for (const rz of [-5.2, 5.2]) {
-        const pod = new THREE.Mesh(aiPodGeo, aiRoofMat);
-        pod.position.set(0, 3.98, rz);
+        const pod = new THREE.Mesh(aiSculpted.roofPodGeo, aiRoofMat);
+        pod.position.set(0, 3.88, rz);
         c.add(pod);
       }
       for (const bz of [-6.5, 6.5]) {
         const bg = new THREE.Mesh(aiBogieGeo, aiBogieMat);
-        bg.position.set(0, 0.56, bz);
+        bg.position.set(0, 0.52, bz);
         c.add(bg);
       }
-      if (ci === 0) {
-        const noseCap = new THREE.Mesh(aiNoseGeo, [aiTurqMat, aiTurqMat, aiTurqMat, aiBogieMat, aiFrontMat, aiTurqMat]);
-        noseCap.position.set(0, 2.38, 10.65);
-        noseCap.rotation.x = -0.06;
-        c.add(noseCap);
-      }
-      if (ci === 2) {
-        const tailCap = new THREE.Mesh(aiNoseGeo, [aiTurqMat, aiTurqMat, aiTurqMat, aiBogieMat, aiTurqMat, aiRearMat]);
-        tailCap.position.set(0, 2.38, -10.65);
-        tailCap.rotation.x = 0.06;
-        c.add(tailCap);
+      if (ci === 0 || ci === 2) {
+        const cab = new THREE.Group();
+        cab.position.set(0, 0, ci === 0 ? 10.1 : -10.1);
+        if (ci === 2) cab.rotation.y = Math.PI;
+        cab.add(
+          new THREE.Mesh(aiSculpted.noseGeo, aiTurqMat),
+          new THREE.Mesh(aiSculpted.noseFaceGeo, ci === 0 ? aiFrontMat : aiRearMat)
+        );
+        c.add(cab);
       }
       group.add(c);
       coaches.push(c);
     }
-    // Detached spline-anchored accordion gangways stay 100% flush-coupled on sharp curves!
+    // Detached spline-anchored rounded accordion gangways stay flush on sharp curves!
     const gangways: THREE.Mesh[] = [];
     for (let gi = 0; gi < 2; gi++) {
-      const gw = new THREE.Mesh(aiGwGeo, aiGangwayMat);
+      const gw = new THREE.Mesh(aiSculpted.bellowsGeo, aiGangwayMat);
       group.add(gw);
       gangways.push(gw);
     }
@@ -908,6 +889,7 @@ export function buildScenery(
       const dist = 16.5 + rand() * 88;
       const tx = pose.x + pose.rx * (side * dist - 1.85);
       const tz = pose.z + pose.rz * (side * dist - 1.85);
+      if (isExcluded(tx, tz)) continue;
 
       if (geoLayers) {
         const lc = geoLayers.sampleLandCover(tx, tz);
@@ -1086,7 +1068,7 @@ export function buildScenery(
         );
         const pose = spline.sampleAt(gs);
         const oppShift = oppIsMainTrack ? 0 : -spline.getTrackCentreAt(gs);
-        gw.position.set(pose.x + pose.rx * oppShift, pose.y + 2.38, pose.z + pose.rz * oppShift);
+        gw.position.set(pose.x + pose.rx * oppShift, pose.y, pose.z + pose.rz * oppShift);
         gw.rotation.order = 'YXZ';
         gw.rotation.y = oppIsMainTrack ? pose.yaw : pose.yaw + Math.PI;
         gw.rotation.x = oppIsMainTrack ? -pose.pitch : pose.pitch;
@@ -1174,17 +1156,21 @@ export function buildScenery(
     aiFrontTex.dispose();
     aiRearTex.dispose();
     aiSideMat.dispose();
+    aiShellMat.dispose();
     aiRoofMat.dispose();
     aiFrontMat.dispose();
     aiRearMat.dispose();
     aiTurqMat.dispose();
     aiGangwayMat.dispose();
     aiBogieMat.dispose();
-    aiCoachGeo.dispose();
-    aiPodGeo.dispose();
-    aiNoseGeo.dispose();
+    aiSculpted.shellGeo.dispose();
+    aiSculpted.sidePanelGeo.dispose();
+    aiSculpted.skirtGeo.dispose();
+    aiSculpted.noseGeo.dispose();
+    aiSculpted.noseFaceGeo.dispose();
+    aiSculpted.roofPodGeo.dispose();
+    aiSculpted.bellowsGeo.dispose();
     aiBogieGeo.dispose();
-    aiGwGeo.dispose();
   }
 
   function setChunkRadius(r: number): void {

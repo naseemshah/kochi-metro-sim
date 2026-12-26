@@ -2,11 +2,12 @@
 
 An unofficial 3D browser driving simulator for Kochi Metro's elevated **Blue Line (Phase I)** between **Aluva** and **Thrippunithura Terminal** (~27.9 km, 25 stations), built with **TypeScript (strict) · Vite · Three.js (WebGL2) · Tailwind CSS · Web Audio API**.
 
-> **Unofficial Fan Prototype — Entertainment Only.** Not affiliated with Kochi Metro Rail Limited (KMRL). Not a training, operational, or navigation tool. No KMRL logos, Tata Elxsi station artwork, or copyrighted KMRL audio recordings are included.
+> **Unofficial Fan Prototype — Entertainment Only.** Not affiliated with Kochi Metro Rail Limited (KMRL) or any depicted landmark owner. Not a training, operational, or navigation tool. No official KMRL logos, Tata Elxsi station murals, or copyrighted KMRL audio recordings are included.
 
 ## Features
 
 - **Real-world Kochi corridor:** 25 ordered stations, **Aluva ↔ Thrippunithura** bidirectional driving (`Demo`, `Full 25`, `Return 25`), Quick Start station picker, and a zoomable **full-screen interactive corridor map** with layer toggles and click-to-spawn.
+- **22 real-world corridor landmarks & Muttom Depot:** Aluva/Tripunithura end buffers & Kerala heritage terminal motifs, Aluva/Edappally/Palarivattom/Vyttila flyovers, **Ambattukavu–Muttom Depot** (ramp viaduct, 10-track yard, solar shed, OCC, 5 parked trainsets), HMT/Kalamassery industrial stretch, CUSAT gate, **LuLu Mall + skywalk + Kochi Marriott (84 m + helipad)**, Changampuzha Park pavilion/amphitheater, Phase 2 Pink Line under-construction junction + rotating crane, **JLN International Stadium**, Ernakulam Town (`ERN`) & Ernakulam Junction (`ERS`) electrified broad-gauge railways + balanced cantilever bridge, Lisie Hospital, **Seematti flagship bend**, Centre Square Mall & The Chennai Silks skybridge, **Maharaja's College Ground & brick campus**, GCDA & Rajiv Gandhi Indoor Stadium, **Vyttila Mobility Hub + Water Metro jetty & bobbing catamarans**, Kaniyampuzha River bridge, **Choice Paradise (137 m, 40 floors + helipad)**, and parallel Tripunithura Railway Station.
 - **Multi-source open geospatial data (~1.5 MB):**
   - OpenStreetMap (`relation/7752157`, 3,762 buildings, 1,744 roads, 13 waterways, 32 parks)
   - Microsoft Global ML Building Footprints (337 deduplicated western-corridor footprints)
@@ -38,7 +39,7 @@ npm run dev   # Local dev server
 | `C` | Cycle Camera (`Cab` / `Chase` / `Trackside`) |
 | `H` | Horn |
 | `M` | Mute Audio |
-| `Esc` | Settings Drawer |
+| `Esc` | Pause / Resume (Settings via gear icon) |
 
 ## Data Pipeline
 
@@ -48,5 +49,5 @@ npm run dev   # Local dev server
 
 ## Licensing
 
-- **Original code (`src/`, `scripts/`, `index.html`, `README.md`):** **MIT** — see [LICENSE](LICENSE).
-- **Third-party datasets & audio:** See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for exact ODbL 1.0 (OSM & Microsoft), Copernicus DEM, CC BY 4.0 (ESA WorldCover & Open-Meteo), and TTS audio notices.
+- **Original code, shaders, procedural 3D models, landmarks, textures & docs (`src/`, `scripts/`, `index.html`, `README.md`):** **GNU GPL v3.0 or later (`GPL-3.0-or-later`)** — see [LICENSE](LICENSE).
+- **Third-party datasets, npm deps & audio:** See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for exact ODbL 1.0 (OSM & Microsoft), Copernicus DEM, CC BY 4.0 (ESA WorldCover & Open-Meteo), CC0 1.0 (`horn.mp3`), and TTS audio notices.

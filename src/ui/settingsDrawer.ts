@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import type { CameraMode, GraphicsQuality, GraphicsSettings, TrainsetInfo, WeatherMode } from '../types';
 import type { AnnouncementLangMode } from '../audio/announcements';
 

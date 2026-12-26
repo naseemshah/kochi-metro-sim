@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import type { CameraMode, GameMode, Notch, RunSummary, StationData, StationScore, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import type { AnnouncementPayload } from '../audio/announcements';
@@ -179,8 +180,8 @@ export class HudController {
         </div>
       </div>
 
-      <!-- Stop Score Toast (compact single-line pill, clears cleanly in 3.2s) -->
-      <div id="hud-toast" class="fixed top-[116px] left-1/2 -translate-x-1/2 transition-all duration-300 opacity-0 -translate-y-2 pointer-events-none"></div>
+      <!-- Stop Score Toast (compact pill strictly centered via inline transform to avoid Tailwind v4 double-translate!) -->
+      <div id="hud-toast" class="fixed top-[148px] left-1/2 transition-all duration-300 opacity-0 pointer-events-none" style="transform: translate(-50%, -8px)"></div>
 
       <!-- Contextual Platform Alignment Bar (-15m to +15m, positioned cleanly below top pill so cab screens stay 100% clear!) -->
       <div id="hud-align-wrap" class="fixed top-[124px] left-1/2 -translate-x-1/2 transition-opacity duration-300 opacity-0 pointer-events-none">

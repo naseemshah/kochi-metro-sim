@@ -3,6 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "description": "Unofficial fan prototype 3D Kochi Metro Blue Line driving simulator (entertainment only)",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "dev": "vite",

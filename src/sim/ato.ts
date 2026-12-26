@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import type { Notch } from '../types';
 import type { CbtcStatus } from './cbtc';
 import { TRAIN_CONSTANTS, type PhysicsState } from './physics';

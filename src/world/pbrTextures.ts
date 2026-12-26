@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
 
 /** Deterministic PRNG so PBR maps are identical across reloads. */

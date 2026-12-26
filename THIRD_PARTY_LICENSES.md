@@ -1,27 +1,38 @@
 # Third-Party Licenses & Data Attributions
 
-Because this project bundles real-world open geographic datasets alongside
-original MIT-licensed source code, **those datasets cannot legally be
-relicensed as MIT**. Each component stays under its own compatible license:
+Original source code, WebGL shaders, procedural 3D models and scenery/landmark
+geometry, procedural textures, build scripts, and documentation in this
+repository are licensed under the **GNU General Public License v3.0 or later
+(`GPL-3.0-or-later`)** — see [LICENSE](LICENSE).
 
-| Path | Origin | License | Obligations |
+Because this project bundles real-world open geographic datasets and third-party
+dependencies alongside GPL-3.0-or-later code, **we cannot legally relicense
+third-party copyright works under GPL-3.0-or-later**. Each component retains its
+upstream license as documented below:
+
+| Path | Origin | License | GPL-3.0-or-later Compatibility & Obligations |
 | --- | --- | --- | --- |
-| `src/`, `scripts/`, `index.html`, `README.md` | Original project code | **MIT** (see `LICENSE`) | Preserve copyright & permission notice |
-| `data/raw/export.geojson`, `public/data/osm_corridor.json`, `data/processed/track_blue_line.json`, `public/data/track_blue_line.json`, `data/processed/stations.json`, `public/data/stations.json` | [OpenStreetMap](https://www.openstreetmap.org/copyright) | **ODbL 1.0** | Attribution (`© OpenStreetMap contributors`) & share-alike for derivative databases |
-| `public/data/ms_buildings.json` | [Microsoft Global ML Building Footprints](https://github.com/microsoft/GlobalMLBuildingFootprints) | **ODbL 1.0** | Attribution (`Microsoft footprints (ODbL)`) & share-alike for derivative databases |
-| `public/data/dem_kochi.bin`, `public/data/geo_meta.json` | [Copernicus GLO-30 DEM](https://registry.opendata.aws/copernicus-dem/) | **Copernicus DEM License** | Free, full, open; attribute `© DLR and Airbus` |
-| `public/data/worldcover_kochi.bin` | [ESA WorldCover 10 m 2021 v200](https://esa-worldcover.org/) | **CC BY 4.0** | Attribution required |
+| `src/`, `scripts/`, `index.html`, `README.md` (incl. procedural 3D scenery, landmarks, depot, stations, rolling stock, shaders, textures) | Original project work | **GPL-3.0-or-later** (see [LICENSE](LICENSE)) | Copyleft: derivative works distributed must remain GPL-3.0-or-later with source code available |
+| `public/audio/chime*.mp3` | Synthesized acoustic bell tones generated procedurally | **GPL-3.0-or-later / CC0** (original) | Same as project |
+| `public/audio/horn.mp3` | Trimmed & pitch-shifted from [Wikimedia Commons `File:Nathan_P5.ogg`](https://commons.wikimedia.org/wiki/File:Nathan_P5.ogg) | **CC0 1.0 Public Domain** | Fully compatible with GPL-3.0-or-later |
+| `data/raw/export.geojson`, `public/data/osm_corridor.json`, `data/processed/track_blue_line.json`, `public/data/track_blue_line.json`, `data/processed/stations.json`, `public/data/stations.json` | [OpenStreetMap](https://www.openstreetmap.org/copyright) | **ODbL 1.0** | **Separate database license** (not relicensed as GPL). Treated as an independent database / Produced Work; keep `© OpenStreetMap contributors` attribution & share-alike on derivative databases |
+| `public/data/ms_buildings.json` | [Microsoft Global ML Building Footprints](https://github.com/microsoft/GlobalMLBuildingFootprints) | **ODbL 1.0** | **Separate database license**; keep `Microsoft footprints (ODbL)` attribution & share-alike on derivative databases |
+| `public/data/dem_kochi.bin`, `public/data/geo_meta.json` | [Copernicus GLO-30 DEM](https://registry.opendata.aws/copernicus-dem/) | **Copernicus DEM License** | Free, full, open; attribute `© DLR and Airbus` (not relicensed as GPL) |
+| `public/data/worldcover_kochi.bin` | [ESA WorldCover 10 m 2021 v200](https://esa-worldcover.org/) | **CC BY 4.0** | One-way compatible with GPL-3.0; attribution required |
 | Live Weather API (`src/world/weatherApi.ts`) | [Open-Meteo.com](https://open-meteo.com/) | **CC BY 4.0** | Attribution required (`Weather: Open-Meteo.com`) |
-| `data/raw/dpr_profiles.json`, `data/processed/trainsets.json` | Public engineering figures & river trainset names from Kochi Metro DPR (Aug 2011) | Factual data (unrestricted facts; attributed) | Keep unofficial prototype disclaimer |
-| `public/audio/chime*.mp3` | Synthesized acoustic bell tones generated procedurally | **MIT / CC0** (original) | — |
-| `public/audio/horn.mp3` | Trimmed & pitch-shifted from [Wikimedia Commons `File:Nathan_P5.ogg`](https://commons.wikimedia.org/wiki/File:Nathan_P5.ogg) | **CC0 1.0 Public Domain** | None required (credited courtesy) |
-| `public/audio/welcome.mp3`, `doors_*.mp3`, `stations/*.mp3` | Synthesized neural speech generated via `edge-tts` (Microsoft Edge Read Aloud service) | **Caution — Not MIT!** | Subject to Microsoft service terms; **not relicensed under MIT**. Before strict FOSS redistribution, replace with locally generated open-weights TTS (e.g. Piper / Coqui) or your own recorded clips |
-| npm packages (`three`, `vite`, `tailwindcss`, `vitest`) | Respective authors | **MIT** | Compatible with MIT |
-| npm package (`typescript`) | Microsoft | **Apache-2.0** | Compatible with MIT |
+| `data/raw/dpr_profiles.json`, `data/processed/trainsets.json` | Public engineering figures & river trainset names from Kochi Metro DPR (Aug 2011) | Factual data (attributed) | Keep unofficial prototype disclaimer |
+| `public/audio/welcome.mp3`, `doors_*.mp3`, `stations/*.mp3` | Synthesized neural speech generated via `edge-tts` (Microsoft Edge Read Aloud service) | **Caution — Not GPL-3.0!** | Subject to Microsoft service terms; **not covered by GPL-3.0-or-later**. Before strict GPL-only redistribution, replace with locally generated open-weights TTS (e.g. Piper / Coqui) or your own recorded clips |
+| npm packages (`three`, `vite`, `tailwindcss`, `vitest`) | Respective authors | **MIT** | Fully compatible with GPL-3.0-or-later |
+| npm package (`typescript`) | Microsoft | **Apache-2.0** | Fully compatible with GPL-3.0-or-later |
 
-## Trademarks & Fan Prototype Notice
+## Trademarks, Landmarks & Fan Prototype Notice
 
-This is an unofficial fan-made entertainment prototype. "Kochi Metro" and
-train/station names are referenced solely to depict real-world public transit
-geography; KMRL's official logo, Tata Elxsi proprietary station artwork, and
-official KMRL audio recordings are not included.
+This is an unofficial fan-made entertainment prototype. "Kochi Metro", station
+names, river trainset names, and corridor landmark names (such as `LuLu Mall`,
+`Kochi Marriott`, `SEEMATTI`, `Centre Square Mall`, `The Chennai Silks`, `CUSAT`,
+`Lisie Hospital`, `GCDA Complex`, `Rajiv Gandhi Indoor Stadium`,
+`Vyttila Mobility Hub`, `Choice Paradise`, and Indian Railways station names)
+are depicted solely as nominative geographic/architectural references using
+original procedural 3D geometry and typography. No affiliation or endorsement is
+implied. Official KMRL logos, Tata Elxsi proprietary station murals, third-party
+trademark logo files, and copyrighted KMRL audio recordings are not included.

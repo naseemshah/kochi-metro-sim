@@ -1,9 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
 import type { CameraMode, Notch, StationData, TrainsetInfo, WeatherMode } from '../types';
 import { NOTCH_LABELS } from '../types';
 import { TRAIN_CONSTANTS } from '../sim/physics';
 import type { TrackSpline } from '../sim/spline';
 import { buildCabCockpit, type CabCockpitRig } from './cabCockpit';
+import { buildSculptedCoachGeos, makeRealKochiCoachSideTex } from './metroCoachGeometry';
 
 export interface TrainUpdateInput {
   s: number;
@@ -65,65 +67,10 @@ function trainsetNum(info: TrainsetInfo): string {
 }
 
 function makeBodyLiveryTexture(coachLetter: 'A' | 'B' | 'C', info: TrainsetInfo): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
   const num2 = (info.id.replace(/\D+/g, '') || '13').padStart(2, '0');
   const lowerCode = `${coachLetter}0${num2}`;
   const cantrailCode = `${coachLetter}1${num2}`;
-
-  // Pearl-white / brushed aluminium Alstom Metropolis shell matching kmrl_hero.webp & kmrl_shutter.jpg
-  ctx.fillStyle = '#edf1f2';
-  ctx.fillRect(0, 0, 512, 256);
-
-  // Dark cantrail header band right above doors/windows carrying coach number (e.g. C109 style!)
-  ctx.fillStyle = '#111820';
-  ctx.fillRect(0, 22, 512, 26);
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = '800 18px Inter, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(cantrailCode, 20, 35);
-  ctx.textAlign = 'right';
-  ctx.fillText(cantrailCode, 492, 35);
-
-  // Dark flush panoramic window band
-  ctx.fillStyle = '#0e1d24';
-  ctx.fillRect(0, 50, 512, 82);
-
-  // Signature Kochi Metro turquoise wave stripe
-  ctx.fillStyle = '#00a3ad';
-  ctx.fillRect(0, 144, 512, 32);
-  ctx.fillStyle = '#2dd4bf';
-  ctx.beginPath();
-  ctx.moveTo(0, 166);
-  ctx.bezierCurveTo(140, 146, 360, 188, 512, 160);
-  ctx.lineTo(512, 176);
-  ctx.lineTo(0, 176);
-  ctx.closePath();
-  ctx.fill();
-
-  // Crisp side car number & river name on the brushed lower panel (like A010 in kmrl_hero.webp!)
-  ctx.fillStyle = '#0f172a';
-  ctx.font = '800 16px Inter, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(`${lowerCode} · ${info.name}`, 24, 198);
-  ctx.textAlign = 'right';
-  ctx.fillText(lowerCode, 488, 198);
-
-  // Lemon-yellow accent line
-  ctx.fillStyle = '#facc15';
-  ctx.fillRect(0, 176, 512, 5);
-
-  // Lower metallic skirt
-  ctx.fillStyle = '#cdd6da';
-  ctx.fillRect(0, 214, 512, 42);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
+  return makeRealKochiCoachSideTex(cantrailCode, `${lowerCode} · ${info.name}`, false);
 }
 
 /**
@@ -315,17 +262,36 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
   const coachLetters: Array<'A' | 'B' | 'C'> = ['A', 'B', 'C'];
   let bodyTexes = coachLetters.map((ch) => makeBodyLiveryTexture(ch, initialTrainset));
   const bodyMats = bodyTexes.map(
-    (t) => new THREE.MeshStandardMaterial({ map: t, roughness: 0.28, metalness: 0.28 })
+    (t) =>
+      new THREE.MeshPhysicalMaterial({
+        map: t,
+        roughness: 0.24,
+        metalness: 0.58,
+        clearcoat: 0.55,
+        clearcoatRoughness: 0.2,
+      })
   );
   let frontMaskTex = makeKochiFrontMaskTexture(false, initialTrainset, 'TRPT');
   let rearMaskTex = makeKochiFrontMaskTexture(true, initialTrainset, 'TRPT');
-  const frontMaskMat = new THREE.MeshBasicMaterial({ map: frontMaskTex });
-  const rearMaskMat = new THREE.MeshBasicMaterial({ map: rearMaskTex });
-  const whiteShellMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f6, roughness: 0.25, metalness: 0.22 });
-  const tealMat = new THREE.MeshStandardMaterial({ color: 0x009e9c, roughness: 0.3, metalness: 0.24 });
-  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x0e1418, roughness: 0.65, metalness: 0.45 });
+  const frontMaskMat = new THREE.MeshBasicMaterial({ map: frontMaskTex, side: THREE.DoubleSide });
+  const rearMaskMat = new THREE.MeshBasicMaterial({ map: rearMaskTex, side: THREE.DoubleSide });
+  const whiteShellMat = new THREE.MeshPhysicalMaterial({
+    color: 0xd9e0e3,
+    roughness: 0.26,
+    metalness: 0.56,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.22,
+  });
+  const tealMat = new THREE.MeshPhysicalMaterial({
+    color: 0x00a4ad,
+    roughness: 0.2,
+    metalness: 0.16,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.12,
+  });
+  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x10161b, roughness: 0.52, metalness: 0.48 });
   const consoleMat = new THREE.MeshStandardMaterial({ color: 0x11171c, roughness: 0.72, metalness: 0.25 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0xd5dfe0, roughness: 0.6, metalness: 0.2 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xd1d8dc, roughness: 0.46, metalness: 0.35 });
   const windowGlassMat = new THREE.MeshStandardMaterial({
     color: 0x0b1c24,
     roughness: 0.1,
@@ -333,9 +299,14 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
     emissive: new THREE.Color(0x000000),
     emissiveIntensity: 0,
   });
-  const doorMat = new THREE.MeshStandardMaterial({ color: 0xe2ebed, roughness: 0.28, metalness: 0.3 });
-  const bogieMat = new THREE.MeshStandardMaterial({ color: 0x263138, roughness: 0.82, metalness: 0.5 });
-  const gangwayMat = new THREE.MeshStandardMaterial({ color: 0x9aa4aa, roughness: 0.68, metalness: 0.25 });
+  const doorMat = new THREE.MeshPhysicalMaterial({
+    color: 0xd7dde1,
+    roughness: 0.24,
+    metalness: 0.58,
+    clearcoat: 0.45,
+  });
+  const bogieMat = new THREE.MeshStandardMaterial({ color: 0x1d252b, roughness: 0.78, metalness: 0.52 });
+  const gangwayMat = new THREE.MeshStandardMaterial({ color: 0x2c343a, roughness: 0.78, metalness: 0.22 });
   const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfff8dc });
   const taillightMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
   const coneMat = new THREE.MeshBasicMaterial({
@@ -397,21 +368,22 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
 
   const coachLen = TRAIN_CONSTANTS.coachLengthM;
   const coachW = TRAIN_CONSTANTS.widthM;
-  const coachH = 2.95;
 
   const coaches: CoachRig[] = [];
-  const offsets = [
-    10.75,
-    10.75 + coachLen + TRAIN_CONSTANTS.gapLengthM,
-    10.75 + (coachLen + TRAIN_CONSTANTS.gapLengthM) * 2,
-  ];
+  const offsets = [11.2, 33.2, 55.2];
 
-  const bodyGeo = new THREE.BoxGeometry(coachW, coachH, coachLen - 0.8);
-  const roofPodGeo = new THREE.BoxGeometry(2.05, 0.34, 4.6);
+  const sculpted = buildSculptedCoachGeos(20.6);
   const bogieGeo = new THREE.BoxGeometry(2.3, 0.72, 2.8);
-  const doorGeo = new THREE.BoxGeometry(0.08, 1.98, 0.68);
-  const winGeo = new THREE.BoxGeometry(coachW + 0.04, 1.0, 2.5);
-  const gangwayGeo = new THREE.BoxGeometry(2.56, 2.82, 1.38);
+  const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.14, 12);
+  wheelGeo.rotateZ(Math.PI / 2);
+  const doorGeo = new THREE.BoxGeometry(0.05, 2.15, 1.12);
+  const doorGlassGeo = new THREE.BoxGeometry(0.06, 0.96, 0.36);
+  const gangwayGeo = sculpted.bellowsGeo;
+  const camDomeGeo = new THREE.CylinderGeometry(0.24, 0.28, 0.34, 12);
+  camDomeGeo.rotateX(Math.PI / 2);
+  const sideCowlGeo = new THREE.BoxGeometry(0.18, 1.9, 0.88);
+  const bumperGeo = new THREE.BoxGeometry(2.44, 0.5, 1.25);
+  const couplerGeo = new THREE.BoxGeometry(0.44, 0.34, 0.58);
 
   let headlightSpot: THREE.SpotLight | null = null;
   const cabRig: CabCockpitRig & { cctvOverlayMesh: THREE.Mesh } = buildCabCockpit(
@@ -430,77 +402,96 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
     const isLead = idx === 0;
     const isRear = idx === 2;
 
-    const body = new THREE.Mesh(bodyGeo, [bodyMats[idx], bodyMats[idx], roofMat, bogieMat, whiteShellMat, whiteShellMat]);
-    body.position.set(0, 0.92 + coachH / 2, isLead ? -0.4 : isRear ? 0.4 : 0);
-    body.castShadow = true;
-    body.receiveShadow = true;
-    cg.add(body);
-    if (isLead) leadExteriorMeshes.push(body);
+    // Rounded brushed-stainless Alstom Metropolis coach shell + distortion-free livery panels
+    const shell = new THREE.Mesh(sculpted.shellGeo, whiteShellMat);
+    shell.castShadow = true;
+    shell.receiveShadow = true;
+    const sidePanels = new THREE.Mesh(sculpted.sidePanelGeo, bodyMats[idx]);
+    sidePanels.castShadow = true;
+    sidePanels.receiveShadow = true;
+    const skirt = new THREE.Mesh(sculpted.skirtGeo, darkMetalMat);
+    skirt.position.set(0, 0.86, 0);
+    cg.add(shell, sidePanels, skirt);
+    if (isLead) leadExteriorMeshes.push(shell, sidePanels, skirt);
 
-    for (const wz of [-6.8, -2.2, 2.2, 6.8]) {
-      const win = new THREE.Mesh(winGeo, windowGlassMat);
-      win.position.set(0, 2.55, wz);
-      cg.add(win);
-      if (isLead) leadExteriorMeshes.push(win);
-    }
-
+    // Sleek chamfered aerodynamic HVAC roof pods
     for (const rz of [-5.2, 5.2]) {
-      const pod = new THREE.Mesh(roofPodGeo, roofMat);
-      pod.position.set(0, 3.92, rz);
+      const pod = new THREE.Mesh(sculpted.roofPodGeo, roofMat);
+      pod.position.set(0, 3.88, rz);
       cg.add(pod);
       if (isLead) leadExteriorMeshes.push(pod);
     }
 
+    // Detailed bogies + steel wheels underneath the dark skirt
     for (const bz of [-6.6, 6.6]) {
       const bg = new THREE.Mesh(bogieGeo, bogieMat);
-      bg.position.set(0, 0.48, bz);
+      bg.position.set(0, 0.52, bz);
       cg.add(bg);
+      for (const wz of [-0.95, 0.95]) {
+        for (const wx of [-0.74, 0.74]) {
+          const wh = new THREE.Mesh(wheelGeo, darkMetalMat);
+          wh.position.set(wx, 0.42, bz + wz);
+          cg.add(wh);
+        }
+      }
     }
 
+    // Flush sliding double-door leaves aligned exactly to the 3 painted door bays (-6.44, 0, +6.44)
     const doors: DoorLeaf[] = [];
     for (const side of [-1, 1]) {
-      for (const dz of [-4.5, 0, 4.5]) {
+      for (const dz of [-6.44, 0, 6.44]) {
         const leftLeaf = new THREE.Mesh(doorGeo, doorMat);
-        leftLeaf.position.set(side * (coachW / 2 + 0.03), 1.98, dz - 0.36);
+        leftLeaf.position.set(side * (coachW / 2 + 0.02), 2.1, dz - 0.58);
+        const lg = new THREE.Mesh(doorGlassGeo, windowGlassMat);
+        lg.position.set(side * 0.015, 0.34, 0);
+        leftLeaf.add(lg);
+        leftLeaf.visible = false; // Crisp livery shows door seams when shut; revealed during slide!
         cg.add(leftLeaf);
-        doors.push({ mesh: leftLeaf, baseZ: dz - 0.36, dir: -1 });
+        doors.push({ mesh: leftLeaf, baseZ: dz - 0.58, dir: -1 });
         if (isLead) leadExteriorMeshes.push(leftLeaf);
 
         const rightLeaf = new THREE.Mesh(doorGeo, doorMat);
-        rightLeaf.position.set(side * (coachW / 2 + 0.03), 1.98, dz + 0.36);
+        rightLeaf.position.set(side * (coachW / 2 + 0.02), 2.1, dz + 0.58);
+        const rg = new THREE.Mesh(doorGlassGeo, windowGlassMat);
+        rg.position.set(side * 0.015, 0.34, 0);
+        rightLeaf.add(rg);
+        rightLeaf.visible = false;
         cg.add(rightLeaf);
-        doors.push({ mesh: rightLeaf, baseZ: dz + 0.36, dir: 1 });
+        doors.push({ mesh: rightLeaf, baseZ: dz + 0.58, dir: 1 });
         if (isLead) leadExteriorMeshes.push(rightLeaf);
       }
     }
 
     if (isLead || isRear) {
       const dir = isLead ? 1 : -1;
-      // Iconic turquoise Kochi Metro sloped nose cone with elephant-tusk LED headlights!
-      const noseGeo = new THREE.BoxGeometry(coachW - 0.04, coachH - 0.06, 1.55);
-      const mask = isLead ? frontMaskMat : rearMaskMat;
-      const noseMats = isLead
-        ? [tealMat, tealMat, tealMat, darkMetalMat, mask, tealMat]
-        : [tealMat, tealMat, tealMat, darkMetalMat, tealMat, mask];
-      const nose = new THREE.Mesh(noseGeo, noseMats);
-      nose.position.set(0, 2.34, dir * (coachLen / 2 - 0.42));
-      nose.rotation.x = dir * -0.05;
-      cg.add(nose);
-      if (isLead) leadExteriorMeshes.push(nose);
+      const cabGroup = new THREE.Group();
+      cabGroup.position.set(0, 0, dir * 10.1);
+      if (isRear) cabGroup.rotation.y = Math.PI;
 
-      const bumperGeo = new THREE.BoxGeometry(coachW, 0.56, 1.72);
+      // Smooth multi-station lofted curved fiberglass nose shell (zero sharp box edges!)
+      const noseShell = new THREE.Mesh(sculpted.noseGeo, tealMat);
+      noseShell.castShadow = true;
+      noseShell.receiveShadow = true;
+      const noseFace = new THREE.Mesh(sculpted.noseFaceGeo, isLead ? frontMaskMat : rearMaskMat);
+      // Iconic top-center marker/CCTV camera dome (`kmrl_hero.webp`!)
+      const camDome = new THREE.Mesh(camDomeGeo, darkMetalMat);
+      camDome.position.set(0, 3.66, 1.05);
+      // Glossy black side cab mirror/door cowls bridging curved nose cheeks to cantrail band
+      for (const sx of [-1.26, 1.26]) {
+        const cowl = new THREE.Mesh(sideCowlGeo, darkMetalMat);
+        cowl.position.set(sx, 2.52, 0.14);
+        cowl.rotation.y = sx > 0 ? 0.12 : -0.12;
+        cabGroup.add(cowl);
+      }
+      // Sculpted lower dark anti-climber apron + recessed Scharfenberg coupler
       const bumper = new THREE.Mesh(bumperGeo, darkMetalMat);
-      bumper.position.set(0, 1.05, dir * (coachLen / 2 - 0.36));
-      cg.add(bumper);
-      if (isLead) leadExteriorMeshes.push(bumper);
+      bumper.position.set(0, 0.96, 1.08);
+      const coupler = new THREE.Mesh(couplerGeo, bogieMat);
+      coupler.position.set(0, 0.9, 1.92);
 
-      // Authentic Scharfenberg automatic coupler jutting from the dark front bumper slot
-      const coupler = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.36, 0.62), bogieMat);
-      coupler.position.set(0, 0.96, dir * (coachLen / 2 + 0.45));
-      cg.add(coupler);
-      if (isLead) leadExteriorMeshes.push(coupler);
-
-      // (Train number & destination LED now renders inside the curved nose windshield bezel!)
+      cabGroup.add(noseShell, noseFace, camDome, bumper, coupler);
+      cg.add(cabGroup);
+      if (isLead) leadExteriorMeshes.push(cabGroup);
 
       if (isLead) {
         // Volumetric headlight beam cones
@@ -509,13 +500,13 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
         coneGeo.translate(0, 0, 19);
         for (const lx of [-0.85, 0.85]) {
           const cone = new THREE.Mesh(coneGeo, coneMat);
-          cone.position.set(lx, 1.48, coachLen / 2 + 0.3);
+          cone.position.set(lx, 1.48, coachLen / 2 + 0.6);
           cone.rotation.x = 0.08;
           cg.add(cone);
         }
 
         headlightSpot = new THREE.SpotLight(0xfff3d1, 0, 95, Math.PI / 6.2, 0.52, 1.15);
-        headlightSpot.position.set(0, 1.8, coachLen / 2 + 0.5);
+        headlightSpot.position.set(0, 1.8, coachLen / 2 + 0.8);
         headlightSpot.target.position.set(0, 0.4, coachLen / 2 + 44);
         cg.add(headlightSpot, headlightSpot.target);
       }
@@ -931,16 +922,20 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
       rig.group.rotation.y = pose.yaw;
       rig.group.rotation.x = -pose.pitch;
 
-      const slide = input.doorProgress * 0.62;
+      const slide = input.doorProgress * 0.56;
       for (const d of rig.doors) {
+        d.mesh.visible = input.doorProgress > 0.01;
         d.mesh.position.z = d.baseZ + d.dir * slide;
       }
     }
 
-    const gOffsets = [coachLen + 0.55, coachLen * 2 + 1.65];
+    const gOffsets = [
+      (offsets[0] + offsets[1]) * 0.5,
+      (offsets[1] + offsets[2]) * 0.5,
+    ];
     gangways.forEach((gw, i) => {
       const pose = spline.sampleAt(Math.max(0, input.s - gOffsets[i]));
-      gw.position.set(pose.x, pose.y + 2.25, pose.z);
+      gw.position.set(pose.x, pose.y, pose.z);
       gw.rotation.order = 'YXZ';
       gw.rotation.y = pose.yaw;
       gw.rotation.x = -pose.pitch;
@@ -1005,12 +1000,21 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
     headlightMat.dispose();
     taillightMat.dispose();
     coneMat.dispose();
-    bodyGeo.dispose();
-    roofPodGeo.dispose();
+    sculpted.shellGeo.dispose();
+    sculpted.sidePanelGeo.dispose();
+    sculpted.skirtGeo.dispose();
+    sculpted.noseGeo.dispose();
+    sculpted.noseFaceGeo.dispose();
+    sculpted.roofPodGeo.dispose();
+    sculpted.bellowsGeo.dispose();
     bogieGeo.dispose();
+    wheelGeo.dispose();
     doorGeo.dispose();
-    winGeo.dispose();
-    gangwayGeo.dispose();
+    doorGlassGeo.dispose();
+    camDomeGeo.dispose();
+    sideCowlGeo.dispose();
+    bumperGeo.dispose();
+    couplerGeo.dispose();
   }
 
   return {

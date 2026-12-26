@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * Non-blocking Open-Meteo.com live weather client for Kochi (10.0159 N, 76.3419 E).
  * Free, no API key, CORS-enabled, graceful fallback to local preset weather if offline.

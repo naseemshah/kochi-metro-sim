@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import './style.css';
 import type {
   CameraMode,
@@ -26,6 +27,8 @@ import { buildRunSummary, scoreStationStop } from './sim/scoring';
 import { createSceneRig } from './world/scene';
 import { buildViaduct } from './world/viaduct';
 import { buildStations } from './world/stations';
+import { buildMuttomDepot } from './world/depot';
+import { buildCorridorLandmarks } from './world/landmarks';
 import { buildTrain } from './world/train';
 import { buildScenery, type OsmCorridorData } from './world/scenery';
 import { loadGeoLayers } from './world/geoLayers';
@@ -138,10 +141,20 @@ async function bootstrap(): Promise<void> {
   }
   const viaduct = buildViaduct(forwardSpline, allStations);
   const stations3d = buildStations(forwardSpline, allStations);
+  const depot3d = buildMuttomDepot(forwardSpline);
+  const landmarks = buildCorridorLandmarks(forwardSpline);
   const train3d = buildTrain(currentTrainset);
-  const scenery = buildScenery(forwardSpline, osmData, geoLayers);
+  const scenery = buildScenery(forwardSpline, osmData, geoLayers, landmarks.exclusionZones);
   rig.camera.add(train3d.cabObject);
-  rig.scene.add(rig.camera, viaduct.group, stations3d.group, scenery.group, train3d.group);
+  rig.scene.add(
+    rig.camera,
+    viaduct.group,
+    stations3d.group,
+    depot3d.group,
+    landmarks.group,
+    scenery.group,
+    train3d.group
+  );
 
   let liveWeather: LiveWeatherInfo | null = null;
   let userOverrodeWeather = false;
@@ -178,6 +191,8 @@ async function bootstrap(): Promise<void> {
     rig.applyWeather(w);
     viaduct.setWeather(w);
     stations3d.setWeather(w);
+    depot3d.setWeather(w);
+    landmarks.setWeather(w);
     train3d.setWeather(w);
     scenery.setWeather(w);
     settings.syncState(currentWeather, cameraMode, currentTrainset);
@@ -655,6 +670,8 @@ async function bootstrap(): Promise<void> {
         rig.applyLiveWeather(info);
         viaduct.setWeather(currentWeather);
         stations3d.setWeather(currentWeather);
+        depot3d.setWeather(currentWeather);
+        landmarks.setWeather(currentWeather);
         train3d.setWeather(currentWeather);
         scenery.setWeather(currentWeather);
         settings.syncState(currentWeather, cameraMode, currentTrainset);
@@ -832,6 +849,7 @@ async function bootstrap(): Promise<void> {
     train3d.update(trainUpdatePayload, activeSpline);
 
     scenery.update(worldS, simDt, elapsedRenderSec, isReversed);
+    landmarks.update(elapsedRenderSec);
 
     if (inLaunch) {
       // Gentle scenic orbit over the Aluva station & parked Alstom Metropolis

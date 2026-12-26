@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 export type WeatherMode = 'day' | 'night' | 'monsoon';
 export type CameraMode = 'cab' | 'chase' | 'trackside';
 export type GameMode = 'drive' | 'ato';

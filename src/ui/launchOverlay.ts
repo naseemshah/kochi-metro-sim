@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import type { GameMode, RouteScope, StationData, TrainsetInfo, WeatherMode } from '../types';
 
 export interface LaunchConfig {

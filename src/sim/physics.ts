@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import type { Notch } from '../types';
 
 /** Fixed simulation timestep (60 Hz) */

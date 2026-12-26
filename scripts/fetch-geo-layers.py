@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """
 Fetches and bakes REAL multi-source open geospatial scenery layers for the
 Kochi Metro Blue Line corridor into compact, browser-ready streaming assets:

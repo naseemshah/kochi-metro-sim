@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import type { StationData } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import type { OsmCorridorData } from '../world/scenery';

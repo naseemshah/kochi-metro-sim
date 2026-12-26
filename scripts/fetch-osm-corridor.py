@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """
 Fetches REAL OpenStreetMap buildings (footprints + levels/heights), roads, rivers/canals,
 and parks strictly along the 27.9 km Kochi Metro Blue Line corridor using the public

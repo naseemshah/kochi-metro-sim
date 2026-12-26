@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
 import type { StationData, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
@@ -987,15 +988,7 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
       stGroup.add(stair);
     }
 
-    // Muttom special depot branch viaduct
-    if (st.hasIsland) {
-      const depotGeo = new THREE.BoxGeometry(10, 1.4, 90);
-      geometries.push(depotGeo);
-      const depotBranch = new THREE.Mesh(depotGeo, concourseMat);
-      depotBranch.position.set(14.5, -1.4, -20);
-      depotBranch.rotation.y = 0.28;
-      stGroup.add(depotBranch);
-    }
+    // (Full Muttom / Ambattukavu train yard, ramp viaduct & shed live in src/world/depot.ts!)
 
     group.add(stGroup);
 
@@ -1068,7 +1061,7 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
       const warn = new THREE.Mesh(warnSignGeo, warnMat);
       warn.position.set(side * (platOffset + 0.05), 1.72, platformLen / 2 - 0.16);
       const mirror = new THREE.Mesh(mirrorGeo, mirrorMat);
-      mirror.position.set(side * (platOffset - 1.15), 3.15, platformLen / 2 - 1.2);
+      mirror.position.set(side * (platOffset + 0.15), 3.15, platformLen / 2 - 1.2);
       mirror.rotation.y = side * -0.45;
       const fireBox = new THREE.Mesh(fireBoxGeo, fireMat);
       fireBox.position.set(side * (platOffset + 1.4), 2.25, platformLen / 2 - 3.5);

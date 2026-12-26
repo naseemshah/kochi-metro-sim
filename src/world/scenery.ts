@@ -18,6 +18,8 @@ import {
   type VehicleRig,
 } from './vehicles';
 import { buildSculptedCoachGeos, makeRealKochiCoachSideTex } from './metroCoachGeometry';
+import { buildCorridorFootprints } from './footprints';
+import { buildVegetation } from './vegetation';
 
 export interface OsmCorridorData {
   meta: {
@@ -48,6 +50,7 @@ interface ChunkHandle {
   index: number;
   group: THREE.Group;
   disposables: THREE.BufferGeometry[];
+  vegChunk: THREE.Group;
 }
 
 interface TrafficCar {
@@ -63,17 +66,6 @@ interface AiTrain {
   gangways: THREE.Mesh[];
   s: number;
   speedMs: number;
-}
-
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 function makeAiTrainSideTexture(): THREE.CanvasTexture {
@@ -322,70 +314,6 @@ function buildOsmRoads(items: Array<[number, number, number, number[]]>, y: numb
 }
 
 /**
- * Creates a natural irregular multi-lobe tropical rain-tree / gulmohar canopy by merging
- * 5 overlapping displaced sub-crowns into one draw-call-friendly BufferGeometry!
- */
-function makeClusteredCanopyGeo(): THREE.BufferGeometry {
-  const lobes: Array<[number, number, number, number, number, number]> = [
-    [0.0, 0.45, 0.0, 2.35, 1.45, 2.15],
-    [-1.75, 0.05, 0.65, 1.85, 1.15, 1.65],
-    [1.82, 0.12, -0.55, 1.78, 1.18, 1.72],
-    [0.55, 0.2, 1.65, 1.65, 1.05, 1.55],
-    [-0.65, -0.05, -1.58, 1.72, 1.08, 1.6],
-  ];
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-  const rand = mulberry32(7331);
-  let vOffset = 0;
-
-  for (const [ox, oy, oz, sx, sy, sz] of lobes) {
-    const g = new THREE.IcosahedronGeometry(1, 1);
-    const pos = g.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      let x = pos.getX(i);
-      let y = pos.getY(i);
-      let z = pos.getZ(i);
-      // Organic foliage clump irregularity
-      const jitter = 0.86 + Math.sin(x * 3.1 + ox) * 0.09 + Math.cos(z * 2.7 + oz) * 0.09 + (rand() - 0.5) * 0.08;
-      // Flatten underside naturally like tropical rain trees
-      if (y < 0) y *= 0.62;
-      pos.setXYZ(i, x * sx * jitter + ox, y * sy * jitter + oy, z * sz * jitter + oz);
-    }
-    g.computeVertexNormals();
-    const nonIdx = g.index ? g.toNonIndexed() : g;
-    const pArr = (nonIdx.attributes.position as THREE.BufferAttribute).array as Float32Array;
-    const nArr = (nonIdx.attributes.normal as THREE.BufferAttribute).array as Float32Array;
-    for (let i = 0; i < pArr.length; i++) {
-      positions.push(pArr[i]);
-      normals.push(nArr[i]);
-    }
-    const vertCount = pArr.length / 3;
-    for (let i = 0; i < vertCount; i++) indices.push(vOffset + i);
-    vOffset += vertCount;
-    g.dispose();
-    if (nonIdx !== g) nonIdx.dispose();
-  }
-
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  out.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  out.setIndex(indices);
-  return out;
-}
-
-/** Creates a slightly arched curved palm trunk geometry (unit height 1m, scaled per tree). */
-function makeCurvedPalmTrunkGeo(): THREE.BufferGeometry {
-  const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0.05, 0.34, 0.02),
-    new THREE.Vector3(0.14, 0.68, 0.06),
-    new THREE.Vector3(0.22, 1.0, 0.09),
-  ]);
-  return new THREE.TubeGeometry(curve, 6, 0.19, 6, false);
-}
-
-/**
  * Chunked 500m scenery streaming fusing:
  * - REAL OpenStreetMap buildings, roads, waterways & parks
  * - REAL Microsoft Global ML Building Footprints (deduplicated)
@@ -584,11 +512,6 @@ export function buildScenery(
     side: THREE.DoubleSide,
   });
 
-  // Detailed vegetation geometries & materials
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6f5137, roughness: 0.94 });
-  const frondMat = new THREE.MeshStandardMaterial({ color: 0x2c783c, roughness: 0.68, side: THREE.DoubleSide });
-  const canopyMat = new THREE.MeshStandardMaterial({ color: 0x246233, roughness: 0.82 });
-  const bushMat = new THREE.MeshStandardMaterial({ color: 0x225630, roughness: 0.88 });
   const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.52, metalness: 0.62 });
   const lampBulbMat = new THREE.MeshStandardMaterial({
     color: 0xfff5d6,
@@ -596,16 +519,21 @@ export function buildScenery(
     emissiveIntensity: 0.3,
   });
 
-  const trunkGeo = makeCurvedPalmTrunkGeo();
-  const frondGeo = new THREE.ConeGeometry(1.05, 5.2, 4, 2);
-  frondGeo.scale(1.0, 1.0, 0.19);
-  frondGeo.rotateX(Math.PI * 0.43);
-  frondGeo.translate(0, -0.42, 2.45);
-  const broadTrunkGeo = new THREE.CylinderGeometry(0.24, 0.42, 4.6, 6);
-  broadTrunkGeo.translate(0, 2.3, 0);
-  const canopyGeo = makeClusteredCanopyGeo();
-  const bushGeo = new THREE.DodecahedronGeometry(2.0, 0);
-  bushGeo.scale(1.25, 0.62, 1.25);
+  const footprints = buildCorridorFootprints({
+    osm: osmData,
+    msBuildings: geoLayers?.msBuildings,
+    spline,
+    circles: exclusionZones,
+  });
+  const vegetation = buildVegetation({
+    spline,
+    sampleLandCover: geoLayers?.sampleLandCover,
+    isBlocked: footprints.isBlocked,
+    // Piers stand every 28 m from chainage 14 on, on 3.8 m bases.
+    median: { centreOffset: -1.85, halfWidth: 1.5, topY: 0.32, isClear: (s) => Math.abs((s % 28) - 14) > 2.6 },
+  });
+  group.add(vegetation.group);
+
   const poleGeo = new THREE.CylinderGeometry(0.08, 0.11, 7.2, 5);
   poleGeo.translate(0, 3.6, 0);
   const bulbGeo = new THREE.SphereGeometry(0.32, 6, 5);
@@ -733,7 +661,6 @@ export function buildScenery(
     const disposables: THREE.BufferGeometry[] = [];
     const sStart = chunkIdx * CHUNK_SIZE_M;
     const sEnd = Math.min(spline.totalLengthM, sStart + CHUNK_SIZE_M);
-    const rand = mulberry32(chunkIdx * 9973 + 17);
 
     // 1. Corridor arterial road right underneath the viaduct (normal-mapped wet/dry asphalt PBR!)
     const segStep = 25;
@@ -876,101 +803,10 @@ export function buildScenery(
       }
     }
 
-    // 6. ESA WorldCover-guided Lush Kerala Vegetation (Curved Coconut Palms + Broadleaf Rain Trees!)
-    const isUrbanCore = sStart > 6500 && sStart < 24000;
-    const maxPalms = isUrbanCore ? 30 : 50;
-    const palmPlacements: Array<{ x: number; z: number; h: number; yaw: number; lean: number }> = [];
-    const broadPlacements: Array<{ x: number; z: number; scale: number }> = [];
-
-    for (let attempt = 0; attempt < maxPalms * 3 && palmPlacements.length < maxPalms; attempt++) {
-      const s = sStart + rand() * (sEnd - sStart);
-      const pose = spline.sampleAt(s);
-      const side = rand() > 0.5 ? 1 : -1;
-      const dist = 16.5 + rand() * 88;
-      const tx = pose.x + pose.rx * (side * dist - 1.85);
-      const tz = pose.z + pose.rz * (side * dist - 1.85);
-      if (isExcluded(tx, tz)) continue;
-
-      if (geoLayers) {
-        const lc = geoLayers.sampleLandCover(tx, tz);
-        // Never plant trees inside permanent water!
-        if (lc === 80) continue;
-        // Thin out trees inside dense concrete built-up core (keep occasional avenue greenery)
-        if (lc === 50 && rand() > 0.32) continue;
-        // Cluster lush tropical broadleaf trees where ESA WorldCover detects canopy/mangroves/grass
-        if ((lc === 10 || lc === 95 || lc === 30) && broadPlacements.length < 18 && rand() > 0.65) {
-          broadPlacements.push({ x: tx, z: tz, scale: 0.85 + rand() * 0.72 });
-          continue;
-        }
-      }
-      palmPlacements.push({
-        x: tx,
-        z: tz,
-        h: 8.5 + rand() * 8.5,
-        yaw: rand() * Math.PI * 2,
-        lean: 0.6 + rand() * 0.65,
-      });
-    }
-
+    // 6. Grass, bushes and trees
+    const vegChunk = vegetation.buildChunk(sStart, sEnd);
+    cg.add(vegChunk);
     const dummy = new THREE.Object3D();
-    const frondObj = new THREE.Object3D();
-    if (palmPlacements.length > 0) {
-      const frondsPerPalm = 8;
-      const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, palmPlacements.length);
-      const crownInst = new THREE.InstancedMesh(frondGeo, frondMat, palmPlacements.length * frondsPerPalm);
-      const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, palmPlacements.length);
-      let fIdx = 0;
-
-      palmPlacements.forEach((p, i) => {
-        dummy.position.set(p.x, 0, p.z);
-        dummy.rotation.set(0, p.yaw, 0);
-        dummy.scale.set(p.lean, p.h, p.lean);
-        dummy.updateMatrix();
-        trunkInst.setMatrixAt(i, dummy.matrix);
-
-        dummy.position.set(p.x + Math.cos(p.yaw) * 1.4, 0.75, p.z + Math.sin(p.yaw) * 1.4);
-        const bs = 0.75 + rand() * 0.85;
-        dummy.scale.set(bs, bs, bs);
-        dummy.updateMatrix();
-        bushInst.setMatrixAt(i, dummy.matrix);
-
-        // Compute top offset matching curved TubeGeometry endpoint (0.22, 1.0, 0.09) rotated by p.yaw
-        const lx = 0.22 * p.lean;
-        const lz = 0.09 * p.lean;
-        const topX = p.x + Math.cos(p.yaw) * lx + Math.sin(p.yaw) * lz;
-        const topZ = p.z - Math.sin(p.yaw) * lx + Math.cos(p.yaw) * lz;
-        const crownScale = 0.9 + rand() * 0.4;
-        for (let f = 0; f < frondsPerPalm; f++) {
-          frondObj.position.set(topX, p.h - 0.14, topZ);
-          frondObj.rotation.set(0.18 + (f % 2) * 0.18, p.yaw + (f / frondsPerPalm) * Math.PI * 2, 0);
-          frondObj.scale.set(crownScale, crownScale, crownScale);
-          frondObj.updateMatrix();
-          crownInst.setMatrixAt(fIdx++, frondObj.matrix);
-        }
-      });
-      trunkInst.instanceMatrix.needsUpdate = true;
-      crownInst.instanceMatrix.needsUpdate = true;
-      bushInst.instanceMatrix.needsUpdate = true;
-      cg.add(trunkInst, crownInst, bushInst);
-    }
-
-    if (broadPlacements.length > 0) {
-      const bTrunks = new THREE.InstancedMesh(broadTrunkGeo, trunkMat, broadPlacements.length);
-      const bCrowns = new THREE.InstancedMesh(canopyGeo, canopyMat, broadPlacements.length);
-      broadPlacements.forEach((b, i) => {
-        dummy.position.set(b.x, 0, b.z);
-        dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-        dummy.scale.set(b.scale, b.scale, b.scale);
-        dummy.updateMatrix();
-        bTrunks.setMatrixAt(i, dummy.matrix);
-        dummy.position.set(b.x, 5.2 * b.scale, b.z);
-        dummy.updateMatrix();
-        bCrowns.setMatrixAt(i, dummy.matrix);
-      });
-      bTrunks.instanceMatrix.needsUpdate = true;
-      bCrowns.instanceMatrix.needsUpdate = true;
-      cg.add(bTrunks, bCrowns);
-    }
 
     // 7. Arterial Streetlights along both curbs
     const lampCount = 20;
@@ -997,7 +833,7 @@ export function buildScenery(
     cg.add(poleInst, bulbInst);
 
     group.add(cg);
-    return { index: chunkIdx, group: cg, disposables };
+    return { index: chunkIdx, group: cg, disposables, vegChunk };
   }
 
   function update(trainS: number, dt: number, elapsedSec: number, oppIsMainTrack = false): void {
@@ -1013,6 +849,7 @@ export function buildScenery(
       if (idx < minC || idx > maxC) {
         group.remove(handle.group);
         handle.disposables.forEach((g) => g.dispose());
+        vegetation.disposeChunk(handle.vegChunk);
         loadedChunks.delete(idx);
       }
     }
@@ -1024,6 +861,10 @@ export function buildScenery(
         built++;
       }
     }
+
+    const camera = group.parent?.children.find((o) => (o as THREE.Camera).isCamera) as THREE.Camera | undefined;
+    if (dt === 0) vegetation.flush(camera); // Prewarming behind the loader, or paused.
+    if (camera) vegetation.update(camera, elapsedSec);
 
     // Update multi-part procedural Kerala road traffic + spinning wheels!
     for (const car of cars) {
@@ -1077,6 +918,7 @@ export function buildScenery(
   }
 
   function setWeather(mode: WeatherMode): void {
+    vegetation.setWeather(mode);
     if (mode === 'night') {
       lampBulbMat.emissiveIntensity = 3.8;
       bldgWallMats.forEach((m) => {
@@ -1118,6 +960,7 @@ export function buildScenery(
       handle.disposables.forEach((g) => g.dispose());
     }
     loadedChunks.clear();
+    vegetation.dispose();
     asphaltPbr.dispose();
     mainRoadMat.dispose();
     osmMajorRoadMat.dispose();
@@ -1138,17 +981,8 @@ export function buildScenery(
     acGeo.dispose();
     waterNormal.dispose();
     waterMat.dispose();
-    trunkMat.dispose();
-    frondMat.dispose();
-    canopyMat.dispose();
-    bushMat.dispose();
     lampPoleMat.dispose();
     lampBulbMat.dispose();
-    trunkGeo.dispose();
-    frondGeo.dispose();
-    broadTrunkGeo.dispose();
-    canopyGeo.dispose();
-    bushGeo.dispose();
     poleGeo.dispose();
     bulbGeo.dispose();
     disposeSharedVehicleAssets();

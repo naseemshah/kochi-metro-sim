@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import type { YardInterlocking, YardRoute } from '../sim/yardRoute';
+import { YARD_LIMITS } from '../sim/yardRoute';
+
+export interface YardGuideState {
+  s: number;
+  muttomDone: boolean;
+  atMuttom: boolean;
+  secured: boolean;
+  interlocking: YardInterlocking;
+}
+
+/** Small card that briefs the driver and says what comes next on the run into the depot. */
+export class YardGuide {
+  private readonly root: HTMLElement;
+  private readonly titleEl: HTMLElement;
+  private readonly textEl: HTMLElement;
+  private shown = '';
+
+  constructor(
+    container: HTMLElement,
+    private readonly route: YardRoute
+  ) {
+    this.root = document.createElement('div');
+    this.root.id = 'yard-guide';
+    this.root.className =
+      'pointer-events-none fixed left-4 top-32 z-[9] hidden w-64 max-w-[62vw] glass-pill rounded-2xl px-4 py-3';
+    this.root.innerHTML = /* html */ `
+      <div data-title class="text-xs font-bold text-teal-300"></div>
+      <div data-text class="mt-1 text-sm leading-snug text-white"></div>`;
+    this.titleEl = this.root.querySelector('[data-title]')!;
+    this.textEl = this.root.querySelector('[data-text]')!;
+    container.appendChild(this.root);
+  }
+
+  update(state: YardGuideState | null): void {
+    this.root.classList.toggle('hidden', !state);
+    if (!state) return;
+    const [title, text] = this.message(state);
+    if (title + text === this.shown) return;
+    this.shown = title + text;
+    this.titleEl.textContent = title;
+    this.textEl.textContent = text;
+  }
+
+  private message(d: YardGuideState): [string, string] {
+    const r = this.route;
+    if (d.secured) return ['Train secured', 'Stabled on line 1 at Muttom Yard.'];
+    if (d.atMuttom) return ['Muttom', 'Last passenger stop. The train runs empty from here.'];
+    if (!d.muttomDone) {
+      if (d.s < r.stations[0].s + 60) {
+        return [
+          'Taking the train to the yard',
+          `Stop at Muttom, then follow the spur right and down the ramp. Limits: ${YARD_LIMITS.spur} km/h on the spur, ${YARD_LIMITS.yard} in the yard, ${YARD_LIMITS.stabling} on the stabling line.`,
+        ];
+      }
+      return ['To Muttom', 'Stop at the 3C board for the last passengers.'];
+    }
+    const red = d.interlocking.nextRed(d.s);
+    if (red && red.s - d.s < 230) {
+      return [`Signal ${red.id} is red`, 'Slow down. It clears once the points ahead are set.'];
+    }
+    if (d.s < r.turnoutS + 66) return ['Yard turnout', `The points are set for the yard. Keep to ${YARD_LIMITS.spur} km/h.`];
+    if (d.s < r.rampTopS) return ['Yard spur', 'The viaduct crosses over the Indian Railways main line.'];
+    if (d.s < r.rampFootS) return ['Ramp down', `About 2% downhill. Be at ${YARD_LIMITS.yard} km/h by the foot of the ramp.`];
+    if (d.s < r.canopyS) return ['Yard throat', `Cross to the stabling lines at ${YARD_LIMITS.yard} km/h or less.`];
+    return ['Stabling line 1', `${YARD_LIMITS.stabling} km/h. Stop at the 3C board, then press E to secure the train.`];
+  }
+}

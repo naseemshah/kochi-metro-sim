@@ -23,9 +23,16 @@ const QUICK_STATIONS: Array<{ code: string; name: string; sub: string }> = [
   { code: 'TRPT', name: 'Thrippunithura', sub: 'Return Run' },
 ];
 
+const ROUTE_INFO: Record<RouteScope, string> = {
+  demo: 'Aluva to Kalamassery Town, 6 stations.',
+  full: 'Aluva to Thrippunithura Terminal, 25 stations.',
+  return: 'Thrippunithura Terminal to Aluva, 25 stations.',
+  yard: 'Kalamassery Town to Muttom, then down the spur to a stabling line in Muttom Yard. About 6 minutes.',
+};
+
 /**
  * Live-background launch overlay rendering directly over the live 3D Aluva station scene.
- * Shows the randomly assigned river trainset, Weather, Mode, Route (Demo / Full / Return),
+ * Shows the randomly assigned river trainset, Weather, Mode, Route (Demo / Full / Return / Yard),
  * Quick Start Station cards, and full-screen interactive corridor Map launcher.
  */
 export class LaunchOverlay {
@@ -117,13 +124,16 @@ export class LaunchOverlay {
             </div>
             <div>
               <div class="text-[10px] font-bold uppercase tracking-widest text-teal-300/90 mb-1.5">Route</div>
-              <div class="grid grid-cols-3 gap-1 bg-black/35 rounded-xl p-1 border border-white/10">
+              <div class="grid grid-cols-2 gap-1 bg-black/35 rounded-xl p-1 border border-white/10">
                 <button data-route="demo" class="cursor-pointer py-1.5 rounded-lg text-[11px] font-bold transition" title="Aluva → Kalamassery Town (6 stations)">Demo</button>
                 <button data-route="full" class="cursor-pointer py-1.5 rounded-lg text-[11px] font-bold transition" title="Aluva → Thrippunithura Terminal (25 stations)">Full 25</button>
                 <button data-route="return" class="cursor-pointer py-1.5 rounded-lg text-[11px] font-bold transition" title="Thrippunithura → Aluva (Return 25)">Return</button>
+                <button data-route="yard" class="cursor-pointer py-1.5 rounded-lg text-[11px] font-bold transition" title="Kalamassery Town → Muttom → Muttom Yard (depot run)">Yard</button>
               </div>
             </div>
           </div>
+
+          <p id="launch-route-info" class="text-xs leading-snug text-slate-200"></p>
 
           <button id="launch-start" class="cursor-pointer w-full py-3 mt-0.5 rounded-2xl bg-gradient-to-r from-teal-400 to-cyan-400 hover:from-teal-300 hover:to-cyan-300 text-slate-950 font-black text-base tracking-wide shadow-lg shadow-teal-500/25 transition active:scale-[0.99]">
             Start Run →
@@ -180,7 +190,7 @@ export class LaunchOverlay {
         const code = btn.dataset.qst!;
         const cfg: LaunchConfig = {
           ...this.config,
-          routeScope: code === 'TRPT' ? 'return' : this.config.routeScope === 'demo' ? 'full' : this.config.routeScope,
+          routeScope: code === 'TRPT' ? 'return' : this.config.routeScope === 'return' ? 'return' : 'full',
         };
         this.cb.onQuickStartStation(code, cfg);
       });
@@ -207,6 +217,7 @@ export class LaunchOverlay {
       const on = btn.dataset.route === this.config.routeScope;
       btn.className = `cursor-pointer py-1.5 rounded-lg text-[11px] transition ${on ? activeCls : idleCls}`;
     });
+    this.root.querySelector('#launch-route-info')!.textContent = ROUTE_INFO[this.config.routeScope];
   }
 
   setAssignedTrainset(t: TrainsetInfo): void {

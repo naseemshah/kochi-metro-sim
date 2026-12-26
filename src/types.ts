@@ -2,7 +2,7 @@
 export type WeatherMode = 'day' | 'night' | 'monsoon';
 export type CameraMode = 'cab' | 'chase' | 'trackside';
 export type GameMode = 'drive' | 'ato';
-export type RouteScope = 'demo' | 'full' | 'return';
+export type RouteScope = 'demo' | 'full' | 'return' | 'yard';
 export type GraphicsQuality = 'performance' | 'balanced' | 'ultra';
 
 export interface GraphicsSettings {
@@ -75,6 +75,8 @@ export interface StationData {
   isTerminal: boolean;
   lat: number;
   lon: number;
+  /** Depot stabling position: no platform, so the train is secured instead of opening doors. */
+  isYard?: boolean;
 }
 
 export interface TrainsetInfo {

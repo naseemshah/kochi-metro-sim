@@ -1,0 +1,45 @@
+{
+  "sources": {
+    "dem": "Copernicus GLO-30 DEM \u00a9 DLR and Airbus",
+    "worldcover": "ESA WorldCover 10m 2021 v200",
+    "buildings_ms": "Microsoft Global ML Building Footprints (ODbL)",
+    "osm": "\u00a9 OpenStreetMap contributors (ODbL)",
+    "weather": "Open-Meteo.com"
+  },
+  "bounds": {
+    "minLon": 76.22,
+    "maxLon": 76.44,
+    "minLat": 9.88,
+    "maxLat": 10.165,
+    "xMin": -14164.1,
+    "xMax": 9919.0,
+    "zMin": -6090.2,
+    "zMax": 25600.4
+  },
+  "dem": {
+    "cols": 220,
+    "rows": 280,
+    "scale": 0.1,
+    "minElevM": -2.0,
+    "maxElevM": 79.0
+  },
+  "worldcover": {
+    "cols": 352,
+    "rows": 448,
+    "classes": {
+      "10": 82847,
+      "20": 55,
+      "30": 11189,
+      "40": 2927,
+      "50": 30091,
+      "60": 257,
+      "80": 28751,
+      "90": 1013,
+      "95": 566
+    }
+  },
+  "msBuildings": {
+    "count": 337,
+    "sizeKB": 34.3
+  }
+}

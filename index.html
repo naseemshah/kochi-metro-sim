@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kochi Metro Blue Line Simulator — Unofficial Fan Prototype</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Malayalam:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: #050e13;
+        overflow: hidden;
+      }
+      #boot-loader {
+        position: fixed;
+        inset: 0;
+        z-index: 60;
+        background: radial-gradient(circle at 50% 42%, #0c222a 0%, #050e13 72%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        opacity: 1;
+        transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+        will-change: opacity;
+      }
+      #boot-loader.loader-hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .boot-spinner {
+        width: 42px;
+        height: 42px;
+        border-radius: 999px;
+        border: 3.5px solid rgba(45, 212, 191, 0.18);
+        border-top-color: #2dd4bf;
+        animation: km-spin 0.85s linear infinite;
+      }
+      .boot-title {
+        font-family: Inter, system-ui, sans-serif;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        color: #99f6e4;
+      }
+      .boot-sub {
+        font-family: Inter, system-ui, sans-serif;
+        font-size: 11px;
+        color: rgba(203, 213, 225, 0.62);
+      }
+      @keyframes km-spin {
+        to { transform: rotate(360deg); }
+      }
+    </style>
+  </head>
+  <body class="bg-slate-950 text-white overflow-hidden select-none">
+    <div id="boot-loader" aria-live="polite">
+      <div class="boot-spinner"></div>
+      <div id="boot-label" class="boot-title">Loading Kochi Metro Blue Line…</div>
+      <div class="boot-sub">OSM · Microsoft Footprints · Copernicus DEM · ESA WorldCover · Open-Meteo</div>
+    </div>
+    <div id="app" class="relative w-screen h-screen overflow-hidden">
+      <canvas id="game-canvas" class="block w-full h-full"></canvas>
+      <div id="ui-root" class="pointer-events-none fixed inset-0 z-10"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

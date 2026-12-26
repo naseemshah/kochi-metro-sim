@@ -1,0 +1,780 @@
+import type { CameraMode, GameMode, Notch, RunSummary, StationData, StationScore, WeatherMode } from '../types';
+import type { TrackSpline } from '../sim/spline';
+import type { AnnouncementPayload } from '../audio/announcements';
+import type { OsmCorridorData } from '../world/scenery';
+import type { LiveWeatherInfo } from '../world/weatherApi';
+
+export interface HudCallbacks {
+  onSelectNotch: (n: Notch) => void;
+  onToggleDirection: () => void;
+  onToggleAto: () => void;
+  onToggleDoors: () => void;
+  onHorn: () => void;
+  onEmergencyBrake: () => void;
+  onCycleCamera: () => void;
+  onToggleMute: () => void;
+  onOpenSettings: () => void;
+  onRestart: () => void;
+  onBackToLaunch: () => void;
+}
+
+export interface HudUpdateData {
+  speedKmh: number;
+  permittedKmh: number;
+  staticLimitKmh: number;
+  overspeedWarning: boolean;
+  interventionActive: boolean;
+  direction: 1 | -1;
+  nextRestriction: { distM: number; limitKmh: number } | null;
+  notch: Notch;
+  atoEnabled: boolean;
+  doorsOpen: boolean;
+  canOpenDoors: boolean;
+  trainS: number;
+  nextStation: StationData;
+  stations: StationData[];
+  distToStopM: number;
+  routeProgress: number;
+  stationIdx: number;
+  totalStations: number;
+  scoreTotal: number;
+  scheduleDeltaSec: number;
+  runElapsedSec: number;
+  signalState: 'green' | 'red';
+  cameraMode: CameraMode;
+  muted: boolean;
+  gradePct: number;
+  weather: WeatherMode;
+  mode: GameMode;
+  dwellRemainingSec: number | null;
+  boardingPct: number | null;
+  stoppedCleanly: boolean;
+  spline: TrackSpline;
+  osmData: OsmCorridorData | null;
+}
+
+const NOTCH_HUMAN: Record<Notch, string> = {
+  [-4]: 'Emergency',
+  [-3]: 'Brake 3',
+  [-2]: 'Brake 2',
+  [-1]: 'Brake 1',
+  [0]: 'Coast',
+  [1]: 'Power 1',
+  [2]: 'Power 2',
+  [3]: 'Power 3',
+};
+
+function fmtCountdown(sec: number): string {
+  const s = Math.max(0, Math.ceil(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+export class HudController {
+  readonly root: HTMLElement;
+  private cb: HudCallbacks;
+
+  private topSubLeftEl!: HTMLElement;
+  private topSubRightEl!: HTMLElement;
+  private stationNameEl!: HTMLElement;
+  private stationActionEl!: HTMLElement;
+  private dotRailEl!: HTMLElement;
+  private coachTipEl!: HTMLElement;
+
+  private weatherTextEl!: HTMLElement;
+  private weatherSubEl!: HTMLElement;
+  private liveWeather: LiveWeatherInfo | null = null;
+  private scoreChipEl!: HTMLElement;
+  private schedChipEl!: HTMLElement;
+  private clockChipEl!: HTMLElement;
+
+  private speedEl!: HTMLElement;
+  private limitCircleEl!: HTMLElement;
+  private limitValEl!: HTMLElement;
+  private notchFillEl!: HTMLElement;
+  private notchLabelEl!: HTMLElement;
+  private dirBtnEl!: HTMLButtonElement;
+
+  private camBtnLabelEl!: HTMLElement;
+  private atoBtnEl!: HTMLButtonElement;
+  private atoBtnLabelEl!: HTMLElement;
+  private muteBtnEl!: HTMLButtonElement;
+  private muteBtnLabelEl!: HTMLElement;
+
+  private alignWrapEl!: HTMLElement;
+  private alignMarkerEl!: HTMLElement;
+  private alignTextEl!: HTMLElement;
+
+  private toastEl!: HTMLElement;
+  private toastTimeout: number | null = null;
+  private paCaptionEl!: HTMLElement;
+  private summaryEl!: HTMLElement;
+
+  private minimapCanvas!: HTMLCanvasElement;
+  private minimapCtx!: CanvasRenderingContext2D;
+  private mapRangeM = 750;
+  private lastDotCount = 0;
+
+  constructor(container: HTMLElement, cb: HudCallbacks) {
+    this.cb = cb;
+    this.root = document.createElement('div');
+    this.root.className = 'pointer-events-none fixed inset-0 z-10 hidden';
+    this.root.innerHTML = this.template();
+    container.appendChild(this.root);
+    this.bindElements();
+  }
+
+  private template(): string {
+    return /* html */ `
+      <!-- Top-Left Minimal Brand / Score Chip -->
+      <div class="fixed top-4 left-4 flex items-center gap-2">
+        <div class="glass-pill rounded-full px-3.5 py-1.5 flex items-center gap-2.5 text-xs font-bold">
+          <span class="w-2 h-2 rounded-full bg-teal-400"></span>
+          <span class="text-white tracking-tight">Kochi Metro</span>
+          <span class="text-slate-400 font-semibold">Blue Line</span>
+        </div>
+        <div class="glass-pill rounded-full px-3 py-1.5 flex items-center gap-2.5 text-xs font-bold tabular-nums">
+          <span id="hud-clock" class="text-slate-200">00:00</span>
+          <span class="w-px h-3 bg-white/20"></span>
+          <span id="hud-score" class="text-teal-300">0 pts</span>
+          <span class="w-px h-3 bg-white/20"></span>
+          <span id="hud-sched" class="text-emerald-300">On time</span>
+        </div>
+      </div>
+
+      <!-- Top-Center Route Progress Pill (Reference Style with Dotted Station Rail!) -->
+      <div class="fixed top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 max-w-[460px] w-[92vw] sm:w-auto">
+        <div class="glass-pill rounded-2xl px-4 py-2.5 min-w-[300px] sm:min-w-[380px]">
+          <div class="flex items-center justify-between text-[11px] font-medium text-slate-300/90 mb-0.5">
+            <span id="hud-top-sub-left">Next station</span>
+            <span id="hud-top-sub-right" class="tabular-nums text-teal-200">0 m</span>
+          </div>
+          <div class="flex items-baseline justify-between gap-4">
+            <span id="hud-st-name" class="text-lg font-extrabold text-white tracking-tight truncate">Pulinchodu</span>
+            <span id="hud-st-action" class="text-base font-bold text-slate-100 whitespace-nowrap shrink-0"></span>
+          </div>
+          <div id="hud-dot-rail" class="flex items-center justify-between gap-1 mt-2.5 px-0.5"></div>
+        </div>
+
+        <!-- Contextual subtle coach tip pill (hidden while cruising cleanly) -->
+        <div id="hud-coach-tip" class="hidden glass-pill rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white/95 shadow-lg text-center"></div>
+
+        <!-- Live Trilingual PA Announcement Subtitle Caption (ML · EN · HI) -->
+        <div id="hud-pa-caption" class="hidden glass-pill-light rounded-2xl px-4 py-2 max-w-[440px] text-center transition-all duration-300 border border-teal-300/30"></div>
+      </div>
+
+      <!-- Top-Right Weather / Status Pill -->
+      <div class="fixed top-4 right-4 hidden md:flex items-center gap-2">
+        <div class="glass-pill rounded-2xl px-3.5 py-1.5 flex items-center gap-3">
+          <div class="text-right leading-tight">
+            <div id="hud-weather-text" class="text-xs font-bold text-white">Kochi · Day</div>
+            <div id="hud-weather-sub" class="text-[10px] text-slate-400">Open-Meteo live</div>
+          </div>
+          <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+        </div>
+      </div>
+
+      <!-- Stop Score Toast -->
+      <div id="hud-toast" class="fixed top-36 left-1/2 -translate-x-1/2 transition-all duration-300 opacity-0 -translate-y-2 pointer-events-none"></div>
+
+      <!-- Contextual Platform Alignment Bar (-15m to +15m, positioned cleanly below top pill so cab screens stay 100% clear!) -->
+      <div id="hud-align-wrap" class="fixed top-[124px] left-1/2 -translate-x-1/2 transition-opacity duration-300 opacity-0 pointer-events-none">
+        <div class="glass-pill rounded-2xl px-4 py-2 w-[296px]">
+          <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider mb-1.5">
+            <span class="text-slate-400">-15m</span>
+            <span id="hud-align-text" class="text-amber-300 tabular-nums">APPROACHING 3C STOP</span>
+            <span class="text-slate-400">+15m</span>
+          </div>
+          <div class="relative h-2 rounded-full bg-white/15">
+            <div class="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[7%] bg-emerald-400/55 rounded-full"></div>
+            <div class="absolute -top-1 -bottom-1 left-1/2 -translate-x-1/2 w-0.5 bg-white"></div>
+            <div id="hud-align-marker" class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-amber-300 border-2 border-slate-950 shadow" style="left: 0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom-Left Circular Radar Minimap + Dismissible Keybind Strip -->
+      <div class="fixed bottom-7 left-4 flex items-end gap-2.5">
+        <div class="relative w-[108px] h-[108px] rounded-full overflow-hidden border-2 border-white/20 shadow-2xl bg-slate-950/80 backdrop-blur-md shrink-0">
+          <canvas id="hud-minimap" width="216" height="216" class="w-full h-full block"></canvas>
+          <span class="absolute bottom-1 left-1/2 -translate-x-1/2 text-[9px] font-black text-white/85 pointer-events-none">N</span>
+          <button id="hud-map-plus" class="pointer-events-auto cursor-pointer absolute right-0.5 top-5 w-5 h-5 rounded-full bg-slate-900/90 border border-white/25 text-white text-xs leading-none flex items-center justify-center hover:bg-slate-700">+</button>
+          <button id="hud-map-minus" class="pointer-events-auto cursor-pointer absolute right-0.5 bottom-5 w-5 h-5 rounded-full bg-slate-900/90 border border-white/25 text-white text-xs leading-none flex items-center justify-center hover:bg-slate-700">−</button>
+        </div>
+
+        <div id="hud-keybinds" class="hidden lg:flex glass-pill rounded-xl px-3 py-2 text-[10px] text-slate-200 gap-3 relative pr-6">
+          <div class="flex flex-col gap-1">
+            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">W</kbd> Power</div>
+            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">E</kbd> Doors</div>
+            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">H</kbd> Horn</div>
+          </div>
+          <div class="flex flex-col gap-1">
+            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">S</kbd> Brake</div>
+            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">A</kbd> ATO</div>
+            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">C</kbd> View</div>
+          </div>
+          <div class="flex flex-col gap-1">
+            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">X</kbd> Coast</div>
+            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">R</kbd> Reverse</div>
+            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">Space</kbd> EB</div>
+          </div>
+          <button id="hud-kb-close" class="pointer-events-auto cursor-pointer absolute top-1 right-1.5 text-slate-400 hover:text-white text-xs leading-none">×</button>
+        </div>
+      </div>
+
+      <!-- Bottom-Center Ultra-Clean Speed + Limit + Vertical Throttle Pill -->
+      <div class="fixed bottom-7 left-1/2 -translate-x-1/2">
+        <div class="glass-pill rounded-2xl px-4 py-2 flex items-center gap-3.5 shadow-2xl">
+          <div class="flex items-baseline gap-1 min-w-[74px] justify-end">
+            <span id="hud-speed" class="text-4xl font-extrabold leading-none text-white tabular-nums tracking-tight">0</span>
+            <span class="text-[11px] font-semibold text-slate-400">km/h</span>
+          </div>
+
+          <!-- Classic Red-Ringed Speed Limit Sign -->
+          <div id="hud-limit-circle" class="w-11 h-11 rounded-full bg-white border-[4px] border-red-600 flex items-center justify-center shadow shrink-0">
+            <span id="hud-limit-val" class="text-sm font-black text-slate-950 tabular-nums leading-none">80</span>
+          </div>
+
+          <!-- Vertical Power / Brake Lever Slider -->
+          <div class="relative w-3.5 h-11 rounded-full bg-white/12 overflow-hidden border border-white/15 shrink-0">
+            <div class="absolute top-1/2 left-0 right-0 h-px bg-white/40"></div>
+            <div id="hud-notch-fill" class="absolute left-0 right-0 bg-amber-400 transition-all duration-100 rounded-full" style="top: 50%; height: 0%"></div>
+          </div>
+
+          <button id="hud-notch-label" title="Click to coast (X)" class="pointer-events-auto cursor-pointer text-sm font-bold text-white min-w-[74px] text-left hover:text-teal-300 transition">Coast</button>
+          <button id="hud-dir-btn" title="Direction Forward / Reverse (R when stopped)" class="pointer-events-auto cursor-pointer w-7 h-7 rounded-lg bg-teal-500/20 border border-teal-300/40 text-xs font-black text-teal-200 hover:bg-teal-500/35 transition flex items-center justify-center">F</button>
+        </div>
+      </div>
+
+      <!-- Bottom-Right Sleek Square Icon Controls -->
+      <div class="fixed bottom-7 right-4 flex items-center gap-1.5">
+        <button id="hud-cam-btn" title="Camera (C)" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          <span id="hud-cam-label" class="text-[9px] font-bold text-slate-300">Cab</span>
+        </button>
+        <button id="hud-ato-btn" title="Autopilot (A)" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5">
+          <span class="w-4 h-4 rounded-full border border-current text-[9px] font-black flex items-center justify-center">A</span>
+          <span id="hud-ato-label" class="text-[9px] font-bold text-slate-300">Off</span>
+        </button>
+        <button id="hud-mute-btn" title="Mute (M)" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          <span id="hud-mute-label" class="text-[9px] font-bold text-slate-300">On</span>
+        </button>
+        <button id="hud-fs-btn" title="Fullscreen" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition hidden sm:flex w-12 h-12 rounded-xl flex-col items-center justify-center text-white">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+        </button>
+        <button id="hud-settings-btn" title="Settings (Esc)" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+
+      <!-- Clean Full-Width Bottom Attribution Micro Bar -->
+      <div class="fixed bottom-0 left-0 right-0 h-5 bg-slate-950/78 flex items-center justify-center text-[10px] text-white/60 px-3 truncate">
+        Unofficial Fan Prototype · © OpenStreetMap contributors (ODbL), Microsoft footprints (ODbL), Copernicus GLO-30 © DLR and Airbus, ESA WorldCover. Weather: Open-Meteo.com
+      </div>
+
+      <!-- End-of-Run Summary Modal -->
+      <div id="hud-summary" class="hidden pointer-events-auto fixed inset-0 z-40 bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4"></div>
+    `;
+  }
+
+  private bindElements(): void {
+    const q = <T extends HTMLElement>(sel: string) => this.root.querySelector(sel) as T;
+    this.topSubLeftEl = q('#hud-top-sub-left');
+    this.topSubRightEl = q('#hud-top-sub-right');
+    this.stationNameEl = q('#hud-st-name');
+    this.stationActionEl = q('#hud-st-action');
+    this.dotRailEl = q('#hud-dot-rail');
+    this.coachTipEl = q('#hud-coach-tip');
+
+    this.weatherTextEl = q('#hud-weather-text');
+    this.weatherSubEl = q('#hud-weather-sub');
+    this.scoreChipEl = q('#hud-score');
+    this.schedChipEl = q('#hud-sched');
+    this.clockChipEl = q('#hud-clock');
+
+    this.speedEl = q('#hud-speed');
+    this.limitCircleEl = q('#hud-limit-circle');
+    this.limitValEl = q('#hud-limit-val');
+    this.notchFillEl = q('#hud-notch-fill');
+    this.notchLabelEl = q('#hud-notch-label');
+    this.dirBtnEl = q('#hud-dir-btn');
+    this.dirBtnEl.addEventListener('click', () => this.cb.onToggleDirection());
+
+    this.camBtnLabelEl = q('#hud-cam-label');
+    this.atoBtnEl = q('#hud-ato-btn');
+    this.atoBtnLabelEl = q('#hud-ato-label');
+    this.muteBtnEl = q('#hud-mute-btn');
+    this.muteBtnLabelEl = q('#hud-mute-label');
+
+    this.alignWrapEl = q('#hud-align-wrap');
+    this.alignMarkerEl = q('#hud-align-marker');
+    this.alignTextEl = q('#hud-align-text');
+
+    this.toastEl = q('#hud-toast');
+    this.paCaptionEl = q('#hud-pa-caption');
+    this.summaryEl = q('#hud-summary');
+
+    this.minimapCanvas = q('#hud-minimap');
+    this.minimapCtx = this.minimapCanvas.getContext('2d')!;
+
+    q('#hud-cam-btn').addEventListener('click', () => this.cb.onCycleCamera());
+    this.atoBtnEl.addEventListener('click', () => this.cb.onToggleAto());
+    this.muteBtnEl.addEventListener('click', () => this.cb.onToggleMute());
+    q('#hud-settings-btn').addEventListener('click', () => this.cb.onOpenSettings());
+    q('#hud-fs-btn').addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        void document.documentElement.requestFullscreen?.();
+      } else {
+        void document.exitFullscreen?.();
+      }
+    });
+    q('#hud-notch-label').addEventListener('click', () => this.cb.onSelectNotch(0));
+    q('#hud-map-plus').addEventListener('click', () => {
+      this.mapRangeM = Math.max(300, this.mapRangeM - 250);
+    });
+    q('#hud-map-minus').addEventListener('click', () => {
+      this.mapRangeM = Math.min(2600, this.mapRangeM + 350);
+    });
+    q('#hud-kb-close').addEventListener('click', () => {
+      q('#hud-keybinds').classList.add('hidden');
+    });
+  }
+
+  private renderStationDots(stationCount: number, currentIdx: number): void {
+    // Dotted station progress rail (yellow glowing target dot just like the reference!)
+    const showCount = Math.min(stationCount, 12);
+    if (this.lastDotCount !== showCount) {
+      this.lastDotCount = showCount;
+      this.dotRailEl.innerHTML = '';
+    }
+    const windowStart =
+      stationCount <= showCount
+        ? 0
+        : Math.max(0, Math.min(stationCount - showCount, currentIdx - Math.floor(showCount / 3)));
+
+    const parts: string[] = [];
+    for (let i = 0; i < showCount; i++) {
+      const idx = windowStart + i;
+      const done = idx < currentIdx;
+      const cur = idx === currentIdx;
+      const dotCls = cur
+        ? 'w-2.5 h-2.5 rounded-full bg-amber-300 ring-2 ring-amber-300/45 shrink-0'
+        : done
+          ? 'w-2 h-2 rounded-full bg-blue-500 shrink-0'
+          : 'w-2 h-2 rounded-full border border-slate-400/80 bg-slate-900 shrink-0';
+      parts.push(`<span class="${dotCls}"></span>`);
+      if (i < showCount - 1) {
+        const lineCls = done ? 'bg-blue-500/80' : 'bg-white/20';
+        parts.push(`<span class="h-[2px] flex-1 ${lineCls}"></span>`);
+      }
+    }
+    this.dotRailEl.innerHTML = parts.join('');
+  }
+
+  private drawMinimap(d: HudUpdateData): void {
+    const ctx = this.minimapCtx;
+    const size = this.minimapCanvas.width;
+    const half = size / 2;
+    const scale = (half - 16) / this.mapRangeM;
+    const center = d.spline.sampleAt(d.trainS);
+
+    ctx.clearRect(0, 0, size, size);
+    // Dark circular radar background
+    ctx.fillStyle = '#0c1412';
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle concentric range rings
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 2;
+    for (const frac of [0.45, 0.8]) {
+      ctx.beginPath();
+      ctx.arc(half, half, half * frac, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Real OpenStreetMap waterways (Periyar River, canals) & street grid on circular radar minimap!
+    if (d.osmData) {
+      const sMin = d.trainS - this.mapRangeM * 1.4;
+      const sMax = d.trainS + this.mapRangeM * 1.4;
+
+      // Water polygons
+      ctx.fillStyle = 'rgba(22, 104, 117, 0.55)';
+      for (const [sA, flat] of d.osmData.waters) {
+        if (sA < sMin || sA > sMax || flat.length < 6) continue;
+        ctx.beginPath();
+        for (let i = 0; i < flat.length; i += 2) {
+          const px = half + (flat[i] - center.x) * scale;
+          const py = half + (flat[i + 1] - center.z) * scale;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Real Kochi roads & junctions
+      ctx.lineCap = 'round';
+      for (const [sA, , isMajor, flat] of d.osmData.roads) {
+        if (sA < sMin || sA > sMax || flat.length < 4) continue;
+        ctx.strokeStyle = isMajor ? 'rgba(180, 196, 192, 0.42)' : 'rgba(120, 140, 134, 0.25)';
+        ctx.lineWidth = isMajor ? 3.5 : 1.5;
+        ctx.beginPath();
+        for (let i = 0; i < flat.length; i += 2) {
+          const px = half + (flat[i] - center.x) * scale;
+          const py = half + (flat[i + 1] - center.z) * scale;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+    }
+
+    // Track spline segment around the train (North-up!)
+    ctx.strokeStyle = 'rgba(180, 210, 200, 0.35)';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    const sStart = Math.max(0, d.trainS - this.mapRangeM * 1.15);
+    const sEnd = Math.min(d.spline.totalLengthM, d.trainS + this.mapRangeM * 1.15);
+    let first = true;
+    for (let s = sStart; s <= sEnd; s += 25) {
+      const p = d.spline.sampleAt(s);
+      const px = half + (p.x - center.x) * scale;
+      const py = half + (p.z - center.z) * scale;
+      if (first) {
+        ctx.moveTo(px, py);
+        first = false;
+      } else {
+        ctx.lineTo(px, py);
+      }
+    }
+    ctx.stroke();
+
+    // Inner bright aqua active line
+    ctx.strokeStyle = '#14b8a6';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Station pins within radar range
+    for (const st of d.stations) {
+      const dx = (st.x - center.x) * scale;
+      const dy = (st.z - center.z) * scale;
+      if (Math.hypot(dx, dy) > half - 6) continue;
+      const isTarget = st.index === d.nextStation.index;
+      ctx.fillStyle = isTarget ? '#facc15' : '#ffffff';
+      ctx.beginPath();
+      ctx.arc(half + dx, half + dy, isTarget ? 7 : 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Train heading chevron at centre
+    const angle = Math.atan2(center.tx, -center.tz);
+    ctx.save();
+    ctx.translate(half, half);
+    ctx.rotate(angle);
+    ctx.fillStyle = '#38bdf8';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, -14);
+    ctx.lineTo(10, 10);
+    ctx.lineTo(0, 5);
+    ctx.lineTo(-10, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  setLiveWeather(info: LiveWeatherInfo | null): void {
+    this.liveWeather = info;
+  }
+
+  setVisible(visible: boolean): void {
+    this.root.classList.toggle('hidden', !visible);
+  }
+
+  update(d: HudUpdateData): void {
+    const distRounded = Math.round(d.distToStopM);
+    const distText =
+      Math.abs(distRounded) >= 1000 ? `${(distRounded / 1000).toFixed(2)} km` : `${Math.max(0, distRounded)} m`;
+
+    this.stationNameEl.textContent = d.nextStation.name;
+
+    // Top-center action cue & contextual tip (matching reference clarity!)
+    let tip = '';
+    if (d.interventionActive) {
+      this.topSubLeftEl.textContent = 'CBTC ATP Active';
+      this.topSubRightEl.textContent = `Limit ${Math.round(d.permittedKmh)} km/h`;
+      this.stationActionEl.textContent = 'Slow down';
+      this.stationActionEl.className = 'text-base font-extrabold text-red-400 whitespace-nowrap shrink-0';
+      tip = 'ATP overspeed intervention — braking automatically until safe speed.';
+    } else if (d.doorsOpen) {
+      this.topSubLeftEl.textContent = 'At the platform';
+      this.topSubRightEl.textContent =
+        d.dwellRemainingSec !== null ? `Leaves in ${fmtCountdown(d.dwellRemainingSec)}` : 'Boarding';
+      if (d.boardingPct !== null && d.boardingPct < 100) {
+        this.stationActionEl.textContent = `Boarding ${Math.round(d.boardingPct)}%`;
+        this.stationActionEl.className = 'text-base font-extrabold text-white whitespace-nowrap shrink-0 tabular-nums';
+        tip = d.atoEnabled ? '' : 'Passengers boarding — doors close when boarding hits 100%.';
+      } else {
+        this.stationActionEl.textContent = d.atoEnabled ? 'Closing doors' : 'Shut the doors (E)';
+        this.stationActionEl.className = 'text-base font-extrabold text-amber-300 whitespace-nowrap shrink-0';
+        tip = d.atoEnabled ? '' : 'Boarding 100% — press E to shut the doors.';
+      }
+    } else if (d.signalState === 'red') {
+      this.topSubLeftEl.textContent = 'Departure signal';
+      this.topSubRightEl.textContent = 'Route clearing…';
+      this.stationActionEl.textContent = 'Hold · Red signal';
+      this.stationActionEl.className = 'text-base font-extrabold text-red-400 whitespace-nowrap shrink-0';
+      tip = 'Doors shut. Waiting for starter signal to turn green before accelerating.';
+    } else if (d.stoppedCleanly && d.speedKmh < 0.5 && d.distToStopM < 20) {
+      this.topSubLeftEl.textContent = 'At the platform';
+      this.topSubRightEl.textContent = `${d.nextStation.code}`;
+      this.stationActionEl.textContent = 'Open doors (E)';
+      this.stationActionEl.className = 'text-base font-extrabold text-emerald-300 whitespace-nowrap shrink-0';
+      tip = 'Aligned at platform. Press E to open doors and score your stop.';
+    } else if (d.distToStopM <= 180 && d.distToStopM >= -15) {
+      this.topSubLeftEl.textContent = 'Approaching 3C STOP';
+      this.topSubRightEl.textContent = distText;
+      this.stationActionEl.textContent = 'Brake smoothly';
+      this.stationActionEl.className = 'text-base font-bold text-amber-200 whitespace-nowrap shrink-0';
+    } else {
+      this.topSubLeftEl.textContent = `${d.nextStation.code} · ${d.nextStation.nameMl}`;
+      this.topSubRightEl.textContent = distText;
+      this.stationActionEl.textContent =
+        d.nextRestriction && d.nextRestriction.limitKmh < 80
+          ? `${d.nextRestriction.limitKmh} km/h in ${Math.round(d.nextRestriction.distM)}m`
+          : '';
+      this.stationActionEl.className = 'text-xs font-bold text-amber-300 whitespace-nowrap shrink-0 tabular-nums';
+    }
+
+    if (tip) {
+      this.coachTipEl.textContent = tip;
+      this.coachTipEl.classList.remove('hidden');
+    } else {
+      this.coachTipEl.classList.add('hidden');
+    }
+
+    this.renderStationDots(d.totalStations, d.stationIdx);
+
+    // Top-left live run clock, score & cumulative on-time/delay chip
+    const totalSec = Math.max(0, Math.floor(d.runElapsedSec));
+    this.clockChipEl.textContent = `${String(Math.floor(totalSec / 60)).padStart(2, '0')}:${String(totalSec % 60).padStart(2, '0')}`;
+    this.scoreChipEl.textContent = `${d.scoreTotal} pts`;
+    const absDelta = Math.abs(Math.round(d.scheduleDeltaSec));
+    if (absDelta <= 10) {
+      this.schedChipEl.textContent = 'On time';
+      this.schedChipEl.className = 'text-emerald-300';
+    } else if (d.scheduleDeltaSec > 0) {
+      this.schedChipEl.textContent = `+${fmtCountdown(absDelta)} late`;
+      this.schedChipEl.className = 'text-amber-300';
+    } else {
+      this.schedChipEl.textContent = `-${fmtCountdown(absDelta)} early`;
+      this.schedChipEl.className = 'text-sky-300';
+    }
+    if (this.liveWeather && this.liveWeather.suggestedMode === d.weather) {
+      this.weatherTextEl.textContent = `Kochi · ${this.liveWeather.temperatureC}°C · ${this.liveWeather.label}`;
+      this.weatherSubEl.textContent = `Live · Cloud ${Math.round(this.liveWeather.cloudCoverPct)}% · Open-Meteo`;
+    } else {
+      const wLabel = d.weather === 'day' ? '29°C · Day' : d.weather === 'night' ? '25°C · Night' : '24°C · Monsoon';
+      this.weatherTextEl.textContent = `Kochi · ${wLabel}`;
+      this.weatherSubEl.textContent = this.liveWeather ? `Preset (Live: ${this.liveWeather.temperatureC}°C)` : 'Preset conditions';
+    }
+
+    // Bottom-center Speed Capsule
+    this.speedEl.textContent = String(Math.round(d.speedKmh));
+    this.speedEl.className = d.interventionActive
+      ? 'text-4xl font-extrabold leading-none text-red-400 tabular-nums tracking-tight'
+      : d.overspeedWarning
+        ? 'text-4xl font-extrabold leading-none text-amber-300 tabular-nums tracking-tight'
+        : 'text-4xl font-extrabold leading-none text-white tabular-nums tracking-tight';
+
+    this.limitValEl.textContent = String(Math.round(d.permittedKmh));
+    this.limitCircleEl.className = d.interventionActive
+      ? 'w-11 h-11 rounded-full bg-red-100 border-[4px] border-red-600 flex items-center justify-center shadow shrink-0 animate-pulse'
+      : 'w-11 h-11 rounded-full bg-white border-[4px] border-red-600 flex items-center justify-center shadow shrink-0';
+
+    // Vertical glowing throttle/brake bar (emerald green for Power, amber for Brake, red for EB)
+    if (d.notch > 0) {
+      const hPct = (d.notch / 3) * 50;
+      this.notchFillEl.style.top = `${50 - hPct}%`;
+      this.notchFillEl.style.height = `${hPct}%`;
+      this.notchFillEl.className = 'absolute left-0 right-0 bg-emerald-400 transition-all duration-100 rounded-full';
+    } else if (d.notch < 0) {
+      const hPct = (Math.abs(d.notch) / 4) * 50;
+      this.notchFillEl.style.top = '50%';
+      this.notchFillEl.style.height = `${hPct}%`;
+      this.notchFillEl.className =
+        d.notch === -4
+          ? 'absolute left-0 right-0 bg-red-500 transition-all duration-100 rounded-full'
+          : 'absolute left-0 right-0 bg-amber-400 transition-all duration-100 rounded-full';
+    } else {
+      this.notchFillEl.style.top = '50%';
+      this.notchFillEl.style.height = '0%';
+    }
+    this.notchLabelEl.textContent = NOTCH_HUMAN[d.notch];
+    this.dirBtnEl.textContent = d.direction === 1 ? 'F' : 'R';
+    this.dirBtnEl.className =
+      d.direction === 1
+        ? 'pointer-events-auto cursor-pointer w-7 h-7 rounded-lg bg-teal-500/20 border border-teal-300/40 text-xs font-black text-teal-200 hover:bg-teal-500/35 transition flex items-center justify-center'
+        : 'pointer-events-auto cursor-pointer w-7 h-7 rounded-lg bg-amber-500/30 border border-amber-300/70 text-xs font-black text-amber-200 hover:bg-amber-500/45 transition flex items-center justify-center';
+
+    // Bottom-right button states
+    this.camBtnLabelEl.textContent =
+      d.cameraMode === 'cab' ? 'Cab' : d.cameraMode === 'chase' ? 'Chase' : 'Track';
+    this.atoBtnLabelEl.textContent = d.atoEnabled ? 'On' : 'Off';
+    this.atoBtnEl.className = d.atoEnabled
+      ? 'pointer-events-auto cursor-pointer rounded-xl w-12 h-12 flex flex-col items-center justify-center gap-0.5 bg-teal-500/85 border border-teal-200/60 text-slate-950 font-black transition'
+      : 'pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5';
+    this.muteBtnLabelEl.textContent = d.muted ? 'Off' : 'On';
+    this.muteBtnEl.style.opacity = d.muted ? '0.55' : '1';
+
+    // Contextual Platform Alignment Bar (-15m to +15m, fades in within 45m while braking before doors open!)
+    const showAlign = !d.doorsOpen && d.distToStopM <= 45 && d.distToStopM >= -20;
+    this.alignWrapEl.style.opacity = showAlign ? '1' : '0';
+    if (showAlign) {
+      const errM = -d.distToStopM;
+      const pct = Math.max(0, Math.min(100, ((errM + 15) / 30) * 100));
+      this.alignMarkerEl.style.left = `${pct}%`;
+      const absErr = Math.abs(errM);
+      if (absErr <= 1.0) {
+        this.alignMarkerEl.className =
+          'absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-slate-950 shadow';
+        this.alignTextEl.textContent = `EXACT (${errM >= 0 ? '+' : ''}${errM.toFixed(1)} m)`;
+        this.alignTextEl.className = 'text-emerald-300 tabular-nums';
+      } else {
+        this.alignMarkerEl.className =
+          'absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-amber-300 border-2 border-slate-950 shadow';
+        this.alignTextEl.textContent =
+          errM < 0 ? `${absErr.toFixed(1)} m SHORT` : `${absErr.toFixed(1)} m OVER`;
+        this.alignTextEl.className = errM > 2 ? 'text-red-300 tabular-nums' : 'text-amber-300 tabular-nums';
+      }
+    }
+
+    // Update circular radar minimap
+    this.drawMinimap(d);
+  }
+
+  showStopToast(score: StationScore): void {
+    const errSign = score.stopErrorM >= 0 ? '+' : '';
+    const punct =
+      Math.abs(score.scheduleDeltaSec) <= 10
+        ? 'On time'
+        : score.scheduleDeltaSec > 0
+          ? `+${score.scheduleDeltaSec}s`
+          : `${score.scheduleDeltaSec}s`;
+
+    this.toastEl.innerHTML = /* html */ `
+      <div class="glass-pill-light rounded-2xl px-5 py-3 flex items-center gap-4 min-w-[290px]">
+        <div class="w-12 h-12 rounded-xl bg-teal-500/25 border border-teal-300/40 flex flex-col items-center justify-center">
+          <span class="text-lg font-extrabold text-teal-200 leading-none tabular-nums">${score.totalPts}</span>
+          <span class="text-[8px] font-bold text-teal-400 uppercase">/100</span>
+        </div>
+        <div class="flex-1">
+          <div class="text-sm font-bold text-white">${score.stationName}</div>
+          <div class="text-xs text-slate-300 tabular-nums mt-0.5">
+            Stop: <strong class="text-emerald-300">${errSign}${score.stopErrorM.toFixed(1)} m</strong> · ${punct}
+          </div>
+          <div class="text-[10px] text-slate-400 mt-0.5 tabular-nums">
+            Stop ${score.stopPts} · Time ${score.punctualityPts} · Comfort ${score.comfortPts} · Safe ${score.safetyPts}
+          </div>
+        </div>
+      </div>
+    `;
+    this.toastEl.style.opacity = '1';
+    this.toastEl.style.transform = 'translate(-50%, 0)';
+
+    if (this.toastTimeout !== null) window.clearTimeout(this.toastTimeout);
+    this.toastTimeout = window.setTimeout(() => {
+      this.toastEl.style.opacity = '0';
+      this.toastEl.style.transform = 'translate(-50%, -8px)';
+    }, 4200);
+  }
+
+  showRunSummary(summary: RunSummary, bestPct: number): void {
+    const fmtT = (sec: number) => {
+      const s = Math.max(0, Math.round(sec));
+      return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    };
+    const rows = summary.stationScores
+      .map(
+        (s) => /* html */ `
+        <tr class="border-t border-white/10 text-xs tabular-nums">
+          <td class="py-1.5 pr-2 font-semibold text-white">${s.stationName}</td>
+          <td class="py-1.5 px-1.5 text-right text-slate-300">${fmtT(s.arrivalSec)}</td>
+          <td class="py-1.5 px-1.5 text-right text-slate-400">${fmtT(s.schedSec)}</td>
+          <td class="py-1.5 px-1.5 text-right ${s.scheduleDeltaSec > 10 ? 'text-amber-300' : 'text-emerald-300'}">${s.scheduleDeltaSec >= 0 ? '+' : ''}${s.scheduleDeltaSec}s</td>
+          <td class="py-1.5 px-1.5 text-right ${Math.abs(s.stopErrorM) <= 1 ? 'text-emerald-300' : 'text-amber-300'}">${s.stopErrorM >= 0 ? '+' : ''}${s.stopErrorM.toFixed(1)}m</td>
+          <td class="py-1.5 pl-1.5 text-right font-bold text-teal-300">${s.totalPts}</td>
+        </tr>`
+      )
+      .join('');
+
+    this.summaryEl.innerHTML = /* html */ `
+      <div class="glass-pill-light rounded-3xl w-full max-w-lg max-h-[88vh] flex flex-col overflow-hidden">
+        <div class="p-5 pb-3 border-b border-white/10 flex items-center justify-between">
+          <div>
+            <div class="text-[11px] font-bold uppercase tracking-widest text-teal-300">Run Complete · ${summary.trainset}</div>
+            <h2 class="text-2xl font-extrabold text-white mt-0.5">${summary.routeScope === 'demo' ? 'Aluva → Kalamassery Town' : 'Aluva → Thrippunithura Terminal'}</h2>
+          </div>
+          <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-teal-400 to-cyan-600 flex flex-col items-center justify-center text-slate-950 shadow-xl">
+            <span class="text-3xl font-black leading-none">${summary.grade}</span>
+            <span class="text-[10px] font-extrabold">${summary.pct}%</span>
+          </div>
+        </div>
+        <div class="grid grid-cols-4 gap-2 px-5 py-3 text-center text-xs bg-black/25">
+          <div><div class="font-extrabold text-white text-sm tabular-nums">${summary.totalScore}/${summary.maxScore}</div><div class="text-slate-400 text-[10px]">Score</div></div>
+          <div><div class="font-extrabold text-emerald-300 text-sm tabular-nums">${summary.avgStopErrorM.toFixed(2)}m</div><div class="text-slate-400 text-[10px]">Avg Error</div></div>
+          <div><div class="font-extrabold text-white text-sm tabular-nums">${summary.totalAtpInterventions}</div><div class="text-slate-400 text-[10px]">ATP Trips</div></div>
+          <div><div class="font-extrabold text-teal-300 text-sm tabular-nums">${bestPct}%</div><div class="text-slate-400 text-[10px]">Best</div></div>
+        </div>
+        <div class="px-5 py-2 overflow-y-auto slim-scroll flex-1">
+          <table class="w-full text-left">
+            <thead>
+              <tr class="text-[10px] uppercase tracking-wider text-slate-400">
+                <th class="py-1">Station</th><th class="text-right py-1">Arr</th><th class="text-right py-1">Sched</th><th class="text-right py-1">Δ</th><th class="text-right py-1">Stop</th><th class="text-right py-1">Pts</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        <div class="p-4 border-t border-white/10 flex gap-2.5">
+          <button id="sum-restart" class="cursor-pointer flex-1 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-extrabold text-sm transition">Run Again</button>
+          <button id="sum-menu" class="cursor-pointer px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-sm transition">Menu</button>
+        </div>
+      </div>
+    `;
+    this.summaryEl.classList.remove('hidden');
+    this.summaryEl.querySelector('#sum-restart')?.addEventListener('click', () => {
+      this.summaryEl.classList.add('hidden');
+      this.cb.onRestart();
+    });
+    this.summaryEl.querySelector('#sum-menu')?.addEventListener('click', () => {
+      this.summaryEl.classList.add('hidden');
+      this.cb.onBackToLaunch();
+    });
+  }
+
+  showPaCaption(payload: AnnouncementPayload | null): void {
+    if (!payload) {
+      this.paCaptionEl.classList.add('hidden');
+      this.paCaptionEl.innerHTML = '';
+      return;
+    }
+    this.paCaptionEl.innerHTML = /* html */ `
+      <div class="flex flex-col gap-0.5 leading-snug">
+        <div class="font-ml text-[11px] font-bold text-teal-200">${payload.captionMl}</div>
+        <div class="text-[11px] font-semibold text-white">${payload.captionEn}</div>
+        <div class="text-[10px] font-medium text-amber-200/90">${payload.captionHi}</div>
+      </div>
+    `;
+    this.paCaptionEl.classList.remove('hidden');
+  }
+
+  hideRunSummary(): void {
+    this.summaryEl.classList.add('hidden');
+  }
+}

@@ -1,0 +1,128 @@
+export type WeatherMode = 'day' | 'night' | 'monsoon';
+export type CameraMode = 'cab' | 'chase' | 'trackside';
+export type GameMode = 'drive' | 'ato';
+export type RouteScope = 'demo' | 'full';
+
+/** Master controller notch: -4=EB, -3=B3, -2=B2, -1=B1, 0=N, 1=P1, 2=P2, 3=P3 */
+export type Notch = -4 | -3 | -2 | -1 | 0 | 1 | 2 | 3;
+
+export const NOTCH_LABELS: Record<Notch, string> = {
+  [-4]: 'EB',
+  [-3]: 'B3',
+  [-2]: 'B2',
+  [-1]: 'B1',
+  [0]: 'N',
+  [1]: 'P1',
+  [2]: 'P2',
+  [3]: 'P3',
+};
+
+export interface TrackSample {
+  s: number;
+  x: number;
+  y: number;
+  z: number;
+  tx: number;
+  ty: number;
+  tz: number;
+  radius: number;
+  grade: number;
+  limitKmh: number;
+}
+
+export interface TrackMeta {
+  name: string;
+  osmRelation: number;
+  attribution: string;
+  stepM: number;
+  totalLengthM: number;
+  sampleCount: number;
+  stationCount: number;
+  aluvaOrigin: { lat: number; lon: number };
+}
+
+export interface TrackData {
+  meta: TrackMeta;
+  samples: TrackSample[];
+}
+
+export interface StationData {
+  index: number;
+  name: string;
+  nameMl: string;
+  nameHi: string;
+  code: string;
+  s: number;
+  x: number;
+  y: number;
+  z: number;
+  tx: number;
+  tz: number;
+  platformSide: 'left' | 'right' | 'both';
+  hasIsland: boolean;
+  schedSec: number;
+  isDemoEnd: boolean;
+  isTerminal: boolean;
+  lat: number;
+  lon: number;
+}
+
+export interface TrainsetInfo {
+  id: string;
+  name: string;
+  nameMl: string;
+  accent: string;
+  default?: boolean;
+}
+
+export interface SplinePose {
+  s: number;
+  x: number;
+  y: number;
+  z: number;
+  tx: number;
+  ty: number;
+  tz: number;
+  rx: number; // right vector X (perpendicular to tangent in XZ)
+  rz: number; // right vector Z
+  yaw: number;
+  pitch: number;
+  radius: number;
+  grade: number;
+  limitKmh: number;
+}
+
+export interface StationScore {
+  stationIndex: number;
+  stationName: string;
+  stationNameMl: string;
+  stationCode: string;
+  stopErrorM: number;
+  scheduleDeltaSec: number;
+  stopPts: number;
+  punctualityPts: number;
+  comfortPts: number;
+  safetyPts: number;
+  totalPts: number;
+  arrivalSec: number;
+  departureSec?: number;
+  schedSec: number;
+  atpInterventions: number;
+}
+
+export interface RunSummary {
+  totalScore: number;
+  maxScore: number;
+  pct: number;
+  grade: 'S' | 'A' | 'B' | 'C' | 'D';
+  stationsScored: number;
+  avgStopErrorM: number;
+  totalTimeSec: number;
+  totalAtpInterventions: number;
+  totalEbCount: number;
+  mode: GameMode;
+  routeScope: RouteScope;
+  trainset: string;
+  weather: WeatherMode;
+  stationScores: StationScore[];
+}

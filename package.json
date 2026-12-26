@@ -1,0 +1,27 @@
+{
+  "name": "kochi-metro-sim",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Unofficial fan prototype 3D Kochi Metro Blue Line driving simulator (entertainment only)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "build-data": "tsx scripts/build-track-data.ts"
+  },
+  "dependencies": {
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^22.0.0",
+    "@types/three": "^0.174.0",
+    "tailwindcss": "^4.1.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.2.0",
+    "vitest": "^3.1.0"
+  }
+}

@@ -1,0 +1,643 @@
+import * as THREE from 'three';
+import type { CameraMode, SplinePose, WeatherMode } from '../types';
+import type { TrackSpline } from '../sim/spline';
+import { buildProceduralEnvMap } from './pbrTextures';
+import type { LoadedGeoLayers } from './geoLayers';
+import type { LiveWeatherInfo } from './weatherApi';
+
+export interface SceneRig {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  weather: WeatherMode;
+  applyWeather: (mode: WeatherMode) => void;
+  applyLiveWeather: (info: LiveWeatherInfo) => void;
+  attachTerrain: (geo: LoadedGeoLayers, spline: TrackSpline) => void;
+  updateEnvironment: (dt: number, focusPos: THREE.Vector3, elapsedSec: number) => void;
+  updateCamera: (
+    mode: CameraMode,
+    dt: number,
+    leadPose: SplinePose,
+    midPose: SplinePose,
+    speedMs: number,
+    elapsedSec: number
+  ) => void;
+  resize: () => void;
+  dispose: () => void;
+}
+
+function makeFallbackGroundTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#2d4536';
+  ctx.fillRect(0, 0, size, size);
+  let seed = 42;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 240; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 10 + rand() * 38;
+    const palette = ['#284032', '#35503f', '#3b4a41', '#424743', '#2d4834'];
+    ctx.fillStyle = palette[Math.floor(rand() * palette.length)];
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(220, 220);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    powerPreference: 'high-performance',
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#050e13');
+  const fog = new THREE.FogExp2(0xc4dce2, 0.00062);
+  scene.fog = fog;
+
+  const camera = new THREE.PerspectiveCamera(
+    60,
+    window.innerWidth / Math.max(1, window.innerHeight),
+    0.15,
+    6500
+  );
+
+  // Physical single-scattering Rayleigh + Mie GLSL sky dome with procedural fBM clouds!
+  const skyUniforms = {
+    uSunDir: { value: new THREE.Vector3(0.48, 0.42, -0.46).normalize() },
+    uTime: { value: 0 },
+    uCloudCover: { value: 0.38 },
+    uCloudDark: { value: 0.12 },
+    uTurbidity: { value: 1.85 },
+    uNightAmt: { value: 0.0 },
+    uHorizonTint: { value: new THREE.Color('#dcebf0') },
+    uZenithTint: { value: new THREE.Color('#1f61a8') },
+    uWindVec: { value: new THREE.Vector2(0.012, 0.006) },
+    uRainAmt: { value: 0.0 },
+  };
+  const skyGeo = new THREE.SphereGeometry(5200, 40, 24);
+  const skyMat = new THREE.ShaderMaterial({
+    uniforms: skyUniforms,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      uniform float uTime;
+      uniform float uCloudCover;
+      uniform float uCloudDark;
+      uniform float uTurbidity;
+      uniform float uNightAmt;
+      uniform vec3 uHorizonTint;
+      uniform vec3 uZenithTint;
+      uniform vec2 uWindVec;
+      uniform float uRainAmt;
+      varying vec3 vDir;
+
+      // Compact hash & 4-octave smooth fBM for realistic tropical cumulus / monsoon stratus!
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+        for (int i = 0; i < 4; i++) {
+          v += a * vnoise(p);
+          p = rot * p * 2.08 + vec2(13.1, 7.7);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec3 dir = normalize(vDir);
+        vec3 sun = normalize(uSunDir);
+        float elev = max(dir.y, 0.001);
+        float cosTheta = dot(dir, sun);
+
+        // Optical depth approximation (zenith -> horizon airmass increase)
+        float airmass = exp(-elev * 3.1);
+        float rayleighPhase = 0.75 * (1.0 + cosTheta * cosTheta);
+
+        // Henyey-Greenstein Mie forward scattering (solar aureole + humid coastal haze!)
+        float g = 0.76;
+        float g2 = g * g;
+        float mieDenom = max(0.001, 1.0 + g2 - 2.0 * g * cosTheta);
+        float miePhase = (1.0 - g2) / (4.0 * 3.14159 * pow(mieDenom, 1.5));
+
+        // Base Rayleigh gradient blended smoothly with humid Kochi horizon scatter
+        vec3 daySky = mix(uZenithTint, uHorizonTint, pow(clamp(airmass, 0.0, 1.0), 0.72));
+        float sunElev = clamp(sun.y, -0.2, 1.0);
+        vec3 warmScatter = vec3(1.0, 0.62, 0.34) * pow(max(0.0, 1.0 - sunElev * 1.4), 1.6) * airmass;
+
+        // Rayleigh blue sheen + Mie humid sun glow
+        vec3 scat = daySky * (0.86 + 0.16 * rayleighPhase);
+        scat += (vec3(1.0, 0.90, 0.74) + warmScatter * 0.65) * min(miePhase * 0.18 * uTurbidity, 1.35) * (1.0 - uRainAmt * 0.75) * (1.0 - uNightAmt);
+        scat += warmScatter * 0.42 * (1.0 - uNightAmt);
+
+        // Crisp solar disc + corona in day / clear weather
+        float sunDisc = smoothstep(0.9985, 0.99945, cosTheta) * (1.0 - uNightAmt) * (1.0 - uRainAmt * 0.85);
+        scat += vec3(3.0, 2.75, 2.2) * sunDisc;
+
+        // Rich Ernakulam tropical night dome (deep indigo + soft teal-amber city skyglow + moon!)
+        vec3 nightCol = mix(vec3(0.025, 0.055, 0.12), vec3(0.065, 0.15, 0.21), airmass);
+        vec3 cityGlow = vec3(0.11, 0.14, 0.15) * pow(clamp(airmass, 0.0, 1.0), 2.4);
+        float moonDot = max(dot(dir, normalize(vec3(-0.38, 0.44, -0.45))), 0.0);
+        float moonDisc = smoothstep(0.9986, 0.9993, moonDot);
+        float moonHalo = pow(moonDot, 16.0) * 0.22;
+        nightCol += cityGlow + vec3(0.75, 0.86, 1.0) * (moonDisc * 1.6 + moonHalo);
+
+        vec3 skyCol = mix(scat, nightCol, uNightAmt);
+
+        // Planar atmospheric cloud layer above horizon (soft fades near horizon!)
+        if (dir.y > 0.025 && uCloudCover > 0.02) {
+          vec2 cuv = dir.xz / (dir.y + 0.16);
+          cuv = cuv * 0.78 + uWindVec * uTime;
+          float n1 = fbm(cuv);
+          float n2 = fbm(cuv * 2.15 + vec2(-uTime * 0.008, uTime * 0.004));
+          float density = smoothstep(1.0 - uCloudCover * 0.92, 1.02 - uCloudCover * 0.25, n1 * 0.75 + n2 * 0.35);
+          // Fade softly into distant aerial haze
+          float hFade = smoothstep(0.025, 0.22, dir.y);
+          density *= hFade;
+
+          // Silver-lining sun forward scatter + dark storm base
+          float litEdge = clamp(0.45 + 0.55 * n2 + max(cosTheta, 0.0) * 0.35, 0.0, 1.0);
+          vec3 cloudBright = mix(vec3(0.98, 0.99, 1.0), vec3(0.16, 0.21, 0.27), uNightAmt);
+          vec3 cloudShade = mix(vec3(0.56, 0.65, 0.72), vec3(0.08, 0.11, 0.16), uNightAmt);
+          cloudBright = mix(cloudBright, vec3(0.54, 0.62, 0.67), uCloudDark);
+          cloudShade = mix(cloudShade, vec3(0.24, 0.31, 0.35), uCloudDark);
+          vec3 cloudCol = mix(cloudShade, cloudBright, litEdge);
+          cloudCol += vec3(1.0, 0.88, 0.68) * pow(max(cosTheta, 0.0), 8.0) * 0.28 * (1.0 - uNightAmt) * (1.0 - uCloudDark * 0.7);
+          skyCol = mix(skyCol, cloudCol, density * (0.78 + uCloudDark * 0.18));
+        }
+
+        // Seamless ground-horizon skirt matching aerial fog tint
+        if (dir.y < 0.0) {
+          float gBlend = smoothstep(0.0, -0.15, dir.y);
+          vec3 skirt = mix(uHorizonTint * 0.78, vec3(0.03, 0.06, 0.09), uNightAmt);
+          skyCol = mix(skyCol, skirt, gBlend);
+        }
+
+        gl_FragColor = vec4(skyCol, 1.0);
+      }
+    `,
+  });
+  const skyDome = new THREE.Mesh(skyGeo, skyMat);
+  skyDome.frustumCulled = false;
+  scene.add(skyDome);
+
+  // Lights
+  const hemiLight = new THREE.HemisphereLight(0xcceeff, 0x3b4d3e, 0.95);
+  scene.add(hemiLight);
+
+  const sunLight = new THREE.DirectionalLight(0xfff4dd, 2.25);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.camera.near = 10;
+  sunLight.shadow.camera.far = 380;
+  const shSize = 115;
+  sunLight.shadow.camera.left = -shSize;
+  sunLight.shadow.camera.right = shSize;
+  sunLight.shadow.camera.top = shSize;
+  sunLight.shadow.camera.bottom = -shSize;
+  sunLight.shadow.bias = -0.0005;
+  scene.add(sunLight);
+  scene.add(sunLight.target);
+
+  const fillLight = new THREE.DirectionalLight(0x7ac7d6, 0.45);
+  fillLight.position.set(-40, 25, 40);
+  scene.add(fillLight);
+
+  // Large fallback ground plane beyond the Copernicus DEM bounding box (seamless distant plain)
+  const fallbackTex = makeFallbackGroundTexture();
+  const groundMat = new THREE.MeshStandardMaterial({
+    map: fallbackTex,
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+  const groundGeo = new THREE.PlaneGeometry(42000, 42000);
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.set(0, -0.35, 9500);
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // Attached Copernicus GLO-30 + ESA WorldCover terrain handle
+  let terrainHandle: ReturnType<LoadedGeoLayers['buildTerrainMesh']> | null = null;
+  let envTex: THREE.Texture | null = null;
+
+  // Stars for Night mode
+  const starCount = 1100;
+  const starPositions = new Float32Array(starCount * 3);
+  for (let i = 0; i < starCount; i++) {
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(Math.random() * 0.86 + 0.11);
+    const r = 4600;
+    starPositions[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
+    starPositions[i * 3 + 1] = Math.cos(phi) * r;
+    starPositions[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+  const starMat = new THREE.PointsMaterial({
+    color: 0xe6f4ff,
+    size: 2.2,
+    transparent: true,
+    opacity: 0.82,
+    sizeAttenuation: false,
+    depthWrite: false,
+    fog: false,
+  });
+  const stars = new THREE.Points(starGeo, starMat);
+  stars.visible = false;
+  stars.frustumCulled = false;
+  scene.add(stars);
+
+  // Rain streaks for Monsoon / Live rain mode
+  const rainDrops = 1300;
+  const rainBaseOffsets = new Float32Array(rainDrops * 3);
+  const rainSpeeds = new Float32Array(rainDrops);
+  const rainPositions = new Float32Array(rainDrops * 6);
+  for (let i = 0; i < rainDrops; i++) {
+    rainBaseOffsets[i * 3] = (Math.random() - 0.5) * 95;
+    rainBaseOffsets[i * 3 + 1] = Math.random() * 48;
+    rainBaseOffsets[i * 3 + 2] = (Math.random() - 0.5) * 95;
+    rainSpeeds[i] = 27 + Math.random() * 14;
+  }
+  const rainGeo = new THREE.BufferGeometry();
+  rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+  const rainMat = new THREE.LineBasicMaterial({
+    color: 0xc2e2ea,
+    transparent: true,
+    opacity: 0.44,
+    depthWrite: false,
+  });
+  const rainMesh = new THREE.LineSegments(rainGeo, rainMat);
+  rainMesh.frustumCulled = false;
+  rainMesh.visible = false;
+  scene.add(rainMesh);
+
+  let weather: WeatherMode = 'day';
+  let currentCamMode: CameraMode = 'chase';
+  let lightningTimer = 9;
+  let windVec = new THREE.Vector2(4.2, -2.2);
+
+  // Smooth camera tracking state
+  const camPos = new THREE.Vector3();
+  const camLook = new THREE.Vector3();
+  let camInitialized = false;
+  let tracksideAnchorS = -999;
+  const tracksidePos = new THREE.Vector3();
+
+  function rebuildEnvMap(top: string, hor: string, gnd: string, sun: string, sDir: THREE.Vector3): void {
+    const next = buildProceduralEnvMap(renderer, top, hor, gnd, sun, sDir);
+    if (envTex) envTex.dispose();
+    envTex = next;
+    scene.environment = envTex;
+  }
+
+  function applyWeather(mode: WeatherMode): void {
+    weather = mode;
+    if (mode === 'day') {
+      const sDir = new THREE.Vector3(0.48, 0.44, -0.46).normalize();
+      skyUniforms.uSunDir.value.copy(sDir);
+      skyUniforms.uZenithTint.value.set('#185bb0');
+      skyUniforms.uHorizonTint.value.set('#dfedf4');
+      skyUniforms.uCloudCover.value = 0.28;
+      skyUniforms.uCloudDark.value = 0.05;
+      skyUniforms.uTurbidity.value = 1.45;
+      skyUniforms.uNightAmt.value = 0.0;
+      skyUniforms.uRainAmt.value = 0.0;
+      skyUniforms.uWindVec.value.set(0.014, 0.007);
+
+      fog.color.set('#cfe4ea');
+      fog.density = 0.00058;
+      hemiLight.color.set('#d2efff');
+      hemiLight.groundColor.set('#445842');
+      hemiLight.intensity = 1.02;
+      sunLight.color.set('#fff1d4');
+      sunLight.intensity = 2.35;
+      fillLight.color.set('#80d4dc');
+      fillLight.intensity = 0.5;
+      groundMat.color.set('#8ea094');
+      groundMat.roughness = 0.94;
+      groundMat.metalness = 0.02;
+      if (terrainHandle) {
+        terrainHandle.material.color.set('#ffffff');
+        terrainHandle.material.roughness = 1.0;
+      }
+      stars.visible = false;
+      rainMesh.visible = false;
+      renderer.toneMappingExposure = 1.06;
+      rebuildEnvMap('#2168b2', '#dcebf0', '#3d5242', '#fff3d1', sDir);
+    } else if (mode === 'night') {
+      const sDir = new THREE.Vector3(-0.38, 0.44, -0.45).normalize();
+      skyUniforms.uSunDir.value.copy(sDir);
+      skyUniforms.uZenithTint.value.set('#050d1e');
+      skyUniforms.uHorizonTint.value.set('#122d3e');
+      skyUniforms.uCloudCover.value = 0.34;
+      skyUniforms.uCloudDark.value = 0.45;
+      skyUniforms.uTurbidity.value = 1.0;
+      skyUniforms.uNightAmt.value = 1.0;
+      skyUniforms.uRainAmt.value = 0.0;
+      skyUniforms.uWindVec.value.set(0.008, 0.005);
+
+      fog.color.set('#0d2232');
+      fog.density = 0.00095;
+      hemiLight.color.set('#376a8c');
+      hemiLight.groundColor.set('#111d24');
+      hemiLight.intensity = 0.72;
+      sunLight.color.set('#9ec6f2');
+      sunLight.intensity = 0.78;
+      fillLight.color.set('#1e7e86');
+      fillLight.intensity = 0.36;
+      groundMat.color.set('#3d4c52');
+      groundMat.roughness = 0.85;
+      groundMat.metalness = 0.08;
+      if (terrainHandle) {
+        terrainHandle.material.color.set('#7a8e9c');
+        terrainHandle.material.roughness = 0.92;
+      }
+      stars.visible = true;
+      rainMesh.visible = false;
+      renderer.toneMappingExposure = 1.18;
+      rebuildEnvMap('#09192b', '#1a3b4e', '#0d161b', '#b8d8ff', sDir);
+    } else {
+      const sDir = new THREE.Vector3(0.32, 0.56, -0.25).normalize();
+      skyUniforms.uSunDir.value.copy(sDir);
+      skyUniforms.uZenithTint.value.set('#2c3e47');
+      skyUniforms.uHorizonTint.value.set('#6a8288');
+      skyUniforms.uCloudCover.value = 0.88;
+      skyUniforms.uCloudDark.value = 0.82;
+      skyUniforms.uTurbidity.value = 2.6;
+      skyUniforms.uNightAmt.value = 0.0;
+      skyUniforms.uRainAmt.value = 1.0;
+      skyUniforms.uWindVec.value.set(0.036, 0.015);
+
+      fog.color.set('#5e757c');
+      fog.density = 0.00165;
+      hemiLight.color.set('#9cbcc4');
+      hemiLight.groundColor.set('#263630');
+      hemiLight.intensity = 0.92;
+      sunLight.color.set('#bdd4db');
+      sunLight.intensity = 0.88;
+      fillLight.color.set('#3c7a7e');
+      fillLight.intensity = 0.44;
+      groundMat.color.set('#667775');
+      groundMat.roughness = 0.36;
+      groundMat.metalness = 0.2;
+      if (terrainHandle) {
+        terrainHandle.material.color.set('#8da0a0');
+        terrainHandle.material.roughness = 0.55;
+      }
+      stars.visible = false;
+      rainMesh.visible = true;
+      renderer.toneMappingExposure = 1.04;
+      rebuildEnvMap('#334750', '#6d858c', '#24332c', '#d0e2e6', sDir);
+    }
+  }
+
+  function applyLiveWeather(info: LiveWeatherInfo): void {
+    applyWeather(info.suggestedMode);
+    skyUniforms.uCloudCover.value = Math.max(0.18, Math.min(0.95, info.cloudCoverPct / 100));
+    const rad = (info.windDirDeg * Math.PI) / 180;
+    const speedFactor = Math.max(0.008, Math.min(0.05, info.windSpeedKmh * 0.0012));
+    skyUniforms.uWindVec.value.set(Math.sin(rad) * speedFactor, Math.cos(rad) * speedFactor);
+    windVec.set(Math.sin(rad) * Math.max(1.8, info.windSpeedKmh * 0.3), Math.cos(rad) * Math.max(1.2, info.windSpeedKmh * 0.2));
+  }
+
+  function attachTerrain(geo: LoadedGeoLayers, spline: TrackSpline): void {
+    if (terrainHandle) {
+      scene.remove(terrainHandle.mesh);
+      terrainHandle.dispose();
+    }
+    terrainHandle = geo.buildTerrainMesh(spline);
+    scene.add(terrainHandle.mesh);
+    applyWeather(weather);
+  }
+
+  applyWeather('day');
+
+  function updateEnvironment(dt: number, focusPos: THREE.Vector3, elapsedSec: number): void {
+    skyUniforms.uTime.value = elapsedSec;
+    skyDome.position.copy(focusPos);
+    stars.position.copy(focusPos);
+
+    const sunOffsetX = weather === 'night' ? -60 : 88;
+    const sunOffsetY = weather === 'night' ? 90 : 122;
+    const sunOffsetZ = weather === 'night' ? -55 : -68;
+    sunLight.position.set(focusPos.x + sunOffsetX, focusPos.y + sunOffsetY, focusPos.z + sunOffsetZ);
+    sunLight.target.position.copy(focusPos);
+
+    if (weather === 'monsoon') {
+      const posArr = rainGeo.attributes.position.array as Float32Array;
+      for (let i = 0; i < rainDrops; i++) {
+        let oy = rainBaseOffsets[i * 3 + 1] - rainSpeeds[i] * dt;
+        if (oy < -14) oy += 62;
+        rainBaseOffsets[i * 3 + 1] = oy;
+
+        const rx = focusPos.x + rainBaseOffsets[i * 3];
+        const ry = focusPos.y + oy;
+        const rz = focusPos.z + rainBaseOffsets[i * 3 + 2];
+
+        const base = i * 6;
+        posArr[base] = rx;
+        posArr[base + 1] = ry;
+        posArr[base + 2] = rz;
+        posArr[base + 3] = rx - windVec.x * 0.06;
+        posArr[base + 4] = ry + 1.55;
+        posArr[base + 5] = rz - windVec.y * 0.06;
+      }
+      rainGeo.attributes.position.needsUpdate = true;
+
+      lightningTimer -= dt;
+      if (lightningTimer <= 0) {
+        lightningTimer = 11 + Math.random() * 9;
+      }
+      const flash = lightningTimer < 0.16 ? 1.0 - lightningTimer / 0.16 : 0;
+      hemiLight.intensity = 0.92 + flash * 0.85;
+      fog.color.setHex(flash > 0.2 ? 0x8ea9b2 : 0x5e757c);
+    }
+  }
+
+  function updateCamera(
+    mode: CameraMode,
+    dt: number,
+    leadPose: SplinePose,
+    midPose: SplinePose,
+    speedMs: number,
+    elapsedSec: number
+  ): void {
+    const modeChanged = mode !== currentCamMode;
+    currentCamMode = mode;
+    const smooth = Math.min(1, dt * 6.5);
+
+    if (mode === 'cab') {
+      const eyeOffsetForward = -1.65;
+      const eyeOffsetUp = 2.68;
+      const sway = Math.sin(elapsedSec * 7.2) * Math.min(0.012, speedMs * 0.0005);
+      const targetPos = new THREE.Vector3(
+        leadPose.x + leadPose.tx * eyeOffsetForward + leadPose.rx * sway,
+        leadPose.y + eyeOffsetUp + Math.sin(elapsedSec * 5.4) * Math.min(0.008, speedMs * 0.0003),
+        leadPose.z + leadPose.tz * eyeOffsetForward
+      );
+      const lookDist = 52;
+      const targetLook = new THREE.Vector3(
+        leadPose.x + leadPose.tx * lookDist,
+        leadPose.y + 1.55 + leadPose.ty * lookDist,
+        leadPose.z + leadPose.tz * lookDist
+      );
+      camera.position.copy(targetPos);
+      camera.lookAt(targetLook);
+      if (Math.abs(camera.fov - 62) > 0.1) {
+        camera.fov = 62;
+        camera.updateProjectionMatrix();
+      }
+      camPos.copy(targetPos);
+      camLook.copy(targetLook);
+      camInitialized = true;
+      return;
+    }
+
+    if (mode === 'chase') {
+      const backDist = 42;
+      const sideBias = 11.5;
+      const height = 13.5;
+      const targetPos = new THREE.Vector3(
+        midPose.x - midPose.tx * backDist + midPose.rx * sideBias,
+        midPose.y + height,
+        midPose.z - midPose.tz * backDist + midPose.rz * sideBias
+      );
+      const targetLook = new THREE.Vector3(
+        leadPose.x - leadPose.tx * 16,
+        leadPose.y + 2.2,
+        leadPose.z - leadPose.tz * 16
+      );
+      if (!camInitialized || modeChanged) {
+        camPos.copy(targetPos);
+        camLook.copy(targetLook);
+        camInitialized = true;
+      } else {
+        camPos.lerp(targetPos, smooth);
+        camLook.lerp(targetLook, Math.min(1, dt * 8));
+      }
+      camera.position.copy(camPos);
+      camera.lookAt(camLook);
+      if (Math.abs(camera.fov - 56) > 0.1) {
+        camera.fov = 56;
+        camera.updateProjectionMatrix();
+      }
+      return;
+    }
+
+    if (
+      modeChanged ||
+      tracksideAnchorS < -100 ||
+      leadPose.s - tracksideAnchorS > 115 ||
+      tracksideAnchorS - leadPose.s > 260
+    ) {
+      tracksideAnchorS = leadPose.s + (speedMs > 2 ? 95 : 42);
+      const side = Math.floor(tracksideAnchorS / 200) % 2 === 0 ? 1 : -1;
+      const lateral = side * 24;
+      tracksidePos.set(
+        midPose.x + leadPose.tx * Math.min(95, Math.max(40, tracksideAnchorS - midPose.s)) + leadPose.rx * lateral,
+        leadPose.y + 6.5,
+        midPose.z + leadPose.tz * Math.min(95, Math.max(40, tracksideAnchorS - midPose.s)) + leadPose.rz * lateral
+      );
+      camPos.copy(tracksidePos);
+      camLook.set(midPose.x, midPose.y + 2.0, midPose.z);
+    } else {
+      const targetLook = new THREE.Vector3(midPose.x, midPose.y + 2.0, midPose.z);
+      camLook.lerp(targetLook, Math.min(1, dt * 6.5));
+    }
+    camera.position.copy(camPos);
+    camera.lookAt(camLook);
+    if (Math.abs(camera.fov - 50) > 0.1) {
+      camera.fov = 50;
+      camera.updateProjectionMatrix();
+    }
+  }
+
+  function resize(): void {
+    const w = window.innerWidth;
+    const h = Math.max(1, window.innerHeight);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h, false);
+  }
+
+  function dispose(): void {
+    terrainHandle?.dispose();
+    envTex?.dispose();
+    groundGeo.dispose();
+    groundMat.dispose();
+    fallbackTex.dispose();
+    skyGeo.dispose();
+    skyMat.dispose();
+    starGeo.dispose();
+    starMat.dispose();
+    rainGeo.dispose();
+    rainMat.dispose();
+    renderer.dispose();
+  }
+
+  return {
+    renderer,
+    scene,
+    camera,
+    get weather() {
+      return weather;
+    },
+    applyWeather,
+    applyLiveWeather,
+    attachTerrain,
+    updateEnvironment,
+    updateCamera,
+    resize,
+    dispose,
+  };
+}

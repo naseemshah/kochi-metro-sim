@@ -19,6 +19,7 @@ import {
 } from './vehicles';
 import { buildSculptedCoachGeos, makeRealKochiCoachSideTex } from './metroCoachGeometry';
 import { buildCorridorFootprints } from './footprints';
+import { buildInfillBuildings } from './infillBuildings';
 import { buildVegetation } from './vegetation';
 
 export interface OsmCorridorData {
@@ -525,6 +526,15 @@ export function buildScenery(
     spline,
     circles: exclusionZones,
   });
+  // Adds its own footprints to the index, so it has to come before the vegetation.
+  const infill = buildInfillBuildings({
+    spline,
+    sampleLandCover: geoLayers?.sampleLandCover,
+    footprints,
+    osm: osmData,
+    msBuildings: geoLayers?.msBuildings,
+  });
+  group.add(infill.group);
   const vegetation = buildVegetation({
     spline,
     sampleLandCover: geoLayers?.sampleLandCover,
@@ -803,7 +813,8 @@ export function buildScenery(
       }
     }
 
-    // 6. Grass, bushes and trees
+    // 6. Houses and shops the map data lacks, then grass, bushes and trees
+    infill.buildChunk(sStart, sEnd);
     const vegChunk = vegetation.buildChunk(sStart, sEnd);
     cg.add(vegChunk);
     const dummy = new THREE.Object3D();
@@ -849,6 +860,7 @@ export function buildScenery(
       if (idx < minC || idx > maxC) {
         group.remove(handle.group);
         handle.disposables.forEach((g) => g.dispose());
+        infill.disposeChunk(idx * CHUNK_SIZE_M);
         vegetation.disposeChunk(handle.vegChunk);
         loadedChunks.delete(idx);
       }
@@ -863,8 +875,15 @@ export function buildScenery(
     }
 
     const camera = group.parent?.children.find((o) => (o as THREE.Camera).isCamera) as THREE.Camera | undefined;
-    if (dt === 0) vegetation.flush(camera); // Prewarming behind the loader, or paused.
-    if (camera) vegetation.update(camera, elapsedSec);
+    if (dt === 0) {
+      // Prewarming behind the loader, or paused.
+      infill.flush();
+      vegetation.flush(camera);
+    }
+    if (camera) {
+      infill.update(camera);
+      vegetation.update(camera, elapsedSec);
+    }
 
     // Update multi-part procedural Kerala road traffic + spinning wheels!
     for (const car of cars) {
@@ -918,6 +937,7 @@ export function buildScenery(
   }
 
   function setWeather(mode: WeatherMode): void {
+    infill.setWeather(mode);
     vegetation.setWeather(mode);
     if (mode === 'night') {
       lampBulbMat.emissiveIntensity = 3.8;
@@ -960,6 +980,7 @@ export function buildScenery(
       handle.disposables.forEach((g) => g.dispose());
     }
     loadedChunks.clear();
+    infill.dispose();
     vegetation.dispose();
     asphaltPbr.dispose();
     mainRoadMat.dispose();

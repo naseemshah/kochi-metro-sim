@@ -92,3 +92,11 @@ export interface TrackMaterials {
   lamp: THREE.MeshStandardMaterial;
   clip: THREE.MeshStandardMaterial;
 }
+
+/** Main-line piers stand every 25 m from chainage 12, on 3.4 m bases. */
+export const PIER_FIRST_M = 12;
+export const PIER_SPACING_M = 25;
+export function clearOfPier(s: number): boolean {
+  const d = (((s - PIER_FIRST_M) % PIER_SPACING_M) + PIER_SPACING_M) % PIER_SPACING_M;
+  return Math.min(d, PIER_SPACING_M - d) > 2.4;
+}

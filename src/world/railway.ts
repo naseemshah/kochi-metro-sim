@@ -9,10 +9,11 @@ import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, seededRandom, type 
  * Kalamassery, under it at Kalamassery, Ernakulam South and Thrippunithura. Track positions,
  * stations and platforms are OpenStreetMap data (ODbL) prepared by scripts/build-railway-data.py.
  */
-interface RailwayData {
+export interface RailwayData {
   lines: { b: number; y: number; p: number[] }[];
   platforms: { area: number; ref: string; p: number[] }[];
   stations: { name: string; x: number; z: number; s: number; d: number }[];
+  buildings: { name: string; p: number[] }[];
 }
 
 export interface RailwaySystem {

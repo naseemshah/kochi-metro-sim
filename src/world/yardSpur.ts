@@ -15,6 +15,7 @@ import {
   HAMMERHEAD_H,
   HAMMERHEAD_W,
   HANDRAIL_UPS,
+  PIER_SPACING_M,
   THIRD_RAIL_M,
   bracketGeometry,
   clipGeometry,
@@ -64,7 +65,6 @@ const MAIN_DECK_EDGE_M = 4.35;
 const MAIN_WALL_OUTER_M = 4.62;
 /** Below this rail height the ramp stands on solid walls instead of piers. */
 const SOLID_BELOW_M = 4.5;
-const PIER_SPACING_M = 25;
 const ROAD_EDGE_M = 13.5;
 const DETAIL_M = 150;
 

@@ -191,7 +191,8 @@ async function bootstrap(): Promise<void> {
     allStations,
     trainKit,
     railway?.isNear,
-    street
+    street,
+    railwayData
   );
   depot3d.fitIntoWorld(rig.scene, viaduct.group);
   viaduct.onChunkBuilt(depot3d.openViaduct);

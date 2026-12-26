@@ -22,6 +22,8 @@ import {
   GIRDER_BOTTOM,
   HALF_GAUGE,
   HANDRAIL_UPS,
+  PIER_FIRST_M,
+  PIER_SPACING_M,
   THIRD_RAIL_M,
   bracketGeometry,
   clipGeometry,
@@ -203,7 +205,6 @@ interface Chunk {
 
 const CHUNK_M = 250;
 const NEAR_RANGE_M = 620;
-const PIER_SPACING_M = 25;
 
 /**
  * Kochi Metro elevated viaduct: concrete deck on four precast I-girders, round hammerhead piers,
@@ -287,7 +288,7 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
   };
 
   const piers: Array<{ s: number; tall: boolean }> = [];
-  for (let s = 12; s < total - 12; s += PIER_SPACING_M) {
+  for (let s = PIER_FIRST_M; s < total - PIER_FIRST_M; s += PIER_SPACING_M) {
     if (kindAt(s) !== 'open') continue;
     if ([TRUSS_BRIDGE, CANTILEVER_SPAN].some((z) => s > z.from - 10 && s < z.to + 10)) continue;
     piers.push({ s, tall: false });

@@ -53,7 +53,7 @@ export interface VegetationSystem {
 
 const GROUND_CELL = 14;
 const GROUND_REACH = 235;
-const GRASS_FAR = 118;
+const GRASS_FAR = 108;
 const FRAME_BUDGET_MS = 2.2;
 const CATCH_UP_BUDGET_MS = 9;
 

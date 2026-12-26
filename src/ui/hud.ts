@@ -563,6 +563,11 @@ export class HudController {
       left = 'Doors shut';
       action = 'Hold · red signal';
       tone = 'text-red-400 font-bold';
+    } else if (d.nextStation.isYard && d.stoppedCleanly && d.speedKmh < 0.5 && m < 20) {
+      left = 'On the stabling line';
+      action = 'Secure train (E)';
+      tone = 'text-emerald-300 font-bold';
+      if (m > 2) tip = 'Move up to the 3C board for full marks, or press E to finish here.';
     } else if (d.stoppedCleanly && d.speedKmh < 0.5 && m < 20) {
       left = 'At the platform';
       action = 'Open doors (E)';
@@ -750,7 +755,7 @@ export class HudController {
         <div class="p-5 pb-3 border-b border-white/10 flex items-center justify-between">
           <div>
             <div class="text-[11px] font-bold uppercase tracking-widest text-teal-300">Run Complete · ${summary.trainset}</div>
-            <h2 class="text-2xl font-extrabold text-white mt-0.5">${summary.routeScope === 'demo' ? 'Aluva → Kalamassery Town' : summary.routeScope === 'return' ? 'Thrippunithura → Aluva' : 'Aluva → Thrippunithura Terminal'}</h2>
+            <h2 class="text-2xl font-extrabold text-white mt-0.5">${summary.routeScope === 'demo' ? 'Aluva → Kalamassery Town' : summary.routeScope === 'return' ? 'Thrippunithura → Aluva' : summary.routeScope === 'yard' ? 'Kalamassery Town → Muttom Yard' : 'Aluva → Thrippunithura Terminal'}</h2>
           </div>
           <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-teal-400 to-cyan-600 flex flex-col items-center justify-center text-slate-950 shadow-xl">
             <span class="text-3xl font-black leading-none">${summary.grade}</span>

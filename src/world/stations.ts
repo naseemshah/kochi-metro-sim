@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
+import type { ServiceState } from '../sim/service';
 import type { StationData, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import { TRAIN_CONSTANTS } from '../sim/physics';
@@ -21,7 +22,8 @@ export interface StationsSystem {
     doorProgress: number,
     worldS: number,
     reversed: boolean,
-    eye: THREE.Vector3
+    eye: THREE.Vector3,
+    service: ServiceState
   ) => void;
   dispose: () => void;
 }
@@ -969,11 +971,13 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
     doorProgress: number,
     worldS: number,
     reversed: boolean,
-    eye: THREE.Vector3
+    eye: THREE.Vector3,
+    service: ServiceState
   ): void {
     // The next platform the train will berth at, or the one it is standing in
     let berth: { frontS: number; key: number; side: 1 | -1 } | null = null;
-    for (const st of stations) {
+    // Nobody gets on or off a train that is out of service
+    for (const st of service.boarding ? stations : []) {
       const frontS = reversed ? st.s - TRAIN_CONSTANTS.lengthM : st.s;
       const ahead = reversed ? worldS - frontS : frontS - worldS;
       if (ahead > -130 && ahead < 450) {
@@ -983,7 +987,7 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
         break;
       }
     }
-    people.update(dt, elapsedSec, berth, doorProgress, worldS, eye);
+    people.update(dt, elapsedSec, berth, doorProgress, worldS, eye, service.riders);
   }
 
   function dispose(): void {

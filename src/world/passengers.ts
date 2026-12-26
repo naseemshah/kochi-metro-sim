@@ -79,7 +79,8 @@ export interface PassengerSystem {
     berth: { frontS: number; key: number; side: 1 | -1 } | null,
     doorProgress: number,
     worldS: number,
-    eye: THREE.Vector3
+    eye: THREE.Vector3,
+    riders: boolean
   ) => void;
   dispose: () => void;
 }
@@ -482,7 +483,9 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
     berth: { frontS: number; key: number; side: 1 | -1 } | null,
     doorProgress: number,
     worldS: number,
-    eye: THREE.Vector3
+    eye: THREE.Vector3,
+    /** Is there anyone aboard to get off? */
+    riders: boolean
   ): void {
     uTime.value = elapsedSec;
     sinceLod += dt;
@@ -514,7 +517,7 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       a.walk = stepWalk(a, path, before, dt, openFor, doorProgress);
       const moving = a.walk > before;
       const { s, d, leg: i } = pointOn(path, a.walk);
-      a.root.visible = d > ABOARD_M + 0.05;
+      a.root.visible = d > ABOARD_M + 0.05 && (riders || !a.alighting);
       if (!a.root.visible) continue;
       const pose0 = spline.sampleAt(s);
       const lat = lateral(berth.side, s, d);

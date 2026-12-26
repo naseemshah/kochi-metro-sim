@@ -15,9 +15,35 @@ import {
   seededRandom,
   type Profile,
 } from './geoKit';
+import {
+  BRACKET_SPACING_M,
+  CABLE_UPS,
+  CLIP_SPACING_M,
+  GIRDER_BOTTOM,
+  HALF_GAUGE,
+  HANDRAIL_UPS,
+  THIRD_RAIL_M,
+  bracketGeometry,
+  clipGeometry,
+  columnGeometry,
+  contactRail,
+  hammerheadGeometry,
+  iGirder,
+  muralGeometry,
+  parapetAt,
+  plinthAt,
+  railTop,
+  railWeb,
+  thirdCover,
+  troughAt,
+  tube,
+  type TrackMaterials,
+} from './trackShapes';
 
 export interface ViaductSystem {
   group: THREE.Group;
+  /** Shared with the yard spur, so both follow the same weather. */
+  materials: TrackMaterials;
   setWeather: (mode: WeatherMode) => void;
   /** Builds and drops detail around the viewpoint. Call every frame with the train's chainage. */
   update: (worldS: number, budget?: number) => void;
@@ -28,6 +54,8 @@ export interface ViaductSystem {
     scoredIndices: Set<number>,
     reversed: boolean
   ) => void;
+  /** Called with every piece of full-detail viaduct as it is built, before it is shown. */
+  onChunkBuilt: (fn: (piece: THREE.Group, fromS: number, toS: number) => void) => void;
   dispose: () => void;
 }
 
@@ -173,7 +201,6 @@ interface Chunk {
   near: THREE.Group | null;
 }
 
-const HALF_GAUGE = 1.435 / 2 + 0.036;
 const CHUNK_M = 250;
 const NEAR_RANGE_M = 620;
 const PIER_SPACING_M = 25;
@@ -244,30 +271,6 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
 
   // --- Cross-sections --------------------------------------------------------------------------
   const slab: Profile = [[-4.35, -0.42], [4.35, -0.42], [4.35, -0.7], [-4.35, -0.7]];
-  const parapet = (side: 1 | -1): Profile => {
-    const p: Profile = [[4.24, 1.02], [4.5, 1.02], [4.62, -0.85], [4.24, -0.85]];
-    return side === 1 ? p : p.map(([r, u]) => [-r, u] as [number, number]).reverse();
-  };
-  const iGirder = (r: number): Profile => [
-    [r - 0.4, -0.7], [r + 0.4, -0.7], [r + 0.4, -0.84], [r + 0.11, -1.0], [r + 0.11, -1.85],
-    [r + 0.31, -2.02], [r + 0.31, -2.3], [r - 0.31, -2.3], [r - 0.31, -2.02], [r - 0.11, -1.85],
-    [r - 0.11, -1.0], [r - 0.4, -0.84],
-  ];
-  const tube = (r: number, u: number, d = 0.05): Profile => [
-    [r - d / 2, u + d / 2], [r + d / 2, u + d / 2], [r + d / 2, u - d / 2], [r - d / 2, u - d / 2],
-  ];
-  const plinthAt = (r: number): Profile => [[r - 0.3, -0.12], [r + 0.3, -0.12], [r + 0.34, -0.42], [r - 0.34, -0.42]];
-  const railWeb = (r: number): Profile => [
-    [r - 0.036, 0.056], [r + 0.036, 0.056], [r + 0.036, 0.022], [r + 0.009, 0.004], [r + 0.009, -0.09],
-    [r + 0.075, -0.118], [r - 0.075, -0.118], [r - 0.009, -0.09], [r - 0.009, 0.004], [r - 0.036, 0.022],
-  ];
-  const railTop = (r: number): Profile => [[r - 0.034, 0.062], [r + 0.034, 0.062]];
-  const thirdCover = (r: number): Profile => [
-    [r - 0.09, 0.24], [r + 0.09, 0.24], [r + 0.1, 0.1], [r + 0.075, 0.1], [r + 0.06, 0.2], [r - 0.06, 0.2],
-    [r - 0.075, 0.1], [r - 0.1, 0.1],
-  ];
-  const contactRail = (r: number): Profile => [[r - 0.035, 0.17], [r + 0.035, 0.17], [r + 0.035, 0.09], [r - 0.035, 0.09]];
-  const trough: Profile = [[-0.42, -0.08], [0.42, -0.08], [0.42, -0.42], [-0.42, -0.42]];
 
   /** Box girder that deepens over its piers and is slim at midspan. */
   const cantDepth = (s: number) => {
@@ -293,21 +296,10 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
   for (const s of [CANTILEVER_SPAN.from + 30, CANTILEVER_SPAN.to - 30]) piers.push({ s, tall: true });
   for (const s of [CANTILEVER_SPAN.from - 1, CANTILEVER_SPAN.to + 1]) piers.push({ s, tall: false });
 
-  const hammerhead = (() => {
-    const sh = new THREE.Shape();
-    sh.moveTo(-4.1, 0);
-    sh.lineTo(4.1, 0);
-    sh.lineTo(4.1, -0.75);
-    sh.lineTo(1.25, -1.75);
-    sh.lineTo(-1.25, -1.75);
-    sh.lineTo(-4.1, -0.75);
-    const g = new THREE.ExtrudeGeometry(sh, { depth: 2.1, bevelEnabled: false });
-    g.translate(0, 0, -1.05);
-    return g;
-  })();
-  const column = new THREE.CylinderGeometry(0.95, 0.95, 1, 20, 1, true).translate(0, 0.5, 0);
-  const columnFar = new THREE.CylinderGeometry(0.95, 0.95, 1, 7, 1, true).translate(0, 0.5, 0);
-  const muralRing = new THREE.CylinderGeometry(0.965, 0.965, 2.4, 20, 1, true).translate(0, 1.2, 0);
+  const hammerhead = hammerheadGeometry();
+  const column = columnGeometry();
+  const columnFar = columnGeometry(7);
+  const muralRing = muralGeometry();
   const geometries: THREE.BufferGeometry[] = [hammerhead, column, columnFar, muralRing];
 
   function addPier(b: GeoBatch, s: number, tall: boolean, far: boolean): void {
@@ -319,7 +311,7 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
       b.box('concrete', 4.6, h, 2.4, ground.clone().multiply(at(0, h / 2, 0)));
       return;
     }
-    const top = -2.3;
+    const top = GIRDER_BOTTOM;
     b.add('concrete', hammerhead, m.clone().multiply(at(0, top, 0)));
     const h = y + top - 1.6;
     b.add('concrete', far ? columnFar : column, ground.clone().multiply(new THREE.Matrix4().makeScale(1, h, 1)));
@@ -359,9 +351,9 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
       b.ribbon('deck', spline, steps, slab, endCaps);
       if (sec.kind === 'open' || sec.kind === 'cantilever') {
         for (const side of [1, -1] as const) {
-          b.ribbon('concrete', spline, steps, parapet(side), endCaps);
-          for (const u of [1.3, 1.58, 1.86]) b.ribbon('galv', spline, steps, tube(side * 4.37, u, 0.045), C);
-          for (const u of [0.35, 0.5, 0.65]) b.ribbon('cable', spline, steps, tube(side * 4.19, u, 0.07), C);
+          b.ribbon('concrete', spline, steps, parapetAt(4.24, side), endCaps);
+          for (const u of HANDRAIL_UPS) b.ribbon('galv', spline, steps, tube(side * 4.37, u, 0.045), C);
+          for (const u of CABLE_UPS) b.ribbon('cable', spline, steps, tube(side * 4.19, u, 0.07), C);
         }
         for (let s = Math.ceil(sec.from / 2) * 2; s < sec.to; s += 2) {
           for (const side of [1, -1]) {
@@ -380,15 +372,15 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
         fine.push(sec.to);
         b.ribbon('concrete', spline, fine, cantGirder, endCaps);
       }
-      b.ribbon('plinth', spline, steps, trough, C);
+      b.ribbon('plinth', spline, steps, troughAt(0), C);
       for (const [off, inner] of [[undefined, -1], [opposite, 1]] as const) {
         for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
           b.ribbon('plinth', spline, steps, plinthAt(r), { closed: true, offset: off });
           b.ribbon('railWeb', spline, steps, railWeb(r), { closed: true, offset: off });
           b.ribbon('railHead', spline, steps, railTop(r), { offset: off });
         }
-        b.ribbon('third', spline, steps, thirdCover(inner * 1.2), { closed: true, offset: off });
-        b.ribbon('railHead', spline, steps, contactRail(inner * 1.2), { closed: true, offset: off });
+        b.ribbon('third', spline, steps, thirdCover(inner * THIRD_RAIL_M), { closed: true, offset: off });
+        b.ribbon('railHead', spline, steps, contactRail(inner * THIRD_RAIL_M), { closed: true, offset: off });
       }
     }
     for (const p of piers) if (p.s >= from && p.s < to) addPier(b, p.s, p.tall, false);
@@ -479,11 +471,11 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
 
   // Rail fastenings and third-rail brackets only matter close up, so one small set follows the train
   const NEAR_CLIPS_M = 150;
-  const clipGeo = new THREE.BoxGeometry(0.34, 0.05, 0.16);
-  const bracketGeo = new THREE.BoxGeometry(0.3, 0.34, 0.07).translate(0, -0.06, 0);
+  const clipGeo = clipGeometry();
+  const bracketGeo = bracketGeometry();
   geometries.push(clipGeo, bracketGeo);
-  const clips = new THREE.InstancedMesh(clipGeo, mats.clip, Math.ceil((NEAR_CLIPS_M * 2) / 0.65) * 4 + 8);
-  const brackets = new THREE.InstancedMesh(bracketGeo, mats.third, Math.ceil((NEAR_CLIPS_M * 2) / 3) * 2 + 4);
+  const clips = new THREE.InstancedMesh(clipGeo, mats.clip, Math.ceil((NEAR_CLIPS_M * 2) / CLIP_SPACING_M) * 4 + 8);
+  const brackets = new THREE.InstancedMesh(bracketGeo, mats.third, Math.ceil((NEAR_CLIPS_M * 2) / BRACKET_SPACING_M) * 2 + 4);
   clips.frustumCulled = brackets.frustumCulled = false;
   clips.receiveShadow = true;
   group.add(clips, brackets);
@@ -492,8 +484,8 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     if (Math.abs(worldS - clipsAt) < 25) return;
     clipsAt = worldS;
     let n = 0;
-    const s0 = Math.ceil(Math.max(0, worldS - NEAR_CLIPS_M) / 0.65) * 0.65;
-    for (let s = s0; s < Math.min(total, worldS + NEAR_CLIPS_M); s += 0.65) {
+    const s0 = Math.ceil(Math.max(0, worldS - NEAR_CLIPS_M) / CLIP_SPACING_M) * CLIP_SPACING_M;
+    for (let s = s0; s < Math.min(total, worldS + NEAR_CLIPS_M); s += CLIP_SPACING_M) {
       for (const off of [0, opposite(s)]) {
         for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
           if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, frameAt(spline, s, off + r, -0.098));
@@ -503,7 +495,7 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     clips.count = n;
     clips.instanceMatrix.needsUpdate = true;
     let k = 0;
-    for (let s = Math.ceil(Math.max(0, worldS - NEAR_CLIPS_M) / 3) * 3; s < Math.min(total, worldS + NEAR_CLIPS_M); s += 3) {
+    for (let s = Math.ceil(Math.max(0, worldS - NEAR_CLIPS_M) / BRACKET_SPACING_M) * BRACKET_SPACING_M; s < Math.min(total, worldS + NEAR_CLIPS_M); s += BRACKET_SPACING_M) {
       for (const r of [-1.32, opposite(s) + 1.32]) {
         if (k < brackets.instanceMatrix.count) brackets.setMatrixAt(k++, frameAt(spline, s, r, -0.02));
       }
@@ -512,6 +504,7 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     brackets.instanceMatrix.needsUpdate = true;
   }
 
+  let chunkBuilt: ((piece: THREE.Group, fromS: number, toS: number) => void) | null = null;
   function update(worldS: number, budget = 1): void {
     placeFastenings(worldS);
     let left = budget;
@@ -521,6 +514,7 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     for (const { c, d } of ordered) {
       if (d < NEAR_RANGE_M && !c.near && left > 0) {
         c.near = buildNear(c.from, c.to);
+        chunkBuilt?.(c.near, c.from, c.to);
         group.add(c.near);
         left--;
       } else if (c.near && d > NEAR_RANGE_M + 200) {
@@ -691,5 +685,5 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     Object.values(mats).forEach((m) => m.dispose());
   }
 
-  return { group, setWeather, update, updateSignals, dispose };
+  return { group, materials: mats, setWeather, update, updateSignals, onChunkBuilt: (fn) => (chunkBuilt = fn), dispose };
 }

@@ -22,6 +22,8 @@ export interface TrainUpdateInput {
   upcomingStations: StationData[];
   distToNextM: number;
   boardingPct: number | null;
+  /** False on runs to or from the yard, which carry nobody. */
+  inService: boolean;
   dwellRemainingSec: number | null;
   weather: WeatherMode;
   elapsedSec: number;
@@ -417,7 +419,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillText(`${input.nextStation.name}, right side`, 14, 24);
     ctx.textAlign = 'right';
     ctx.fillStyle = input.doorsOpen ? '#fbbf24' : '#34d399';
-    ctx.fillText(input.doorsOpen ? '● BOARDING' : '● LIVE', 498, 24);
+    ctx.fillText(input.doorsOpen && input.inService ? '● BOARDING' : '● LIVE', 498, 24);
     cctvOverlayTex.needsUpdate = true;
   }
 
@@ -517,6 +519,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   function update(input: TrainUpdateInput, spline: TrackSpline): void {
     train.place(spline, input.s, 1);
     train.setDoors(input.doorProgress);
+    train.setOccupied(input.inService);
     lampRig.position.copy(lead.position);
     lampRig.rotation.copy(lead.rotation);
 
@@ -541,8 +544,9 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     lastCabSec = input.elapsedSec;
     lead.visible = !inCab;
 
-    if (input.nextStation.code !== lastDestCode) {
-      lastDestCode = input.nextStation.code;
+    const dest = input.inService ? input.nextStation.code : 'DEPOT';
+    if (dest !== lastDestCode) {
+      lastDestCode = dest;
       train.setIdentity(currentTrainset, lastDestCode);
     }
 

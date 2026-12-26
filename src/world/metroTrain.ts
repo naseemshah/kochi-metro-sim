@@ -19,19 +19,33 @@ export interface MetroTrain {
   /** Slides the leaves on the platform side: 0 shut, 1 open. */
   setDoors: (progress: number) => void;
   setIdentity: (info: TrainsetInfo, destination: string) => void;
+  /** An out-of-service train has nobody aboard. */
+  setOccupied: (occupied: boolean) => void;
   /** Drops interiors and running gear from the scene when they are too far away to make out. */
   setNear: (near: boolean) => void;
   dispose: () => void;
 }
 
+export interface ParkedTrains {
+  group: THREE.Group;
+  /** Gives running gear, lamps and fittings only to coaches near the eye. */
+  update: (eye: THREE.Vector3) => void;
+}
+
 export interface MetroTrainKit {
   createTrain: (info: TrainsetInfo, destination: string) => MetroTrain;
+  /**
+   * Trains standing empty with their lamps out, all drawn together. `frames` holds one matrix per
+   * train for the front, middle and rear coach, each with +Z towards the front of the train.
+   */
+  createParked: (frames: [THREE.Matrix4[], THREE.Matrix4[], THREE.Matrix4[]]) => ParkedTrains;
   /** Seats people in every train, those already made and those still to come. */
   setRiders: (make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry, material: THREE.Material) => void;
   setWeather: (mode: WeatherMode) => void;
   dispose: () => void;
 }
 
+const PARKED_DETAIL_M = 130;
 export const FLOOR = 1.13;
 const DOOR_TOP = 3.06;
 const DOOR_HALF = 0.7;
@@ -718,7 +732,9 @@ export function createMetroTrainKit(): MetroTrainKit {
     }
   }
 
+  const parkedMats: THREE.Material[] = [];
   let riders: { geos: THREE.BufferGeometry[]; material: THREE.Material } | null = null;
+  /** Holds the riders of each coach in every train. */
   const cabins: THREE.Group[][] = [[], [], []];
   const seat = (detail: THREE.Group, coach: number) => {
     if (!riders) return;
@@ -745,6 +761,7 @@ export function createMetroTrainKit(): MetroTrainKit {
 
     const coaches: THREE.Group[] = [];
     const details: THREE.Group[] = [];
+    const ownCabins: THREE.Group[] = [];
     const leaves: Array<{ group: THREE.Group; dir: number; out: number }> = [];
     geos.forEach((g, i) => {
       const coach = new THREE.Group();
@@ -755,8 +772,11 @@ export function createMetroTrainKit(): MetroTrainKit {
       const detail = new THREE.Group();
       meshes(detail, g.detail, sign, false);
       details.push(detail);
-      cabins[i].push(detail);
-      seat(detail, i);
+      const cabin = new THREE.Group();
+      detail.add(cabin);
+      cabins[i].push(cabin);
+      ownCabins.push(cabin);
+      seat(cabin, i);
       body.add(detail);
       g.leaves.forEach((set, k) => {
         const leaf = new THREE.Group();
@@ -821,6 +841,9 @@ export function createMetroTrainKit(): MetroTrainKit {
         drawSigns(ctx, next, dest);
         signTex.needsUpdate = true;
       },
+      setOccupied: (occupied) => {
+        for (const x of ownCabins) x.visible = occupied;
+      },
       setNear: (near) => {
         for (const x of details) x.visible = near;
       },
@@ -829,6 +852,46 @@ export function createMetroTrainKit(): MetroTrainKit {
         sign.dispose();
       },
     };
+  }
+
+  function createParked(frames: [THREE.Matrix4[], THREE.Matrix4[], THREE.Matrix4[]]): ParkedTrains {
+    const group = new THREE.Group();
+    const turned = new THREE.Matrix4().makeRotationY(Math.PI);
+    const unlit = new THREE.MeshStandardMaterial({ color: 0x59636a, roughness: 0.3 });
+    parkedMats.push(unlit);
+    const fine: { mesh: THREE.InstancedMesh; frames: THREE.Matrix4[] }[] = [];
+    geos.forEach((g, i) => {
+      const own = i === 2 ? frames[i].map((f) => f.clone().multiply(turned)) : frames[i];
+      const parts = [
+        ...[g.body, ...g.leaves].flatMap((s) => [...s]).map(([key, geo]) => ({ key, geo, small: key === 'head' || key === 'tail' })),
+        ...[...g.detail].filter(([key]) => key === 'dark' || key === 'paint').map(([key, geo]) => ({ key, geo, small: true })),
+      ];
+      for (const { key, geo, small } of parts) {
+        if (key === 'sign' || key === 'strip' || key === 'inside') continue;
+        const mesh = new THREE.InstancedMesh(geo, key === 'head' || key === 'tail' ? unlit : mats[key], frames[i].length);
+        own.forEach((f, k) => mesh.setMatrixAt(k, f));
+        if (small) {
+          mesh.frustumCulled = false;
+          fine.push({ mesh, frames: own });
+        }
+        if (key === 'glass') mesh.renderOrder = 2;
+        group.add(mesh);
+      }
+    });
+    const last = new THREE.Vector3(Infinity, 0, 0);
+    const at0 = new THREE.Vector3();
+    const update = (eye: THREE.Vector3): void => {
+      if (last.distanceTo(eye) < 8) return;
+      last.copy(eye);
+      for (const f of fine) {
+        let n = 0;
+        for (const m of f.frames) if (at0.setFromMatrixPosition(m).distanceTo(eye) < PARKED_DETAIL_M) f.mesh.setMatrixAt(n++, m);
+        f.mesh.count = n;
+        f.mesh.visible = n > 0;
+        f.mesh.instanceMatrix.needsUpdate = true;
+      }
+    };
+    return { group, update };
   }
 
   function setWeather(mode: WeatherMode): void {
@@ -846,6 +909,7 @@ export function createMetroTrainKit(): MetroTrainKit {
 
   function dispose(): void {
     riders?.geos.forEach((g) => g.dispose());
+    parkedMats.forEach((x) => x.dispose());
     for (const g of geos) {
       for (const set of [g.body, g.detail, ...g.leaves]) set.forEach((x) => x.dispose());
     }
@@ -854,5 +918,5 @@ export function createMetroTrainKit(): MetroTrainKit {
     for (const t of [maskTex, steelTex, haloTex]) t.dispose();
   }
 
-  return { createTrain, setRiders, setWeather, dispose };
+  return { createTrain, createParked, setRiders, setWeather, dispose };
 }

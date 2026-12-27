@@ -46,12 +46,15 @@ export class TrackSpline {
   readonly lastIndex: number;
   private readonly trackCentres: Float32Array;
 
-  constructor(data: TrackData) {
+  /** `trackCentreM` fixes the track spacing; without it the Blue Line's own rule applies. */
+  constructor(data: TrackData, trackCentreM?: number) {
     this.samples = data.samples;
     this.stepM = data.meta.stepM;
     this.lastIndex = this.samples.length - 1;
     this.totalLengthM = this.samples[this.lastIndex]?.s ?? data.meta.totalLengthM;
-    this.trackCentres = smoothTrackCentres(this.samples, this.stepM);
+    this.trackCentres = trackCentreM
+      ? new Float32Array(this.samples.length).fill(trackCentreM)
+      : smoothTrackCentres(this.samples, this.stepM);
   }
 
   sampleAt(sInput: number): SplinePose {

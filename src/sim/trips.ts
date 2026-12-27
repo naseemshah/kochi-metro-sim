@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Every way a trip can run: which track the train follows, where it stops, and how a place on that
+// track relates to the Blue Line and the pink line that the world is built along. The line change at
+// JLN Stadium and the track changes at the ends of the lines are made here too.
+import {
+  ALUVA_CROSSOVER,
+  TRIPUNITHURA_CROSSOVER,
+  buildCrossoverTrack,
+  type PinkLine,
+  type PinkRoute,
+} from './pinkLine';
+import { TRAIN_CONSTANTS } from './physics';
+import type { TrackSpline } from './spline';
+import type { YardRoute } from './yardRoute';
+import type { RouteScope, StationData } from '../types';
+
+export const POINTS_SEC = 5;
+/** Time booked at each platform. */
+export const DWELL_SEC = 30;
+
+export interface Trip {
+  scope: RouteScope;
+  spline: TrackSpline;
+  stations: StationData[];
+  /** Position on the forward Blue Line; held at the junction once a pink train has left it. */
+  blueS: (s: number) => number;
+  /** Chainage from JLN Stadium on the pink line; null on a Blue Line trip. */
+  pinkC: ((s: number) => number) | null;
+  /** On the track towards Aluva, or beyond it on the one towards Infopark. */
+  north: boolean;
+  /** The first stop is where the trip begins to count: the train arrives there empty. */
+  positioning?: boolean;
+  /** The other track is closed to trains over this stretch of the Blue Line until the points are clear. */
+  keepOut?: { from: number; to: number };
+  /** What the driver is told about a track change at the start of the trip. */
+  crossing?: { text: string; clearS: number };
+}
+
+export interface StartedTrip {
+  trip: Trip;
+  /** Nose of the train as the trip begins. */
+  s: number;
+  targetIdx: number;
+}
+
+export type JlnLine = 'blue' | 'pink';
+
+const reindex = (list: StationData[]): StationData[] => list.map((st, index) => ({ ...st, index }));
+
+export function createTrips(
+  forward: TrackSpline,
+  reverse: TrackSpline,
+  south: StationData[],
+  north: StationData[],
+  yard: YardRoute,
+  pink: PinkLine
+) {
+  const total = forward.totalLengthM;
+  const L = TRAIN_CONSTANTS.lengthM;
+  const flip = (s: number): number => total - s;
+  const same = (s: number): number => s;
+  const onPink = (scope: RouteScope, r: PinkRoute, isNorth: boolean, stations = r.stations): Trip => ({
+    scope, spline: r.spline, stations, blueS: r.blueS, pinkC: r.cAt, north: isNorth,
+  });
+
+  /** From the arrival platform at Aluva across to the other track. */
+  const fromAluva = buildCrossoverTrack(forward, ALUVA_CROSSOVER.from, ALUVA_CROSSOVER.to, 'join');
+  const fromTripunithura = buildCrossoverTrack(reverse, flip(TRIPUNITHURA_CROSSOVER.to), flip(TRIPUNITHURA_CROSSOVER.from), 'join');
+
+  function standard(scope: RouteScope): Trip {
+    switch (scope) {
+      case 'return':
+        return { scope, spline: reverse, stations: north, blueS: flip, pinkC: null, north: true };
+      case 'yard':
+        return { scope, spline: yard.spline, stations: yard.stations, blueS: yard.worldS, pinkC: null, north: true };
+      case 'pink':
+        return onPink(scope, pink.out, true);
+      case 'pinkReturn':
+        return onPink(scope, pink.back, false);
+      default:
+        return { scope, spline: forward, stations: scope === 'demo' ? south.slice(0, 6) : south, blueS: same, pinkC: null, north: false };
+    }
+  }
+
+  /** Index of JLN Stadium if this trip can still choose its line there, else -1. */
+  function jlnIndex(trip: Trip): number {
+    if (!trip.north || trip.scope === 'yard') return -1;
+    return trip.stations.findIndex((st) => st.code === 'JLSD');
+  }
+
+  const lineAtJln = (trip: Trip): JlnLine => (trip.pinkC ? 'pink' : 'blue');
+
+  /**
+   * The same trip with the other line set at JLN Stadium. Stops already made are kept, with their
+   * places in the list, and later ones are booked on from this one. `s` is the nose of the train.
+   */
+  function changeLine(trip: Trip, line: JlnLine, s: number): StartedTrip {
+    const j = jlnIndex(trip);
+    const here = trip.stations[j];
+    const to = line === 'pink' ? pink.out.stations : north;
+    const k = to.findIndex((st) => st.code === 'JLSD');
+    const shift = to[k].s - here.s;
+    // A trip that starts here is booked from its departure, a passing one from its arrival
+    const wait = here.schedSec > 0 ? DWELL_SEC : 0;
+    const booked = (st: StationData): number => {
+      const run = st.schedSec - to[k].schedSec - (k > 0 ? DWELL_SEC : 0);
+      return here.schedSec + run + wait;
+    };
+    const stations = reindex([
+      ...trip.stations.slice(0, j + 1).map((st) => ({ ...st, s: st.s + shift, isTerminal: st.index === 0 })),
+      ...to.slice(k + 1).map((st) => ({ ...st, schedSec: booked(st) })),
+    ]);
+    const base = standard(line === 'pink' ? 'pink' : 'return');
+    return { trip: { ...base, stations }, s: s + shift, targetIdx: j };
+  }
+
+  /** What a train that has ended its trip at `code` can do next, if anything. */
+  function trackChangeAt(trip: Trip): { label: string; start: (s: number) => StartedTrip } | null {
+    const code = trip.stations[trip.stations.length - 1].code;
+    if (code === 'ALVA' && trip.north) {
+      return {
+        label: 'Change track and drive to Thrippunithura',
+        // The old rear cab leads, so the nose of the new trip is where the last coach stood
+        start: (s) => ({
+          s: flip(s) + L,
+          targetIdx: 1,
+          trip: {
+            ...standard('full'),
+            spline: fromAluva,
+            keepOut: { from: 0, to: ALUVA_CROSSOVER.to + 60 },
+            crossing: { text: 'Crossing to the track towards Thrippunithura', clearS: ALUVA_CROSSOVER.to + L },
+          },
+        }),
+      };
+    }
+    if (code === 'TRPT' && !trip.north) {
+      return {
+        label: 'Change track and drive to Aluva',
+        start: (s) => ({
+          s: flip(s) + L,
+          targetIdx: 1,
+          trip: {
+            ...standard('return'),
+            spline: fromTripunithura,
+            keepOut: { from: TRIPUNITHURA_CROSSOVER.from - 60, to: total },
+            crossing: { text: 'Crossing to the track towards Aluva', clearS: flip(TRIPUNITHURA_CROSSOVER.from) + L },
+          },
+        }),
+      };
+    }
+    if (code === 'INFO') {
+      return {
+        label: 'Change track and drive to JLN Stadium',
+        start: (s) => ({
+          s,
+          targetIdx: 1,
+          trip: {
+            ...onPink('pink', pink.turn, true),
+            crossing: { text: 'Crossing in the turnback beyond Infopark', clearS: pink.turn.stations[1].s },
+          },
+        }),
+      };
+    }
+    return null;
+  }
+
+  /** Back from the Infopark turnback, once the driver has changed cabs. `s` is where the old nose stood. */
+  function fromTurnback(s: number): StartedTrip {
+    const c = pink.turn.cAt(s);
+    return { trip: { ...standard('pinkReturn'), positioning: true }, s: pink.back.sAt(c - L), targetIdx: 0 };
+  }
+
+  return { standard, jlnIndex, lineAtJln, changeLine, trackChangeAt, fromTurnback, crossovers: { fromAluva, fromTripunithura } };
+}
+
+export type Trips = ReturnType<typeof createTrips>;
+
+/** Is the train standing at this station? */
+export const standingAt = (st: StationData, s: number, speedMs: number): boolean =>
+  speedMs < 0.05 && Math.abs(s - st.s) < 20;

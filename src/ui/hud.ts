@@ -18,6 +18,8 @@ export interface HudCallbacks {
   onOpenSettings: () => void;
   onRestart: () => void;
   onBackToLaunch: () => void;
+  /** Crosses to the other track and starts the trip the other way. */
+  onChangeTrack: () => void;
 }
 
 export interface HudUpdateData {
@@ -48,6 +50,8 @@ export interface HudUpdateData {
   /** The cab's own displays are in view, so speed and lever need not be repeated. */
   facingDesk: boolean;
   muted: boolean;
+  /** The line the train is running on. */
+  line: string;
   gradePct: number;
   weather: WeatherMode;
   mode: GameMode;
@@ -94,6 +98,7 @@ export class HudController {
   private scoreChipEl!: HTMLElement;
   private schedChipEl!: HTMLElement;
   private clockChipEl!: HTMLElement;
+  private lineEl!: HTMLElement;
 
   private speedEl!: HTMLElement;
   private limitCircleEl!: HTMLElement;
@@ -139,7 +144,7 @@ export class HudController {
         <div class="glass-pill rounded-full px-3.5 py-1.5 flex items-center gap-2.5 text-xs font-bold">
           <span class="w-2 h-2 rounded-full bg-teal-400"></span>
           <span class="text-white tracking-tight">Kochi Metro</span>
-          <span class="text-slate-400 font-semibold">Blue Line</span>
+          <span id="hud-line" class="text-slate-400 font-semibold">Blue Line</span>
         </div>
         <div class="glass-pill rounded-full px-3 py-1.5 flex items-center gap-2.5 text-xs font-bold tabular-nums">
           <span id="hud-clock" class="text-slate-200">00:00</span>
@@ -313,6 +318,7 @@ export class HudController {
     this.scoreChipEl = q('#hud-score');
     this.schedChipEl = q('#hud-sched');
     this.clockChipEl = q('#hud-clock');
+    this.lineEl = q('#hud-line');
 
     this.speedEl = q('#hud-speed');
     this.limitCircleEl = q('#hud-limit-circle');
@@ -540,6 +546,7 @@ export class HudController {
     this.distValEl.style.color = m < -1 ? '#fca5a5' : m <= 180 ? '#fde68a' : '#ffffff';
 
     this.stationNameEl.textContent = d.nextStation.name;
+    this.lineEl.textContent = d.line;
 
     let left = `${d.nextStation.code} · ${d.nextStation.nameMl}`;
     let action = '';
@@ -564,10 +571,10 @@ export class HudController {
       action = 'Hold · red signal';
       tone = 'text-red-400 font-bold';
     } else if (d.nextStation.isYard && d.stoppedCleanly && d.speedKmh < 0.5 && m < 20) {
-      left = 'On the stabling line';
-      action = 'Secure train (E)';
+      left = d.nextStation.isTurnback ? 'Clear of the crossover' : 'On the stabling line';
+      action = d.nextStation.isTurnback ? 'Change cabs (E)' : 'Secure train (E)';
       tone = 'text-emerald-300 font-bold';
-      if (m > 2) tip = 'Move up to the 3C board for full marks, or press E to finish here.';
+      if (m > 2 && !d.nextStation.isTurnback) tip = 'Move up to the 3C board for full marks, or press E to finish here.';
     } else if (d.stoppedCleanly && d.speedKmh < 0.5 && m < 20) {
       left = 'At the platform';
       action = 'Open doors (E)';
@@ -576,7 +583,7 @@ export class HudController {
       action = 'Brake now';
       tone = 'text-amber-300 font-bold';
     } else if (m <= 180 && m >= -15) {
-      action = 'Stop at the 3C board';
+      action = d.nextStation.isTurnback ? 'Stop past the crossover' : 'Stop at the 3C board';
       tone = 'text-amber-200 font-bold';
     } else if (d.nextRestriction && d.nextRestriction.limitKmh < 80) {
       action = `${d.nextRestriction.limitKmh} km/h in ${Math.round(d.nextRestriction.distM / 10) * 10} m`;
@@ -731,7 +738,8 @@ export class HudController {
     }, 4200);
   }
 
-  showRunSummary(summary: RunSummary, bestPct: number): void {
+  /** `trackChange` names the trip the other way, where the train can cross over and start it. */
+  showRunSummary(summary: RunSummary, bestPct: number, trackChange: string | null = null): void {
     const fmtT = (sec: number) => {
       const s = Math.max(0, Math.round(sec));
       return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -755,7 +763,7 @@ export class HudController {
         <div class="p-5 pb-3 border-b border-white/10 flex items-center justify-between">
           <div>
             <div class="text-[11px] font-bold uppercase tracking-widest text-teal-300">Run Complete · ${summary.trainset}</div>
-            <h2 class="text-2xl font-extrabold text-white mt-0.5">${summary.routeScope === 'demo' ? 'Aluva → Kalamassery Town' : summary.routeScope === 'return' ? 'Thrippunithura → Aluva' : summary.routeScope === 'yard' ? 'Kalamassery Town → Muttom Yard' : 'Aluva → Thrippunithura Terminal'}</h2>
+            <h2 class="text-2xl font-extrabold text-white mt-0.5">${summary.title ?? ''}</h2>
           </div>
           <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-teal-400 to-cyan-600 flex flex-col items-center justify-center text-slate-950 shadow-xl">
             <span class="text-3xl font-black leading-none">${summary.grade}</span>
@@ -778,7 +786,8 @@ export class HudController {
             <tbody>${rows}</tbody>
           </table>
         </div>
-        <div class="p-4 border-t border-white/10 flex gap-2.5">
+        ${trackChange ? /* html */ `<div class="px-4 pt-4 border-t border-white/10"><button id="sum-change" class="cursor-pointer w-full py-2.5 rounded-xl bg-white text-slate-950 hover:bg-teal-100 font-extrabold text-sm transition">${trackChange}</button></div>` : ''}
+        <div class="p-4 ${trackChange ? 'pt-2.5' : 'border-t border-white/10'} flex gap-2.5">
           <button id="sum-restart" class="cursor-pointer flex-1 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-extrabold text-sm transition">Run Again</button>
           <button id="sum-menu" class="cursor-pointer px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-sm transition">Menu</button>
         </div>
@@ -788,6 +797,10 @@ export class HudController {
     this.summaryEl.querySelector('#sum-restart')?.addEventListener('click', () => {
       this.summaryEl.classList.add('hidden');
       this.cb.onRestart();
+    });
+    this.summaryEl.querySelector('#sum-change')?.addEventListener('click', () => {
+      this.summaryEl.classList.add('hidden');
+      this.cb.onChangeTrack();
     });
     this.summaryEl.querySelector('#sum-menu')?.addEventListener('click', () => {
       this.summaryEl.classList.add('hidden');

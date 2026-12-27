@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { HomeVideo } from './homeVideo';
+import { PINK_NOTICE } from '../sim/pinkLine';
 import type { GameMode, RouteScope, StationData, TrainsetInfo, WeatherMode } from '../types';
 
 export interface LaunchConfig {
@@ -29,6 +30,8 @@ const ROUTE_INFO: Record<RouteScope, string> = {
   full: 'Aluva to Thrippunithura Terminal, 25 stations.',
   return: 'Thrippunithura Terminal to Aluva, 25 stations.',
   yard: 'An empty train from Kalamassery Town to Muttom, then down the spur and through the train washer to Muttom Yard. About 7 minutes.',
+  pink: `JLN Stadium to Infopark, 11 stations. ${PINK_NOTICE}`,
+  pinkReturn: `Infopark to JLN Stadium, 11 stations. ${PINK_NOTICE}`,
 };
 
 /**
@@ -133,6 +136,7 @@ export class LaunchOverlay {
                 <button data-route="full" class="cursor-pointer py-1.5 rounded-lg text-[11px] font-bold transition" title="Aluva → Thrippunithura Terminal (25 stations)">Full 25</button>
                 <button data-route="return" class="cursor-pointer py-1.5 rounded-lg text-[11px] font-bold transition" title="Thrippunithura → Aluva (Return 25)">Return</button>
                 <button data-route="yard" class="cursor-pointer py-1.5 rounded-lg text-[11px] font-bold transition" title="Kalamassery Town → Muttom → Muttom Yard (depot run)">Yard</button>
+                <button data-route="pink" class="cursor-pointer col-span-2 py-1.5 rounded-lg text-[11px] font-bold transition" title="JLN Stadium → Infopark (Pink Line, under construction)">Pink Line preview</button>
               </div>
             </div>
           </div>
@@ -220,7 +224,7 @@ export class LaunchOverlay {
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-route]').forEach((btn) => {
       const on = btn.dataset.route === this.config.routeScope;
-      btn.className = `cursor-pointer py-1.5 rounded-lg text-[11px] transition ${on ? activeCls : idleCls}`;
+      btn.className = `cursor-pointer py-1.5 rounded-lg text-[11px] transition ${btn.dataset.route === 'pink' ? 'col-span-2 ' : ''}${on ? activeCls : idleCls}`;
     });
     this.root.querySelector('#launch-route-info')!.textContent = ROUTE_INFO[this.config.routeScope];
   }

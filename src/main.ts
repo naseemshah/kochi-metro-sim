@@ -27,7 +27,7 @@ import { CbtcController } from './sim/cbtc';
 import { AtoController } from './sim/ato';
 import { buildRunSummary, scoreMissedStop, scoreStationStop } from './sim/scoring';
 import { createSceneRig } from './world/scene';
-import { serviceAt } from './sim/service';
+import { serviceAt, type ServiceState } from './sim/service';
 import { buildViaduct } from './world/viaduct';
 import { buildStations } from './world/stations';
 import { buildMuttomDepot } from './world/depot';
@@ -48,8 +48,14 @@ import { buildPeriyar } from './world/periyar';
 import { LaunchOverlay, type LaunchConfig } from './ui/launchOverlay';
 import { SettingsDrawer } from './ui/settingsDrawer';
 import { MapModal } from './ui/mapModal';
+import { RouteCard, type RouteCardState } from './ui/routeCard';
 import { YardGuide } from './ui/yardGuide';
-import { YardInterlocking, buildYardRoute } from './sim/yardRoute';
+import { ALUVA_CROSSOVER, PINK_CENTRE, TRIPUNITHURA_CROSSOVER, buildPinkLine, pinkGroundAt } from './sim/pinkLine';
+import { DWELL_SEC, POINTS_SEC, createTrips, standingAt, type JlnLine, type StartedTrip, type Trip } from './sim/trips';
+import { buildPinkGround } from './world/pinkGround';
+import { buildPinkViaduct } from './world/pinkViaduct';
+import { BLADE_M } from './world/switchPoints';
+import { YardInterlocking, buildYardRoute, smooth01 } from './sim/yardRoute';
 
 const STORAGE_BEST_KEY = 'kochi_metro_best_pct_v1';
 const STORAGE_PREFS_KEY = 'kochi_metro_prefs_v1';
@@ -94,16 +100,26 @@ async function bootstrap(): Promise<void> {
   const forwardSpline = new TrackSpline(trackData);
   const reverseSpline = new TrackSpline(buildReversedTrackData(trackData));
   const reversedStations = buildReversedStations(allStations, forwardSpline.totalLengthM);
-  let activeSpline: TrackSpline = forwardSpline;
-  let isReversed = false;
 
   // Run into Muttom Yard: its own spline, northbound from Kalamassery Town
   const yardRoute = buildYardRoute(forwardSpline, allStations);
   const interlocking = new YardInterlocking(yardRoute);
-  let isYardRun = false;
-  /** Position on the forward spline that everything placed along the line is keyed by. */
-  const toWorldS = (s: number): number =>
-    isYardRun ? yardRoute.worldS(s) : isReversed ? forwardSpline.totalLengthM - s : s;
+  // Phase 2, from JLN Stadium to Infopark
+  const pinkLine = buildPinkLine(forwardSpline, allStations);
+  const pinkStations = pinkLine.out.stations.slice(1);
+  const trips = createTrips(forwardSpline, reverseSpline, allStations, reversedStations, yardRoute, pinkLine);
+
+  let trip: Trip = trips.standard('demo');
+  let activeSpline: TrackSpline = trip.spline;
+  const isYardRun = (): boolean => trip.scope === 'yard';
+  /** Position on the forward Blue Line that everything placed along it is keyed by. */
+  const toWorldS = (s: number): number => trip.blueS(s);
+  /** Chainage on the pink line, also for a Blue Line train passing the junction; far away otherwise. */
+  const toPinkC = (s: number): number => {
+    if (trip.pinkC) return trip.pinkC(s);
+    const c = pinkLine.c0S - toWorldS(s);
+    return c > 2500 || c < -4000 ? -1e6 : Math.min(500, c);
+  };
 
   // Saved prefs
   let prefs: SavedPrefs = {};
@@ -132,7 +148,7 @@ async function bootstrap(): Promise<void> {
   let isPaused = false;
 
   // Active station list (Demo = Aluva -> Kalamassery Town, 6 stations; Full = all 25 stations)
-  let activeStations: StationData[] = allStations.slice(0, 6);
+  let activeStations: StationData[] = trip.stations;
   let targetStationIdx = 1; // Aluva is index 0, first target is Pulinchodu (index 1)
   let scoredStationIndices = new Set<number>();
   let stationScores: StationScore[] = [];
@@ -145,9 +161,17 @@ async function bootstrap(): Promise<void> {
   let dwellElapsed = 0;
   let signalClearTimer = 0; // Realistic 1.4s RED -> GREEN starter signal release delay after doors close!
   let awaitingSignalGreen = false;
+  /** Seconds until the points have moved and locked; the starter signal stays at red until then. */
+  let pointsLeft = 0;
+  /** Position of the points at JLN Stadium: 0 for Aluva, 1 for Infopark. */
+  let pointsPos = 0;
+  /** The trip is timed from the signal clearing, not from the points starting to move. */
+  let clockFromGreen = false;
   let pendingDoorOpenTimer = 0;
   let pendingDoorCloseTimer = 0;
   let elapsedRenderSec = 0;
+  /** Nose of the train one physics step ago, for drawing between steps. */
+  let prevSimS = 0;
 
   // Core simulation engines
   const cbtc = new CbtcController();
@@ -163,28 +187,43 @@ async function bootstrap(): Promise<void> {
   const periyar = northRoad ? buildPeriyar(northRoad, forwardSpline, osmData) : null;
   const mapData = northRoad ? northRoad.withMap(osmData) : osmData;
   if (geoLayers) {
-    rig.attachTerrain(geoLayers, northRoad?.line ?? forwardSpline, periyar?.cut);
+    rig.attachTerrain(geoLayers, northRoad?.line ?? forwardSpline, periyar?.cut, buildPinkGround());
   }
-  const viaduct = buildViaduct(forwardSpline, allStations);
+  const viaduct = buildViaduct(forwardSpline, allStations, [
+    { ...ALUVA_CROSSOVER, path: trips.crossovers.fromAluva },
+    {
+      ...TRIPUNITHURA_CROSSOVER,
+      path: {
+        sampleAt: (s) => {
+          const p = trips.crossovers.fromTripunithura.sampleAt(forwardSpline.totalLengthM - s);
+          return { ...p, tx: -p.tx, ty: -p.ty, tz: -p.tz, rx: -p.rx, rz: -p.rz };
+        },
+      },
+    },
+  ], { from: pinkLine.toeS - BLADE_M, to: pinkLine.toeS });
+  const pinkViaduct = buildPinkViaduct(pinkLine, forwardSpline, pinkStations, viaduct.materials);
   const stations3d = buildStations(forwardSpline, allStations);
-  const passengersReady = stations3d
-    .loadPassengers()
+  const pinkStations3d = buildStations(pinkLine.out.spline, pinkStations, {
+    groundAt: (s) => pinkGroundAt(pinkLine.out.cAt(s)),
+    ends: { up: pinkStations[pinkStations.length - 1], down: pinkLine.out.stations[0] },
+    lamps: stations3d.lamps,
+  });
+  const passengersReady = Promise.all([stations3d.loadPassengers(), pinkStations3d.loadPassengers()])
     .catch((err) => console.warn('Passengers could not be loaded; platforms stay empty', err));
   const trainKit = createMetroTrainKit();
   const depot3d = buildMuttomDepot(forwardSpline, yardRoute, { railway: !railwayData, trains: trainKit, track: viaduct.materials });
-  const landmarks = buildCorridorLandmarks(forwardSpline);
+  const terrainAt = (x: number, z: number): number => {
+    if (!geoLayers) return 0;
+    let d2 = Infinity;
+    for (let s = 0; s <= forwardSpline.totalLengthM; s += 100) {
+      const p = forwardSpline.sampleAt(s);
+      d2 = Math.min(d2, (p.x - x) ** 2 + (p.z - z) ** 2);
+    }
+    return Math.max(0, geoLayers.groundHeight(x, z, Math.sqrt(d2)));
+  };
+  const landmarks = buildCorridorLandmarks(forwardSpline, terrainAt);
   const street = buildStreetscape(forwardSpline, allStations);
-  const railway = railwayData
-    ? buildRailway(railwayData, forwardSpline, (x, z) => {
-        if (!geoLayers) return 0;
-        let d2 = Infinity;
-        for (let s = 0; s <= forwardSpline.totalLengthM; s += 100) {
-          const p = forwardSpline.sampleAt(s);
-          d2 = Math.min(d2, (p.x - x) ** 2 + (p.z - z) ** 2);
-        }
-        return Math.max(0, geoLayers.groundHeight(x, z, Math.sqrt(d2)));
-      })
-    : null;
+  const railway = railwayData ? buildRailway(railwayData, forwardSpline, terrainAt) : null;
   void passengersReady.then(() => {
     const riders = stations3d.riders();
     if (riders) trainKit.setRiders(riders.make, riders.material);
@@ -194,20 +233,26 @@ async function bootstrap(): Promise<void> {
     forwardSpline,
     osmData,
     geoLayers,
-    [...landmarks.exclusionZones, ...depot3d.exclusionZones],
+    [...landmarks.exclusionZones, ...depot3d.exclusionZones, ...pinkViaduct.exclusionZones],
     allStations,
     trainKit,
-    railway?.isNear,
+    (x, z, margin) => !!railway?.isNear(x, z, margin) || pinkViaduct.isNear(x, z, margin),
     street,
     railwayData,
     northRoad && periyar ? { road: northRoad, periyar } : null
   );
   depot3d.fitIntoWorld(rig.scene, viaduct.group);
-  viaduct.onChunkBuilt(depot3d.openViaduct);
+  pinkViaduct.openViaduct(viaduct.group, 0, forwardSpline.totalLengthM);
+  viaduct.onChunkBuilt((piece, from, to) => {
+    depot3d.openViaduct(piece, from, to);
+    pinkViaduct.openViaduct(piece, from, to);
+  });
   rig.scene.add(
     rig.camera,
     viaduct.group,
     stations3d.group,
+    pinkViaduct.group,
+    pinkStations3d.group,
     depot3d.group,
     landmarks.group,
     street.group,
@@ -252,6 +297,7 @@ async function bootstrap(): Promise<void> {
     rig.applyWeather(w);
     viaduct.setWeather(w);
     stations3d.setWeather(w);
+    pinkStations3d.setWeather(w);
     depot3d.setWeather(w);
     landmarks.setWeather(w);
     street.setWeather(w);
@@ -265,7 +311,7 @@ async function bootstrap(): Promise<void> {
   }
 
   function getDwellSec(): number {
-    return currentRouteScope === 'demo' || isYardRun ? 10 : 30;
+    return trip.scope === 'demo' || isYardRun() ? 10 : DWELL_SEC;
   }
 
   function resetRun(
@@ -281,26 +327,44 @@ async function bootstrap(): Promise<void> {
     }
     currentMode = mode;
     currentRouteScope = routeScope;
-    isReversed = routeScope === 'return';
-    isYardRun = routeScope === 'yard';
-    interlocking.reset();
-    activeSpline = isYardRun ? yardRoute.spline : isReversed ? reverseSpline : forwardSpline;
-    activeStations = isYardRun
-      ? yardRoute.stations.slice()
-      : isReversed
-        ? reversedStations.slice()
-        : routeScope === 'demo'
-          ? allStations.slice(0, 6)
-          : allStations.slice();
-
+    const next: Trip = { ...trips.standard(routeScope) };
     let startIdx = 0;
     if (startStationCode) {
-      const found = activeStations.findIndex((st) => st.code === startStationCode);
-      if (found >= 0 && found < activeStations.length - 1) startIdx = found;
+      const found = next.stations.findIndex((st) => st.code === startStationCode);
+      if (found >= 0 && found < next.stations.length - 1) startIdx = found;
     }
 
-    sim = createInitialPhysicsState(activeStations[startIdx].s);
-    targetStationIdx = Math.min(activeStations.length - 1, startIdx + 1);
+    if (startIdx > 0) {
+      // The timetable runs from where the trip starts
+      const t0 = next.stations[startIdx].schedSec + DWELL_SEC;
+      next.stations = next.stations.map((st) => ({ ...st, schedSec: Math.max(0, st.schedSec - t0) }));
+    }
+    beginTrip({ trip: next, s: next.stations[startIdx].s, targetIdx: startIdx + 1 });
+    cameraMode = mode === 'ato' ? 'chase' : 'cab';
+    settings.syncState(currentWeather, cameraMode, currentTrainset);
+    // The line has to be set before a train leaves JLN Stadium
+    if (trips.jlnIndex(trip) === startIdx && trips.lineAtJln(trip) === 'pink') {
+      clockFromGreen = true;
+      holdForPoints();
+    }
+  }
+
+  /** Keeps the starter signal at red while points move. */
+  function holdForPoints(): void {
+    pointsLeft = POINTS_SEC;
+    awaitingSignalGreen = true;
+    signalClearTimer = 0;
+  }
+
+  /** Puts the train on a new trip, standing where the last one left it or at a station. */
+  function beginTrip(start: StartedTrip): void {
+    trip = start.trip;
+    activeSpline = trip.spline;
+    activeStations = trip.stations;
+    interlocking.reset();
+    sim = createInitialPhysicsState(start.s);
+    prevSimS = sim.s;
+    targetStationIdx = Math.min(activeStations.length - 1, start.targetIdx);
     scoredStationIndices.clear();
     stationScores = [];
     cbtc.reset();
@@ -317,15 +381,77 @@ async function bootstrap(): Promise<void> {
     pendingDoorOpenTimer = 0;
     pendingDoorCloseTimer = 0;
     runFinished = false;
-    cameraMode = mode === 'ato' ? 'chase' : 'cab';
+    pointsLeft = 0;
+    pointsPos = 0;
+    clockFromGreen = false;
+    scenery.setKeepOut(trip.keepOut ?? null);
     hud.hideRunSummary();
-    settings.syncState(currentWeather, cameraMode, currentTrainset);
     const startWorldS = toWorldS(sim.s);
-    for (let i = 0; i < 6; i++) scenery.update(startWorldS, 0, 0, isReversed || isYardRun);
+    for (let i = 0; i < 6; i++) scenery.update(startWorldS, 0, 0, trip.north);
     viaduct.update(startWorldS, 8);
+    pinkViaduct.update(toPinkC(sim.s), 8);
     sound.clearPaQueue();
     sound.unlock();
-    if (serviceAt(activeStations, targetStationIdx).riders) sound.triggerAnnouncement('welcome', activeStations[activeStations.length - 1], 'right');
+    if (tripService().riders) welcome();
+  }
+
+  const welcome = (): void => sound.triggerAnnouncement('welcome', activeStations[activeStations.length - 1], 'right');
+
+  /** A train that has just changed cabs in the turnback is empty until its first stop. */
+  function tripService(): ServiceState {
+    if (trip.positioning && targetStationIdx === 0) return { riders: false, boarding: true };
+    return serviceAt(activeStations, targetStationIdx);
+  }
+
+  /** Standing at JLN Stadium on the track towards Aluva, not yet away. */
+  function canChooseLine(): boolean {
+    const j = trips.jlnIndex(trip);
+    if (j < 0 || inLaunch || runFinished) return false;
+    // Not before the train has made its stop here
+    const called = targetStationIdx === j + 1 || (targetStationIdx === j && scoredStationIndices.has(j));
+    return called && standingAt(activeStations[j], sim.s, sim.speedMs);
+  }
+
+  function chooseLine(line: JlnLine): void {
+    if (!canChooseLine() || line === trips.lineAtJln(trip)) return;
+    const atPlatform = targetStationIdx;
+    const start = trips.changeLine(trip, line, sim.s);
+    trip = start.trip;
+    activeSpline = trip.spline;
+    activeStations = trip.stations;
+    sim.s = start.s;
+    prevSimS = start.s;
+    targetStationIdx = atPlatform;
+    if (sim.doorTarget === 0 && !sim.doorsOpen && pendingDoorOpenTimer <= 0) holdForPoints();
+    else pointsLeft = POINTS_SEC;
+    sound.unlock();
+    sound.playNotchClick();
+    sound.clearPaQueue();
+    if (tripService().riders) welcome();
+  }
+
+  /** From the end of a trip, over the crossover to the other track and off the other way. */
+  function changeTrack(): void {
+    const change = trips.trackChangeAt(trip);
+    if (!change) return;
+    const start = change.start(sim.s);
+    beginTrip(start);
+    // Run Again repeats the new trip; a move into the turnback still belongs to the last one
+    if (!activeStations[activeStations.length - 1].isTurnback) currentRouteScope = trip.scope;
+    clockFromGreen = true;
+    holdForPoints();
+  }
+
+  /** What the route card shows, if there is anything to set or to know. */
+  function routeCardState(): RouteCardState | null {
+    if (inLaunch || runFinished) return null;
+    const moving = pointsLeft > 0;
+    if (canChooseLine()) {
+      const choice = trips.lineAtJln(trip);
+      return { text: choice === 'pink' ? 'Pink Line to Infopark' : 'Blue Line to Aluva', moving, choice };
+    }
+    if (trip.crossing && sim.s < trip.crossing.clearS) return { text: trip.crossing.text, moving, choice: null };
+    return null;
   }
 
   function cycleCamera(): void {
@@ -340,6 +466,13 @@ async function bootstrap(): Promise<void> {
       // No platform in the yard: the doors stay shut and the train is secured
       if (Math.abs(sim.s - st.s) <= 45 && !scoredStationIndices.has(st.index)) {
         manualNotch = -3;
+        if (st.isTurnback) {
+          // The driver walks to the other cab and the train sets off back to the platform
+          beginTrip(trips.fromTurnback(sim.s));
+          currentRouteScope = 'pinkReturn';
+          holdForPoints();
+          return;
+        }
         recordStationStop(st);
       }
       return;
@@ -347,7 +480,7 @@ async function bootstrap(): Promise<void> {
     pendingDoorCloseTimer = 0;
     if (st && Math.abs(sim.s - st.s) <= 45 && !scoredStationIndices.has(st.index)) {
       recordStationStop(st);
-      if (serviceAt(activeStations, targetStationIdx).riders) sound.triggerAnnouncement('doors_open', st, 'right', true);
+      if (tripService().riders) sound.triggerAnnouncement('doors_open', st, 'right', true);
       else sound.playDoorBeep(true);
     } else {
       sound.playDoorBeep(true);
@@ -363,13 +496,18 @@ async function bootstrap(): Promise<void> {
     if (rec && rec.departureSec === undefined) {
       rec.departureSec = Math.round(sim.elapsedSec);
     }
-    if (serviceAt(activeStations, targetStationIdx).boarding) sound.triggerAnnouncement('doors_closing', undefined, 'right', true);
+    if (tripService().boarding) sound.triggerAnnouncement('doors_closing', undefined, 'right', true);
     else sound.playDoorBeep(false);
     // Start closing announcement ~1.45s BEFORE sliding doors shut (2.2s slide) so voice ends ~1.5s after closed!
     pendingDoorCloseTimer = 1.45;
     // Hold starter signal RED until doors fully shut + 1.4s route clearance!
     awaitingSignalGreen = true;
     signalClearTimer = 1.4;
+    if (trip.positioning && st.index === 0) {
+      // The trip itself starts with this departure
+      trip.positioning = false;
+      sim.elapsedSec = 0;
+    }
     if (
       targetStationIdx < activeStations.length - 1 &&
       scoredStationIndices.has(st.index)
@@ -386,7 +524,7 @@ async function bootstrap(): Promise<void> {
     dwellCountdown = null;
     dwellElapsed = 0;
     const nextSt = activeStations[targetStationIdx];
-    if (!inLaunch && !runFinished && serviceAt(activeStations, targetStationIdx).riders) {
+    if (!inLaunch && !runFinished && tripService().riders) {
       sound.triggerAnnouncement('next', nextSt, 'right');
     }
   }
@@ -402,6 +540,12 @@ async function bootstrap(): Promise<void> {
 
   function recordStationStop(st: StationData): void {
     scoredStationIndices.add(st.index);
+    if (trip.positioning && st.index === 0) {
+      sound.playArrivalChime();
+      dwellElapsed = 0;
+      dwellCountdown = getDwellSec();
+      return;
+    }
     const sc = scoreStationStop({
       station: st,
       stopPosM: sim.s,
@@ -424,13 +568,17 @@ async function bootstrap(): Promise<void> {
         cbtc.interventionCount,
         sim.ebCount,
         currentMode,
-        currentRouteScope,
+        trip.scope,
         currentTrainset.name,
         currentWeather
       );
+      summary.title = `${activeStations[0].name} → ${st.name}`;
       let bestPct = summary.pct;
       try {
-        const key = `${STORAGE_BEST_KEY}_${currentRouteScope}`;
+        // A trip that changed line on the way keeps a best score of its own
+        const usual = trips.standard(trip.scope).stations;
+        const changed = usual[0].code !== activeStations[0].code ? `_${activeStations[0].code}` : '';
+        const key = `${STORAGE_BEST_KEY}_${trip.scope}${changed}`;
         const prev = Number(localStorage.getItem(key) || '0');
         if (summary.pct > prev) localStorage.setItem(key, String(summary.pct));
         else bestPct = prev;
@@ -439,7 +587,7 @@ async function bootstrap(): Promise<void> {
       }
       window.setTimeout(() => {
         if (runFinished && !inLaunch) {
-          hud.showRunSummary(summary, bestPct);
+          hud.showRunSummary(summary, bestPct, trips.trackChangeAt(trip)?.label ?? null);
         }
       }, 2400);
     }
@@ -452,7 +600,7 @@ async function bootstrap(): Promise<void> {
     lastFrameMs = performance.now();
   }
 
-  const mapModal = new MapModal(uiRoot, forwardSpline, allStations, mapData, {
+  const mapModal = new MapModal(uiRoot, forwardSpline, allStations, mapData, { path: PINK_CENTRE.filter((_, i) => i >= 150 && i % 20 === 0), stations: pinkStations }, {
     onSelectStation: (st, dir) => {
       const scope: RouteScope = dir === 'north' ? 'return' : 'full';
       inLaunch = false;
@@ -461,6 +609,22 @@ async function bootstrap(): Promise<void> {
       resetRun(currentMode, scope, false, st.code);
     },
   });
+
+  function backToLaunch(): void {
+    inLaunch = true;
+    trip = trips.standard('demo');
+    activeSpline = trip.spline;
+    scenery.setKeepOut(null);
+    currentTrainset = pickRandomTrainset(currentTrainset.id);
+    train3d.setTrainset(currentTrainset);
+    launch.setAssignedTrainset(currentTrainset);
+    hud.setVisible(false);
+    hud.hideRunSummary();
+    launch.setVisible(true);
+    launch.video.start();
+    cameraMode = 'chase';
+    sim = createInitialPhysicsState(allStations[0].s);
+  }
 
   // UI Controllers
   const settings = new SettingsDrawer(uiRoot, currentGraphics, {
@@ -475,23 +639,9 @@ async function bootstrap(): Promise<void> {
       savePrefs();
     },
     onChangeGraphics: (g) => applyGraphicsAll(g),
-    onOpenMap: () => mapModal.open(toWorldS(sim.s)),
+    onOpenMap: () => mapModal.open(activeSpline.sampleAt(sim.s)),
     onRestart: () => resetRun(currentMode, currentRouteScope),
-    onBackToLaunch: () => {
-      inLaunch = true;
-      isReversed = false;
-      isYardRun = false;
-      activeSpline = forwardSpline;
-      currentTrainset = pickRandomTrainset(currentTrainset.id);
-      train3d.setTrainset(currentTrainset);
-      launch.setAssignedTrainset(currentTrainset);
-      hud.setVisible(false);
-      hud.hideRunSummary();
-      launch.setVisible(true);
-      launch.video.start();
-      cameraMode = 'chase';
-      sim = createInitialPhysicsState(allStations[0].s);
-    },
+    onBackToLaunch: () => backToLaunch(),
   });
 
   const hud = new HudController(uiRoot, {
@@ -531,26 +681,14 @@ async function bootstrap(): Promise<void> {
       sound.unlock();
       sound.setMuted(!sound.isMuted);
     },
-    onOpenMap: () => mapModal.open(toWorldS(sim.s)),
+    onOpenMap: () => mapModal.open(activeSpline.sampleAt(sim.s)),
     onOpenSettings: () => settings.open(),
     onRestart: () => resetRun(currentMode, currentRouteScope),
-    onBackToLaunch: () => {
-      inLaunch = true;
-      isReversed = false;
-      isYardRun = false;
-      activeSpline = forwardSpline;
-      currentTrainset = pickRandomTrainset(currentTrainset.id);
-      train3d.setTrainset(currentTrainset);
-      launch.setAssignedTrainset(currentTrainset);
-      hud.setVisible(false);
-      hud.hideRunSummary();
-      launch.setVisible(true);
-      launch.video.start();
-      cameraMode = 'chase';
-      sim = createInitialPhysicsState(allStations[0].s);
-    },
+    onBackToLaunch: () => backToLaunch(),
+    onChangeTrack: () => changeTrack(),
   });
 
+  const routeCard = new RouteCard(uiRoot, chooseLine);
   const yardGuide = new YardGuide(uiRoot, yardRoute);
 
   const launch = new LaunchOverlay(
@@ -577,7 +715,7 @@ async function bootstrap(): Promise<void> {
         hud.setVisible(true);
         resetRun(cfg.mode, cfg.routeScope, false, stationCode);
       },
-      onOpenMap: () => mapModal.open(toWorldS(sim.s)),
+      onOpenMap: () => mapModal.open(activeSpline.sampleAt(sim.s)),
     }
   );
 
@@ -695,6 +833,12 @@ async function bootstrap(): Promise<void> {
         if (currentMode === 'ato') ato.reset();
         else manualNotch = sim.notch;
         break;
+      case 'Digit1':
+        chooseLine('blue');
+        break;
+      case 'Digit2':
+        chooseLine('pink');
+        break;
       case 'KeyM':
         sound.setMuted(!sound.isMuted);
         break;
@@ -735,7 +879,7 @@ async function bootstrap(): Promise<void> {
     hud.setVisible(true);
     resetRun(
       qp.get('ato') === '1' ? 'ato' : 'drive',
-      (['return', 'full', 'yard'] as const).find((r) => r === qp.get('route')) ?? 'demo'
+      (['return', 'full', 'yard', 'pink', 'pinkReturn'] as const).find((r) => r === qp.get('route')) ?? 'demo'
     );
     const qs = Number(qp.get('s'));
     if (Number.isFinite(qs) && qs > 0) {
@@ -744,8 +888,9 @@ async function bootstrap(): Promise<void> {
       const nextAhead = activeStations.findIndex((st) => st.s >= sim.s - 20);
       if (nextAhead > 0) targetStationIdx = nextAhead;
       const wJumpS = toWorldS(sim.s);
-      for (let i = 0; i < 8; i++) scenery.update(wJumpS, 0, 0, isReversed || isYardRun);
+      for (let i = 0; i < 8; i++) scenery.update(wJumpS, 0, 0, trip.north);
       viaduct.update(wJumpS, 8);
+      pinkViaduct.update(toPinkC(sim.s), 8);
     }
     const qcam = qp.get('cam');
     if (qcam === 'cab' || qcam === 'chase' || qcam === 'trackside') {
@@ -822,6 +967,7 @@ async function bootstrap(): Promise<void> {
         rig.applyLiveWeather(info);
         viaduct.setWeather(currentWeather);
         stations3d.setWeather(currentWeather);
+        pinkStations3d.setWeather(currentWeather);
         depot3d.setWeather(currentWeather);
         landmarks.setWeather(currentWeather);
         street.setWeather(currentWeather);
@@ -839,7 +985,6 @@ async function bootstrap(): Promise<void> {
   // Fixed-timestep 60 Hz simulation loop with user-configurable FPS cap / Power Saver
   let lastFrameMs = performance.now();
   let accumulator = 0;
-  let prevSimS = sim.s;
   let lastHudUpdate = 0;
   let freeCam: (() => void) | null = null;
 
@@ -869,7 +1014,7 @@ async function bootstrap(): Promise<void> {
     const targetSt = activeStations[targetStationIdx] ?? activeStations[activeStations.length - 1];
     const isFinalSt = targetStationIdx >= activeStations.length - 1;
     const atpTargetS = (stationS: number): number =>
-      isYardRun ? interlocking.atpTargetS(sim.s, stationS) : stationS;
+      isYardRun() ? interlocking.atpTargetS(sim.s, stationS) : stationS;
     let latestCbtc = cbtc.update(sim.s, sim.speedMs, atpTargetS(targetSt.s), activeSpline, currentWeather === 'monsoon');
 
     if (!inLaunch && !runFinished && !isPaused) {
@@ -877,7 +1022,7 @@ async function bootstrap(): Promise<void> {
       while (accumulator >= FIXED_DT) {
         const st = activeStations[targetStationIdx];
         const under = activeSpline.profileUnderTrain(sim.s, TRAIN_CONSTANTS.lengthM);
-        if (isYardRun) interlocking.update(FIXED_DT, sim.s);
+        if (isYardRun()) interlocking.update(FIXED_DT, sim.s);
         latestCbtc = cbtc.update(sim.s, sim.speedMs, atpTargetS(st.s), activeSpline, currentWeather === 'monsoon');
 
         let commandNotch: Notch = manualNotch;
@@ -923,7 +1068,7 @@ async function bootstrap(): Promise<void> {
         const distToSt = st.s - sim.s;
         // The whole train is past the platform and nobody stopped: count it as missed and carry on
         if (
-          distToSt < -(TRAIN_CONSTANTS.lengthM + 10) && !st.isYard && !isYardRun && sim.doorTarget === 0 &&
+          distToSt < -(TRAIN_CONSTANTS.lengthM + 10) && !st.isYard && !isYardRun() && sim.doorTarget === 0 &&
           targetStationIdx < activeStations.length - 1
         ) {
           if (!scoredStationIndices.has(st.index)) {
@@ -936,7 +1081,7 @@ async function bootstrap(): Promise<void> {
         }
         if (distToSt < 240 && distToSt > 120 && announcedApproachIdx !== st.index) {
           announcedApproachIdx = st.index;
-          if (serviceAt(activeStations, targetStationIdx).riders) sound.triggerAnnouncement('arriving', st, 'right');
+          if (tripService().riders) sound.triggerAnnouncement('arriving', st, 'right');
         }
 
         // The guard stands at the head end of the platform: two short blasts to
@@ -959,12 +1104,23 @@ async function bootstrap(): Promise<void> {
           dwellCountdown = null;
         }
 
+        if (pointsLeft > 0) pointsLeft = Math.max(0, pointsLeft - FIXED_DT);
+        // Unlock, slide over, lock. They go back once a train for Infopark is clear of them.
+        const pointsTo = trip.scope === 'pink' && toPinkC(sim.s) < 260 ? 1 : 0;
+        if (pointsPos !== pointsTo && pointsLeft < POINTS_SEC - 0.7) {
+          const move = FIXED_DT / 3.2;
+          pointsPos = pointsTo > pointsPos ? Math.min(1, pointsPos + move) : Math.max(0, pointsPos - move);
+          if (pointsPos === pointsTo && canChooseLine()) sound.playNotchClick();
+        }
+
         // Starter signal aspect release: wait until doors are shut, then count 1.4s -> GREEN!
         if (awaitingSignalGreen && !sim.doorsOpen && sim.doorTarget === 0) {
           signalClearTimer -= FIXED_DT;
-          if (signalClearTimer <= 0) {
+          if (signalClearTimer <= 0 && pointsLeft <= 0) {
             awaitingSignalGreen = false;
             signalClearTimer = 0;
+            if (clockFromGreen) sim.elapsedSec = 0;
+            clockFromGreen = false;
             sound.playNotchClick();
             if (!runFinished) sound.playGuardWhistle('departure', 14, 0.75);
           }
@@ -1009,17 +1165,38 @@ async function bootstrap(): Promise<void> {
 
     const holdRedSignal = sim.doorsOpen || awaitingSignalGreen;
     // The yard run has its own northbound starter signal, drawn with the depot
+    const pinkC = toPinkC(renderS);
+    const pinkS = pinkC < -1e5 ? -1e6 : pinkLine.out.sAt(pinkC);
+    /** The signal the train is heading for, among the starters of one of the lines. */
+    const starter = (list: StationData[]): number => {
+      const i = list.findIndex((st) => st.code === curTarget.code);
+      return i < 0 ? list.length : trip.north ? list.length - 1 - i : i;
+    };
+    const blueIdx = starter(allStations);
+    // Numbered in the direction of travel, and the pink line starts out the other way
+    const pinkUp = trip.scope !== 'pinkReturn';
+    const pinkI = pinkStations.findIndex((st) => st.code === curTarget.code);
+    const pinkIdx = pinkI < 0 ? pinkStations.length : pinkUp ? pinkI : pinkStations.length - 1 - pinkI;
+    const called = scoredStationIndices.has(targetStationIdx);
     viaduct.updateSignals(
       worldS,
-      isYardRun ? -1 : targetStationIdx,
-      holdRedSignal && !isYardRun,
-      scoredStationIndices,
-      isReversed || isYardRun
+      isYardRun() ? -1 : blueIdx,
+      holdRedSignal && !isYardRun() && pinkC < 150,
+      called ? new Set([blueIdx]) : new Set(),
+      trip.north
     );
+    pinkViaduct.signs.update(pinkS, pinkIdx, holdRedSignal && !!trip.pinkC, called ? new Set([pinkIdx]) : new Set(), !pinkUp);
     viaduct.update(worldS);
-    const muttomDone = isYardRun && targetStationIdx > 1;
+    pinkViaduct.update(pinkC);
+    pinkViaduct.setPoints(smooth01(pointsPos));
+    routeCard.update(routeCardState(), smooth01(pointsPos));
+    if (trip.keepOut && trip.crossing && sim.s > trip.crossing.clearS) {
+      trip.keepOut = undefined;
+      scenery.setKeepOut(null);
+    }
+    const muttomDone = isYardRun() && targetStationIdx > 1;
     yardGuide.update(
-      isYardRun && !inLaunch
+      isYardRun() && !inLaunch
         ? {
             s: sim.s,
             muttomDone,
@@ -1029,9 +1206,14 @@ async function bootstrap(): Promise<void> {
           }
         : null
     );
-    const service = inLaunch ? { riders: true, boarding: true } : serviceAt(activeStations, targetStationIdx);
+    const service = inLaunch ? { riders: true, boarding: true } : tripService();
     stations3d.updateLights(worldS, currentWeather);
-    stations3d.updatePassengers(simDt, elapsedRenderSec, sim.doorProgress, worldS, isReversed || isYardRun, rig.camera.position, service);
+    pinkStations3d.updateLights(pinkS, currentWeather);
+    // Only the line the train is on has people making for its doors
+    const nobody = { ...service, boarding: false };
+    const onPink = pinkI >= 0;
+    stations3d.updatePassengers(simDt, elapsedRenderSec, sim.doorProgress, worldS, trip.north, rig.camera.position, onPink ? nobody : service);
+    pinkStations3d.updatePassengers(simDt, elapsedRenderSec, sim.doorProgress, pinkS, !pinkUp, rig.camera.position, onPink ? service : nobody);
 
     const dwellSecTotal = getDwellSec();
     const boardingPct =
@@ -1065,7 +1247,7 @@ async function bootstrap(): Promise<void> {
     cabControls.update(frameDt);
     train3d.update(trainUpdatePayload, activeSpline);
 
-    scenery.update(worldS, simDt, elapsedRenderSec, isReversed || isYardRun);
+    scenery.update(worldS, simDt, elapsedRenderSec, trip.north);
     railway?.update(worldS);
     landmarks.update(elapsedRenderSec, rig.camera.position);
     periyar?.update(elapsedRenderSec);
@@ -1090,8 +1272,8 @@ async function bootstrap(): Promise<void> {
     depot3d.update({
       camera: rig.camera.position,
       elapsedSec: elapsedRenderSec,
-      yardS: isYardRun && !inLaunch ? renderS : null,
-      starterRed: isYardRun && !inLaunch && (!muttomDone || holdRedSignal),
+      yardS: isYardRun() && !inLaunch ? renderS : null,
+      starterRed: isYardRun() && !inLaunch && (!muttomDone || holdRedSignal),
       interlocking,
     });
     rig.updateEnvironment(frameDt, rig.camera.position, elapsedRenderSec);
@@ -1147,6 +1329,7 @@ async function bootstrap(): Promise<void> {
         cameraMode,
         facingDesk: cabControls.facingDesk,
         muted: sound.isMuted,
+        line: trip.pinkC ? 'Pink Line' : 'Blue Line',
         gradePct: leadPose.grade * 100,
         weather: currentWeather,
         mode: currentMode,
@@ -1155,7 +1338,8 @@ async function bootstrap(): Promise<void> {
         stoppedCleanly:
           sim.speedMs < 0.2 && Math.abs(distToStopM) <= 25 && !scoredStationIndices.has(curTarget.index),
         spline: activeSpline,
-        osmData: mapData,
+        // The map data is keyed by distance along the Blue Line
+        osmData: trip.pinkC ? null : mapData,
       });
     }
     void isFinalSt;
@@ -1164,8 +1348,9 @@ async function bootstrap(): Promise<void> {
   if (import.meta.env.DEV) {
     // Dev-only inspection handle (stripped from production builds)
     (window as unknown as Record<string, unknown>).__km = {
-      rig, scenery, train3d, cabControls, stations3d, viaduct, sound, hud, THREE, forwardSpline, allStations,
+      rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkLine, chooseLine, changeTrack, sound, hud, THREE, forwardSpline, allStations,
       get sim() { return sim; },
+      get trip() { return { ...trip, targetStationIdx, stationScores, awaitingSignalGreen }; },
       setNotch: (n: Notch) => { currentMode = 'drive'; manualNotch = n; },
       setFreeCam: (fn: (() => void) | null) => { freeCam = fn; },
     };

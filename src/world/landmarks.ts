@@ -10,6 +10,7 @@ import type { WeatherMode } from '../types';
 import { buildMalls, mallZones } from './malls';
 import { aluvaZones, buildAluva } from './aluva';
 import { brandZones, buildBrandSites } from './brandSites';
+import { buildJlnStadium, JLN_STADIUM_ZONE, stadiumGround } from './jlnStadium';
 import { setPieceZones } from './streetscape';
 import type { TrackSpline } from '../sim/spline';
 
@@ -286,7 +287,6 @@ export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: numbe
     [7180, 48, 48], // Kalamassery industrial west
     [8200, -48, 46], // CUSAT east
     [12160, 48, 46], // Changampuzha Park
-    [14270, -108, 92], // JLN Stadium Kaloor
     [16100, 56, 48], // Lisie Hospital
     [17560, 48, 36], // Chennai Silks
     [18125, 86, 86], // Maharaja's College Ground + heritage blocks
@@ -299,6 +299,7 @@ export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: numbe
       const p = spline.sampleAt(s);
       return { x: p.x + p.rx * off, z: p.z + p.rz * off, r };
     }),
+    JLN_STADIUM_ZONE,
     ...setPieceZones(spline),
     ...mallZones(),
     ...brandZones(),
@@ -310,7 +311,10 @@ export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: numbe
  * Builds the real-world Kochi Metro Blue Line corridor landmarks from
  * `kochi_metro_scenery_landmarks.pdf`, aligned accurately to the track spline.
  */
-export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
+export function buildCorridorLandmarks(
+  spline: TrackSpline,
+  groundAt: (x: number, z: number) => number = () => 0
+): LandmarkSystem {
   const group = new THREE.Group();
   group.name = 'kochi-metro-landmarks';
   const exclusionZones = getLandmarkExclusionZones(spline);
@@ -334,7 +338,6 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   const beacons: THREE.MeshBasicMaterial[] = [];
   const floodlightBulbs: THREE.MeshStandardMaterial[] = [];
   const animatedBoats: Array<{ obj: THREE.Object3D; baseY: number; phase: number }> = [];
-  let craneArm: THREE.Group | null = null;
 
   const makeSignMat = (opts: SignOpts, emissiveDay = 0.08, emissiveNight = 1.15): THREE.MeshStandardMaterial => {
     const tex = makeSignTex(opts, textures);
@@ -359,7 +362,6 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   const concreteDarkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x7b8387, roughness: 0.9 }));
   const asphaltMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2a2f34, roughness: 0.88 }));
   const steelMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.38, metalness: 0.72 }));
-  const darkSteelMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x28323b, roughness: 0.48, metalness: 0.75 }));
   const tileRoofMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x9d422d, roughness: 0.78 }));
   const whiteWallMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f7, roughness: 0.68 }));
   const creamWallMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xe6dcc8, roughness: 0.72 }));
@@ -609,106 +611,19 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   }
 
   // =========================================================================
-  // #9 Palarivattom Flyover & Phase 2 Pink Line Junction (s = 13000m..13171m)
+  // #9 Palarivattom Flyover (s = 13000m)
   // =========================================================================
   {
     addFlyoverUnder(12965, 175, 'NH 66  PALARIVATTOM FLYOVER');
-    // Under-construction Pink Line branch curving EAST (-rx) toward Kakkanad!
-    const { g } = placeAlongSpline(spline, 13190, -18, 0);
-    const barMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.55 }));
-    const pinkSign = makeSignMat({ bg: '#db2777', fg: '#ffffff', title: 'PHASE II · PINK LINE', subtitle: 'TO KAKKANAD / INFOPARK', w: 768, h: 140 });
-    const rebarGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.08, 2.8, 6));
-    for (let i = 0; i < 6; i++) {
-      const px = i * 24;
-      const pz = i * i * 1.1;
-      const pier = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.15, 1.35, 9.2, 12)), concreteDarkMat);
-      pier.position.set(px, 4.6, pz);
-      g.add(pier);
-      // Exposed rebar crown on unfinished piers
-      for (let rb = 0; rb < 6; rb++) {
-        const ra = (rb / 6) * Math.PI * 2;
-        const bar = new THREE.Mesh(rebarGeo, darkSteelMat);
-        bar.position.set(px + Math.cos(ra) * 0.72, 10.2, pz + Math.sin(ra) * 0.72);
-        g.add(bar);
-      }
-      // Orange safety barricade at pier base
-      const barr = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.2, 1.1, 4.2)), barMat);
-      barr.position.set(px, 0.55, pz);
-      g.add(barr);
-      // Launch 2 concrete U-girders between the first 3 piers
-      if (i < 2) {
-        const gdr = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(25, 1.65, 8.2)), concreteMat);
-        gdr.position.set(px + 12, 9.6, pz + 1.5);
-        gdr.rotation.y = -0.12;
-        g.add(gdr);
-      }
-    }
-    const pBanner = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(14, 2.6)), pinkSign);
-    pBanner.position.set(16, 4.4, 2);
-    pBanner.rotation.y = -Math.PI / 2;
-    g.add(pBanner);
-
-    // Towering orange construction crane rotating smoothly overhead!
-    const mast = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.8, 34, 1.8)), barMat);
-    mast.position.set(42, 17, -14);
-    craneArm = new THREE.Group();
-    craneArm.position.set(42, 34, -14);
-    const jib = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(36, 1.3, 1.2)), barMat);
-    jib.position.x = 8;
-    const cw = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.5, 2.2, 2.4)), concreteDarkMat);
-    cw.position.x = -10;
-    const cBeac = new THREE.Mesh(beaconGeo, beaconMat);
-    cBeac.position.set(25, 1.4, 0);
-    craneArm.add(jib, cw, cBeac);
-    g.add(mast, craneArm);
-    group.add(g);
   }
 
   // =========================================================================
-  // #10 Jawaharlal Nehru International Stadium (Kaloor) (s = 14270m, east/left — HERO!)
+  // #10 Jawaharlal Nehru International Stadium (Kaloor), at its mapped place 265 m from the line
   // =========================================================================
   {
-    const { g } = placeAlongSpline(spline, 14250, -108, 0);
-    const bowlOuter = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(72, 62, 21, 28, 1, true)), concreteMat);
-    bowlOuter.position.y = 10.5;
-    bowlOuter.material = trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e7ea, roughness: 0.78, side: THREE.DoubleSide }));
-    // Iconic angular light-blue & crisp white cantilevered stadium roof overhang
-    const roofRim = new THREE.Mesh(
-      trackGeo(new THREE.RingGeometry(48, 76, 28)),
-      trackMat(new THREE.MeshStandardMaterial({ color: 0x5ab4e5, roughness: 0.38, metalness: 0.25, side: THREE.DoubleSide }))
-    );
-    roofRim.rotation.x = -Math.PI / 2;
-    roofRim.position.y = 21.8;
-    // Inner colorful seating tiers visible above the bowl rim
-    const tiers = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(64, 42, 16, 28, 1, true)),
-      trackMat(new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.75, side: THREE.DoubleSide }))
-    );
-    tiers.position.y = 10;
-    const turf = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(46, 28)), pitchMat);
-    turf.rotation.x = -Math.PI / 2;
-    turf.position.y = 0.25;
-    // 4 towering iconic floodlight pylons leaning slightly inward!
-    const pylonGeo = trackGeo(new THREE.CylinderGeometry(0.9, 1.5, 52, 8));
-    const headGeo = trackGeo(new THREE.BoxGeometry(10.5, 6.2, 1.6));
-    for (let i = 0; i < 4; i++) {
-      const a = Math.PI * 0.25 + (i * Math.PI) / 2;
-      const px = Math.cos(a) * 68;
-      const pz = Math.sin(a) * 68;
-      const py = new THREE.Mesh(pylonGeo, steelMat);
-      py.position.set(px, 26, pz);
-      py.lookAt(0, 0, 0);
-      const head = new THREE.Mesh(headGeo, floodBulbMat);
-      head.position.set(px * 0.96, 52, pz * 0.96);
-      head.lookAt(0, 0, 0);
-      g.add(py, head);
-    }
-    const jlnSign = makeSignMat({ bg: '#0c3b6e', fg: '#ffffff', accent: '#38bdf8', title: 'JLN INTERNATIONAL STADIUM', subtitle: 'KALOOR · KOCHI', w: 1024, h: 192 });
-    const js = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(42, 7.6)), jlnSign);
-    js.position.set(-73.2, 15.5, 0);
-    js.rotation.y = -Math.PI / 2;
-    g.add(bowlOuter, roofRim, tiers, turf, js);
-    group.add(g);
+    const jlnSign = makeSignMat({ bg: '#0c3b6e', fg: '#ffffff', accent: '#38bdf8', title: 'JLN INTERNATIONAL STADIUM', subtitle: 'KALOOR · KOCHI', w: 1360, h: 192 });
+    const looks = { dark: concreteDarkMat, steel: steelMat, bulbs: floodBulbMat, sign: jlnSign };
+    group.add(buildJlnStadium(looks, stadiumGround(groundAt), trackGeo, trackMat));
   }
 
   // =========================================================================
@@ -1018,10 +933,6 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
     // Gentle Water Metro catamaran bobbing
     for (const b of animatedBoats) {
       b.obj.position.y = b.baseY + Math.sin(elapsedSec * 1.4 + b.phase) * 0.14;
-    }
-    // Slow Phase 2 Pink Line tower crane jib swing
-    if (craneArm) {
-      craneArm.rotation.y = Math.sin(elapsedSec * 0.18) * 0.55;
     }
   }
 

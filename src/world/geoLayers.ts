@@ -37,7 +37,8 @@ export interface LoadedGeoLayers {
   sampleLandCover: (x: number, z: number) => number;
   /** Height of the drawn ground at a point `dist` metres from the metro line. */
   groundHeight: (x: number, z: number, dist: number) => number;
-  buildTerrainMesh: (spline: TrackSpline) => {
+  /** `shape` may move the ground at a point: it gets the height the terrain would have there. */
+  buildTerrainMesh: (spline: TrackSpline, shape?: TerrainShape) => {
     mesh: THREE.Mesh;
     material: THREE.MeshStandardMaterial;
     albedoTex: THREE.CanvasTexture;
@@ -45,6 +46,8 @@ export interface LoadedGeoLayers {
     dispose: () => void;
   };
 }
+
+export type TerrainShape = (x: number, z: number, height: number, distToLine: number) => number;
 
 /**
  * Loads baked Copernicus GLO-30 DEM, ESA WorldCover 10m land cover, and
@@ -109,7 +112,7 @@ export async function loadGeoLayers(): Promise<LoadedGeoLayers | null> {
       return sampleLandCover(x, z) === 80 ? -0.18 : Math.min(140, rawH * 1.15) * smooth - 0.04;
     };
 
-    const buildTerrainMesh = (spline: TrackSpline) => {
+    const buildTerrainMesh = (spline: TrackSpline, shape?: TerrainShape) => {
       // Synthesize a crisp 512x640 ESA WorldCover + DEM-hillshade georeferenced PBR ground map!
       const tw = 512;
       const th = 640;
@@ -250,7 +253,8 @@ export async function loadGeoLayers(): Promise<LoadedGeoLayers | null> {
           if (d2 < minD2) minD2 = d2;
         }
         const dist = Math.sqrt(minD2);
-        posAttr.setY(i, groundHeight(vx, vz, dist));
+        const h = groundHeight(vx, vz, dist);
+        posAttr.setY(i, shape ? shape(vx, vz, h, dist) : h);
       }
       geo.computeVertexNormals();
 

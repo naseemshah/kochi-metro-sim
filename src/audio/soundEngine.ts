@@ -21,6 +21,7 @@ interface QueuedAnnouncement {
 export interface AnnouncementOptions {
   precedeWithDoorChime?: boolean;
   englishOnly?: boolean;
+  line?: 'Blue' | 'Pink';
   onComplete?: () => void;
 }
 

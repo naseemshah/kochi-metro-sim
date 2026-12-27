@@ -1054,8 +1054,8 @@ async function bootstrap(): Promise<void> {
   if (inLaunch) launch.backdrop.start();
   await passengersReady;
   rig.renderer.compile(rig.scene, rig.camera);
-  rig.renderer.render(rig.scene, rig.camera);
-  rig.renderer.render(rig.scene, rig.camera);
+  rig.draw();
+  rig.draw();
 
   if (inLaunch) {
     // Straight from the loader to the river, without the 3D view showing in between
@@ -1406,7 +1406,7 @@ async function bootstrap(): Promise<void> {
     if (!inLaunch) {
       train3d.renderLiveCctv(rig.renderer, rig.scene, trainUpdatePayload, activeSpline);
     }
-    rig.renderer.render(rig.scene, rig.camera);
+    rig.draw();
 
     sound.update(
       sim.speedMs,

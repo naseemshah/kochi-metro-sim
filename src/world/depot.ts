@@ -5,6 +5,7 @@
 // Track plan: real OpenStreetMap centrelines (src/sim/yardOsm.ts). The line the player drives is the
 // yard route's own spline, so the rails are always exactly under the train. Building positions follow
 // satellite imagery; heights, colours and what each smaller building is used for are estimates.
+import { NOSE_TO_PLATFORM_END_M, SIGNAL_PAST_PLATFORM_M } from '../sim/berth';
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
@@ -735,7 +736,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
   const RED_ON = 0xff3b30;
   const GREEN_ON = 0x2ee86b;
   const OFF = 0x151a1d;
-  const makeSignal = (s: number, lateral: number, id: string, base: number): ((clear: boolean) => void) => {
+  const makeSignal = (s: number, lateral: number, id: string, base: number): ((clear: boolean, shown?: boolean) => void) => {
     const g = post(s, lateral);
     pole(g, base, 2.9);
     const head = new THREE.Mesh(headGeo, darkMat);
@@ -750,13 +751,14 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     });
     g.add(head);
     board(g, 0.5, 0.3, 2.45, plate(id, '', '#f4f6f7', '#10202b', 160, 96));
-    return (clear) => {
+    return (clear, shown = true) => {
+      g.visible = shown;
       lamps[0].color.setHex(clear ? GREEN_ON : OFF);
       lamps[1].color.setHex(clear ? OFF : RED_ON);
     };
   };
   const muttomS = route.stations[1].s;
-  const setStarter = makeSignal(muttomS + 18, -1.85, 'MT2', 0.2);
+  const setStarter = makeSignal(muttomS + NOSE_TO_PLATFORM_END_M + SIGNAL_PAST_PLATFORM_M, -1.85, 'MT2', 0.2);
   // The ramp foot signal stands on the ground outside the ramp wall
   const wash = buildTrainWash(spline, route.washS, steelMat, washPanelMat);
   spurGroup.add(wash.group);
@@ -819,7 +821,8 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     if (spurGroup.visible) spur.update(f.camera);
     concreteMat.color.copy(opts.track.concrete.color);
     concreteMat.roughness = opts.track.concrete.roughness;
-    setStarter(!f.starterRed);
+    // Only on the yard run: on other routes the line's own starter signal stands here
+    setStarter(!f.starterRed, f.yardS !== null);
     wash.update(f.yardS, f.elapsedSec);
     f.interlocking.signals.forEach((sig, i) => setYardSignals[i](sig.clear));
 

@@ -31,6 +31,20 @@ export interface TrainUpdateInput {
 }
 
 /** Switches on the desk that belong to the train itself. */
+// The train headlight is the only spot light in the game and casts no shadow, so by itself it would
+// shine through the viaduct deck onto the road. Nothing far below the lamp is lit.
+{
+  const at = 'getSpotLightInfo( spotLight, geometryPosition, directLight );';
+  const chunk = THREE.ShaderChunk.lights_fragment_begin;
+  if (chunk.includes(at)) {
+    THREE.ShaderChunk.lights_fragment_begin = chunk.replace(
+      at,
+      `${at}
+		directLight.color *= 1.0 - smoothstep( 3.0, 5.0, dot( spotLight.position - geometryPosition, ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ) );`
+    );
+  }
+}
+
 export type CabSwitch = 'headlight' | 'cabLight' | 'wiper';
 
 export interface TrainSystem {
@@ -70,13 +84,30 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   const train = kit.createTrain(initialTrainset, 'TRPT');
   group.add(train.group);
   const lead = train.coaches[0];
-  const coneMat = new THREE.MeshBasicMaterial({
-    color: 0xfff3c4,
+  // Light in the air ahead of the lamps. It fades with distance and towards the sides of the cone,
+  // so that from outside it reads as a glow and not as a sheet of glass.
+  const coneMat = new THREE.ShaderMaterial({
+    uniforms: { uOpacity: { value: 0 } },
     transparent: true,
-    opacity: 0.0,
     depthWrite: false,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */ `
+      varying float vAhead; varying vec3 vN; varying vec3 vV;
+      void main() {
+        vAhead = position.z / 38.0;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vN = normalMatrix * normal;
+        vV = -mv.xyz;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uOpacity; varying float vAhead; varying vec3 vN; varying vec3 vV;
+      void main() {
+        float along = smoothstep(0.0, 0.03, vAhead) * pow(1.0 - clamp(vAhead, 0.0, 1.0), 2.5);
+        float facing = abs(dot(normalize(vN), normalize(vV)));
+        gl_FragColor = vec4(vec3(1.0, 0.9, 0.58) * along * facing * facing * uOpacity, 1.0);
+      }`,
   });
 
   const tcmsCanvas = document.createElement('canvas');
@@ -498,7 +529,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
 
   function applyHeadlights(): void {
     const on = switches.headlight;
-    coneMat.opacity = !on ? 0 : weather === 'night' ? 0.08 : weather === 'monsoon' ? 0.055 : 0.02;
+    coneMat.uniforms.uOpacity.value = !on ? 0 : weather === 'night' ? 0.22 : weather === 'monsoon' ? 0.15 : 0.03;
     headlightSpot.intensity = !on ? 0 : weather === 'night' ? 24 : 14;
   }
 

@@ -120,6 +120,8 @@ export interface StationScore {
   departureSec?: number;
   schedSec: number;
   atpInterventions: number;
+  /** The train ran through without stopping. */
+  missed?: boolean;
 }
 
 export interface RunSummary {

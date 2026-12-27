@@ -67,7 +67,7 @@ export class ChunkFrame {
 
   constructor(spline: TrackSpline, readonly from: number, readonly to: number) {
     const step = 20;
-    const first = Math.max(0, from - 320);
+    const first = Math.max(spline.startM, from - 320);
     const last = Math.min(spline.totalLengthM, to + 320);
     for (let s = first; ; s += step) {
       const c = Math.min(s, last);
@@ -337,7 +337,7 @@ export function* planPlants(src: PlacementSource, frame: ChunkFrame, median?: Me
     yield;
   }
 
-  if (median) {
+  if (median && frame.from >= 0) {
     const n0 = Math.ceil(frame.from / 1.15);
     for (let i = n0; i * 1.15 < frame.to; i++) {
       const s = i * 1.15;

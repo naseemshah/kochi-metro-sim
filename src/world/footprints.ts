@@ -7,6 +7,7 @@
  * then answers whether any of them lies within `margin` metres of a point.
  * No Three.js or DOM dependency, so it also runs in tests and build scripts.
  */
+import { platformEnds } from '../sim/berth';
 import type { TrackSpline } from '../sim/spline';
 
 export interface FootprintIndex {
@@ -193,10 +194,12 @@ export function buildCorridorFootprints(src: CorridorFootprintSources): Footprin
   for (const [halfWidth, line] of src.strips ?? []) index.addPolyline(line, halfWidth);
   if (src.spline) {
     const road = src.arterial ?? { centreOffset: -1.85, halfWidth: 12.6 };
-    index.addTrackStrip(src.spline, 0, src.spline.totalLengthM, road.centreOffset, road.halfWidth);
+    index.addTrackStrip(src.spline, Math.max(-130, src.spline.startM), src.spline.totalLengthM, road.centreOffset, road.halfWidth);
     const hl = src.stationHalfLengthM ?? 40;
     for (const st of src.stations ?? []) {
-      index.addTrackStrip(src.spline, st.s - hl, st.s + hl, road.centreOffset, src.stationHalfWidthM ?? 18);
+      const { from, to } = platformEnds(st);
+      const mid = (from + to) / 2;
+      index.addTrackStrip(src.spline, mid - hl, mid + hl, road.centreOffset, src.stationHalfWidthM ?? 18);
     }
   }
   return index;

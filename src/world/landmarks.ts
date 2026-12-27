@@ -8,6 +8,8 @@
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
 import { buildMalls, mallZones } from './malls';
+import { aluvaZones, buildAluva } from './aluva';
+import { brandZones, buildBrandSites } from './brandSites';
 import { setPieceZones } from './streetscape';
 import type { TrackSpline } from '../sim/spline';
 
@@ -286,7 +288,6 @@ export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: numbe
     [12160, 48, 46], // Changampuzha Park
     [14270, -108, 92], // JLN Stadium Kaloor
     [16100, 56, 48], // Lisie Hospital
-    [17560, -56, 44], // Centre Square Mall
     [17560, 48, 36], // Chennai Silks
     [18125, 86, 86], // Maharaja's College Ground + heritage blocks
     [20440, 72, 62], // GCDA + Rajiv Gandhi Indoor Stadium
@@ -300,6 +301,8 @@ export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: numbe
     }),
     ...setPieceZones(spline),
     ...mallZones(),
+    ...brandZones(),
+    ...aluvaZones(spline),
   ];
 }
 
@@ -357,8 +360,6 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   const asphaltMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2a2f34, roughness: 0.88 }));
   const steelMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.38, metalness: 0.72 }));
   const darkSteelMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x28323b, roughness: 0.48, metalness: 0.75 }));
-  const redBufMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42 }));
-  const yellowBufMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42 }));
   const tileRoofMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x9d422d, roughness: 0.78 }));
   const whiteWallMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f7, roughness: 0.68 }));
   const creamWallMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xe6dcc8, roughness: 0.72 }));
@@ -429,55 +430,46 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
     }
     // Green NH highway overhead gantry board
     const gSign = makeSignMat({ bg: '#0b6623', fg: '#ffffff', title: label, w: 768, h: 128, border: '#f8fafc' }, 0.08, 0.85);
-    const gBoard = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(11.5, 1.9)), gSign);
+    gSign.side = THREE.FrontSide;
+    const gPlane = trackGeo(new THREE.PlaneGeometry(11.5, 1.9));
+    const gBoard = new THREE.Mesh(gPlane, gSign);
     gBoard.position.set(0, deckY + 4.0, -lengthM / 2 + 14);
     gBoard.rotation.y = Math.PI;
-    g.add(gBoard);
+    // Bare metal behind, so that traffic the other way does not see mirrored text
+    const gBack = new THREE.Mesh(gPlane, steelMat);
+    gBack.position.copy(gBoard.position);
+    g.add(gBoard, gBack);
     group.add(g);
   };
 
-  // Helper: end-of-line hydraulic red-and-yellow buffer stops on both tracks
-  const addTerminusBuffers = (sPos: number, dirSign: 1 | -1) => {
+  // Helper: end wall and red lamps behind the buffer stops (the stops themselves come with the track)
+  const addTerminusEnd = (sPos: number, dirSign: 1 | -1) => {
     const pose = spline.sampleAt(sPos);
     const tc = spline.getTrackCentreAt(sPos);
     const bg = new THREE.Group();
     bg.position.set(pose.x, pose.y, pose.z);
     bg.rotation.y = pose.yaw;
-
-    const frameGeo = trackGeo(new THREE.BoxGeometry(2.2, 1.15, 0.8));
-    const ramGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 1.2, 8));
-    ramGeo.rotateX(Math.PI / 2);
-    const stripeGeo = trackGeo(new THREE.BoxGeometry(2.24, 0.35, 0.84));
     const stopLampMat = trackMat(
       new THREE.MeshStandardMaterial({ color: 0xff2222, emissive: new THREE.Color(0xff1111), emissiveIntensity: 1.6 })
     );
     glowMaterials.push({ mat: stopLampMat, day: 1.4, monsoon: 2.8, night: 4.5 });
-    const lampGeo = trackGeo(new THREE.SphereGeometry(0.24, 8, 8));
-
-    for (const tx of [0, -tc]) {
-      const f = new THREE.Mesh(frameGeo, redBufMat);
-      f.position.set(tx, 0.72, 0);
-      const st = new THREE.Mesh(stripeGeo, yellowBufMat);
-      st.position.set(tx, 0.9, 0);
-      const r1 = new THREE.Mesh(ramGeo, steelMat);
-      r1.position.set(tx - 0.6, 0.88, dirSign * 0.65);
-      const r2 = new THREE.Mesh(ramGeo, steelMat);
-      r2.position.set(tx + 0.6, 0.88, dirSign * 0.65);
+    const lampGeo = trackGeo(new THREE.SphereGeometry(0.11, 10, 8));
+    for (const tx of [0, tc]) {
       const lamp = new THREE.Mesh(lampGeo, stopLampMat);
-      lamp.position.set(tx, 1.55, dirSign * 0.25);
-      bg.add(f, st, r1, r2, lamp);
+      lamp.position.set(tx, 1.75, -dirSign * 0.42);
+      bg.add(lamp);
     }
-    // Concrete abutment block
     const abut = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.0, 2.2, 1.3)), concreteMat);
-    abut.position.set(-tc * 0.5, 0.95, -dirSign * 1.1);
+    abut.position.set(tc * 0.5, 0.95, -dirSign * 1.1);
     bg.add(abut);
     group.add(bg);
   };
 
   // =========================================================================
-  // #1 Aluva Northern Terminus Buffer & Stub Track (s = 3m)
+  // #1 Aluva: dead end of the line and the footbridge over the highway
   // =========================================================================
-  addTerminusBuffers(3.5, 1);
+  const aluva = buildAluva(spline);
+  group.add(...aluva.groups);
 
   // =========================================================================
   // #2 Aluva Flyover & Private Bus Stand (s = 220m)
@@ -571,6 +563,9 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // #6 LuLu Mall and its skywalk, #13 Seematti and Pothys at Kaloor
   const malls = buildMalls(spline);
   group.add(...malls.groups);
+  // Ginger, Njalakam Juma Masjid, Kinder Hospital, ibis, Centre Square Mall, Malayala Manorama
+  const brands = buildBrandSites(spline);
+  group.add(...brands.groups);
 
   // =========================================================================
   // #7 Edappally Flyover & NH 66 / NH 544 Interchange (s = 10920m)
@@ -736,24 +731,11 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   }
 
   // =========================================================================
-  // #14 MG Road — Centre Square Mall (east) & The Chennai Silks (west) (s = 17560m)
+  // #14 MG Road — The Chennai Silks (west) (s = 17560m)
   // =========================================================================
   {
-    // Centre Square Mall (east/left)
-    const { g } = placeAlongSpline(spline, 17560, -54, 0);
     const cGlass = makeCurtainWallTex('#254b6e', '#e2e8f0', '#e0f2fe', 8, 7, 1010, textures, false);
     const cMat = trackMat(new THREE.MeshStandardMaterial({ map: cGlass, roughness: 0.16, metalness: 0.65 }));
-    const mall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(42, 32, 72)), whiteWallMat);
-    mall.position.y = 16;
-    const glass = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.2, 26, 62)), cMat);
-    glass.position.set(-21.2, 15, 0);
-    const csSign = makeSignMat({ bg: '#0f172a', fg: '#ffffff', accent: '#38bdf8', title: 'CENTRE SQUARE MALL', subtitle: 'MG ROAD · KOCHI', w: 1024, h: 180 }, 0.24, 1.5);
-    const csFace = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(34, 5.8)), csSign);
-    csFace.position.set(-21.9, 28, 0);
-    csFace.rotation.y = -Math.PI / 2;
-    g.add(mall, glass, csFace);
-    group.add(g);
-
     // The Chennai Silks (west/right) + glass skybridge edge
     const { g: gw } = placeAlongSpline(spline, 17560, 46, 0);
     const silks = new THREE.Mesh(
@@ -954,19 +936,45 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
   // #22 Tripunithura Terminal — Kerala Heritage Roof & Southern Buffer (s = 27918m)
   // =========================================================================
   {
-    addTerminusBuffers(spline.totalLengthM - 1.5, -1);
+    addTerminusEnd(spline.totalLengthM - 1.5, -1);
     const { g, poseY } = placeAlongSpline(spline, 27895, -1.85, 0);
-    // Iconic sloped terracotta Kerala royal-heritage roof flanks flanking the terminus station
-    for (const sx of [-11.5, 11.5]) {
-      const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.5, 6.2, 68)), creamWallMat);
-      wing.position.set(sx, poseY - 1.5, -14);
-      const slope = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(10, 4.6, 4)), tileRoofMat);
-      slope.rotation.y = Math.PI / 4;
-      slope.scale.set(0.7, 1, 5.2);
-      slope.position.set(sx, poseY + 4.1, -14);
-      const goldBand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.8, 0.55, 68.4)), goldMat);
-      goldBand.position.set(sx, poseY + 1.55, -14);
-      g.add(wing, slope, goldBand);
+    // Terracotta hipped roofs in the Kerala manner on two wings, one each side, clear of the platforms
+    const hip = (w: number, l: number, h: number): THREE.BufferGeometry => {
+      const [x, z, r] = [w / 2, l / 2, l / 2 - w / 2];
+      const v = {
+        a: [-x, 0, -z], b: [x, 0, -z], c: [x, 0, z], d: [-x, 0, z],
+        m: [0, h, -r], n: [0, h, r],
+      };
+      const faces = [v.a, v.m, v.b, v.c, v.n, v.d, v.b, v.m, v.n, v.b, v.n, v.c, v.d, v.n, v.m, v.d, v.m, v.a];
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(faces.flat(), 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(faces.flatMap(([px, py, pz]) => [pz / 4, (px + py) / 4]), 2));
+      geo.computeVertexNormals();
+      return geo;
+    };
+    const roofGeo = trackGeo(hip(8.6, 61, 3.4));
+    const wallGeo = trackGeo(new THREE.BoxGeometry(6.5, 6.2, 58));
+    const bandGeo = trackGeo(new THREE.BoxGeometry(6.8, 0.4, 58.4));
+    const pierGeo = trackGeo(new THREE.BoxGeometry(0.9, poseY - 4.6, 0.9));
+    for (const sx of [-14.2, 14.2]) {
+      const wing = new THREE.Mesh(wallGeo, creamWallMat);
+      wing.position.set(sx, poseY - 1.5, -19);
+      const roof = new THREE.Mesh(roofGeo, tileRoofMat);
+      roof.position.set(sx, poseY + 1.75, -19);
+      const goldBand = new THREE.Mesh(bandGeo, goldMat);
+      goldBand.position.set(sx, poseY + 1.4, -19);
+      g.add(wing, roof, goldBand);
+      for (const z of [-46, -28, -10, 8]) {
+        const pier = new THREE.Mesh(pierGeo, creamWallMat);
+        pier.position.set(sx, (poseY - 4.6) / 2, z);
+        g.add(pier);
+      }
+    }
+    const postGeo = trackGeo(new THREE.BoxGeometry(0.4, poseY + 8, 0.4));
+    for (const x of [-8, 8]) {
+      const post = new THREE.Mesh(postGeo, steelMat);
+      post.position.set(x, (poseY + 8) / 2, 18.4);
+      g.add(post);
     }
     const tSign = makeSignMat(
       { bg: '#6b1d28', fg: '#fde68a', title: 'TRIPUNITHURA TERMINAL', subtitle: 'തൃപ്പൂണിത്തുറ ടെർമിനൽ · ROYAL HERITAGE', w: 1024, h: 192, border: '#f59e0b' },
@@ -982,6 +990,8 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
 
   function setWeather(mode: WeatherMode): void {
     malls.setWeather(mode);
+    brands.setWeather(mode);
+    aluva.setWeather(mode);
     for (const g of glowMaterials) {
       g.mat.emissiveIntensity = mode === 'night' ? g.night : mode === 'monsoon' ? g.monsoon : g.day;
     }
@@ -1017,6 +1027,8 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
 
   function dispose(): void {
     malls.dispose();
+    brands.dispose();
+    aluva.dispose();
     geos.forEach((g) => g.dispose());
     mats.forEach((m) => m.dispose());
     textures.forEach((t) => t.dispose());

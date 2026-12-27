@@ -1,25 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { TrackSpline } from '../sim/spline';
 import type { StationData } from '../types';
-import { TRAIN_CONSTANTS } from '../sim/physics';
+import { platformEnds } from '../sim/berth';
 
 /** Half the width of a coach body over its door leaves. */
 export const CAR_HALF_WIDTH_M = 1.45;
 export const PLATFORM_TOP_M = 1.1;
 export const PLATFORM_WIDTH_M = 4.3;
-const PLATFORM_OVERRUN_M = 27;
 
 export interface Zone {
   from: number;
   to: number;
 }
 
-/** Where a platform runs: the berthed train plus the same run-out at both ends (120 m in all). */
+/** Where a platform runs (120 m in all). Trains stop at its far end in each direction. */
 export function platformZone(st: StationData, spline: TrackSpline): Zone {
-  return {
-    from: Math.max(6, st.s - TRAIN_CONSTANTS.lengthM - PLATFORM_OVERRUN_M),
-    to: Math.min(spline.totalLengthM - 4, st.s + PLATFORM_OVERRUN_M),
-  };
+  const { from, to } = platformEnds(st);
+  return { from: Math.max(6, from), to: Math.min(spline.totalLengthM - 4, to) };
 }
 
 /**

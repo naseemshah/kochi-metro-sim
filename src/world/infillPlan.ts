@@ -177,7 +177,7 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
   // Land that the map leaves free but buildings must not use.
   const open = createFootprintIndex();
   for (const p of src.osm?.parks ?? []) open.addPolygon(p[1], 2);
-  open.addTrackStrip(spline, 0, lineEnd, ROAD_CENTRE, STATION_HALF);
+  open.addTrackStrip(spline, spline.startM, lineEnd, ROAD_CENTRE, STATION_HALF);
   for (const [from, to, centre, half] of DRAWN_SITES) if (to < lineEnd) open.addTrackStrip(spline, from, to, centre, half);
 
   /**
@@ -213,10 +213,11 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
     if (b.forecourt > 0) footprints.addPolygon(infillCorners(forecourtRect(b)));
   };
 
-  // 1. Shops, in rows that share a building line.
-  for (const side of [-1, 1]) {
+  // 1. Shops, in rows that share a building line. The highway past Aluva comes after the line itself.
+  const stretches = [[40, lineEnd - 40], ...(spline.startM < -200 ? [[spline.startM + 40, -290], [-88, -30]] : [])];
+  for (const [side, [begin, end]] of stretches.flatMap((r) => [[-1, r], [1, r]] as Array<[number, number[]]>)) {
     let line = MIN_SETBACK;
-    for (let s = 40; s < lineEnd - 40; ) {
+    for (let s = begin; s < end; ) {
       const i = Math.round(s * 2);
       const j = side * 17;
       const h = (n: number): number => hashCell(i, j, seed + n);
@@ -267,19 +268,20 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
 
   /** Chainage of the nearest track point, searched around a hint, and the distance to it. */
   const TRACK_STEP = 12;
-  const track = Array.from({ length: Math.floor(lineEnd / TRACK_STEP) + 1 }, (_, i) => spline.sampleAt(i * TRACK_STEP));
+  const before = Math.ceil(-spline.startM / TRACK_STEP);
+  const track = Array.from({ length: before + Math.floor(lineEnd / TRACK_STEP) + 1 }, (_, i) => spline.sampleAt((i - before) * TRACK_STEP));
   const locate = (x: number, z: number, hint: number): [number, number] => {
     let best = Infinity;
     let at = 0;
-    const last = Math.min(track.length - 1, Math.ceil((hint + 500) / TRACK_STEP));
-    for (let i = Math.max(0, Math.floor((hint - 500) / TRACK_STEP)); i <= last; i++) {
+    const last = Math.min(track.length - 1, before + Math.ceil((hint + 500) / TRACK_STEP));
+    for (let i = Math.max(0, before + Math.floor((hint - 500) / TRACK_STEP)); i <= last; i++) {
       const d = (track[i].x - x) ** 2 + (track[i].z - z) ** 2;
       if (d < best) {
         best = d;
         at = i;
       }
     }
-    return [at * TRACK_STEP, Math.sqrt(best)];
+    return [(at - before) * TRACK_STEP, Math.sqrt(best)];
   };
 
   // 2. Houses along side roads.
@@ -324,7 +326,9 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
 
   // 3. Everything behind, on a loose grid along the line.
   const rows = Math.floor((INFILL_REACH_M - 36) / 19);
-  for (let i = 1; i * 19 < lineEnd - 20; i++) {
+  const plots = Array.from({ length: Math.ceil((lineEnd - 20) / 19) - 1 }, (_, i) => i + 1);
+  for (let i = 0; i * 19 > spline.startM + 20; i--) plots.push(i);
+  for (const i of plots) {
     for (const side of [-1, 1]) {
       for (let r = 0; r <= rows; r++) {
         const j = side * (r + 1);

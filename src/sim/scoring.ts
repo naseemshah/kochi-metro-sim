@@ -76,6 +76,27 @@ export function scoreStationStop(input: ScoreStopInput): StationScore {
   };
 }
 
+/** A station the train ran through without opening its doors scores nothing. */
+export function scoreMissedStop(station: StationData, passedSec: number): StationScore {
+  return {
+    stationIndex: station.index,
+    stationName: station.name,
+    stationNameMl: station.nameMl,
+    stationCode: station.code,
+    stopErrorM: 0,
+    scheduleDeltaSec: Math.round(passedSec - station.schedSec),
+    stopPts: 0,
+    punctualityPts: 0,
+    comfortPts: 0,
+    safetyPts: 0,
+    totalPts: 0,
+    arrivalSec: Math.round(passedSec),
+    schedSec: station.schedSec,
+    atpInterventions: 0,
+    missed: true,
+  };
+}
+
 export function buildRunSummary(
   stationScores: StationScore[],
   totalTimeSec: number,
@@ -89,10 +110,11 @@ export function buildRunSummary(
   const totalScore = stationScores.reduce((acc, s) => acc + s.totalPts, 0);
   const maxScore = Math.max(100, stationScores.length * 100);
   const pct = Math.round((totalScore / maxScore) * 100);
+  const made = stationScores.filter((s) => !s.missed);
   const avgStopErrorM =
-    stationScores.length > 0
+    made.length > 0
       ? Math.round(
-          (stationScores.reduce((acc, s) => acc + Math.abs(s.stopErrorM), 0) / stationScores.length) * 100
+          (made.reduce((acc, s) => acc + Math.abs(s.stopErrorM), 0) / made.length) * 100
         ) / 100
       : 0;
 

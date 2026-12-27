@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { DEAD_END_M, extendedLine } from './aluva';
+import { starterSignalS } from '../sim/berth';
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
-import { TRAIN_CONSTANTS } from '../sim/physics';
 import { makeConcretePbrSet } from './pbrTextures';
 import { CANTILEVER_SPAN, TRUSS_BRIDGE, platformZone, type Zone } from './corridor';
 import {
@@ -218,6 +219,8 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
   const total = spline.totalLengthM;
   const centre = (s: number) => -spline.getTrackCentreAt(s) * 0.5;
   const opposite = (s: number) => -spline.getTrackCentreAt(s);
+  // The mapped line starts at the Aluva platform. Its track runs on a little way to a dead end.
+  const line = extendedLine(spline);
 
   const concretePbr = makeConcretePbrSet(256);
   for (const t of [concretePbr.map, concretePbr.normalMap, concretePbr.roughnessMap]) {
@@ -266,8 +269,9 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
 
   /** Splits a chunk wherever the structure underneath changes. */
   function sections(from: number, to: number): Array<Zone & { kind: Kind }> {
+    const stub = from === 0 ? [{ from: -DEAD_END_M, to: 0, kind: 'open' as Kind }] : [];
     const cuts = [from, ...zoneEdges.filter((e) => e > from + 0.01 && e < to - 0.01).sort((a, b) => a - b), to];
-    return cuts.slice(0, -1).map((a, i) => ({ from: a, to: cuts[i + 1], kind: kindAt((a + cuts[i + 1]) / 2) }));
+    return [...stub, ...cuts.slice(0, -1).map((a, i) => ({ from: a, to: cuts[i + 1], kind: kindAt((a + cuts[i + 1]) / 2) }))];
   }
 
   // --- Cross-sections --------------------------------------------------------------------------
@@ -287,7 +291,7 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     return [[-3.0, -0.7], [3.0, -0.7], [2.4, b], [-2.4, b]];
   };
 
-  const piers: Array<{ s: number; tall: boolean }> = [];
+  const piers: Array<{ s: number; tall: boolean }> = [{ s: 5 - DEAD_END_M, tall: false }];
   for (let s = PIER_FIRST_M; s < total - PIER_FIRST_M; s += PIER_SPACING_M) {
     if (kindAt(s) !== 'open') continue;
     if ([TRUSS_BRIDGE, CANTILEVER_SPAN].some((z) => s > z.from - 10 && s < z.to + 10)) continue;
@@ -304,8 +308,8 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
   const geometries: THREE.BufferGeometry[] = [hammerhead, column, columnFar, muralRing];
 
   function addPier(b: GeoBatch, s: number, tall: boolean, far: boolean): void {
-    const y = spline.sampleAt(s).y;
-    const m = frameAt(spline, s, centre(s), 0);
+    const y = line.sampleAt(s).y;
+    const m = frameAt(line, s, centre(s), 0);
     const ground = m.clone().multiply(at(0, -y, 0));
     if (tall) {
       const h = y - 0.7 - cantDepth(s);
@@ -327,18 +331,18 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     for (const sec of sections(from, to)) {
       const steps = ribbonSteps(spline, sec.from, sec.to, 25);
       if (sec.kind === 'open' || sec.kind === 'cantilever') {
-        b.ribbon('concrete', spline, steps, [
+        b.ribbon('concrete', line, steps, [
           [-4.6, -0.85], [-4.5, 1.02], [-4.24, 1.02], [-4.24, -0.42], [4.24, -0.42], [4.24, 1.02],
           [4.5, 1.02], [4.6, -0.85], [3.6, -2.3], [-3.6, -2.3],
         ], { closed: true, offset: centre });
       } else {
-        b.ribbon('deck', spline, steps, slab, { closed: true, offset: centre });
+        b.ribbon('deck', line, steps, slab, { closed: true, offset: centre });
       }
       for (const off of [undefined, opposite]) {
-        b.ribbon('bedFar', spline, steps, [[-1.32, -0.05], [1.32, -0.05]], { offset: off, uv: [1 / 2.64, 0.2] });
+        b.ribbon('bedFar', line, steps, [[-1.32, -0.05], [1.32, -0.05]], { offset: off, uv: [1 / 2.64, 0.2] });
       }
     }
-    for (const p of piers) if (p.s >= from && p.s < to) addPier(b, p.s, p.tall, true);
+    for (const p of piers) if ((p.s >= from || from === 0) && p.s < to) addPier(b, p.s, p.tall, true);
     return b.build(mats);
   }
 
@@ -349,42 +353,42 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
       const steps = ribbonSteps(spline, sec.from, sec.to);
       const C = { closed: true, offset: centre };
       const endCaps = { ...C, caps: true };
-      b.ribbon('deck', spline, steps, slab, endCaps);
+      b.ribbon('deck', line, steps, slab, endCaps);
       if (sec.kind === 'open' || sec.kind === 'cantilever') {
         for (const side of [1, -1] as const) {
-          b.ribbon('concrete', spline, steps, parapetAt(4.24, side), endCaps);
-          for (const u of HANDRAIL_UPS) b.ribbon('galv', spline, steps, tube(side * 4.37, u, 0.045), C);
-          for (const u of CABLE_UPS) b.ribbon('cable', spline, steps, tube(side * 4.19, u, 0.07), C);
+          b.ribbon('concrete', line, steps, parapetAt(4.24, side), endCaps);
+          for (const u of HANDRAIL_UPS) b.ribbon('galv', line, steps, tube(side * 4.37, u, 0.045), C);
+          for (const u of CABLE_UPS) b.ribbon('cable', line, steps, tube(side * 4.19, u, 0.07), C);
         }
         for (let s = Math.ceil(sec.from / 2) * 2; s < sec.to; s += 2) {
           for (const side of [1, -1]) {
-            b.box('galv', 0.05, 0.86, 0.05, frameAt(spline, s, centre(s) + side * 4.37, 1.45));
+            b.box('galv', 0.05, 0.86, 0.05, frameAt(line, s, centre(s) + side * 4.37, 1.45));
           }
         }
         for (let s = Math.ceil(sec.from / 25) * 25; s < sec.to; s += 25) {
-          for (const side of [1, -1]) b.box('lamp', 0.1, 0.07, 0.3, frameAt(spline, s, centre(s) + side * 4.18, 0.88));
+          for (const side of [1, -1]) b.box('lamp', 0.1, 0.07, 0.3, frameAt(line, s, centre(s) + side * 4.18, 0.88));
         }
       }
       if (sec.kind === 'open') {
-        for (const r of [-3.3, -1.1, 1.1, 3.3]) b.ribbon('concrete', spline, steps, iGirder(r), C);
+        for (const r of [-3.3, -1.1, 1.1, 3.3]) b.ribbon('concrete', line, steps, iGirder(r), sec.from < 0 ? endCaps : C);
       } else if (sec.kind === 'cantilever') {
         const fine: number[] = [];
         for (let s = sec.from; s < sec.to; s += 5) fine.push(s);
         fine.push(sec.to);
-        b.ribbon('concrete', spline, fine, cantGirder, endCaps);
+        b.ribbon('concrete', line, fine, cantGirder, endCaps);
       }
-      b.ribbon('plinth', spline, steps, troughAt(0), C);
+      b.ribbon('plinth', line, steps, troughAt(0), C);
       for (const [off, inner] of [[undefined, -1], [opposite, 1]] as const) {
         for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
-          b.ribbon('plinth', spline, steps, plinthAt(r), { closed: true, offset: off });
-          b.ribbon('railWeb', spline, steps, railWeb(r), { closed: true, offset: off });
-          b.ribbon('railHead', spline, steps, railTop(r), { offset: off });
+          b.ribbon('plinth', line, steps, plinthAt(r), { closed: true, offset: off });
+          b.ribbon('railWeb', line, steps, railWeb(r), { closed: true, offset: off });
+          b.ribbon('railHead', line, steps, railTop(r), { offset: off });
         }
-        b.ribbon('third', spline, steps, thirdCover(inner * THIRD_RAIL_M), { closed: true, offset: off });
-        b.ribbon('railHead', spline, steps, contactRail(inner * THIRD_RAIL_M), { closed: true, offset: off });
+        b.ribbon('third', line, steps, thirdCover(inner * THIRD_RAIL_M), { closed: true, offset: off });
+        b.ribbon('railHead', line, steps, contactRail(inner * THIRD_RAIL_M), { closed: true, offset: off });
       }
     }
-    for (const p of piers) if (p.s >= from && p.s < to) addPier(b, p.s, p.tall, false);
+    for (const p of piers) if ((p.s >= from || from === 0) && p.s < to) addPier(b, p.s, p.tall, false);
     if (TRUSS_BRIDGE.from >= from && TRUSS_BRIDGE.from < to) addTruss(b);
     return b.build(mats, ['railHead', 'cable', 'lamp', 'deck']);
   }
@@ -485,20 +489,20 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     if (Math.abs(worldS - clipsAt) < 25) return;
     clipsAt = worldS;
     let n = 0;
-    const s0 = Math.ceil(Math.max(0, worldS - NEAR_CLIPS_M) / CLIP_SPACING_M) * CLIP_SPACING_M;
+    const s0 = Math.ceil(Math.max(-DEAD_END_M + 1.2, worldS - NEAR_CLIPS_M) / CLIP_SPACING_M) * CLIP_SPACING_M;
     for (let s = s0; s < Math.min(total, worldS + NEAR_CLIPS_M); s += CLIP_SPACING_M) {
       for (const off of [0, opposite(s)]) {
         for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
-          if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, frameAt(spline, s, off + r, -0.098));
+          if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, frameAt(line, s, off + r, -0.098));
         }
       }
     }
     clips.count = n;
     clips.instanceMatrix.needsUpdate = true;
     let k = 0;
-    for (let s = Math.ceil(Math.max(0, worldS - NEAR_CLIPS_M) / BRACKET_SPACING_M) * BRACKET_SPACING_M; s < Math.min(total, worldS + NEAR_CLIPS_M); s += BRACKET_SPACING_M) {
+    for (let s = Math.ceil(Math.max(-DEAD_END_M + 1.2, worldS - NEAR_CLIPS_M) / BRACKET_SPACING_M) * BRACKET_SPACING_M; s < Math.min(total, worldS + NEAR_CLIPS_M); s += BRACKET_SPACING_M) {
       for (const r of [-1.32, opposite(s) + 1.32]) {
-        if (k < brackets.instanceMatrix.count) brackets.setMatrixAt(k++, frameAt(spline, s, r, -0.02));
+        if (k < brackets.instanceMatrix.count) brackets.setMatrixAt(k++, frameAt(line, s, r, -0.02));
       }
     }
     brackets.count = k;
@@ -561,7 +565,7 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
   stations.forEach((st, i) => {
     for (const reversed of [false, true]) {
       if (i === (reversed ? 0 : stations.length - 1)) continue;
-      const s = reversed ? st.s - TRAIN_CONSTANTS.lengthM - 18 : st.s + 18;
+      const s = starterSignalS(st, reversed);
       const g = new THREE.Group();
       g.applyMatrix4(frameAt(spline, s, centre(s), -0.1, reversed ? Math.PI : 0));
       for (const [key, geo] of sigShell) {
@@ -618,9 +622,9 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
   // --- Buffer stops ---------------------------------------------------------------------------------
   {
     const b = new GeoBatch();
-    for (const [s, dir] of [[2.5, 1], [total - 1.5, -1]] as const) {
+    for (const [s, dir] of [[2.6 - DEAD_END_M, 1], [total - 1.5, -1]] as const) {
       for (const off of [0, opposite(s)]) {
-        const m = frameAt(spline, s, off, 0, dir === 1 ? Math.PI : 0);
+        const m = frameAt(line, s, off, 0, dir === 1 ? Math.PI : 0);
         b.box('buffer', 2.3, 0.45, 0.35, m.clone().multiply(at(0, 0.95, 0)));
         b.box('clip', 0.2, 1.1, 0.25, m.clone().multiply(at(-0.75, 0.45, -0.1)));
         b.box('clip', 0.2, 1.1, 0.25, m.clone().multiply(at(0.75, 0.45, -0.1)));
@@ -656,6 +660,8 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
       const near = Math.abs(sig.s - worldS) < 1500;
       sig.group.visible = near;
       if (!near) continue;
+      // The yard run has its own signal at Muttom, drawn with the depot
+      if (targetStationIdx < 0 && sig.reversed && stations[sig.stationIdx].name === 'Muttom') sig.group.visible = false;
       let showRed = false;
       if (sig.reversed === reversed) {
         // Red on the approach to a booked stop, while berthed, and until the route is set again

@@ -28,6 +28,8 @@ export interface VegetationOptions {
   sampleLandCover?: (x: number, z: number) => number;
   /** True if a building, road, water, railway, pier or station lies within `margin` metres. */
   isBlocked: (x: number, z: number, margin: number) => boolean;
+  /** Cuts holes in the ground sheet, where something else shows the ground. */
+  cutGround?: (material: THREE.Material) => void;
   /** Height of the ground sheet; keep it above the terrain and below the roads. */
   groundY?: number;
   /** Planted strip under the viaduct. Left out by default. */
@@ -119,9 +121,22 @@ const FOLIAGE_LIGHT_GLSL = /* glsl */ `
 `;
 /** Card normals describe the crown, so they must not flip on the back of a card. */
 const UNFLIPPED_NORMAL_GLSL = /* glsl */ `
-  vec3 normal = normalize(vNormal);
+  vec3 normal = dot(vNormal, vNormal) > 0.01 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
   vec3 nonPerturbedNormal = normal;
 `;
+
+/**
+ * Smooth cut-out edges. The edge value goes out as alpha, which must not reach the canvas: a canvas
+ * pixel that is not opaque lets the page behind it through, and the leaves glitter.
+ */
+function softEdges(mat: THREE.Material): void {
+  mat.alphaToCoverage = true;
+  mat.blending = THREE.CustomBlending;
+  mat.blendSrc = THREE.OneFactor;
+  mat.blendDst = THREE.ZeroFactor;
+  mat.blendSrcAlpha = THREE.ZeroFactor;
+  mat.blendDstAlpha = THREE.OneFactor;
+}
 
 /** Growable instanced mesh whose content is rewritten from plain arrays. */
 class PlantPool {
@@ -271,9 +286,6 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
     metalness: 0,
     transparent: true,
     depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -2,
   });
   patch(
     groundMat,
@@ -304,6 +316,8 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
       `,
     }
   );
+
+  opts.cutGround?.(groundMat);
 
   function* buildGround(frame: ChunkFrame, out: (g: THREE.BufferGeometry) => void): Generator<void, void> {
     const pos: number[] = [];
@@ -343,7 +357,7 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
       yield;
     }
     const med = opts.median;
-    if (med) {
+    if (med && frame.from >= 0) {
       // Kerb, soil, kerb: a shallow raised strip that skips crossings.
       const rows = [[-1, 0, -1], [-1, 1, -1], [-0.88, 1, -1], [-0.88, 1, 0.86], [0.88, 1, 0.86], [0.88, 1, -1], [1, 1, -1], [1, 0, -1]];
       let prev = -1;
@@ -380,7 +394,7 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
   const plantMaterial = (a: number, b: number, c: number, d: number): THREE.MeshLambertMaterial => {
     const uniform = new THREE.Vector4(a, b, c, d);
     const mat = new THREE.MeshLambertMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true });
-    mat.alphaToCoverage = true;
+    softEdges(mat);
     patch(
       mat,
       'plant',
@@ -410,7 +424,7 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
         alphatest_fragment: /* glsl */ `
           float vegNoise = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
           if (vegNoise >= vFade.y || 1.0 - vegNoise > vFade.x) discard;
-          diffuseColor.rgb *= uTint;
+          diffuseColor.rgb = clamp(diffuseColor.rgb * uTint, 0.0, 1.0);
           @@`,
         normal_fragment_begin: UNFLIPPED_NORMAL_GLSL,
         lights_fragment_end: FOLIAGE_LIGHT_GLSL,
@@ -489,7 +503,7 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
     tuftGeo.instanceCount = 0;
   }
   const grassMat = new THREE.MeshLambertMaterial({ map: atlas, alphaTest: 0.42, side: THREE.DoubleSide });
-  grassMat.alphaToCoverage = true;
+  softEdges(grassMat);
   const g = ATLAS.grass;
   const glf = (v: number): string => v.toFixed(6);
   patch(
@@ -530,7 +544,8 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
       common: '@@\n varying vec3 vTuft; varying float vTip; uniform vec3 uAmbient; uniform float uGlow;',
       map_fragment: /* glsl */ `
         @@
-        diffuseColor.rgb *= vTuft * (0.95 + 1.15 * vTip);
+        // On a blade's edge the GPU extends these values past the card, which made bright specks
+        diffuseColor.rgb = clamp(diffuseColor.rgb * clamp(vTuft, 0.0, 1.0) * (0.95 + 1.15 * clamp(vTip, 0.0, 1.0)), 0.0, 1.0);
       `,
       normal_fragment_begin: UNFLIPPED_NORMAL_GLSL,
       lights_fragment_end: FOLIAGE_LIGHT_GLSL,

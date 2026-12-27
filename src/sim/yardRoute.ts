@@ -4,6 +4,7 @@
 //
 // The plan view follows the real OpenStreetMap track centrelines (see yardOsm.ts). The main-line
 // part rides exactly on the northbound track the viaduct already draws, so the two always match.
+import { NOSE_TO_PLATFORM_END_M, PLATFORM_LENGTH_M } from './berth';
 import type { StationData, TrackData, TrackSample } from '../types';
 import { YARD_TRACKS, type XZ, type YardTrackName } from './yardOsm';
 import { TrackSpline } from './spline';
@@ -31,7 +32,7 @@ const WASH_RAIL_Y = 2.6;
 export const WASH_LENGTH_M = 18;
 const TRAIN_LENGTH_M = 66.55;
 /** Distance from a platform's centre to the front of a 66.5 m train standing centrally in it. */
-const FRONT_FROM_PLATFORM_CENTRE_M = 33;
+const FRONT_FROM_PLATFORM_CENTRE_M = PLATFORM_LENGTH_M / 2 - NOSE_TO_PLATFORM_END_M;
 /** Real stabling-line spacing under the solar roof (OSM draws the lines ~3.5 m apart). */
 const STABLING_SPACING_M = 4.4;
 
@@ -355,8 +356,8 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
   });
 
   const platformStop = (st: StationData): number => {
-    const c = main.sampleAt(st.s - 31);
-    const off = -main.getTrackCentreAt(st.s - 31);
+    const c = main.sampleAt(st.s - FRONT_FROM_PLATFORM_CENTRE_M);
+    const off = -main.getTrackCentreAt(st.s - FRONT_FROM_PLATFORM_CENTRE_M);
     return locate(c.x + c.rx * off, c.z + c.rz * off) + FRONT_FROM_PLATFORM_CENTRE_M;
   };
 

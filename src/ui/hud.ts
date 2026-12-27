@@ -713,7 +713,7 @@ export class HudController {
         <div class="flex-1">
           <div class="text-sm font-bold text-white">${score.stationName}</div>
           <div class="text-xs text-slate-300 tabular-nums mt-0.5">
-            Stop: <strong class="text-emerald-300">${errSign}${score.stopErrorM.toFixed(1)} m</strong> · ${punct}
+            ${score.missed ? '<strong class="text-amber-300">Missed stop</strong> · the train ran through' : `Stop: <strong class="text-emerald-300">${errSign}${score.stopErrorM.toFixed(1)} m</strong> · ${punct}`}
           </div>
           <div class="text-[10px] text-slate-400 mt-0.5 tabular-nums">
             Stop ${score.stopPts} · Time ${score.punctualityPts} · Comfort ${score.comfortPts} · Safe ${score.safetyPts}
@@ -744,7 +744,7 @@ export class HudController {
           <td class="py-1.5 px-1.5 text-right text-slate-300">${fmtT(s.arrivalSec)}</td>
           <td class="py-1.5 px-1.5 text-right text-slate-400">${fmtT(s.schedSec)}</td>
           <td class="py-1.5 px-1.5 text-right ${s.scheduleDeltaSec > 10 ? 'text-amber-300' : 'text-emerald-300'}">${s.scheduleDeltaSec >= 0 ? '+' : ''}${s.scheduleDeltaSec}s</td>
-          <td class="py-1.5 px-1.5 text-right ${Math.abs(s.stopErrorM) <= 1 ? 'text-emerald-300' : 'text-amber-300'}">${s.stopErrorM >= 0 ? '+' : ''}${s.stopErrorM.toFixed(1)}m</td>
+          <td class="py-1.5 px-1.5 text-right ${!s.missed && Math.abs(s.stopErrorM) <= 1 ? 'text-emerald-300' : 'text-amber-300'}">${s.missed ? 'Missed' : `${s.stopErrorM >= 0 ? '+' : ''}${s.stopErrorM.toFixed(1)}m`}</td>
           <td class="py-1.5 pl-1.5 text-right font-bold text-teal-300">${s.totalPts}</td>
         </tr>`
       )

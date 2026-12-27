@@ -91,6 +91,10 @@ const ALUVA_LAT = 10.1102298;
 const ALUVA_LON = 76.3493897;
 const EARTH_R = 6371000;
 const COS_LAT0 = Math.cos((ALUVA_LAT * Math.PI) / 180);
+/** Mapped station point to the nose of a stopped forward train. */
+const STOP_PAST_STATION_POINT_M = 25.5;
+/** End of the track to the nose of a train at the southern terminal, clear of the buffer stop. */
+const BUFFER_ROOM_M = 14;
 const SAMPLE_STEP_M = 5;
 const TARGET_REL = 7752157; // Aluva => Thrippunithura Terminal
 
@@ -530,7 +534,8 @@ function main(): void {
       nameMl: st.nameMl,
       nameHi: st.nameHi,
       code: st.code,
-      s: round(st.s, 2),
+      // Trains stop with the nose at the far end of the platform (src/sim/berth.ts)
+      s: round(Math.min(st.s + STOP_PAST_STATION_POINT_M, totalLength - BUFFER_ROOM_M), 2),
       x: sp.x,
       y: sp.y,
       z: sp.z,

@@ -25,7 +25,7 @@ import {
 } from './sim/physics';
 import { CbtcController } from './sim/cbtc';
 import { AtoController } from './sim/ato';
-import { buildRunSummary, scoreStationStop } from './sim/scoring';
+import { buildRunSummary, scoreMissedStop, scoreStationStop } from './sim/scoring';
 import { createSceneRig } from './world/scene';
 import { serviceAt } from './sim/service';
 import { buildViaduct } from './world/viaduct';
@@ -43,6 +43,8 @@ import { SoundEngine } from './audio/soundEngine';
 import type { AnnouncementLangMode } from './audio/announcements';
 import { CabControls } from './ui/cabControls';
 import { HudController } from './ui/hud';
+import { buildNorthRoad, loadNorthData } from './world/northRoad';
+import { buildPeriyar } from './world/periyar';
 import { LaunchOverlay, type LaunchConfig } from './ui/launchOverlay';
 import { SettingsDrawer } from './ui/settingsDrawer';
 import { MapModal } from './ui/mapModal';
@@ -75,13 +77,14 @@ async function bootstrap(): Promise<void> {
   const bootLabel = document.getElementById('boot-label');
   if (bootLabel) bootLabel.textContent = 'Loading track, DEM & real-world scenery…';
 
-  const [trackRes, stationsRes, trainsetsRes, osmRes, geoLayers, railwayData] = await Promise.all([
+  const [trackRes, stationsRes, trainsetsRes, osmRes, geoLayers, railwayData, northData] = await Promise.all([
     fetch('/data/track_blue_line.json'),
     fetch('/data/stations.json'),
     fetch('/data/trainsets.json'),
     fetch('/data/osm_corridor.json').catch(() => null),
     loadGeoLayers(),
     loadRailwayData(),
+    loadNorthData(),
   ]);
   const trackData = (await trackRes.json()) as TrackData;
   const allStations = (await stationsRes.json()) as StationData[];
@@ -155,8 +158,12 @@ async function bootstrap(): Promise<void> {
 
   // 3D World
   const rig = createSceneRig(canvas);
+  // The highway past Aluva and the river it crosses
+  const northRoad = northData ? buildNorthRoad(forwardSpline, northData) : null;
+  const periyar = northRoad ? buildPeriyar(northRoad, forwardSpline, osmData) : null;
+  const mapData = northRoad ? northRoad.withMap(osmData) : osmData;
   if (geoLayers) {
-    rig.attachTerrain(geoLayers, forwardSpline);
+    rig.attachTerrain(geoLayers, northRoad?.line ?? forwardSpline, periyar?.cut);
   }
   const viaduct = buildViaduct(forwardSpline, allStations);
   const stations3d = buildStations(forwardSpline, allStations);
@@ -192,7 +199,8 @@ async function bootstrap(): Promise<void> {
     trainKit,
     railway?.isNear,
     street,
-    railwayData
+    railwayData,
+    northRoad && periyar ? { road: northRoad, periyar } : null
   );
   depot3d.fitIntoWorld(rig.scene, viaduct.group);
   viaduct.onChunkBuilt(depot3d.openViaduct);
@@ -205,6 +213,7 @@ async function bootstrap(): Promise<void> {
     street.group,
     scenery.group,
     ...(railway ? [railway.group] : []),
+    ...(periyar?.groups ?? []),
     train3d.group
   );
 
@@ -246,6 +255,7 @@ async function bootstrap(): Promise<void> {
     depot3d.setWeather(w);
     landmarks.setWeather(w);
     street.setWeather(w);
+    periyar?.setWeather(w);
     trainKit.setWeather(w);
     train3d.setWeather(w);
     scenery.setWeather(w);
@@ -364,16 +374,20 @@ async function bootstrap(): Promise<void> {
       targetStationIdx < activeStations.length - 1 &&
       scoredStationIndices.has(st.index)
     ) {
-      targetStationIdx += 1;
-      sim.peakAbsJerkMs3 = 0;
-      segAtpStartCount = cbtc.interventionCount;
-      segEbStartCount = sim.ebCount;
-      dwellCountdown = null;
-      dwellElapsed = 0;
-      const nextSt = activeStations[targetStationIdx];
-      if (!inLaunch && !runFinished && serviceAt(activeStations, targetStationIdx).riders) {
-        sound.triggerAnnouncement('next', nextSt, 'right');
-      }
+      headForNextStation();
+    }
+  }
+
+  function headForNextStation(): void {
+    targetStationIdx += 1;
+    sim.peakAbsJerkMs3 = 0;
+    segAtpStartCount = cbtc.interventionCount;
+    segEbStartCount = sim.ebCount;
+    dwellCountdown = null;
+    dwellElapsed = 0;
+    const nextSt = activeStations[targetStationIdx];
+    if (!inLaunch && !runFinished && serviceAt(activeStations, targetStationIdx).riders) {
+      sound.triggerAnnouncement('next', nextSt, 'right');
     }
   }
 
@@ -438,7 +452,7 @@ async function bootstrap(): Promise<void> {
     lastFrameMs = performance.now();
   }
 
-  const mapModal = new MapModal(uiRoot, forwardSpline, allStations, osmData, {
+  const mapModal = new MapModal(uiRoot, forwardSpline, allStations, mapData, {
     onSelectStation: (st, dir) => {
       const scope: RouteScope = dir === 'north' ? 'return' : 'full';
       inLaunch = false;
@@ -474,6 +488,7 @@ async function bootstrap(): Promise<void> {
       hud.setVisible(false);
       hud.hideRunSummary();
       launch.setVisible(true);
+      launch.video.start();
       cameraMode = 'chase';
       sim = createInitialPhysicsState(allStations[0].s);
     },
@@ -530,6 +545,7 @@ async function bootstrap(): Promise<void> {
       hud.setVisible(false);
       hud.hideRunSummary();
       launch.setVisible(true);
+      launch.video.start();
       cameraMode = 'chase';
       sim = createInitialPhysicsState(allStations[0].s);
     },
@@ -739,6 +755,10 @@ async function bootstrap(): Promise<void> {
       sim.doorsOpen = true;
       sim.doorProgress = 1;
       sim.doorTarget = 1;
+      // Already standing at this station, so it counts as served
+      const here = activeStations[targetStationIdx];
+      if (Math.abs(sim.s - here.s) <= 45) scoredStationIndices.add(here.index);
+      dwellElapsed = 0;
     }
   }
 
@@ -781,6 +801,8 @@ async function bootstrap(): Promise<void> {
   rig.renderer.render(rig.scene, rig.camera);
   rig.renderer.render(rig.scene, rig.camera);
 
+  if (inLaunch) launch.video.start();
+
   // Smooth fade-out once GPU scene is 100% live behind the curtain
   if (loaderEl) {
     requestAnimationFrame(() => {
@@ -803,6 +825,7 @@ async function bootstrap(): Promise<void> {
         depot3d.setWeather(currentWeather);
         landmarks.setWeather(currentWeather);
         street.setWeather(currentWeather);
+        periyar?.setWeather(currentWeather);
         trainKit.setWeather(currentWeather);
         train3d.setWeather(currentWeather);
         scenery.setWeather(currentWeather);
@@ -829,6 +852,9 @@ async function bootstrap(): Promise<void> {
     // only gives up on long stalls (tab switched away, laptop asleep).
     const frameDt = Math.min(0.5, (nowMs - lastFrameMs) / 1000);
     lastFrameMs = nowMs;
+
+    // Behind the recorded tour on the home screen there is nothing to see, so the GPU can rest
+    if (inLaunch && launch.video.covers) return;
 
     // Auto-sync pause state with open Settings / Map overlays (Esc toggles cleanly!)
     const overlayOpen =
@@ -895,12 +921,25 @@ async function bootstrap(): Promise<void> {
 
         // Approaching station chime / announcement (~240m out)
         const distToSt = st.s - sim.s;
+        // The whole train is past the platform and nobody stopped: count it as missed and carry on
+        if (
+          distToSt < -(TRAIN_CONSTANTS.lengthM + 10) && !st.isYard && !isYardRun && sim.doorTarget === 0 &&
+          targetStationIdx < activeStations.length - 1
+        ) {
+          if (!scoredStationIndices.has(st.index)) {
+            scoredStationIndices.add(st.index);
+            const missed = scoreMissedStop(st, sim.elapsedSec);
+            stationScores.push(missed);
+            hud.showStopToast(missed);
+          }
+          headForNextStation();
+        }
         if (distToSt < 240 && distToSt > 120 && announcedApproachIdx !== st.index) {
           announcedApproachIdx = st.index;
           if (serviceAt(activeStations, targetStationIdx).riders) sound.triggerAnnouncement('arriving', st, 'right');
         }
 
-        // The guard stands at the head end, 24 m short of the platform's far end: two short blasts to
+        // The guard stands at the head end of the platform: two short blasts to
         // clear the edge as the train runs in
         if (distToSt < 135 && distToSt > 40 && sim.speedMs > 4 && whistledArrivalIdx !== st.index) {
           whistledArrivalIdx = st.index;
@@ -1029,6 +1068,7 @@ async function bootstrap(): Promise<void> {
     scenery.update(worldS, simDt, elapsedRenderSec, isReversed || isYardRun);
     railway?.update(worldS);
     landmarks.update(elapsedRenderSec, rig.camera.position);
+    periyar?.update(elapsedRenderSec);
     street.update(worldS);
 
     if (inLaunch) {
@@ -1115,7 +1155,7 @@ async function bootstrap(): Promise<void> {
         stoppedCleanly:
           sim.speedMs < 0.2 && Math.abs(distToStopM) <= 25 && !scoredStationIndices.has(curTarget.index),
         spline: activeSpline,
-        osmData,
+        osmData: mapData,
       });
     }
     void isFinalSt;

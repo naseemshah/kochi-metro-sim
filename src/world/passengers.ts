@@ -216,15 +216,19 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
     // Figures face +Z of the frame, which points back along the line; turn them to the track
     const toTrack = side === 1 ? -Math.PI / 2 : Math.PI / 2;
     // The guard watches the train in from just behind the yellow line, at the head end
-    stand('guard', side === 1 ? to - 24 : from + 24, STAND_BACK_M, side === 1 ? -0.35 : Math.PI + 0.35);
+    stand('guard', side === 1 ? to - 3.2 : from + 3.2, STAND_BACK_M, side === 1 ? -0.35 : Math.PI + 0.35);
 
     /** Not in front of a door, where people get off and those boarding with the train queue. */
     const clear = (s: number, d: number) =>
       doors.every((q) => Math.abs(s - q) > (d < 2.1 ? QUEUE_M + 0.55 : d < 2.9 ? EXIT_LANE_HALF_M + 0.2 : 0));
     const free = (s: number, d: number) => clear(s, d) && taken.every((t) => Math.hypot(t.s - s, t.d - d) > 0.75);
+    const berthFrom = Math.max(from + 4, Math.min(...doors) - 6);
+    const berthTo = Math.min(to - 4, Math.max(...doors) + 6);
     const n = 22 + Math.floor(r() * 9);
     for (let i = 0; i < n; i++) {
-      const s = from + 12 + ((i + r() * 0.8) / n) * (to - from - 24);
+      // Most wait where the train will stand, a few along the rest of the platform
+      const [a, z] = i % 5 ? [berthFrom, berthTo] : [from + 12, to - 12];
+      const s = a + ((i + r() * 0.8) / n) * (z - a);
       const d = 1.5 + r() * r() * (PLATFORM_WIDTH_M - 3.1);
       if (!free(s, d)) continue;
       if (r() < 0.24 && free(s + 0.85, d + 0.15)) {

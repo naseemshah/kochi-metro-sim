@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { HomeVideo } from './homeVideo';
 import type { GameMode, RouteScope, StationData, TrainsetInfo, WeatherMode } from '../types';
 
 export interface LaunchConfig {
@@ -31,12 +32,14 @@ const ROUTE_INFO: Record<RouteScope, string> = {
 };
 
 /**
- * Live-background launch overlay rendering directly over the live 3D Aluva station scene.
+ * Launch menu over the recorded tour of the line, or over the live 3D Aluva station scene where the
+ * recording cannot play.
  * Shows the randomly assigned river trainset, Weather, Mode, Route (Demo / Full / Return / Yard),
  * Quick Start Station cards, and full-screen interactive corridor Map launcher.
  */
 export class LaunchOverlay {
   readonly root: HTMLElement;
+  readonly video: HomeVideo;
   private config: LaunchConfig;
   private cb: LaunchCallbacks;
   private assignedEl!: HTMLElement;
@@ -45,6 +48,7 @@ export class LaunchOverlay {
     this.config = { ...initial };
     this.cb = cb;
 
+    this.video = new HomeVideo(container);
     this.root = document.createElement('div');
     this.root.className =
       'pointer-events-auto fixed inset-0 z-30 flex flex-col justify-between p-4 sm:p-7 bg-gradient-to-r from-slate-950/78 via-slate-950/38 to-transparent';
@@ -167,6 +171,7 @@ export class LaunchOverlay {
       btn.addEventListener('click', () => {
         this.config.weather = btn.dataset.weather as WeatherMode;
         this.cb.onChangeWeather(this.config.weather);
+        this.video.showWeather(this.config.weather);
         this.refreshSelectionUI();
       });
     });
@@ -227,6 +232,7 @@ export class LaunchOverlay {
 
   setVisible(visible: boolean): void {
     this.root.classList.toggle('hidden', !visible);
+    this.video.setVisible(visible);
   }
 }
 

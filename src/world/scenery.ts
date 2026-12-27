@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { noseStopS } from '../sim/berth';
 import * as THREE from 'three';
 import type { StationData, TrainsetInfo, WeatherMode } from '../types';
 import { TRAIN_CONSTANTS } from '../sim/physics';
@@ -25,6 +26,9 @@ import { clearOfPier } from './trackShapes';
 import { GroundIndex, distanceToPolygon } from './buildingIndex';
 import type { Streetscape } from './streetscape';
 import { buildCorridorFootprints } from './footprints';
+import type { PathLike } from './geoKit';
+import type { NorthRoad } from './northRoad';
+import type { PeriyarSystem } from './periyar';
 import { buildInfillBuildings } from './infillBuildings';
 import { buildVegetation } from './vegetation';
 
@@ -66,7 +70,12 @@ interface TrafficCar {
   rig: VehicleRig;
   s: number;
   laneRightOffset: number;
+  /** Its way over the river, for negative distances. */
+  lane: PathLike | null;
   speedMs: number;
+  /** Speed at this moment, in the queue it is in. */
+  nowMs: number;
+  length: number;
   dir: 1 | -1;
 }
 
@@ -278,6 +287,20 @@ function buildOsmRoads(items: Array<[number, number, number, number[]]>, y: numb
       pos.push(x0 - nx, y, z0 - nz, x0 + nx, y, z0 + nz, x1 + nx, y, z1 + nz, x1 - nx, y, z1 - nz);
       idx.push(b, b + 2, b + 1, b, b + 3, b + 2);
     }
+    // Round the bends and ends, which straight pieces alone would leave notched
+    for (let i = 0; i < n; i++) {
+      if (i > 0 && i < n - 1) {
+        const [ax, az] = [flat[i * 2] - flat[i * 2 - 2], flat[i * 2 + 1] - flat[i * 2 - 1]];
+        const [bx, bz] = [flat[i * 2 + 2] - flat[i * 2], flat[i * 2 + 3] - flat[i * 2 + 1]];
+        if (ax * bx + az * bz > 0.995 * Math.hypot(ax, az) * Math.hypot(bx, bz)) continue;
+      }
+      const b = pos.length / 3;
+      for (let k = 0; k < 10; k++) {
+        const t = (k / 10) * Math.PI * 2;
+        pos.push(flat[i * 2] + Math.cos(t) * hw, y, flat[i * 2 + 1] + Math.sin(t) * hw);
+        if (k > 1) idx.push(b, b + k, b + k - 1);
+      }
+    }
   }
   if (idx.length === 0) return null;
   const geo = new THREE.BufferGeometry();
@@ -306,8 +329,25 @@ export function buildScenery(
   trainKit: MetroTrainKit,
   nearRailway: (x: number, z: number, margin: number) => boolean = () => false,
   street: Streetscape | null = null,
-  railwayData: RailwayData | null = null
+  railwayData: RailwayData | null = null,
+  north: { road: NorthRoad; periyar: PeriyarSystem } | null = null
 ): ScenerySystem {
+  /** The line with the highway past Aluva as its continuation; the same as the track from 0 on. */
+  const land = north?.road.line ?? spline;
+  const mapData = north ? north.road.withMap(osmData) : osmData;
+  /** The river is drawn with its own banks, so its land-cover squares count as wooded bank. */
+  const cover = geoLayers?.sampleLandCover;
+  const landCover = cover && north
+    ? (x: number, z: number): number => {
+        const c = cover(x, z);
+        return c === 80 && !north.periyar.isRiver(x, z) && nearNorth(x, z) ? 10 : c;
+      }
+    : cover;
+  const home = spline.sampleAt(0);
+  function nearNorth(x: number, z: number): boolean {
+    return Math.hypot(x - home.x, z - home.z) < 900;
+  }
+
   const group = new THREE.Group();
   group.name = 'scenery-stream';
 
@@ -321,6 +361,7 @@ export function buildScenery(
     return false;
   };
 
+  const minChunk = Math.floor(land.startM / CHUNK_SIZE_M);
   const maxChunk = Math.floor(spline.totalLengthM / CHUNK_SIZE_M);
   const loadedChunks = new Map<number, ChunkHandle>();
   let activeRadiusChunks = 3;
@@ -332,7 +373,7 @@ export function buildScenery(
   const parkByChunk = new Map<number, OsmCorridorData['parks']>();
 
   const pushChunk = <T,>(map: Map<number, T[]>, sVal: number, item: T) => {
-    const ci = Math.max(0, Math.min(maxChunk, Math.floor(sVal / CHUNK_SIZE_M)));
+    const ci = Math.max(minChunk, Math.min(maxChunk, Math.floor(sVal / CHUNK_SIZE_M)));
     let list = map.get(ci);
     if (!list) {
       list = [];
@@ -345,10 +386,10 @@ export function buildScenery(
   const barriers = new GroundIndex();
   const line: { x: number; z: number; s: number; clear: number }[] = [];
   const platforms = stations.map((st) => platformZone(st, spline));
-  for (let s = 0; s <= spline.totalLengthM; s += 8) {
-    const p = spline.sampleAt(s);
+  for (let s = Math.ceil(land.startM / 8) * 8; s <= spline.totalLengthM; s += 8) {
+    const p = land.sampleAt(s);
     // Middle of the deck, and how much room it needs; stations are three times as wide
-    const mid = -spline.getTrackCentreAt(s) / 2;
+    const mid = s < 0 ? 0 : -spline.getTrackCentreAt(s) / 2;
     const inStation = platforms.some((z) => s > z.from - 6 && s < z.to + 6);
     line.push({ x: p.x + p.rx * mid, z: p.z + p.rz * mid, s, clear: inStation ? 15 : 8.5 });
   }
@@ -393,9 +434,16 @@ export function buildScenery(
     pushChunk(bldgByChunk, line[best].s, { sApprox: line[best].s, h, cidx, roofStyle, flat });
   };
 
+  for (const [, h, cidx, flat] of north?.road.data.buildings ?? []) addBuilding(h, cidx, null, flat);
+  for (const r of north?.road.data.roads ?? []) pushChunk(roadByChunk, r[0], r);
   if (osmData) {
-    for (const [, h, cidx, flat] of osmData.buildings) addBuilding(h, cidx, null, flat);
+    for (const [, h, cidx, flat] of osmData.buildings) {
+      const known = north?.road.look(flat);
+      if (known) addBuilding(known[0], known[1], known[2], flat);
+      else addBuilding(h, cidx, null, flat);
+    }
     for (const r of osmData.roads) {
+      if (north?.road.isReplaced(r)) continue;
       pushChunk(roadByChunk, r[0], r);
       const p = spline.sampleAt(r[0]);
       for (let i = 0; i + 3 < r[3].length; i += 2) {
@@ -530,9 +578,9 @@ export function buildScenery(
   });
 
   const footprints = buildCorridorFootprints({
-    osm: osmData,
+    osm: mapData,
     msBuildings: geoLayers?.msBuildings,
-    spline,
+    spline: land,
     circles: exclusionZones,
     stations: platforms.map((z) => ({ s: (z.from + z.to) / 2 })),
     stationHalfLengthM: Math.max(...platforms.map((z) => (z.to - z.from) / 2)) + 5,
@@ -542,17 +590,18 @@ export function buildScenery(
   for (const a of [...(railwayData?.platforms ?? []), ...(railwayData?.buildings ?? [])]) footprints.addPolygon(a.p, 2);
   // Adds its own footprints to the index, so it has to come before the vegetation.
   const infill = buildInfillBuildings({
-    spline,
-    sampleLandCover: geoLayers?.sampleLandCover,
+    spline: land,
+    sampleLandCover: landCover,
     footprints,
-    osm: osmData,
+    osm: mapData,
     msBuildings: geoLayers?.msBuildings,
   });
   group.add(infill.group);
   const vegetation = buildVegetation({
-    spline,
-    sampleLandCover: geoLayers?.sampleLandCover,
+    spline: land,
+    sampleLandCover: landCover,
     isBlocked: footprints.isBlocked,
+    cutGround: north?.periyar.cut,
     median: { centreOffset: -1.85, halfWidth: 1.5, topY: 0.32, isClear: clearOfPier },
   });
   group.add(vegetation.group);
@@ -578,23 +627,17 @@ export function buildScenery(
     const kind = vehicleKinds[i % vehicleKinds.length];
     const rig = createProceduralVehicle(kind, i);
     group.add(rig.group);
-    const laneOffset =
-      dir === 1
-        ? kind === 'bus'
-          ? 6.6
-          : i % 4 === 0
-            ? 3.7
-            : 6.5
-        : kind === 'bus'
-          ? -9.8
-          : i % 4 === 1
-            ? -7.1
-            : -9.8;
+    // Left-hand traffic: southbound left of the piers, buses and slower vehicles in the outer lane
+    const outer = kind === 'bus' || kind === 'auto' || i % 4 > 1;
+    const laneOffset = -1.85 - dir * (outer ? 8.2 : 4.9);
     cars.push({
       rig,
-      s: i * 58,
+      s: i * 27 - 560,
       laneRightOffset: laneOffset,
+      lane: north?.road.lane(dir, laneOffset) ?? null,
       speedMs: kind === 'auto' ? 7.8 + (i % 3) * 1.1 : kind === 'bus' ? 8.2 + (i % 3) : 9.8 + (i % 6) * 2.1,
+      nowMs: 0,
+      length: kind === 'bus' ? 11 : kind === 'auto' ? 2.8 : 4.4,
       dir,
     });
   }
@@ -626,7 +669,7 @@ export function buildScenery(
     let left = Infinity;
     for (const st of stations) {
       if (st.index === ai.served) continue;
-      const d = ((dir === 1 ? st.s : st.s - L) - ai.s) * dir;
+      const d = (noseStopS(st, dir === -1) - ai.s) * dir;
       if (d > -3 && d < left) {
         left = d;
         stop = st;
@@ -678,7 +721,9 @@ export function buildScenery(
     const rIdx: number[] = [];
     const steps = Math.max(2, Math.ceil((sEnd - sStart) / segStep) + 1);
     const halfW = 12.6;
-    for (let i = 0; i < steps; i++) {
+    // Past Aluva the highway is drawn with the river
+    const northern = chunkIdx < 0;
+    for (let i = 0; i < steps && !northern; i++) {
       const s = Math.min(sEnd, sStart + i * segStep);
       const pose = spline.sampleAt(s);
       const cx = pose.x - pose.rx * 1.85;
@@ -829,7 +874,7 @@ export function buildScenery(
       }
     }
 
-    if (street) {
+    if (street && !northern) {
       yield;
       const sg = street.dress(sStart, sEnd, cBldgs ?? [], barriers.isBlocked.bind(barriers));
       sg.traverse((o) => {
@@ -843,6 +888,7 @@ export function buildScenery(
     infill.buildChunk(sStart, sEnd);
     handle.vegChunk = vegetation.buildChunk(sStart, sEnd);
     cg.add(handle.vegChunk);
+    if (northern) return;
     const dummy = new THREE.Object3D();
 
     yield;
@@ -873,13 +919,53 @@ export function buildScenery(
 
   let building: { index: number; work: Generator<void, void> } | null = null;
 
+  /** Road traffic keeps left, keeps its distance, and past Aluva follows the highway over the river. */
+  function updateTraffic(trainS: number, dt: number): void {
+    const lo = Math.max(land.startM + 12, trainS < 420 ? -Infinity : trainS - 340);
+    const hi = trainS + 340;
+    for (const car of cars) {
+      if (car.s < lo) car.s = hi;
+      else if (car.s > hi) car.s = lo;
+      let free = Infinity;
+      let ahead = 0;
+      for (const other of cars) {
+        if (other === car || other.dir !== car.dir || Math.abs(other.laneRightOffset - car.laneRightOffset) > 1.6) continue;
+        const d = (other.s - car.s) * car.dir - (car.length + other.length) / 2;
+        if (d > -2 && d < free) {
+          free = d;
+          ahead = other.nowMs;
+        }
+      }
+      // Ease towards the vehicle in front's speed as the gap closes
+      const want = free < 26 ? Math.min(car.speedMs, Math.max(0, ahead + (free - 7) * 0.35)) : car.speedMs;
+      car.nowMs += Math.max(-4 * dt, Math.min(1.8 * dt, want - car.nowMs));
+      car.s += car.dir * car.nowMs * dt;
+      const s = Math.max(land.startM + 5, Math.min(spline.totalLengthM - 5, car.s));
+      const { group: body } = car.rig;
+      const turn = car.dir === 1 ? 0 : Math.PI;
+      if (s < 0 && north && car.lane) {
+        const a = north.road.alongAt(s);
+        const pose = car.lane.sampleAt(a);
+        const climb = car.lane.sampleAt(a + 2).y - car.lane.sampleAt(a - 2).y;
+        body.position.set(pose.x, pose.y, pose.z);
+        body.rotation.set(-Math.atan2(climb * car.dir, 4), Math.atan2(pose.rz, -pose.rx) + turn, 0, 'YXZ');
+      } else {
+        const pose = land.sampleAt(s);
+        body.position.set(pose.x + pose.rx * car.laneRightOffset, 0.14, pose.z + pose.rz * car.laneRightOffset);
+        body.rotation.set(0, pose.yaw + turn, 0, 'YXZ');
+      }
+      const spinDelta = (car.nowMs * dt) / car.rig.wheelRadius;
+      for (const w of car.rig.wheels) w.rotation.x += spinDelta;
+    }
+  }
+
   function update(trainS: number, dt: number, elapsedSec: number, oppIsMainTrack = false): void {
     // Animate Periyar River / Backwater surface ripples seamlessly
     waterNormal.offset.x = (elapsedSec * 0.032) % 1;
     waterNormal.offset.y = (elapsedSec * 0.019) % 1;
 
     const curChunk = Math.floor(trainS / CHUNK_SIZE_M);
-    const minC = Math.max(0, curChunk - activeRadiusChunks);
+    const minC = Math.max(minChunk, curChunk - activeRadiusChunks);
     const maxC = Math.min(maxChunk, curChunk + activeRadiusChunks);
 
     for (const [idx, handle] of loadedChunks) {
@@ -899,8 +985,8 @@ export function buildScenery(
     let finished = 0;
     do {
       if (!building) {
-        let next = -1;
-        for (let k = 0; k <= activeRadiusChunks && next < 0; k++) {
+        let next: number | null = null;
+        for (let k = 0; k <= activeRadiusChunks && next === null; k++) {
           for (const c of oppIsMainTrack ? [curChunk - k, curChunk + k] : [curChunk + k, curChunk - k]) {
             if (c >= minC && c <= maxC && !loadedChunks.has(c)) {
               next = c;
@@ -908,7 +994,7 @@ export function buildScenery(
             }
           }
         }
-        if (next < 0) break;
+        if (next === null) break;
         building = { index: next, work: createChunk(next) };
       }
       if (building.work.next().done) {
@@ -928,24 +1014,7 @@ export function buildScenery(
       vegetation.update(camera, elapsedSec);
     }
 
-    // Update multi-part procedural Kerala road traffic + spinning wheels!
-    for (const car of cars) {
-      car.s += car.dir * car.speedMs * dt;
-      if (car.s < trainS - 340) car.s = trainS + 340;
-      else if (car.s > trainS + 340) car.s = trainS - 340;
-      const clampedS = Math.max(5, Math.min(spline.totalLengthM - 5, car.s));
-      const pose = spline.sampleAt(clampedS);
-      car.rig.group.position.set(
-        pose.x + pose.rx * car.laneRightOffset,
-        0.14,
-        pose.z + pose.rz * car.laneRightOffset
-      );
-      car.rig.group.rotation.y = car.dir === 1 ? pose.yaw : pose.yaw + Math.PI;
-      const spinDelta = (car.speedMs * dt) / car.rig.wheelRadius;
-      for (const w of car.rig.wheels) {
-        w.rotation.x += spinDelta;
-      }
-    }
+    updateTraffic(trainS, dt);
 
     for (const ai of aiTrains) {
       updateAiTrain(ai, trainS, dt, oppIsMainTrack);

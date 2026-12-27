@@ -233,7 +233,7 @@ export async function loadGeoLayers(): Promise<LoadedGeoLayers | null> {
 
       // Build sparse lookup list of Blue Line centerline points every 100m
       const linePts: Array<[number, number]> = [];
-      for (let s = 0; s <= spline.totalLengthM; s += 100) {
+      for (let s = spline.startM; s <= spline.totalLengthM; s += 100) {
         const p = spline.sampleAt(s);
         linePts.push([p.x, p.z]);
       }
@@ -259,6 +259,10 @@ export async function loadGeoLayers(): Promise<LoadedGeoLayers | null> {
         roughnessMap: roughTex,
         roughness: 1.0,
         metalness: 0.06,
+        // Roads, grass and water lie a few centimetres above the ground: from far off they must win
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 4,
       });
       const mesh = new THREE.Mesh(geo, material);
       mesh.name = 'copernicus-worldcover-terrain';

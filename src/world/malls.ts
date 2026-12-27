@@ -8,10 +8,11 @@
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
-import { GeoBatch, at, canvasTexture, frameAt, ribbonSteps, seededRandom, type PathLike, type Profile } from './geoKit';
-
-type Pt = readonly [number, number];
-type Ctx = CanvasRenderingContext2D;
+import { GeoBatch, at, frameAt, ribbonSteps, seededRandom, type PathLike, type Profile } from './geoKit';
+import {
+  PLANE, SiteMaterials, edgesOf, grain, grow, panel, roof, slab, walls, word, zonesFor,
+  type Ctx, type Edge, type Pt, type Zone,
+} from './siteKit';
 
 const LULU: Pt[] = [
   [-4617.9, 9113.0], [-4498.5, 9088.2], [-4488.8, 9120.9], [-4489.0, 9129.6], [-4490.9, 9136.0], [-4493.6, 9142.3],
@@ -50,106 +51,11 @@ const POTHYS_H = 33;
 const SEEMATTI_H = 13.5;
 
 /** Circles that keep mapped, invented and planted things off these sites. */
-export function mallZones(): Array<{ x: number; z: number; r: number }> {
-  const out: Array<{ x: number; z: number; r: number }> = [];
-  for (const poly of [LULU, LULU_PARKING, ENTRANCE, MARRIOTT, POTHYS, SEEMATTI]) {
-    const xs = poly.map((p) => p[0]);
-    const zs = poly.map((p) => p[1]);
-    for (let x = Math.min(...xs); x <= Math.max(...xs) + 8; x += 16) {
-      for (let z = Math.min(...zs); z <= Math.max(...zs) + 8; z += 16) if (inside(poly, x, z)) out.push({ x, z, r: 14 });
-    }
-    poly.forEach((a, i) => {
-      const b = poly[(i + 1) % poly.length];
-      const n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 9));
-      for (let k = 0; k < n; k++) out.push({ x: a[0] + ((b[0] - a[0]) * k) / n, z: a[1] + ((b[1] - a[1]) * k) / n, r: 9 });
-    });
-  }
+export function mallZones(): Zone[] {
+  const out = zonesFor([LULU, LULU_PARKING, ENTRANCE, MARRIOTT, POTHYS, SEEMATTI]);
   const [a, b] = SKYWALK;
   for (let k = 0; k <= 6; k++) out.push({ x: a[0] + ((b[0] - a[0]) * k) / 6, z: a[1] + ((b[1] - a[1]) * k) / 6, r: 6 });
   return out;
-}
-
-function inside(poly: readonly Pt[], x: number, z: number): boolean {
-  let hit = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [ax, az] = poly[i];
-    const [bx, bz] = poly[j];
-    if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) hit = !hit;
-  }
-  return hit;
-}
-
-const signedArea = (p: readonly Pt[]): number =>
-  p.reduce((a, [x, z], i) => a + x * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * z, 0) / 2;
-
-/** One side of a building: runs left to right as seen from outside. */
-interface Edge {
-  len: number;
-  /** +X to the right along the wall, +Y up, +Z out; the origin is the middle of the wall's foot. */
-  m: THREE.Matrix4;
-}
-
-function edgesOf(poly: readonly Pt[]): Edge[] {
-  const flip = signedArea(poly) > 0;
-  return poly.map((p, i) => {
-    const q = poly[(i + 1) % poly.length];
-    // With x east and z south, walking left to right as seen from outside keeps the inside behind
-    const [a, b] = flip ? [q, p] : [p, q];
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const x = new THREE.Vector3((b[0] - a[0]) / len, 0, (b[1] - a[1]) / len);
-    const m = new THREE.Matrix4().makeBasis(x, new THREE.Vector3(0, 1, 0), new THREE.Vector3(-x.z, 0, x.x));
-    m.setPosition((a[0] + b[0]) / 2, 0, (a[1] + b[1]) / 2);
-    return { len, m };
-  });
-}
-
-/** The outline pushed outwards by `d` metres. */
-function grow(poly: readonly Pt[], d: number): Pt[] {
-  const s = signedArea(poly) > 0 ? 1 : -1;
-  const n = poly.length;
-  return poly.map((p, i) => {
-    const a = poly[(i + n - 1) % n];
-    const b = poly[(i + 1) % n];
-    const l1 = Math.hypot(p[0] - a[0], p[1] - a[1]);
-    const l2 = Math.hypot(b[0] - p[0], b[1] - p[1]);
-    const n1 = [((p[1] - a[1]) / l1) * s, (-(p[0] - a[0]) / l1) * s];
-    const n2 = [((b[1] - p[1]) / l2) * s, (-(b[0] - p[0]) / l2) * s];
-    const k = d / Math.max(0.4, 1 + n1[0] * n2[0] + n1[1] * n2[1]);
-    return [p[0] + (n1[0] + n2[0]) * k, p[1] + (n1[1] + n2[1]) * k] as const;
-  });
-}
-
-const PLANE = new THREE.PlaneGeometry(1, 1);
-
-/** Flat panel on a wall, `x` metres right of its middle, bottom at `y`. UVs in tiles, or 0 to 1. */
-function panel(b: GeoBatch, key: string, e: Edge, x: number, y: number, w: number, h: number, out: number, tile?: [number, number]): void {
-  const g = PLANE.clone();
-  if (tile) {
-    const uv = g.attributes.uv as THREE.BufferAttribute;
-    for (let i = 0; i < 4; i++) uv.setXY(i, uv.getX(i) * (w / tile[0]), uv.getY(i) * (h / tile[1]));
-  }
-  b.add(key, g, e.m.clone().multiply(at(x, y + h / 2, out)).scale(new THREE.Vector3(w, h, 1)));
-  g.dispose();
-}
-
-function walls(b: GeoBatch, key: string, poly: readonly Pt[], y0: number, y1: number, tile: [number, number]): void {
-  for (const e of edgesOf(poly)) panel(b, key, e, 0, y0, e.len, y1 - y0, 0, tile);
-}
-
-function roof(b: GeoBatch, key: string, poly: readonly Pt[], y: number, up = true): void {
-  const g = new THREE.ShapeGeometry(new THREE.Shape(poly.map(([x, z]) => new THREE.Vector2(x, up ? -z : z))));
-  g.rotateX(up ? -Math.PI / 2 : Math.PI / 2);
-  const uv = g.attributes.uv as THREE.BufferAttribute;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 8, uv.getY(i) / 8);
-  b.add(key, g, at(0, y, 0));
-  g.dispose();
-}
-
-/** A slab with an edge all round: cornices, canopies, parapet caps. */
-function slab(b: GeoBatch, key: string, poly: readonly Pt[], y0: number, y1: number): void {
-  walls(b, key, poly, y0, y1, [4, 4]);
-  roof(b, key, poly, y1);
-  roof(b, key, poly, y0, false);
 }
 
 // --- Signs ------------------------------------------------------------------------------------------------
@@ -221,18 +127,6 @@ function burst(ctx: Ctx, x: number, y: number, r: number): void {
   ctx.restore();
 }
 
-function word(ctx: Ctx, text: string, x: number, y: number, font: string, color: string, spacing = 0): void {
-  ctx.font = font;
-  ctx.fillStyle = color;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  let cx = x;
-  for (const ch of spacing ? [...text] : [text]) {
-    ctx.fillText(ch, cx, y);
-    cx += ctx.measureText(ch).width + spacing;
-  }
-}
-
 const luluMallSign = (color: string) => (ctx: Ctx): void => {
   burst(ctx, 118, 128, 104);
   const w = script(ctx, 250, 34, 172, color);
@@ -301,14 +195,6 @@ function seemattiSign(ctx: Ctx): void {
 
 // --- Surfaces ---------------------------------------------------------------------------------------------
 
-function grain(ctx: Ctx, w: number, h: number, n: number, a: number, seed: number): void {
-  const rand = seededRandom(seed);
-  for (let i = 0; i < n; i++) {
-    ctx.fillStyle = rand() > 0.5 ? `rgba(255,255,255,${a})` : `rgba(40,25,10,${a})`;
-    ctx.fillRect(rand() * w, rand() * h, 1 + rand() * 3, 1 + rand() * 9);
-  }
-}
-
 const COACH_PX = [1024, 176] as const;
 
 /** Side of one skywalk section, painted like a metro coach. `lit` draws only what glows at night. */
@@ -365,27 +251,6 @@ function coachSide(lit: boolean, logo: boolean): (ctx: Ctx) => void {
       ctx.scale(0.36, 0.4);
       hypermarketSign(ctx);
       ctx.restore();
-    }
-  };
-}
-
-function curtain(glass: string, frame: string, cols: number, rows: number, lit: boolean, seed: number): (ctx: Ctx) => void {
-  return (ctx) => {
-    const rand = seededRandom(seed);
-    ctx.fillStyle = lit ? '#000' : frame;
-    ctx.fillRect(0, 0, 256, 256);
-    const w = 256 / cols;
-    const h = 256 / rows;
-    for (let i = 0; i < cols; i++) {
-      for (let j = 0; j < rows; j++) {
-        const on = rand() > 0.45;
-        ctx.fillStyle = lit ? (on ? '#ffe2ab' : '#0a0a0a') : glass;
-        ctx.fillRect(i * w + 1.5, j * h + 1.5, w - 3, h - 3);
-        if (!lit) {
-          ctx.fillStyle = `rgba(255,255,255,${0.03 + rand() * 0.09})`;
-          ctx.fillRect(i * w + 1.5, j * h + 1.5, w - 3, h - 3);
-        }
-      }
     }
   };
 }
@@ -485,34 +350,13 @@ export interface MallSystem {
 }
 
 export function buildMalls(spline: TrackSpline): MallSystem {
-  const textures: THREE.Texture[] = [];
-  const tex = (w: number, h: number, draw: (c: Ctx) => void, repeat = false): THREE.CanvasTexture => {
-    const t = canvasTexture(w, h, draw, repeat);
-    textures.push(t);
-    return t;
-  };
-  const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
-  const glow: Array<{ m: THREE.MeshStandardMaterial; day: number; wet: number; night: number }> = [];
-  const lit = (m: THREE.MeshStandardMaterial, day: number, wet: number, night: number) => {
-    m.emissive.setHex(0xffffff);
-    glow.push({ m, day, wet, night });
-    return m;
-  };
-  /** Cut-out letters and logos, lit from inside at night. */
-  const letters = (w: number, h: number, draw: (c: Ctx) => void, night = 0.9) => {
-    const map = tex(w, h, draw);
-    return lit(std({ map, emissiveMap: map, transparent: true, alphaTest: 0.35, roughness: 0.5 }), 0.08, 0.25, night);
-  };
-  const glass = (g: string, f: string, c: number, r: number, seed: number) =>
-    lit(
-      std({ map: tex(256, 256, curtain(g, f, c, r, false, seed), true), emissiveMap: tex(256, 256, curtain(g, f, c, r, true, seed), true), roughness: 0.18, metalness: 0.55 }),
-      0, 0.25, 0.8
-    );
+  const site = new SiteMaterials();
+  const { tex, std, lit, letters, glass } = site;
   const coachMat = (logo: boolean) =>
     lit(std({ map: tex(...COACH_PX, coachSide(false, logo)), emissiveMap: tex(...COACH_PX, coachSide(true, logo)), roughness: 0.32, metalness: 0.25 }), 0, 0.35, 1);
 
   const posterTex = tex(1024, 512, posters);
-  const mats: Record<string, THREE.Material> = {
+  const mats = Object.assign(site.mats, {
     ochre: std({
       map: tex(256, 256, (ctx) => {
         ctx.fillStyle = '#d3a263';
@@ -554,7 +398,7 @@ export function buildMalls(spline: TrackSpline): MallSystem {
     luluMallWall: letters(1408, 256, luluMallSign('#233a7a'), 2.2),
     hypermarket: letters(720, 128, hypermarketSign, 1.6),
     marriott: letters(768, 128, (ctx) => word(ctx, 'MARRIOTT', 20, 104, '700 112px Georgia, serif', '#b3202c', 10), 1.2),
-    stone: lit(std({ color: 0xe2d8c4, map: tex(256, 1024, pothysBay, true), roughness: 0.85 }), 0, 0, 0),
+    stone: lit(std({ color: 0xe2d8c4, map: tex(256, 1024, pothysBay, true), roughness: 0.85 }), 0, 0, 0.55, 0xffd48a),
     stonePlain: std({ color: 0xcbc1ab, roughness: 0.8 }),
     pothysOval: letters(256, 320, pothysOval),
     pothysName: letters(640, 128, (ctx) => word(ctx, 'POTHYS', 14, 108, '900 112px Georgia, "Times New Roman", serif', '#b81f2d', 9), 1.2),
@@ -583,16 +427,12 @@ export function buildMalls(spline: TrackSpline): MallSystem {
       metalness: 0.45,
     }),
     seematti: letters(1024, 192, seemattiSign, 1.1),
-  };
-  // The stone front is washed with warm light after dark
-  (mats.stone as THREE.MeshStandardMaterial).emissiveMap = (mats.stone as THREE.MeshStandardMaterial).map;
-  (mats.stone as THREE.MeshStandardMaterial).emissive.setHex(0xffd48a);
-  glow.find((g) => g.m === mats.stone)!.night = 0.55;
-  // Street and sign light on the other walls
-  for (const [key, hex, night] of [['ochre', 0x8a5a24, 0.3], ['stonePlain', 0xb08a4c, 0.35], ['silver', 0x6f7d88, 0.22]] as const) {
-    const m = lit(mats[key] as THREE.MeshStandardMaterial, 0, 0, night);
-    m.emissive.setHex(hex);
-  }
+  });
+  // The stone front is washed with warm light after dark; street and sign light reach the other walls
+  mats.stone.emissiveMap = mats.stone.map;
+  lit(mats.ochre, 0, 0, 0.3, 0x8a5a24);
+  lit(mats.stonePlain, 0, 0, 0.35, 0xb08a4c);
+  lit(mats.silver, 0, 0, 0.22, 0x6f7d88);
 
   const groups: THREE.Group[] = [];
   const finish = (b: GeoBatch, name: string): void => {
@@ -864,18 +704,14 @@ export function buildMalls(spline: TrackSpline): MallSystem {
     finish(b, 'seematti');
   }
 
-  function setWeather(mode: WeatherMode): void {
-    for (const g of glow) g.m.emissiveIntensity = mode === 'night' ? g.night : mode === 'monsoon' ? g.wet : g.day;
-  }
-  setWeather('day');
+  site.setWeather('day');
 
   return {
     groups,
-    setWeather,
+    setWeather: (mode) => site.setWeather(mode),
     dispose: () => {
       groups.forEach((g) => g.traverse((o) => (o as THREE.Mesh).isMesh && (o as THREE.Mesh).geometry.dispose()));
-      Object.values(mats).forEach((m) => m.dispose());
-      textures.forEach((t) => t.dispose());
+      site.dispose();
     },
   };
 }

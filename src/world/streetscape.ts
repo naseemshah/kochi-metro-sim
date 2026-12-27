@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { mallZones } from './malls';
+import { aluvaZones } from './aluva';
+import { brandZones } from './brandSites';
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
@@ -370,6 +373,9 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
     },
   };
   const platforms = stations.map((st) => platformZone(st, spline));
+  // Invented adverts keep clear of the real, named buildings and their signs
+  const named = [...mallZones(), ...brandZones(), ...aluvaZones(spline)];
+  const hidesNamed = (x: number, z: number) => named.some((c) => Math.hypot(c.x - x, c.z - z) < 52);
   const atStation = (s: number, pad: number) => platforms.some((z) => s > z.from - pad && s < z.to + pad);
 
   /** A row of shops along one wall. `a` to `b` runs left to right seen from the street. */
@@ -474,9 +480,9 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
       const p = road.sampleAt(s);
       const ad = adGeo[Math.floor(r() * 4)];
       if (k > 3 && r() < 0.5) continue;
-      if (atStation(s, 30) || blocked(p.x + p.rx * d, p.z + p.rz * d, 5.5)) continue;
+      if (atStation(s, 30) || blocked(p.x + p.rx * d, p.z + p.rz * d, 5.5) || hidesNamed(p.x + p.rx * d, p.z + p.rz * d)) continue;
       const m = frameAt(road, s, d, 0, -side * 0.35);
-      for (const x of [-3.6, 0, 3.6]) b.box('paint', 0.22, 9, 0.22, m.clone().multiply(at(x, 4.5, -0.3)), 0x4c5358);
+      for (const x of [-3.6, 0, 3.6]) b.box('paint', 0.22, 7.6, 0.22, m.clone().multiply(at(x, 3.8, -0.1)), 0x4c5358);
       b.box('paint', 12.3, 3.3, 0.16, m.clone().multiply(at(0, 9.2, -0.1)), 0x3a4045);
       b.add('atlas', ad, m.clone().multiply(at(0, 9.2, 0)).scale(new THREE.Vector3(12, 3, 1)));
       b.add('atlas', ad, m.clone().multiply(at(0, 9.2, -0.2, 0, Math.PI)).scale(new THREE.Vector3(12, 3, 1)));
@@ -612,7 +618,7 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
     // Billboards beside the road
     for (const [x, z, yaw, k] of [[-118, 17262, 0.5, 2], [44, 17176, -2.4, 0]]) {
       const m = at(x, 0, z, 0, yaw);
-      for (const px of [-4, 0, 4]) b.box('paint', 0.3, 13, 0.3, m.clone().multiply(at(px, 6.5, -0.3)), 0x4c5358);
+      for (const px of [-4, 0, 4]) b.box('paint', 0.3, 9.9, 0.3, m.clone().multiply(at(px, 4.95, -0.12)), 0x4c5358);
       b.box('paint', 16.4, 4.4, 0.2, m.clone().multiply(at(0, 12, -0.12)), 0x3a4045);
       b.add('atlas', adGeo[k], m.clone().multiply(at(0, 12, 0)).scale(new THREE.Vector3(16, 4, 1)));
       b.add('atlas', adGeo[k], m.clone().multiply(at(0, 12, -0.25, 0, Math.PI)).scale(new THREE.Vector3(16, 4, 1)));

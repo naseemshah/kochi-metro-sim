@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { TRAIN_CONSTANTS } from './physics';
+import { noseStopS } from './berth';
 import type { SplinePose, StationData, TrackData, TrackSample } from '../types';
 
 export interface BogiePose {
@@ -41,6 +41,8 @@ export class TrackSpline {
   readonly samples: TrackSample[];
   readonly stepM: number;
   readonly totalLengthM: number;
+  /** Where the scenery begins; negative on a line carried on past its first station. */
+  readonly startM: number = 0;
   readonly lastIndex: number;
   private readonly trackCentres: Float32Array;
 
@@ -229,8 +231,8 @@ export function buildReversedStations(stations: StationData[], totalLengthM: num
     .map((st, idx, arr) => ({
       ...st,
       index: idx,
-      // Same berth, opposite end: the front of a return train stops where a forward train's tail does
-      s: Math.max(0, totalLengthM - st.s + TRAIN_CONSTANTS.lengthM),
+      // Return trains stop at the opposite end of the platform
+      s: Math.max(0, totalLengthM - noseStopS(st, true)),
       schedSec: Math.max(0, maxSched - st.schedSec),
       isDemoEnd: false,
       isTerminal: idx === 0 || idx === arr.length - 1,

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { noseStopS } from '../sim/berth';
 import * as THREE from 'three';
 import type { ServiceState } from '../sim/service';
 import type { StationData, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
-import { TRAIN_CONSTANTS } from '../sim/physics';
 import { DOOR_OFFSETS_M, PLATFORM_TOP_M, PLATFORM_WIDTH_M, platformEdgeAt, platformZone } from './corridor';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, ribbonSteps, seededRandom, type Profile } from './geoKit';
 import { buildPassengers, type PassengerSystem } from './passengers';
@@ -639,7 +639,8 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
     for (const side of [1, -1] as const) {
       // Floor, flamed edge with a shadow gap underneath, yellow line
       const no = side === 1 ? 1 : 2;
-      const doors = DOOR_OFFSETS_M.map((o) => (side === 1 ? st.s - o : st.s - TRAIN_CONSTANTS.lengthM + o));
+      const stopS = noseStopS(st, side === -1);
+      const doors = DOOR_OFFSETS_M.map((o) => stopS - side * o);
       rib(shell, 'granite', side, [[YELLOW_LINE_M.to, T], [W, T]], { uv: [1 / 1.8, 1 / 2.4] });
       rib(shell, 'coping', side, [[0.3, -0.42], [0.3, T - 0.22], [0, T - 0.22], [0, T], [YELLOW_LINE_M.from, T]], { uv: [0.6, 0.6] });
       rib(shell, 'line', side, [[YELLOW_LINE_M.from, T], [YELLOW_LINE_M.to, T]], { uv: [1 / 0.16, 1 / 3.2] });
@@ -799,7 +800,6 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
         hang(no === 1 ? 'flag1' : 'flag2', 0.24, 0.44, s + dir * 0.6, 1.55, 3.05);
       }
       // Stop board at the berthing point of trains on this track, hung clear of the coaches
-      const stopS = side === 1 ? st.s : st.s - TRAIN_CONSTANTS.lengthM;
       const stop = spot(side, stopS, 0.34, 2.95, side === 1 ? 0 : Math.PI);
       detail.box('black', 0.54, 0.63, 0.05, stop);
       detail.add('sign', quads.stop, stop.clone().multiply(at(0, 0, 0.03)));
@@ -978,7 +978,7 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
     let berth: { frontS: number; key: number; side: 1 | -1 } | null = null;
     // Nobody gets on or off a train that is out of service
     for (const st of service.boarding ? stations : []) {
-      const frontS = reversed ? st.s - TRAIN_CONSTANTS.lengthM : st.s;
+      const frontS = noseStopS(st, reversed);
       const ahead = reversed ? worldS - frontS : frontS - worldS;
       if (ahead > -130 && ahead < 450) {
         // People head for the doors where the train really stopped, not where it should have

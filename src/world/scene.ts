@@ -14,7 +14,7 @@ export interface SceneRig {
   applyWeather: (mode: WeatherMode) => void;
   applyLiveWeather: (info: LiveWeatherInfo) => void;
   applyGraphics: (g: GraphicsSettings) => void;
-  attachTerrain: (geo: LoadedGeoLayers, spline: TrackSpline) => void;
+  attachTerrain: (geo: LoadedGeoLayers, spline: TrackSpline, cut?: (material: THREE.Material) => void) => void;
   updateEnvironment: (dt: number, focusPos: THREE.Vector3, elapsedSec: number) => void;
   updateCamera: (
     mode: CameraMode,
@@ -262,10 +262,12 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     roughness: 0.94,
     metalness: 0.02,
   });
-  const groundGeo = new THREE.PlaneGeometry(42000, 42000);
+  // In small pieces and well below the terrain: as two 42 km triangles its depth was so inexact
+  // that for single frames the whole plane came out in front of the ground, which made it flash.
+  const groundGeo = new THREE.PlaneGeometry(42000, 42000, 120, 120);
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, -0.35, 9500);
+  ground.position.set(0, -1.2, 9500);
   ground.receiveShadow = true;
   scene.add(ground);
 
@@ -477,17 +479,24 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     windVec.set(Math.sin(rad) * Math.max(1.8, info.windSpeedKmh * 0.3), Math.cos(rad) * Math.max(1.2, info.windSpeedKmh * 0.2));
   }
 
-  function attachTerrain(geo: LoadedGeoLayers, spline: TrackSpline): void {
+  function attachTerrain(geo: LoadedGeoLayers, spline: TrackSpline, cut?: (material: THREE.Material) => void): void {
     if (terrainHandle) {
       scene.remove(terrainHandle.mesh);
       terrainHandle.dispose();
     }
     terrainHandle = geo.buildTerrainMesh(spline);
+    cut?.(terrainHandle.material);
+    cut?.(groundMat);
     scene.add(terrainHandle.mesh);
     applyWeather(weather);
   }
 
   applyWeather('day');
+
+  const UP = new THREE.Vector3(0, 1, 0);
+  const sunBack = new THREE.Vector3();
+  const sunRight = new THREE.Vector3();
+  const sunUp = new THREE.Vector3();
 
   function updateEnvironment(dt: number, focusPos: THREE.Vector3, elapsedSec: number): void {
     skyUniforms.uTime.value = elapsedSec;
@@ -497,8 +506,18 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     const sunOffsetX = weather === 'night' ? -60 : 88;
     const sunOffsetY = weather === 'night' ? 90 : 122;
     const sunOffsetZ = weather === 'night' ? -55 : -68;
-    sunLight.position.set(focusPos.x + sunOffsetX, focusPos.y + sunOffsetY, focusPos.z + sunOffsetZ);
-    sunLight.target.position.copy(focusPos);
+    // Move the shadow map in whole texels, or every shadow edge crawls while the camera moves
+    sunBack.set(sunOffsetX, sunOffsetY, sunOffsetZ).normalize();
+    sunRight.crossVectors(UP, sunBack).normalize();
+    sunUp.crossVectors(sunBack, sunRight);
+    const texel = (2 * shSize) / sunLight.shadow.mapSize.x;
+    const a = focusPos.dot(sunRight);
+    const b = focusPos.dot(sunUp);
+    const target = sunLight.target.position
+      .copy(focusPos)
+      .addScaledVector(sunRight, Math.round(a / texel) * texel - a)
+      .addScaledVector(sunUp, Math.round(b / texel) * texel - b);
+    sunLight.position.set(target.x + sunOffsetX, target.y + sunOffsetY, target.z + sunOffsetZ);
 
     if (weather === 'monsoon') {
       const posArr = rainGeo.attributes.position.array as Float32Array;

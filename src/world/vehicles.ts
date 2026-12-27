@@ -272,6 +272,38 @@ export function createProceduralVehicle(kind: VehicleKind, colorIndex: number): 
   return { group, wheels: [], wheelRadius: parts.wheelRadius, headlightBeam: parts.headlightBeam };
 }
 
+/** Vehicles that never move, merged into one painted mesh and one of soft shadows, with lamps off. */
+export function buildParkedVehicles(
+  list: ReadonlyArray<{ kind: VehicleKind; colour: number; m: THREE.Matrix4 }>
+): { group: THREE.Group; dispose: () => void } {
+  const shared = getVehicleAssets();
+  const batch = new GeoBatch();
+  const kinds = new Map<string, Map<string, THREE.BufferGeometry>>();
+  for (const v of list) {
+    const id = `${v.kind}:${v.colour}`;
+    let model = kinds.get(id);
+    if (!model) {
+      const parts = assembleVehicle(v.kind, v.colour);
+      parts.group.updateMatrixWorld(true);
+      const one = new GeoBatch();
+      parts.group.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh || mesh.material === shared.beamMat) return;
+        const shadow = mesh.material === shared.shadowMat;
+        const hex = (mesh.material as THREE.MeshStandardMaterial).color.getHex();
+        one.add(shadow ? 'shadow' : 'paint', mesh.geometry, mesh.matrixWorld, shadow ? 0xffffff : hex);
+        const own = ![shared.wheelGeo, shared.rimGeo, shared.shadowGeo].includes(mesh.geometry as THREE.CylinderGeometry & THREE.PlaneGeometry);
+        if (own) mesh.geometry.dispose();
+      });
+      model = one.geometries(true);
+      kinds.set(id, model);
+    }
+    for (const [key, g] of model) batch.add(key, g, v.m);
+  }
+  const group = batch.build({ paint: paintMat, shadow: shared.shadowMat }, ['paint', 'shadow']);
+  return { group, dispose: () => group.children.forEach((o) => (o as THREE.Mesh).geometry.dispose()) };
+}
+
 /**
  * Generates a realistic multi-part procedural vehicle suited for Kochi roads:
  * Hatchback, Sedan, SUV, iconic Kerala Auto-Rickshaw (3-wheeler), or KSRTC/Low-Floor City Bus!
@@ -397,37 +429,46 @@ function assembleVehicle(kind: VehicleKind, colorIndex: number): VehicleRig {
     // Iconic Kerala 3-wheeler auto-rickshaw (yellow/green or yellow/black livery!)
     wheelRadius = 0.23;
     const lowerMat = colorIndex % 2 === 0 ? assets.autoGreenMat : assets.trimDarkMat;
-    const baseTub = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.56, 2.38), lowerMat);
-    baseTub.position.set(0, 0.48, -0.05);
-    const upperYellow = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.36, 2.34), assets.autoYellowMat);
-    upperYellow.position.set(0, 0.88, -0.05);
-    const frontCowl = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.58, 0.72, 10), assets.autoYellowMat);
-    frontCowl.position.set(0, 0.68, 1.05);
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.52, 0.08), assets.glassMat);
-    windshield.position.set(0, 1.24, 0.96);
-    windshield.rotation.x = -0.18;
-    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.34, 2.02), assets.autoCanopyMat);
-    canopy.position.set(0, 1.56, -0.14);
-    const canopyCap = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 2.0, 10, 1, false, 0, Math.PI), assets.autoCanopyMat);
-    canopyCap.rotation.z = Math.PI / 2;
-    canopyCap.rotation.y = Math.PI / 2;
-    canopyCap.scale.set(1, 0.35, 1);
-    canopyCap.position.set(0, 1.72, -0.14);
-    g.add(baseTub, upperYellow, frontCowl, windshield, canopy, canopyCap);
+    // Side outlines in [along, up]. The hood closes the back and runs on over the open doorway to the
+    // windscreen, so every part rests on another
+    const tub: Array<[number, number]> = [
+      [-1.2, 0.36], [-1.24, 0.96], [-0.5, 0.96], [-0.44, 0.42], [0.42, 0.42], [0.58, 0.9], [0.9, 0.9], [1.16, 0.62],
+      [1.14, 0.52], [0.78, 0.5], [0.72, 0.36],
+    ];
+    const hood: Array<[number, number]> = [
+      [-1.22, 0.98], [-1.18, 1.46], [-0.98, 1.64], [0.5, 1.64], [0.66, 1.57], [0.64, 1.53], [-0.4, 1.53], [-0.56, 0.98],
+    ];
+    g.add(new THREE.Mesh(makeCarChassis(tub, 1.1), lowerMat), new THREE.Mesh(makeCarChassis(hood, 1.06), assets.autoYellowMat));
+    const part = (w: number, h: number, d: number, y: number, z: number, mat: THREE.Material, rx = 0, x = 0): void => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.position.set(x, y, z);
+      mesh.rotation.x = rx;
+      g.add(mesh);
+    };
+    const rake = -0.38;
+    part(1.08, 0.66, 0.03, 1.25, 0.8, assets.glassMat, rake);
+    for (const px of [-0.57, 0.57]) {
+      part(0.07, 0.76, 0.07, 1.25, 0.8, assets.autoYellowMat, rake, px);
+      part(0.06, 0.62, 0.06, 1.25, -0.42, assets.trimDarkMat, 0, px);
+    }
+    part(1.1, 0.3, 0.42, 0.64, -0.26, assets.trimDarkMat);
+    part(0.5, 0.34, 0.32, 0.64, 0.2, assets.trimDarkMat);
+    part(1.24, 0.07, 0.05, 0.84, -1.31, assets.autoYellowMat);
+    part(0.34, 0.06, 0.5, 0.5, 1.12, assets.autoYellowMat);
 
     // Classic single centered headlamp + twin rear tail lamps
-    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.08, 10), assets.headMat);
+    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.1, 10), assets.headMat);
     hl.rotation.x = Math.PI / 2;
-    hl.position.set(0, 0.72, 1.54);
+    hl.position.set(0, 0.7, 1.2);
     g.add(hl);
     for (const lx of [-0.46, 0.46]) {
       const tl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.06), assets.tailMat);
-      tl.position.set(lx, 0.58, -1.26);
+      tl.position.set(lx, 0.62, -1.3);
       g.add(tl);
     }
 
     // 3 wheels (1 front steering, 2 rear)
-    wheels.push(addWheel(g, assets, 0, wheelRadius, 1.12, wheelRadius, 0.15));
+    wheels.push(addWheel(g, assets, 0, wheelRadius, 1.06, wheelRadius, 0.15));
     wheels.push(addWheel(g, assets, -0.62, wheelRadius, -0.82, wheelRadius, 0.16));
     wheels.push(addWheel(g, assets, 0.62, wheelRadius, -0.82, wheelRadius, 0.16));
 

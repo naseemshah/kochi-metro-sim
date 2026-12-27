@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { CameraMode, GraphicsQuality, GraphicsSettings, TrainsetInfo, WeatherMode } from '../types';
 import type { AnnouncementLangMode } from '../audio/announcements';
+import { isNight, isRain, weatherOf } from '../sim/weather';
 
 export interface SettingsCallbacks {
   onChangeWeather: (w: WeatherMode) => void;
@@ -20,6 +21,7 @@ type TabKey = 'graphics' | 'general' | 'controls';
  * General (weather, camera, assigned trainset, PA mode), and Controls (keybinds).
  */
 export class SettingsDrawer {
+  private weather: WeatherMode = 'day';
   readonly root: HTMLElement;
   private isOpen = false;
   private activeTab: TabKey = 'graphics';
@@ -116,9 +118,9 @@ export class SettingsDrawer {
           <div>
             <div class="text-[10px] font-bold uppercase tracking-widest text-teal-300 mb-1.5">Weather / Time</div>
             <div class="grid grid-cols-3 gap-1.5 bg-black/35 rounded-xl p-1">
-              <button data-sw="day" class="cursor-pointer py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-white/10">Day</button>
-              <button data-sw="night" class="cursor-pointer py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-white/10">Night</button>
-              <button data-sw="monsoon" class="cursor-pointer py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-white/10">Monsoon</button>
+              <button data-sky="day" class="cursor-pointer py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-white/10">Day</button>
+              <button data-sky="night" class="cursor-pointer py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-white/10">Night</button>
+              <button data-rain aria-pressed="false" class="cursor-pointer py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-white/10">Rain</button>
             </div>
           </div>
 
@@ -233,8 +235,11 @@ export class SettingsDrawer {
       this.emitGraphics();
     });
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-sw]').forEach((b) => {
-      b.addEventListener('click', () => this.cb.onChangeWeather(b.dataset.sw as WeatherMode));
+    this.root.querySelectorAll<HTMLButtonElement>('[data-sky]').forEach((b) => {
+      b.addEventListener('click', () => this.cb.onChangeWeather(weatherOf(b.dataset.sky === 'night', isRain(this.weather))));
+    });
+    this.root.querySelector('[data-rain]')?.addEventListener('click', () => {
+      this.cb.onChangeWeather(weatherOf(isNight(this.weather), !isRain(this.weather)));
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-sc]').forEach((b) => {
       b.addEventListener('click', () => this.cb.onChangeCamera(b.dataset.sc as CameraMode));
@@ -295,8 +300,10 @@ export class SettingsDrawer {
   }
 
   syncState(weather: WeatherMode, camera: CameraMode, trainset: TrainsetInfo): void {
-    this.root.querySelectorAll<HTMLButtonElement>('[data-sw]').forEach((b) => {
-      const on = b.dataset.sw === weather;
+    this.weather = weather;
+    this.root.querySelectorAll<HTMLButtonElement>('[data-sky], [data-rain]').forEach((b) => {
+      const on = b.dataset.sky ? (b.dataset.sky === 'night') === isNight(weather) : isRain(weather);
+      b.setAttribute('aria-pressed', String(on));
       b.className = on
         ? 'cursor-pointer py-1.5 rounded-lg text-xs font-extrabold bg-teal-400 text-slate-950'
         : 'cursor-pointer py-1.5 rounded-lg text-xs font-bold text-slate-200 hover:bg-white/10';

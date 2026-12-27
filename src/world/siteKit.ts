@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
 import { GeoBatch, at, canvasTexture, seededRandom } from './geoKit';
+import { isNight, isRain } from '../sim/weather';
 
 export type Pt = readonly [number, number];
 export type Ctx = CanvasRenderingContext2D;
@@ -208,7 +209,7 @@ export class SiteMaterials {
     );
 
   setWeather(mode: WeatherMode): void {
-    for (const g of this.glow) g.m.emissiveIntensity = mode === 'night' ? g.night : mode === 'monsoon' ? g.wet : g.day;
+    for (const g of this.glow) g.m.emissiveIntensity = isNight(mode) ? g.night : isRain(mode) ? g.wet : g.day;
   }
 
   dispose(): void {

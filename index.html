@@ -2,26 +2,28 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Kochi Metro Blue Line Simulator — Unofficial Fan Prototype</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Kochi Metro Simulator, unofficial fan prototype</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Malayalam:wght@400;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Manjari:wght@400;700&family=Noto+Sans+Malayalam:wght@400;600;700&display=swap"
       rel="stylesheet"
     />
     <style>
       html, body {
         margin: 0;
         padding: 0;
-        background: #050e13;
+        background: #e9eff3;
         overflow: hidden;
       }
       #boot-loader {
         position: fixed;
         inset: 0;
         z-index: 60;
-        background: radial-gradient(circle at 50% 42%, #0c222a 0%, #050e13 72%);
+        /* The first screen's river picture, blurred and small enough to sit in the page, under a white veil */
+        background: linear-gradient(rgb(255 255 255 / 0.62), rgb(255 255 255 / 0.62)),
+          url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAgAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb//gAQTGF2YzYzLjI0LjEwMAD/2wBDAAgKCgsKCw0NDQ0NDRAPEBAQEBAQEBAQEBASEhIVFRUSEhIQEBISFBQVFRcXFxUVFRUXFxkZGR4eHBwjIyQrKzP/xABwAAACAwEBAQAAAAAAAAAAAAAGBAMFAQACBwEBAAMBAQAAAAAAAAAAAAAAAgAEAQMFEAABAwIEBgMBAAAAAAAAAAABAgAEEVEDMUFxEiEikdEUgRNhBREAAgIDAQAAAAAAAAAAAAAAAAECEhMDEVH/wAARCAAbADADASIAAhEAAxEA/9oADAMBAAIRAxEAPwBkxDZwmIbO/wASfGRxdClEaCjXw/6cXErVCk0NOer9Fb4+lKrKb0zZ6IZsycyYqQCQRXZ8iXEVy8NZ16ZVg8IRs2EwzZkHsxRmKdnMJEciqUlWxHlzMjOHzUfYM8bs86BmtR+aOvWo1zcKibuktMUF7ZF0MXBH7uSWwiYhGQAYvUvzxG76KCQMjDETk60c6JaDoGGhRu2EqVdrhLn/2Q==) 62% 50% / cover #ffffff;
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -39,32 +41,35 @@
         width: 42px;
         height: 42px;
         border-radius: 999px;
-        border: 3.5px solid rgba(45, 212, 191, 0.18);
-        border-top-color: #2dd4bf;
+        border: 3.5px solid rgba(0, 105, 110, 0.25);
+        border-top-color: #00696e;
         animation: km-spin 0.85s linear infinite;
       }
       .boot-title {
-        font-family: Inter, system-ui, sans-serif;
-        font-size: 14px;
+        font-family: Manjari, Inter, system-ui, sans-serif;
+        font-size: 22px;
         font-weight: 700;
-        letter-spacing: 0.04em;
-        color: #99f6e4;
+        text-align: center;
+        color: #000000;
       }
       .boot-sub {
-        font-family: Inter, system-ui, sans-serif;
-        font-size: 11px;
-        color: rgba(203, 213, 225, 0.62);
+        font-family: Manjari, Inter, system-ui, sans-serif;
+        font-size: 16px;
+        line-height: 1.4;
+        padding: 0 20px;
+        text-align: center;
+        color: #000000;
       }
       @keyframes km-spin {
         to { transform: rotate(360deg); }
       }
     </style>
   </head>
-  <body class="bg-slate-950 text-white overflow-hidden select-none">
+  <body class="text-white overflow-hidden select-none">
     <div id="boot-loader" aria-live="polite">
       <div class="boot-spinner"></div>
-      <div id="boot-label" class="boot-title">Loading Kochi Metro Blue Line…</div>
-      <div class="boot-sub">OSM · Microsoft Footprints · Copernicus DEM · ESA WorldCover · Open-Meteo</div>
+      <div id="boot-label" class="boot-title">Loading Kochi Metro…</div>
+      <div class="boot-sub">Map data from OpenStreetMap, Microsoft, Copernicus DEM and ESA WorldCover. Weather from Open-Meteo.</div>
     </div>
     <div id="app" class="relative w-screen h-screen overflow-hidden">
       <canvas id="game-canvas" class="block w-full h-full"></canvas>

@@ -4,7 +4,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 > Unofficial fan prototype for entertainment only. Not affiliated with Kochi Metro Rail Limited (KMRL) or any building or brand owner shown. No official KMRL logos, Tata Elxsi station murals, or copyrighted KMRL audio recordings are included.
 
-![Home screen with the recorded tour of the line](docs/screenshots/launch.jpg)
+![Home page: choose where from, where to and the weather, with the Periyar behind](docs/screenshots/launch.jpg)
 
 ## Screenshots
 
@@ -19,8 +19,9 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 ## What's in it
 
-- **Routes:** `Demo` (Aluva to Kalamassery Town, 6 stations), `Full 25` (Aluva to Thrippunithura), `Return` (Thrippunithura to Aluva), and `Yard` (Kalamassery Town to Muttom and into Muttom Yard). Includes a Quick Start station picker and a zoomable corridor map with Roads, Waterways, Parks, and Speed Limits toggles.
-- **Home screen:** a 42-second tour of the line recorded in the game (`public/video/`), with the live 3D view as the fallback.
+- **Trips:** choose From and To on the home page and drive between any two stations, in either direction. Muttom Yard is in both lists: yard trains run to and from Muttom only, either into the yard over the washer or out of it by the second ramp and a crossover. Pink Line stations are listed as a preview of a line under construction. Includes a zoomable corridor map, with Roads, Waterways, Parks, and Speed Limits toggles, that can also start a trip. A trip can be linked with `?from=ALVA&to=EDAP`.
+- **Home page:** the Periyar bridges at Aluva in the chosen weather (stills taken in the game, with smaller ones for phones), and platform announcements in Malayalam, English and Hindi behind an original chime. Sound starts at the first click or tap and can be switched off there.
+- **Weather:** day or night, each with or without rain.
 - **North of Aluva:** NH 544 continues past the terminus to the Periyar and over the two arched Marthanda Varma bridges (1940 and 2002), with slip roads, crossings, signs, river banks, and the far bank.
 - **Aluva & Muttom Yard:** Extended Aluva dead-end spur on its own pier with buffer stops and the glazed highway footbridge. Drivable Muttom Yard spur over the railway, ramp, drive-through train washer, OSM track centrelines, sheds, solar canopies, and 10 parked trainsets.
 - **Landmarks along the line:** LuLu Mall, Kochi Marriott, and the Edappally metro-coach skywalk; Ginger hotel and Njalakam Juma Masjid (Kalamassery); Kinder Hospital (Pathadipalam); Pothys (Kaloor); Seematti; ibis hotel and Centre Square Mall (MG Road); The Chennai Silks; Malayala Manorama (Manorama Junction); Choice Paradise; Changampuzha Park, CUSAT gate, JLN Stadium, Lisie Hospital, Maharaja's College, GCDA and Rajiv Gandhi Indoor Stadium, Vyttila Mobility Hub with Water Metro jetty, Kaniyampuzha River bridge, and the Phase 2 Pink Line junction.
@@ -32,7 +33,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 ```bash
 npm install
-npm test      # Vitest suite (13 files, 66 tests)
+npm test      # Vitest suite (16 files, 107 tests)
 npm run build # TypeScript check + production bundle
 npm run dev   # Local dev server
 ```
@@ -72,6 +73,7 @@ npm run build && npx wrangler deploy
 - `scripts/build-railway-data.py` — builds Indian Railways lines, platforms, and stations from OSM.
 - `scripts/fetch-geo-layers.py` — bakes Copernicus GLO-30 DEM, ESA WorldCover 10 m, and Microsoft ML building footprints into `public/data/`.
 - `tools/people/run.sh` — rebuilds the passenger and guard meshes (requires Blender 5).
+- `scripts/build-platform-pa.py` — makes the home page's chime and platform announcements (needs numpy, ffmpeg and `uvx edge-tts`).
 
 ## Data & licenses
 

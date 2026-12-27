@@ -12,6 +12,7 @@ import { aluvaZones, buildAluva } from './aluva';
 import { brandZones, buildBrandSites } from './brandSites';
 import { setPieceZones } from './streetscape';
 import type { TrackSpline } from '../sim/spline';
+import { isNight, isRain } from '../sim/weather';
 
 export interface LandmarkSystem {
   group: THREE.Group;
@@ -993,10 +994,10 @@ export function buildCorridorLandmarks(spline: TrackSpline): LandmarkSystem {
     brands.setWeather(mode);
     aluva.setWeather(mode);
     for (const g of glowMaterials) {
-      g.mat.emissiveIntensity = mode === 'night' ? g.night : mode === 'monsoon' ? g.monsoon : g.day;
+      g.mat.emissiveIntensity = isNight(mode) ? g.night : isRain(mode) ? g.monsoon : g.day;
     }
     for (const fb of floodlightBulbs) {
-      fb.emissiveIntensity = mode === 'night' ? 4.8 : mode === 'monsoon' ? 2.4 : 0.25;
+      fb.emissiveIntensity = isNight(mode) ? 4.8 : isRain(mode) ? 2.4 : 0.25;
     }
   }
 

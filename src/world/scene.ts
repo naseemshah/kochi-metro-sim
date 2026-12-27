@@ -5,6 +5,7 @@ import type { TrackSpline } from '../sim/spline';
 import { buildProceduralEnvMap } from './pbrTextures';
 import type { GeoMeta, LoadedGeoLayers, TerrainShape } from './geoLayers';
 import type { LiveWeatherInfo } from './weatherApi';
+import { isNight, isRain } from '../sim/weather';
 
 /** Ground built to its own shape beside another line, in the same material as the terrain. */
 export interface GroundCorridor {
@@ -198,7 +199,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
         float moonDot = max(dot(dir, normalize(vec3(-0.38, 0.44, -0.45))), 0.0);
         float moonDisc = smoothstep(0.9986, 0.9993, moonDot);
         float moonHalo = pow(moonDot, 16.0) * 0.22;
-        nightCol += cityGlow + vec3(0.75, 0.86, 1.0) * (moonDisc * 1.6 + moonHalo);
+        nightCol += cityGlow + vec3(0.75, 0.86, 1.0) * (moonDisc * 1.6 + moonHalo) * (1.0 - uRainAmt * 0.9);
 
         vec3 skyCol = mix(scat, nightCol, uNightAmt);
 
@@ -417,7 +418,43 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       rainMesh.visible = false;
       renderer.toneMappingExposure = 1.18;
       rebuildEnvMap('#09192b', '#1a3b4e', '#0d161b', '#b8d8ff', sDir);
+    } else if (mode === 'night-rain') {
+      const sDir = new THREE.Vector3(-0.38, 0.44, -0.45).normalize();
+      skyUniforms.uSunDir.value.copy(sDir);
+      skyUniforms.uZenithTint.value.set('#070e18');
+      skyUniforms.uHorizonTint.value.set('#142a36');
+      skyUniforms.uCloudCover.value = 0.9;
+      // The clouds are lit from below by the city, so far less grey than by day
+      skyUniforms.uCloudDark.value = 0.12;
+      skyUniforms.uTurbidity.value = 1.0;
+      skyUniforms.uNightAmt.value = 1.0;
+      skyUniforms.uRainAmt.value = 1.0;
+      skyUniforms.uWindVec.value.set(0.036, 0.015);
+
+      fog.color.set('#11242f');
+      fog.density = 0.0017 / Math.max(0.55, currentDetailScale);
+      hemiLight.color.set('#34586e');
+      hemiLight.groundColor.set('#10191d');
+      hemiLight.intensity = 0.68;
+      sunLight.color.set('#8fb0cc');
+      sunLight.intensity = 0.42;
+      fillLight.color.set('#1e6a72');
+      fillLight.intensity = 0.34;
+      groundMat.color.set('#323f44');
+      groundMat.roughness = 0.36;
+      groundMat.metalness = 0.2;
+      if (terrainHandle) {
+        terrainHandle.material.color.set('#65767f');
+        terrainHandle.material.roughness = 0.5;
+      }
+      stars.visible = false;
+      rainMat.color.set('#7f9aa6');
+      rainMat.opacity = 0.34;
+      rainMesh.visible = true;
+      renderer.toneMappingExposure = 1.18;
+      rebuildEnvMap('#0a151f', '#1a3340', '#0b1317', '#7f9db4', sDir);
     } else {
+      // Rain by day
       const sDir = new THREE.Vector3(0.32, 0.56, -0.25).normalize();
       skyUniforms.uSunDir.value.copy(sDir);
       skyUniforms.uZenithTint.value.set('#2c3e47');
@@ -446,6 +483,8 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
         terrainHandle.material.roughness = 0.55;
       }
       stars.visible = false;
+      rainMat.color.set('#c2e2ea');
+      rainMat.opacity = 0.44;
       rainMesh.visible = true;
       renderer.toneMappingExposure = 1.04;
       rebuildEnvMap('#334750', '#6d858c', '#24332c', '#d0e2e6', sDir);
@@ -518,9 +557,9 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     skyDome.position.copy(focusPos);
     stars.position.copy(focusPos);
 
-    const sunOffsetX = weather === 'night' ? -60 : 88;
-    const sunOffsetY = weather === 'night' ? 90 : 122;
-    const sunOffsetZ = weather === 'night' ? -55 : -68;
+    const sunOffsetX = isNight(weather) ? -60 : 88;
+    const sunOffsetY = isNight(weather) ? 90 : 122;
+    const sunOffsetZ = isNight(weather) ? -55 : -68;
     // Move the shadow map in whole texels, or every shadow edge crawls while the camera moves
     sunBack.set(sunOffsetX, sunOffsetY, sunOffsetZ).normalize();
     sunRight.crossVectors(UP, sunBack).normalize();
@@ -534,7 +573,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       .addScaledVector(sunUp, Math.round(b / texel) * texel - b);
     sunLight.position.set(target.x + sunOffsetX, target.y + sunOffsetY, target.z + sunOffsetZ);
 
-    if (weather === 'monsoon') {
+    if (isRain(weather)) {
       const posArr = rainGeo.attributes.position.array as Float32Array;
       for (let i = 0; i < rainDrops; i++) {
         let oy = rainBaseOffsets[i * 3 + 1] - rainSpeeds[i] * dt;
@@ -560,8 +599,9 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
         lightningTimer = 11 + Math.random() * 9;
       }
       const flash = lightningTimer < 0.16 ? 1.0 - lightningTimer / 0.16 : 0;
-      hemiLight.intensity = 0.92 + flash * 0.85;
-      fog.color.setHex(flash > 0.2 ? 0x8ea9b2 : 0x5e757c);
+      const night = isNight(weather);
+      hemiLight.intensity = (night ? 0.68 : 0.92) + flash * 0.85;
+      fog.color.setHex(flash > 0.2 ? (night ? 0x3d5563 : 0x8ea9b2) : night ? 0x11242f : 0x5e757c);
     }
   }
 

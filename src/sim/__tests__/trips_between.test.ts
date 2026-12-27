@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { PLATFORM_MESSAGES, platformClips } from '../../audio/platformPa';
+import { buildPinkLine } from '../pinkLine';
+import { serviceAt } from '../service';
+import { TrackSpline, buildReversedStations, buildReversedTrackData } from '../spline';
+import { createPickRules, type PickSide, type PickState } from '../tripPick';
+import { createTrips } from '../trips';
+import { isNight, isRain, parseWeather, weatherOf } from '../weather';
+import { buildYardExit } from '../yardExit';
+import { buildYardRoute } from '../yardRoute';
+import type { StationData, TrackData } from '../../types';
+
+const read = <T>(f: string): T =>
+  JSON.parse(fs.readFileSync(path.join(process.cwd(), 'data/processed', f), 'utf8')) as T;
+const data = read<TrackData>('track_blue_line.json');
+const south = read<StationData[]>('stations.json');
+const blue = new TrackSpline(data);
+const north = buildReversedStations(south, blue.totalLengthM);
+const pink = buildPinkLine(blue, south);
+const yard = buildYardRoute(blue, south);
+const trips = createTrips(blue, new TrackSpline(buildReversedTrackData(data)), south, north, yard, pink, buildYardExit(blue, south, yard));
+const B = south.map((st) => st.code);
+const P = pink.out.stations.slice(1).map((st) => st.code);
+const rules = createPickRules(B, P);
+
+describe('Trips between any two stations', () => {
+  it('runs every pair of Blue Line stations, timed from the first departure', () => {
+    for (let i = 0; i < B.length; i++) {
+      for (let j = 0; j < B.length; j++) {
+        const t = trips.between(B[i], B[j]);
+        if (i === j) {
+          expect(t).toBeNull();
+          continue;
+        }
+        const st = t!.stations;
+        expect([st[0].code, st[st.length - 1].code]).toEqual([B[i], B[j]]);
+        expect(st.length).toBe(Math.abs(i - j) + 1);
+        expect(t!.north).toBe(j < i);
+        expect(st.map((x) => x.index)).toEqual(st.map((_, k) => k));
+        expect(st[0].schedSec).toBe(0);
+        for (let k = 1; k < st.length; k++) {
+          expect(st[k].s).toBeGreaterThan(st[k - 1].s);
+          expect(st[k].schedSec).toBeGreaterThan(st[k - 1].schedSec);
+        }
+        expect(st[1].schedSec).toBeGreaterThan(30);
+      }
+    }
+  });
+
+  it('runs to and from the yard only by way of Muttom, empty', () => {
+    const into = trips.between('MUTT', 'YARD')!;
+    expect(into.stations.map((x) => x.code)).toEqual(['MUTT', 'YARD']);
+    expect(serviceAt(into.stations, 1)).toEqual({ riders: false, boarding: false });
+    const out = trips.between('YARD', 'MUTT')!;
+    expect(out.stations.map((x) => x.code)).toEqual(['YARD', 'MUTT']);
+    expect(serviceAt(out.stations, 1)).toEqual({ riders: false, boarding: true });
+    expect(out.north).toBe(false);
+    expect(trips.between('KLMT', 'YARD')).toBeNull();
+    expect(trips.between('YARD', 'ALVA')).toBeNull();
+  });
+
+  it('runs along the pink line both ways, but not from one line to the other', () => {
+    const out = trips.between('JLSD', P[2])!;
+    expect(out.pinkC).not.toBeNull();
+    expect(out.stations.length).toBe(4);
+    expect(trips.between('INFO', P[0])!.scope).toBe('pinkReturn');
+    expect(trips.between('ALVA', 'INFO')).toBeNull();
+  });
+
+  it('goes back to the chosen destination after the line is changed twice at JLN Stadium', () => {
+    const t = trips.between('KALR', 'EDAP')!;
+    const j = trips.jlnIndex(t);
+    const s = t.stations[j].s;
+    const toPink = trips.changeLine(t, 'pink', s);
+    expect(toPink.trip.stations[toPink.trip.stations.length - 1].code).toBe('INFO');
+    const back = trips.changeLine(toPink.trip, 'blue', toPink.s);
+    expect(back.trip.stations.map((x) => x.code)).toEqual(t.stations.map((x) => x.code));
+    expect(back.s).toBeCloseTo(s, 6);
+    expect(trips.jlnIndex(trips.between('KALR', 'JLSD')!)).toBe(-1);
+  });
+});
+
+describe('Choosing From and To', () => {
+  const all = [...B, 'YARD', ...P];
+
+  it('always leaves two places a train runs between', () => {
+    let seed = 3;
+    const rand = (n: number): number => ((seed = (seed * 1103515245 + 12345) % 2147483648) >> 8) % n;
+    let now: PickState = { from: 'ALVA', to: 'KLMT' };
+    for (let k = 0; k < 40000; k++) {
+      const side: PickSide = rand(2) ? 'from' : 'to';
+      if (rand(6) === 0) now = { ...now, from: now.to, to: now.from };
+      if (rules.locked(now, side)) continue;
+      const code = all[rand(all.length)];
+      now = rules.choose(now, side, code);
+      expect(now[side]).toBe(code);
+      expect(rules.connects(now.from, now.to)).toBe(true);
+    }
+  });
+
+  it('puts Muttom at the other end of a yard trip, and brings the old station back afterwards', () => {
+    const yardTrip = rules.choose({ from: 'ALVA', to: 'KLMT' }, 'from', 'YARD');
+    expect(yardTrip).toMatchObject({ from: 'YARD', to: 'MUTT' });
+    expect(rules.locked(yardTrip, 'to')).toBe(true);
+    expect(rules.locked(yardTrip, 'from')).toBe(false);
+    expect(rules.choose(yardTrip, 'from', 'EDAP')).toMatchObject({ from: 'EDAP', to: 'KLMT' });
+  });
+
+  it('puts JLN Stadium at the other end when a pink station is picked from the Blue Line', () => {
+    const t = rules.choose({ from: 'ALVA', to: 'KLMT' }, 'to', 'INFO');
+    expect(t).toMatchObject({ from: 'JLSD', to: 'INFO' });
+    expect(rules.choose(t, 'to', 'KLMT')).toMatchObject({ from: 'ALVA', to: 'KLMT' });
+  });
+
+  it('swaps the ends when the same station is picked twice', () => {
+    expect(rules.choose({ from: 'ALVA', to: 'KLMT' }, 'to', 'ALVA')).toMatchObject({ from: 'KLMT', to: 'ALVA' });
+  });
+});
+
+describe('Weather', () => {
+  it('lets rain fall by day and by night, and still reads the old name', () => {
+    for (const night of [false, true]) {
+      for (const rain of [false, true]) {
+        const w = weatherOf(night, rain);
+        expect([isNight(w), isRain(w)]).toEqual([night, rain]);
+        expect(parseWeather(w)).toBe(w);
+      }
+    }
+    expect(parseWeather('monsoon')).toBe('day-rain');
+    expect(parseWeather('snow')).toBeNull();
+  });
+});
+
+describe('Platform announcements', () => {
+  it('has a clip for every message and language', () => {
+    for (const m of PLATFORM_MESSAGES) {
+      const clips = platformClips(m, 'trilingual');
+      expect(clips.length).toBe(4);
+      for (const c of clips) expect(fs.existsSync(path.join('public/audio', `${c}.mp3`))).toBe(true);
+    }
+    expect(platformClips('yellow_line', 'english')).toEqual(['platform/chime', 'platform/yellow_line_en']);
+    expect(platformClips('yellow_line', 'off')).toEqual([]);
+  });
+});

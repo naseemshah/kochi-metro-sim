@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, seededRandom, type PathLike, type Profile } from './geoKit';
+import { isNight, isRain } from '../sim/weather';
 
 /**
  * The Indian Railways main line that keeps the metro company: beside it from Pulinchodu to
@@ -584,8 +585,8 @@ export function buildRailway(
   let weather: WeatherMode = 'day';
   function setWeather(mode: WeatherMode): void {
     weather = mode;
-    const night = mode === 'night';
-    const wet = mode === 'monsoon';
+    const night = isNight(mode);
+    const wet = isRain(mode);
     mats.lamp.emissiveIntensity = night ? 2.2 : wet ? 0.6 : 0;
     for (const k of Object.keys(mats)) if (k.startsWith('sign-')) mats[k].emissiveIntensity = night ? 0.4 : 0.05;
     mats.paving.roughness = wet ? 0.35 : 0.9;

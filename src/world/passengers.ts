@@ -6,6 +6,7 @@ import type { WeatherMode } from '../types';
 import { GeoBatch, at, frameAt, seededRandom } from './geoKit';
 import type { RiderSpot } from './metroTrain';
 import { ABOARD_M, EXIT_LANE_HALF_M, QUEUE_M, STAND_BACK_M, pointOn, stepWalk, walkPath } from './platformRules';
+import { isNight, isRain } from '../sim/weather';
 
 /**
  * The people are sculpted by tools/people (Blender) and shipped as one small binary and two texture
@@ -248,7 +249,7 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
   // surfaces round them, so they never fall to black between the lamps
   const uGlow = { value: 0 };
   function setWeather(mode: WeatherMode): void {
-    uGlow.value = mode === 'night' ? 0.3 : mode === 'monsoon' ? 0.1 : 0.03;
+    uGlow.value = isNight(mode) ? 0.3 : isRain(mode) ? 0.1 : 0.03;
   }
 
   function shade(m: THREE.MeshStandardMaterial, batched: boolean): void {

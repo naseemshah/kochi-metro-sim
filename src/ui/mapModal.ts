@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { PHONE, pointIn } from '../phone';
 import type { StationData } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import type { OsmCorridorData } from '../world/scenery';
@@ -76,7 +77,7 @@ export class MapModal {
           <span class="w-2.5 h-2.5 rounded-full bg-teal-400 shrink-0"></span>
           <div class="min-w-0">
             <div class="text-sm font-extrabold text-white tracking-tight truncate">Kochi Metro · Interactive Corridor Map</div>
-            <div class="text-[11px] text-slate-400 truncate">Click any station to spawn directly there · Drag to pan · Scroll to zoom</div>
+            <div class="text-[11px] text-slate-400 truncate">${PHONE ? 'Tap a station to start there. Drag to move the map.' : 'Click any station to spawn directly there · Drag to pan · Scroll to zoom'}</div>
           </div>
         </div>
         <div class="flex items-center gap-2 shrink-0">
@@ -184,57 +185,35 @@ export class MapModal {
       });
     });
 
-    this.canvas.addEventListener('mousedown', (e) => {
+    this.canvas.addEventListener('pointerdown', (e) => {
       this.dragging = true;
-      this.dragStartX = e.clientX;
-      this.dragStartY = e.clientY;
+      const p = pointIn(this.canvas, e);
+      this.dragStartX = p.x;
+      this.dragStartY = p.y;
       this.dragCenterX = this.centerX;
       this.dragCenterZ = this.centerZ;
     });
-    window.addEventListener('mouseup', () => {
-      this.dragging = false;
-    });
-    this.canvas.addEventListener('mousemove', (e) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
+    for (const ev of ['pointerup', 'pointercancel'] as const) {
+      window.addEventListener(ev, () => {
+        this.dragging = false;
+      });
+    }
+    this.canvas.addEventListener('pointermove', (e) => {
+      const { x: sx, y: sy } = pointIn(this.canvas, e);
       if (this.dragging) {
-        this.centerX = this.dragCenterX - (e.clientX - this.dragStartX) / this.pxPerM;
-        this.centerZ = this.dragCenterZ - (e.clientY - this.dragStartY) / this.pxPerM;
+        this.centerX = this.dragCenterX - (sx - this.dragStartX) / this.pxPerM;
+        this.centerZ = this.dragCenterZ - (sy - this.dragStartY) / this.pxPerM;
         this.render();
         return;
       }
-      const [wx, wz] = this.screenToWorld(sx, sy);
-      const hitDist = 14 / this.pxPerM;
-      let hit: StationData | null = null;
-      let bestD = hitDist;
-      for (const st of this.stations) {
-        const d = Math.hypot(st.x - wx, st.z - wz);
-        if (d < bestD) {
-          bestD = d;
-          hit = st;
-        }
-      }
-      this.hoveredStation = hit;
-      if (hit) {
-        this.canvas.style.cursor = 'pointer';
-        this.hoverEl.innerHTML = `
-          <div class="font-extrabold text-teal-300">${hit.code} · ${hit.name}</div>
-          <div class="font-ml text-[11px] text-white/90">${hit.nameMl}</div>
-          <div class="text-[10px] text-slate-300 mt-0.5">${(hit.s / 1000).toFixed(2)} km · Click to start here</div>
-        `;
-        this.hoverEl.style.left = `${Math.min(rect.width - 180, sx + 14)}px`;
-        this.hoverEl.style.top = `${Math.max(10, sy - 58)}px`;
-        this.hoverEl.classList.remove('hidden');
-      } else {
-        this.canvas.style.cursor = 'grab';
-        this.hoverEl.classList.add('hidden');
-      }
-      this.render();
+      this.hover(sx, sy);
     });
 
     this.canvas.addEventListener('click', (e) => {
-      if (Math.hypot(e.clientX - this.dragStartX, e.clientY - this.dragStartY) > 6) return;
+      const p = pointIn(this.canvas, e);
+      if (Math.hypot(p.x - this.dragStartX, p.y - this.dragStartY) > (PHONE ? 12 : 6)) return;
+      // A finger does not hover first
+      if (PHONE) this.hover(p.x, p.y);
       if (this.hoveredStation) {
         const st = this.hoveredStation;
         this.close();
@@ -252,6 +231,37 @@ export class MapModal {
       },
       { passive: false }
     );
+  }
+
+  /** Marks the station under a point, if there is one. */
+  private hover(sx: number, sy: number): void {
+    const [wx, wz] = this.screenToWorld(sx, sy);
+    const hitDist = 14 / this.pxPerM;
+    let hit: StationData | null = null;
+    let bestD = hitDist;
+    for (const st of this.stations) {
+      const d = Math.hypot(st.x - wx, st.z - wz);
+      if (d < bestD) {
+        bestD = d;
+        hit = st;
+      }
+    }
+    this.hoveredStation = hit;
+    if (hit) {
+      this.canvas.style.cursor = 'pointer';
+      this.hoverEl.innerHTML = `
+        <div class="font-extrabold text-teal-300">${hit.code} · ${hit.name}</div>
+        <div class="font-ml text-[11px] text-white/90">${hit.nameMl}</div>
+        <div class="text-[10px] text-slate-300 mt-0.5">${(hit.s / 1000).toFixed(2)} km · Click to start here</div>
+      `;
+      this.hoverEl.style.left = `${Math.min(this.canvas.clientWidth - 180, sx + 14)}px`;
+      this.hoverEl.style.top = `${Math.max(10, sy - 58)}px`;
+      this.hoverEl.classList.remove('hidden');
+    } else {
+      this.canvas.style.cursor = 'grab';
+      this.hoverEl.classList.add('hidden');
+    }
+    this.render();
   }
 
   private render(): void {

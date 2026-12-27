@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./ui/home.css";
+@import "./ui/touchControls.css";
 
 :root {
   --km-teal: #00a8a8;

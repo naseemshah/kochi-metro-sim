@@ -2,6 +2,7 @@
 //
 // How a challenge went: the medal, the main figure, a few details and one tip.
 import type { ChallengeInfo, ChallengeResult } from '../challenges/types';
+import { PHONE, phoneWords } from '../phone';
 import { BTN_MAIN, BTN_QUIET, KeyTrap, MEDAL_FILL, MEDAL_NAME, pictureOf } from './challengeKit';
 
 export interface ResultActions {
@@ -42,7 +43,7 @@ export class ResultCard {
           </div>
           <p class="mt-4 flex items-baseline gap-2.5"><span class="text-5xl font-black tabular-nums">${r.figure}</span><span class="text-base text-slate-100">${r.caption}</span></p>
           <ul class="mt-3 space-y-1 text-sm text-slate-100">${r.details.map((d) => `<li>${d}</li>`).join('')}</ul>
-          <p class="mt-3 rounded-xl bg-white/8 px-3.5 py-2.5 text-sm font-semibold leading-snug">${r.tip}</p>
+          <p class="mt-3 rounded-xl bg-white/8 px-3.5 py-2.5 text-sm font-semibold leading-snug">${PHONE ? phoneWords(r.tip) : r.tip}</p>
           <div class="mt-5 flex flex-wrap gap-2">
             <button data-retry class="${BTN_MAIN} flex-1">Retry</button>
             ${act.next ? `<button data-next class="${BTN_QUIET}">Next challenge</button>` : ''}

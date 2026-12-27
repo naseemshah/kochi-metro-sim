@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
+import { viewSize } from '../phone';
 import type { CameraMode, GraphicsSettings, SplinePose, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import { buildProceduralEnvMap } from './pbrTextures';
@@ -82,7 +83,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     powerPreference: 'high-performance',
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  renderer.setSize(...viewSize(), false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.06;
@@ -508,7 +509,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     const effQuality = g.powerSaver ? 'performance' : g.quality;
     const maxPr = effQuality === 'performance' ? 1.0 : effQuality === 'balanced' ? 1.5 : 2.0;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPr));
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.setSize(...viewSize(), false);
 
     const useShadows = !g.powerSaver && g.shadows && effQuality !== 'performance';
     renderer.shadowMap.enabled = useShadows;
@@ -748,8 +749,8 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   }
 
   function resize(): void {
-    const w = window.innerWidth;
-    const h = Math.max(1, window.innerHeight);
+    const [w, vh] = viewSize();
+    const h = Math.max(1, vh);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);

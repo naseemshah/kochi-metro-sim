@@ -527,9 +527,11 @@ export class SoundEngine {
     const payload = buildAnnouncement(kind, station, side);
 
     // Prevent stale queued announcements from piling up:
-    // - Urgent door actions replace a stale `next` waiting in line
+    // - Urgent door actions replace stale earlier prompts waiting in line
     if (kind === 'doors_open' || kind === 'arriving') {
       this.paQueue = this.paQueue.filter((q) => q.kind !== 'next');
+    } else if (kind === 'doors_closing') {
+      this.paQueue = this.paQueue.filter((q) => q.kind !== 'next' && q.kind !== 'arriving' && q.kind !== 'doors_open');
     }
     // Avoid duplicating identical announcement already at tail of queue
     const last = this.paQueue[this.paQueue.length - 1];

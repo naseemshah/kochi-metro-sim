@@ -9,10 +9,12 @@ import * as THREE from 'three';
 import type { WeatherMode } from '../types';
 import { buildMalls, mallZones } from './malls';
 import { aluvaZones, buildAluva } from './aluva';
+import { blueZones, buildBlueSites } from './blueSites';
 import { brandZones, buildBrandSites } from './brandSites';
 import { buildJlnRound, JLN_ROUND_ZONES, type JlnRound } from './jlnRound';
 import { buildJlnStadium, JLN_STADIUM_ZONE, stadiumGround } from './jlnStadium';
 import { setPieceZones } from './streetscape';
+import { buildVyttilaFlyover, flyoverZones } from './vyttilaFlyover';
 import type { TrackSpline } from '../sim/spline';
 import { isNight, isRain } from '../sim/weather';
 
@@ -293,7 +295,6 @@ export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: numbe
     [16100, 56, 48], // Lisie Hospital
     [17560, 48, 36], // Chennai Silks
     [18125, 86, 86], // Maharaja's College Ground + heritage blocks
-    [20440, 72, 62], // GCDA + Rajiv Gandhi Indoor Stadium
     [22580, -82, 74], // Vyttila Mobility Hub + Water Metro
     [27335, -66, 36], // Choice Paradise tower
   ];
@@ -307,6 +308,8 @@ export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: numbe
     ...setPieceZones(spline),
     ...mallZones(),
     ...brandZones(),
+    ...blueZones(spline),
+    ...flyoverZones(),
     ...aluvaZones(spline),
   ];
 }
@@ -572,6 +575,10 @@ export function buildCorridorLandmarks(
   // Ginger, Njalakam Juma Masjid, Kinder Hospital, ibis, Centre Square Mall, Malayala Manorama
   const brands = buildBrandSites(spline);
   group.add(...brands.groups);
+  // The other named places: Aluva to CUSAT, Panampilly Nagar, GCDA with Samridhi, and the Vyttila flyover
+  const blue = buildBlueSites(spline);
+  const flyover = buildVyttilaFlyover();
+  group.add(...blue.groups, ...flyover.groups);
 
   // =========================================================================
   // #7 Edappally Flyover & NH 66 / NH 544 Interchange (s = 10920m)
@@ -700,38 +707,9 @@ export function buildCorridorLandmarks(
   }
 
   // =========================================================================
-  // #17 GCDA Complex & Rajiv Gandhi Indoor Stadium (Kadavanthra, s = 20440m, south/right)
+  // #18 Vyttila Mobility Hub, Water Metro Jetty (s = 22580m, east/left — HERO!)
   // =========================================================================
   {
-    const { g } = placeAlongSpline(spline, 20460, 72, 0);
-    const gcda = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(34, 18, 48)), brickMat);
-    gcda.position.set(-14, 9, -30);
-    const gSign = makeSignMat({ bg: '#7f1d1d', fg: '#ffffff', title: 'GCDA COMPLEX', subtitle: 'KADAVANTHRA · SA ROAD', w: 768, h: 150 });
-    const gs = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(20, 3.6)), gSign);
-    gs.position.set(3.4, 15.5, -30);
-    gs.rotation.y = Math.PI / 2;
-
-    // Curved-roof Rajiv Gandhi Indoor Stadium arena
-    const arenaBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(46, 12, 62)), concreteMat);
-    arenaBase.position.set(4, 6, 30);
-    const arenaDome = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(24, 24, 62, 16, 1, false, 0, Math.PI)), whiteWallMat);
-    arenaDome.rotation.z = Math.PI / 2;
-    arenaDome.rotation.y = Math.PI / 2;
-    arenaDome.scale.set(0.45, 1, 1);
-    arenaDome.position.set(4, 12, 30);
-    const rSign = makeSignMat({ bg: '#0f766e', fg: '#ffffff', title: 'RAJIV GANDHI', subtitle: 'INDOOR STADIUM', w: 768, h: 150 });
-    const rs = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(22, 4.0)), rSign);
-    rs.position.set(27.3, 9.5, 30);
-    rs.rotation.y = Math.PI / 2;
-    g.add(gcda, gs, arenaBase, arenaDome, rs);
-    group.add(g);
-  }
-
-  // =========================================================================
-  // #18 Vyttila Mobility Hub, Water Metro Jetty & Vyttila Flyover (s = 22580m, east/left — HERO!)
-  // =========================================================================
-  {
-    addFlyoverUnder(22760, 210, 'NH 66  VYTTILA FLYOVER  (717 m)');
     const { g } = placeAlongSpline(spline, 22590, -82, 0);
     const pad = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(92, 128)), asphaltMat);
     pad.rotation.x = -Math.PI / 2;
@@ -909,6 +887,8 @@ export function buildCorridorLandmarks(
   function setWeather(mode: WeatherMode): void {
     malls.setWeather(mode);
     brands.setWeather(mode);
+    blue.setWeather(mode);
+    flyover.setWeather(mode);
     aluva.setWeather(mode);
     jlnRound.setWeather(mode);
     for (const g of glowMaterials) {
@@ -932,6 +912,8 @@ export function buildCorridorLandmarks(
   function update(elapsedSec: number, eye: THREE.Vector3): void {
     for (const r of reach) r.o.visible = Math.hypot(eye.x - r.x, eye.z - r.z) < r.d;
     jlnRound.update(eye);
+    blue.update(elapsedSec);
+    flyover.update(elapsedSec, eye);
     // Aviation red obstruction beacon pulse
     const pulse = 0.55 + 0.45 * Math.sin(elapsedSec * 4.2);
     beaconMat.color.setRGB(pulse > 0.7 ? 1 : 0.35, 0.08, 0.08);
@@ -945,6 +927,8 @@ export function buildCorridorLandmarks(
     malls.dispose();
     jlnRound.dispose();
     brands.dispose();
+    blue.dispose();
+    flyover.dispose();
     aluva.dispose();
     geos.forEach((g) => g.dispose());
     mats.forEach((m) => m.dispose());

@@ -4,7 +4,7 @@
 // signs and lit windows. Used by malls.ts and brandSites.ts.
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
-import { GeoBatch, at, canvasTexture, seededRandom } from './geoKit';
+import { GeoBatch, at, canvasTexture, seededRandom, type PathLike } from './geoKit';
 import { isNight, isRain } from '../sim/weather';
 
 export type Pt = readonly [number, number];
@@ -77,6 +77,32 @@ export function grow(poly: readonly Pt[], d: number): Pt[] {
     const k = d / Math.max(0.4, 1 + n1[0] * n2[0] + n1[1] * n2[1]);
     return [p[0] + (n1[0] + n2[0]) * k, p[1] + (n1[1] + n2[1]) * k] as const;
   });
+}
+
+/** Follows mapped points by distance; its sideways direction turns smoothly from one to the next. */
+export function polyPath(pts: readonly Pt[], heightAt: (s: number) => number = () => 0): PathLike & { length: number } {
+  const at0 = [0];
+  for (let i = 1; i < pts.length; i++) at0.push(at0[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const n = pts.length - 1;
+  const dir = pts.map((_, i) => {
+    const [a, b] = [pts[Math.max(0, i - 1)], pts[Math.min(n, i + 1)]];
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+  });
+  return {
+    length: at0[n],
+    sampleAt: (s) => {
+      let i = 0;
+      while (i < n - 1 && s > at0[i + 1]) i++;
+      const t = (s - at0[i]) / (at0[i + 1] - at0[i]);
+      const [tx, tz] = [0, 1].map((k) => dir[i][k] + (dir[i + 1][k] - dir[i][k]) * Math.min(1, Math.max(0, t)));
+      const l = Math.hypot(tx, tz);
+      return {
+        x: pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, y: heightAt(s), z: pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t,
+        rx: -tz / l, rz: tx / l,
+      };
+    },
+  };
 }
 
 export const PLANE = new THREE.PlaneGeometry(1, 1);

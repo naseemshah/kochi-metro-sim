@@ -54,6 +54,9 @@ import { ALUVA_CROSSOVER, PINK_CENTRE, TRIPUNITHURA_CROSSOVER, buildPinkLine, pi
 import { DWELL_SEC, POINTS_SEC, createTrips, standingAt, toNonStopStations, type JlnLine, type StartedTrip, type Trip } from './sim/trips';
 import { buildPinkGround } from './world/pinkGround';
 import { buildPinkViaduct } from './world/pinkViaduct';
+import { buildPinkScenery } from './world/pinkScenery';
+import { blueDistance } from './world/pinkPlan';
+import { PINK_FLYOVER_C } from './world/pinkRoad';
 import { BLADE_M } from './world/switchPoints';
 import { YardInterlocking, buildYardRoute, smooth01 } from './sim/yardRoute';
 import { buildYardExit, muttomCrossover } from './sim/yardExit';
@@ -217,8 +220,9 @@ async function bootstrap(): Promise<void> {
   const northRoad = northData ? buildNorthRoad(forwardSpline, northData) : null;
   const periyar = northRoad ? buildPeriyar(northRoad, forwardSpline, osmData) : null;
   const mapData = northRoad ? northRoad.withMap(osmData) : osmData;
+  const pinkGround = buildPinkGround(blueDistance(forwardSpline));
   if (geoLayers) {
-    rig.attachTerrain(geoLayers, northRoad?.line ?? forwardSpline, periyar?.cut, buildPinkGround());
+    rig.attachTerrain(geoLayers, northRoad?.line ?? forwardSpline, periyar?.cut, pinkGround);
   }
   const viaduct = buildViaduct(forwardSpline, allStations, [
     { ...ALUVA_CROSSOVER, path: trips.crossovers.fromAluva },
@@ -239,6 +243,7 @@ async function bootstrap(): Promise<void> {
     groundAt: (s) => pinkGroundAt(pinkLine.out.cAt(s)),
     ends: { up: pinkStations[pinkStations.length - 1], down: pinkLine.out.stations[0] },
     lamps: stations3d.lamps,
+    openBelow: { code: pinkStations.find((st) => Math.abs(pinkLine.out.cAt(st.s) - PINK_FLYOVER_C) < 5)?.code ?? '', hallShift: 13 },
   });
   const passengersReady = Promise.all([stations3d.loadPassengers(), pinkStations3d.loadPassengers()])
     .catch((err) => console.warn('Passengers could not be loaded; platforms stay empty', err));
@@ -275,6 +280,10 @@ async function bootstrap(): Promise<void> {
     railwayData,
     northRoad && periyar ? { road: northRoad, periyar } : null
   );
+  const pinkScenery = buildPinkScenery({
+    blue: forwardSpline, stations: pinkStations, cAt: pinkLine.out.cAt, heightAt: pinkGround.heightAt,
+    sampleLandCover: geoLayers?.sampleLandCover, kit: scenery.kit, dataUrl: `${import.meta.env.BASE_URL}data/pink_corridor.json`,
+  });
   depot3d.fitIntoWorld(rig.scene, viaduct.group);
   pinkViaduct.openViaduct(viaduct.group, 0, forwardSpline.totalLengthM);
   viaduct.onChunkBuilt((piece, from, to) => {
@@ -287,6 +296,7 @@ async function bootstrap(): Promise<void> {
     stations3d.group,
     pinkViaduct.group,
     pinkStations3d.group,
+    pinkScenery.group,
     depot3d.group,
     landmarks.group,
     street.group,
@@ -306,6 +316,7 @@ async function bootstrap(): Promise<void> {
       ? 2
       : Math.max(2, Math.min(4, Math.round((currentGraphics.detailPct / 100) * 3)));
     scenery.setChunkRadius(effChunkRadius);
+    pinkScenery.setChunkRadius(effChunkRadius);
     savePrefs();
   }
   applyGraphicsAll(currentGraphics);
@@ -341,6 +352,7 @@ async function bootstrap(): Promise<void> {
     trainKit.setWeather(w);
     train3d.setWeather(w);
     scenery.setWeather(w);
+    pinkScenery.setWeather(w);
     railway?.setWeather(w);
     settings.syncState(currentWeather, cameraMode, currentTrainset);
     launch.setWeather(w);
@@ -421,6 +433,10 @@ async function bootstrap(): Promise<void> {
     for (let i = 0; i < 6; i++) scenery.update(startWorldS, 0, 0, trip.north);
     viaduct.update(startWorldS, 8);
     pinkViaduct.update(toPinkC(sim.s), 8);
+    if (trip.pinkC) {
+      void pinkScenery.load();
+      pinkScenery.prewarm(toPinkC(sim.s), rig.camera);
+    }
     sound.clearPaQueue();
     sound.unlock();
   }
@@ -978,6 +994,10 @@ async function bootstrap(): Promise<void> {
       viaduct.update(wJumpS, 8);
       pinkViaduct.update(toPinkC(sim.s), 8);
     }
+    if (trip.pinkC) {
+      await pinkScenery.load();
+      pinkScenery.prewarm(toPinkC(sim.s), rig.camera);
+    }
     const qcam = qp.get('cam');
     if (qcam === 'cab' || qcam === 'chase' || qcam === 'trackside') {
       cameraMode = qcam;
@@ -1031,8 +1051,8 @@ async function bootstrap(): Promise<void> {
   if (inLaunch) launch.backdrop.start();
   await passengersReady;
   rig.renderer.compile(rig.scene, rig.camera);
-  rig.renderer.render(rig.scene, rig.camera);
-  rig.renderer.render(rig.scene, rig.camera);
+  rig.draw();
+  rig.draw();
 
   if (inLaunch) {
     // Straight from the loader to the river, without the 3D view showing in between
@@ -1281,6 +1301,7 @@ async function bootstrap(): Promise<void> {
     pinkViaduct.signs.update(pinkS, pinkIdx, holdRedSignal && !!trip.pinkC, called ? new Set([pinkIdx]) : new Set(), !pinkUp);
     viaduct.update(worldS);
     pinkViaduct.update(pinkC);
+    pinkScenery.update(pinkC, simDt, elapsedRenderSec, rig.camera);
     pinkViaduct.setPoints(smooth01(pointsPos));
     routeCard.update(routeCardState(), smooth01(pointsPos));
     if (trip.keepOut && trip.crossing && sim.s > trip.crossing.clearS) {
@@ -1382,7 +1403,7 @@ async function bootstrap(): Promise<void> {
     if (!inLaunch) {
       train3d.renderLiveCctv(rig.renderer, rig.scene, trainUpdatePayload, activeSpline);
     }
-    rig.renderer.render(rig.scene, rig.camera);
+    rig.draw();
 
     sound.update(
       sim.speedMs,
@@ -1453,7 +1474,7 @@ async function bootstrap(): Promise<void> {
   if (import.meta.env.DEV) {
     // Dev-only inspection handle (stripped from production builds)
     (window as unknown as Record<string, unknown>).__km = {
-      rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkLine, chooseLine, changeTrack, sound, hud, THREE, forwardSpline, allStations,
+      rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkScenery, pinkLine, chooseLine, changeTrack, sound, hud, THREE, forwardSpline, allStations,
       get sim() { return sim; },
       trips, startTrip, applyWeatherAll, backToLaunch, launch,
       get trip() { return { ...trip, targetStationIdx, stationScores, awaitingSignalGreen }; },

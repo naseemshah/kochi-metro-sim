@@ -34,11 +34,27 @@ export interface Plant {
   rank: number;
 }
 
+/** A tree that belongs to a drawn place and stands where it is told. */
+export interface FixedPlant {
+  kind: PlantKind;
+  x: number;
+  z: number;
+  scale: number;
+  /** Height relative to width; varied by default. */
+  stretch?: number;
+}
+
 export interface PlacementSource {
   spline: TrackSpline;
   sampleLandCover?: (x: number, z: number) => number;
   isBlocked: (x: number, z: number, margin: number) => boolean;
   seed: number;
+  /** Trees placed by hand; the others make room for them. */
+  fixed?: readonly FixedPlant[];
+  /** Height of the ground. Level without it. */
+  heightAt?: (x: number, z: number) => number;
+  /** Plant growth by chainage; the Blue Line's own without it. */
+  lush?: (s: number) => number;
 }
 
 export interface MedianSpec {
@@ -204,7 +220,7 @@ export function* planPlants(src: PlacementSource, frame: ChunkFrame, median?: Me
   const plants: Plant[] = [];
   const grid = new Map<number, Plant[]>();
   const key = (gx: number, gz: number): number => gx * 100003 + gz;
-  const lush = lushness((frame.from + frame.to) / 2);
+  const lush = (src.lush ?? lushness)((frame.from + frame.to) / 2);
 
   const neighbours = function* (x: number, z: number): Generator<Plant> {
     const gx = Math.floor(x / 16);
@@ -216,7 +232,7 @@ export function* planPlants(src: PlacementSource, frame: ChunkFrame, median?: Me
   const place = (kind: PlantKind, x: number, z: number, scale: number, ix: number, iz: number): void => {
     const palm = kind === 'coconut' || kind === 'areca';
     const p: Plant = {
-      kind: KIND[kind], x, y: 0, z, scale,
+      kind: KIND[kind], x, y: src.heightAt?.(x, z) ?? 0, z, scale,
       yaw: hashCell(ix, iz, seed + 21) * Math.PI * 2,
       stretch: 0.88 + hashCell(ix, iz, seed + 22) * (palm ? 0.42 : 0.26),
       lean: (hashCell(ix, iz, seed + 23) - 0.5) * (kind === 'coconut' ? 0.2 : 0.06),
@@ -251,6 +267,16 @@ export function* planPlants(src: PlacementSource, frame: ChunkFrame, median?: Me
     }
     return false;
   };
+
+  for (const f of src.fixed ?? []) {
+    if (frame.lateral(f.x, f.z) < 0) continue;
+    place(f.kind, f.x, f.z, f.scale, Math.round(f.x), Math.round(f.z));
+    const p = plants[plants.length - 1];
+    p.rank = 0;
+    p.lean = 0;
+    p.stretch = f.stretch ?? p.stretch;
+  }
+  const handPlaced = plants.length;
 
   const per = 8;
   for (const [bx, bz] of frame.blocks(TREE_CELL * per, NEAR_BELT_M)) {
@@ -301,7 +327,7 @@ export function* planPlants(src: PlacementSource, frame: ChunkFrame, median?: Me
   }
 
   // No lone palms: one without company becomes a broadleaf tree, or goes.
-  for (let i = plants.length - 1; i >= 0; i--) {
+  for (let i = plants.length - 1; i >= handPlaced; i--) {
     const p = plants[i];
     if (!isPalm(p.kind)) continue;
     let company = false;
@@ -348,7 +374,7 @@ export function* planPlants(src: PlacementSource, frame: ChunkFrame, median?: Me
       const room = Math.max(0, median.halfWidth - CROWN_R.shrub * scale);
       const o = median.centreOffset + (hashCell(i, 9, seed + 44) * 2 - 1) * room;
       place('shrub', pose.x + pose.rx * o, pose.z + pose.rz * o, scale, i, 10);
-      plants[plants.length - 1].y = median.topY;
+      plants[plants.length - 1].y += median.topY;
     }
   }
   return plants.filter((p) => p.kind >= 0);
@@ -406,7 +432,7 @@ export function planGrassTile(src: PlacementSource, tx: number, tz: number, y: n
     out[o + 4] = k / TUFTS_PER_TILE;
     out[o + 5] = col;
     out[o + 6] = green;
-    out[o + 7] = y;
+    out[o + 7] = src.heightAt ? src.heightAt(x, z) + y : y;
     n++;
   }
   return out.slice(0, n * TUFT_STRIDE);

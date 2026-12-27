@@ -16,6 +16,8 @@ import {
   type TangentJoin,
 } from './trackMerge';
 import type { Line } from './yardGeometry';
+import { CANTILEVER_SPAN, longSpanDepth } from './corridor';
+import { GIRDER_BOTTOM } from './trackShapes';
 
 /**
  * The Indian Railways main line that keeps the metro company: beside it from Pulinchodu to
@@ -353,6 +355,23 @@ export function buildRailway(
     return best;
   };
 
+  /**
+   * Highest the overhead wires may hang at a point: under the metro they are drawn in close below its
+   * girders, and they slope back to their usual height on both sides.
+   */
+  const wireCeiling = (x: number, z: number, hint: number): number => {
+    let best = { s: hint, d: Infinity };
+    for (let s = Math.max(0, hint - 90); s <= Math.min(metro.totalLengthM, hint + 90); s += 3) {
+      const p = metro.sampleAt(s);
+      const mid = -metro.getTrackCentreAt(s) / 2;
+      const d = Math.hypot(p.x + p.rx * mid - x, p.z + p.rz * mid - z);
+      if (d < best.d) best = { s, d };
+    }
+    const long = best.s > CANTILEVER_SPAN.from && best.s < CANTILEVER_SPAN.to;
+    const under = metro.sampleAt(best.s).y + (long ? -0.7 - longSpanDepth(best.s) : GIRDER_BOTTOM);
+    return under - 0.12 + Math.max(0, best.d - 7) * 0.1;
+  };
+
   const blocks = new Map<number, { batch: GeoBatch; group: THREE.Group | null }>();
   const blockAt = (s: number): GeoBatch => {
     const k = Math.floor(s / BLOCK_M);
@@ -434,7 +453,21 @@ export function buildRailway(
         const f = frameAt(path, s);
         const c = new THREE.Vector3(stagger, RAIL_TOP + 5.55, 0).applyMatrix4(f);
         const m = new THREE.Vector3(stagger, RAIL_TOP + 6.85, 0).applyMatrix4(f);
-        if (prev) {
+        if (prev && near.d < 160) {
+          const at1 = (t: number) => {
+            const v = prev!.c.clone().lerp(c, t);
+            const w = prev!.m.clone().lerp(m, t);
+            w.y -= 3.4 * t * (1 - t);
+            const top = wireCeiling(v.x, v.z, near.s);
+            w.y = Math.min(w.y, top);
+            v.y = Math.min(v.y, top - 0.2);
+            return [v, w];
+          };
+          for (let i = 0; i < 10; i++) {
+            const [a, z] = [at1(i / 10), at1((i + 1) / 10)];
+            for (const j of [0, 1]) b.beam('paint', a[j], z[j], 0.03, 0.03, 0x2b2622);
+          }
+        } else if (prev) {
           b.beam('paint', prev.c, c, 0.03, 0.03, 0x2b2622);
           const low = prev.m.clone().lerp(m, 0.5);
           low.y -= 0.85;
@@ -444,7 +477,8 @@ export function buildRailway(
         prev = { c, m };
         if (k === spans && to < path.length - 1) continue;
         const side = mastSide(path, s);
-        if (!side) continue;
+        // No mast fits under the metro's deck
+        if (!side || (near.d < 160 && wireCeiling(f.elements[12], f.elements[14], near.s) < RAIL_TOP + 6.9)) continue;
         const X = side * 2.75;
         b.box('paint', 0.24, 8.1, 0.2, f.clone().multiply(at(X, 3.95, 0)), 0x9aa3a6);
         const P = (x: number, y: number) => new THREE.Vector3(x, y, 0).applyMatrix4(f);

@@ -99,15 +99,20 @@ LANDMARKS = {
         "ml": "ജവഹർലാൽ നെഹ്റു ഇന്റർനാഷണൽ സ്റ്റേഡിയം.",
         "hi": "जवाहरलाल नेहरू अंतर्राष्ट्रीय स्टेडियम।",
     },
+    "LSSE": {
+        "en": "Alight for Erranaakulam Town Railway Station.",
+        "ml": "എറണാകുളം ടൗൺ റെയിൽവേ സ്റ്റേഷനിലേക്ക് ഇവിടെ ഇറങ്ങുക.",
+        "hi": "{എറണാകുളം} टाउन रेलवे स्टेशन के लिए यहां उतरें।",
+    },
     "ERNS": {
-        "en": "Erranaakulam Junction South Railway Station.",
-        "ml": "എറണാകുളം ജംഗ്ഷൻ സൗത്ത് റെയിൽവേ സ്റ്റേഷൻ.",
-        "hi": "{എറണാകുളം} जंक्शन साउथ रेलवे स्टेशन।",
+        "en": "Alight for Erranaakulam Junction Railway Station.",
+        "ml": "എറണാകുളം ജംഗ്ഷൻ റെയിൽവേ സ്റ്റേഷനിലേക്ക് ഇവിടെ ഇറങ്ങുക.",
+        "hi": "{എറണാകുളം} जंक्शन रेलवे स्टेशन के लिए यहां उतरें।",
     },
     "VYTL": {
-        "en": "{വൈറ്റില} Mobility Hub and Water Metro connection.",
-        "ml": "വൈറ്റില മൊബിലിറ്റി ഹബ്ബും വാട്ടർ മെട്രോ കണക്ഷനും.",
-        "hi": "{വൈറ്റില} मोबिलिटी हब और वॉटर मेट्रो कनेक्शन।",
+        "en": "Alight for {വൈറ്റില} Hub and {വൈറ്റില} Water Metro Station.",
+        "ml": "വൈറ്റില ഹബ്ബിലേക്കും വൈറ്റില വാട്ടർ മെട്രോ സ്റ്റേഷനിലേക്കും ഇവിടെ ഇറങ്ങുക.",
+        "hi": "{വൈറ്റില} हब और {വൈറ്റില} वॉटर मेट्रो स्टेशन के लिए यहां उतरें।",
     },
     "MGRD": {
         "en": "Central commercial district.",
@@ -206,17 +211,21 @@ class Speaker:
         raise AssertionError
 
     async def borrow(self, lang: str, text: str) -> np.ndarray:
-        """A sentence in one voice with the Malayalam voice saying the part in braces."""
-        head, name, tail = (t.strip() for t in re.split(r"[{}]", text))
-        more = len(tail) > 1  # not just the full stop
-        said, own = await asyncio.gather(
-            self.say(lang, f"{head}{', ' if head else ''}{STAND_IN[lang]}{', ' if more else ''}{tail}"),
-            self.say("ml", f"{name}."),
+        """A sentence in one voice with the Malayalam voice saying the parts in braces."""
+        # Every second part is a name. A lone full stop at the end is not a part of its own.
+        split = [t.strip() for t in re.split(r"[{}]", text)]
+        stop = split.pop() if len(split[-1]) == 1 else ""
+        parts = [(i % 2 == 1, t) for i, t in enumerate(split) if t]
+        said, *own = await asyncio.gather(
+            self.say(lang, ", ".join(STAND_IN[lang] if name else t for name, t in parts) + stop),
+            *(self.say("ml", f"{t}.") for name, t in parts if name),
         )
-        parts = pieces(said, 1 + bool(head) + more)
-        before = [parts[0], silence(BEFORE_NAME)] if head else []
-        after = [silence(AFTER_NAME), parts[-1]] if more else []
-        return np.concatenate([*before, level(raise_pitch(own, BORROWED_PITCH)), *after])
+        out: list[np.ndarray] = []
+        for i, ((name, _), piece) in enumerate(zip(parts, pieces(said, len(parts)))):
+            if i:
+                out.append(silence(BEFORE_NAME if name else AFTER_NAME))
+            out.append(level(raise_pitch(own.pop(0), BORROWED_PITCH)) if name else piece)
+        return np.concatenate(out)
 
     async def speech(self, lang: str, texts: list[str]) -> np.ndarray:
         said = await asyncio.gather(*(self.borrow(lang, t) if "{" in t else self.say(lang, t) for t in texts))

@@ -81,6 +81,24 @@ describe('Trips between any two stations', () => {
     expect(back.s).toBeCloseTo(s, 6);
     expect(trips.jlnIndex(trips.between('KALR', 'JLSD')!)).toBe(-1);
   });
+
+  it('reduces intermediate stops in non-stop mode and switches lines cleanly at JLN', () => {
+    const full = trips.between('KALR', 'EDAP')!;
+    const nonStop = trips.between('KALR', 'EDAP', true)!;
+    expect(nonStop.stations.map((x) => x.code)).toEqual(['KALR', 'EDAP']);
+    expect(nonStop.stations[0].schedSec).toBe(0);
+    expect(nonStop.stations[1].schedSec).toBeLessThan(full.stations[full.stations.length - 1].schedSec);
+
+    const s = full.stations[trips.jlnIndex(full)].s - 30;
+    const toPink = trips.switchLineNonStop(nonStop, 'pink', s);
+    expect(toPink.trip.stations.map((x) => x.code)).toEqual(['KALR', 'INFO']);
+    const p0 = nonStop.spline.sampleAt(s);
+    const p1 = toPink.trip.spline.sampleAt(toPink.s);
+    expect(Math.hypot(p1.x - p0.x, p1.z - p0.z)).toBeLessThan(0.4);
+    const back = trips.switchLineNonStop(toPink.trip, 'blue', toPink.s);
+    expect(back.trip.stations.map((x) => x.code)).toEqual(['KALR', 'EDAP']);
+    expect(back.s).toBeCloseTo(s, 6);
+  });
 });
 
 describe('Choosing From and To', () => {

@@ -51,7 +51,7 @@ import { MapModal } from './ui/mapModal';
 import { RouteCard, type RouteCardState } from './ui/routeCard';
 import { YardGuide } from './ui/yardGuide';
 import { ALUVA_CROSSOVER, PINK_CENTRE, TRIPUNITHURA_CROSSOVER, buildPinkLine, pinkGroundAt } from './sim/pinkLine';
-import { DWELL_SEC, POINTS_SEC, createTrips, standingAt, type JlnLine, type StartedTrip, type Trip } from './sim/trips';
+import { DWELL_SEC, POINTS_SEC, createTrips, standingAt, toNonStopStations, type JlnLine, type StartedTrip, type Trip } from './sim/trips';
 import { buildPinkGround } from './world/pinkGround';
 import { buildPinkViaduct } from './world/pinkViaduct';
 import { BLADE_M } from './world/switchPoints';
@@ -190,6 +190,9 @@ async function bootstrap(): Promise<void> {
   let pointsLeft = 0;
   /** Position of the points at JLN Stadium: 0 for Aluva, 1 for Infopark. */
   let pointsPos = 0;
+  /** Non-stop line selection queued before reaching the shared Blue/Pink overlap at JLN. */
+  let queuedJlnLine: JlnLine | null = null;
+  const pinkOverlapMaxWorldS = pinkLine.out.blueS(0) - 5;
   /** The trip is timed from the signal clearing, not from the points starting to move. */
   let clockFromGreen = false;
   let pendingDoorOpenTimer = 0;
@@ -353,7 +356,7 @@ async function bootstrap(): Promise<void> {
   const yardEnd = (t: Trip): StationData | undefined => t.stations.find((st) => st.isYard);
 
   function resetRun(mode: GameMode, pick: TripPick, reassignTrainset = true): void {
-    const next = trips.between(pick.from, pick.to);
+    const next = trips.between(pick.from, pick.to, Boolean(pick.nonStop));
     if (!next) return;
     if (reassignTrainset) {
       currentTrainset = pickRandomTrainset(currentTrainset.id);
@@ -406,6 +409,7 @@ async function bootstrap(): Promise<void> {
     runFinished = false;
     pointsLeft = 0;
     pointsPos = 0;
+    queuedJlnLine = null;
     clockFromGreen = false;
     scenery.setKeepOut(trip.keepOut ?? null);
     hud.hideRunSummary();
@@ -426,17 +430,48 @@ async function bootstrap(): Promise<void> {
     return serviceAt(activeStations, targetStationIdx);
   }
 
-  /** Standing at JLN Stadium on the track towards Aluva, not yet away. */
+  /** Standing at JLN Stadium on the track towards Aluva, or approaching the junction in non-stop mode. */
   function canChooseLine(): boolean {
+    if (inLaunch || runFinished || !trip.north || trip.scope === 'yard') return false;
+    if (currentPick.nonStop) {
+      const w = toWorldS(sim.s);
+      return !trip.pinkC ? w <= pinkLine.toeS + 1400 && w > pinkLine.toeS + 5 : w > pinkLine.toeS + 5;
+    }
     const j = trips.jlnIndex(trip);
-    if (j < 0 || inLaunch || runFinished) return false;
+    if (j < 0) return false;
     // Not before the train has made its stop here
     const called = targetStationIdx === j + 1 || (targetStationIdx === j && scoredStationIndices.has(j));
     return called && standingAt(activeStations[j], sim.s, sim.speedMs);
   }
 
+  function applyNonStopLineSwitch(line: JlnLine): void {
+    const start = trips.switchLineNonStop(trip, line, sim.s);
+    trip = start.trip;
+    activeSpline = trip.spline;
+    activeStations = trip.stations;
+    sim.s = start.s;
+    prevSimS = start.s;
+    targetStationIdx = start.targetIdx;
+    sound.clearPaQueue();
+    if (tripService().riders) welcome();
+  }
+
   function chooseLine(line: JlnLine): void {
-    if (!canChooseLine() || line === trips.lineAtJln(trip)) return;
+    const currentChoice = queuedJlnLine ?? trips.lineAtJln(trip);
+    if (!canChooseLine() || line === currentChoice) return;
+    if (currentPick.nonStop) {
+      const w = toWorldS(sim.s);
+      if (w > pinkOverlapMaxWorldS) {
+        queuedJlnLine = line;
+      } else {
+        queuedJlnLine = null;
+        applyNonStopLineSwitch(line);
+      }
+      pointsLeft = POINTS_SEC;
+      sound.unlock();
+      sound.playNotchClick();
+      return;
+    }
     const atPlatform = targetStationIdx;
     const start = trips.changeLine(trip, line, sim.s);
     trip = start.trip;
@@ -458,10 +493,14 @@ async function bootstrap(): Promise<void> {
     const change = trips.trackChangeAt(trip);
     if (!change) return;
     const start = change.start(sim.s);
+    if (currentPick.nonStop && start.trip.stations.length > 2) {
+      start.trip.stations = toNonStopStations(start.trip.stations, 0);
+      start.targetIdx = 1;
+    }
     beginTrip(start);
     // Run Again repeats the new trip; a move into the turnback still belongs to the last one
     const last = activeStations[activeStations.length - 1];
-    if (!last.isTurnback) currentPick = { from: activeStations[0].code, to: last.code };
+    if (!last.isTurnback) currentPick = { from: activeStations[0].code, to: last.code, nonStop: currentPick.nonStop };
     clockFromGreen = true;
     holdForPoints();
   }
@@ -472,7 +511,7 @@ async function bootstrap(): Promise<void> {
     if (inLaunch || runFinished || yardLocking()) return null;
     const moving = pointsLeft > 0;
     if (canChooseLine()) {
-      const choice = trips.lineAtJln(trip);
+      const choice = queuedJlnLine ?? trips.lineAtJln(trip);
       return { text: choice === 'pink' ? 'Pink Line to Infopark' : 'Blue Line to Aluva', moving, choice };
     }
     if (trip.crossing && sim.s < trip.crossing.clearS) return { text: trip.crossing.text, moving, choice: null };
@@ -601,7 +640,7 @@ async function bootstrap(): Promise<void> {
       let bestPct = summary.pct;
       try {
         const ran = `${activeStations[0].code}_${st.code}`;
-        const key = `${STORAGE_BEST_KEY}_${NAMED_TRIPS[ran] ?? ran}`;
+        const key = `${STORAGE_BEST_KEY}_${NAMED_TRIPS[ran] ?? ran}${currentPick.nonStop ? '_nonstop' : ''}`;
         const prev = Number(localStorage.getItem(key) || '0');
         if (summary.pct > prev) localStorage.setItem(key, String(summary.pct));
         else bestPct = prev;
@@ -627,7 +666,7 @@ async function bootstrap(): Promise<void> {
     onSelectStation: (st, dir) => {
       const [first, last] = [allStations[0].code, allStations[allStations.length - 1].code];
       const end = dir === 'north' ? first : last;
-      startTrip(currentMode, { from: st.code, to: st.code === end ? (end === first ? last : first) : end });
+      startTrip(currentMode, { from: st.code, to: st.code === end ? (end === first ? last : first) : end, nonStop: currentPick.nonStop });
     },
   });
 
@@ -734,8 +773,8 @@ async function bootstrap(): Promise<void> {
       blue: allStations,
       pink: pinkStations,
       rules: createPickRules(allStations.map((st) => st.code), pinkStations.map((st) => st.code)),
-      describe: ({ from, to }) => {
-        const t = trips.between(from, to);
+      describe: ({ from, to, nonStop }) => {
+        const t = trips.between(from, to, Boolean(nonStop));
         if (!t) return null;
         const last = t.stations[t.stations.length - 1];
         return { stops: t.stations.length, minutes: Math.max(1, Math.round(last.schedSec / 60)), empty: !!yardEnd(t), pink: !!t.pinkC };
@@ -743,6 +782,9 @@ async function bootstrap(): Promise<void> {
     },
     {
       onChangeWeather: (w) => applyWeatherAll(w),
+      onChangeNonStop: (nonStop) => {
+        currentPick = { ...currentPick, nonStop };
+      },
       onStart: (pick) => startTrip('drive', pick),
       onOpenMap: () => mapModal.open(activeSpline.sampleAt(sim.s)),
       onToggleSound: () => {
@@ -911,9 +953,10 @@ async function bootstrap(): Promise<void> {
   if (explicitWeather) applyWeatherAll(explicitWeather);
   if (qp.get('start') === '1') {
     const linked = { from: qp.get('from') ?? '', to: qp.get('to') ?? '' };
+    const basePick = trips.between(linked.from, linked.to) ? linked : (LINKED_TRIPS[qp.get('route') ?? ''] ?? FIRST_TRIP);
     startTrip(
       qp.get('ato') === '1' ? 'ato' : 'drive',
-      trips.between(linked.from, linked.to) ? linked : (LINKED_TRIPS[qp.get('route') ?? ''] ?? FIRST_TRIP)
+      { ...basePick, nonStop: qp.get('nonstop') === '1' }
     );
     const qs = Number(qp.get('s'));
     if (Number.isFinite(qs) && qs > 0) {
@@ -1130,9 +1173,15 @@ async function bootstrap(): Promise<void> {
           dwellCountdown = null;
         }
 
+        if (queuedJlnLine && toWorldS(sim.s) <= pinkOverlapMaxWorldS) {
+          const nextLine = queuedJlnLine;
+          queuedJlnLine = null;
+          if (nextLine !== trips.lineAtJln(trip)) applyNonStopLineSwitch(nextLine);
+        }
+
         if (pointsLeft > 0) pointsLeft = Math.max(0, pointsLeft - FIXED_DT);
         // Unlock, slide over, lock. They go back once a train for Infopark is clear of them.
-        const pointsTo = trip.scope === 'pink' && toPinkC(sim.s) < 260 ? 1 : 0;
+        const pointsTo = (trip.scope === 'pink' || queuedJlnLine === 'pink') && toPinkC(sim.s) < 260 ? 1 : 0;
         if (pointsPos !== pointsTo && pointsLeft < POINTS_SEC - 0.7) {
           const move = FIXED_DT / 3.2;
           pointsPos = pointsTo > pointsPos ? Math.min(1, pointsPos + move) : Math.max(0, pointsPos - move);
@@ -1223,7 +1272,7 @@ async function bootstrap(): Promise<void> {
     }
     const locking = yardLocking();
     const muttomIdx = activeStations.findIndex((st) => st.code === 'MUTT');
-    const muttomDone = toYard && targetStationIdx > muttomIdx;
+    const muttomDone = toYard && (Boolean(currentPick.nonStop) || targetStationIdx > muttomIdx);
     yardGuide.update(
       locking && !inLaunch
         ? {

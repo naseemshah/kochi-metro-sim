@@ -28,6 +28,7 @@ export interface LaunchOptions {
 
 export interface LaunchCallbacks {
   onChangeWeather: (w: WeatherMode) => void;
+  onChangeNonStop?: (nonStop: boolean) => void;
   onStart: (pick: TripPick) => void;
   onOpenMap: () => void;
   /** Returns true if the sound is now off. */
@@ -79,6 +80,7 @@ export class LaunchOverlay {
   readonly root = document.createElement('div');
   readonly backdrop: HomeBackdrop;
   private pick: PickState;
+  private nonStop: boolean;
   private weather: WeatherMode;
   private trainset: TrainsetInfo;
   private readonly stations = new Map<string, Station>();
@@ -86,6 +88,7 @@ export class LaunchOverlay {
 
   constructor(container: HTMLElement, private readonly opt: LaunchOptions, private readonly cb: LaunchCallbacks) {
     this.pick = { ...opt.pick };
+    this.nonStop = Boolean(opt.pick.nonStop);
     this.weather = opt.weather;
     this.trainset = opt.trainset;
     for (const st of [...opt.blue, YARD, ...opt.pink]) this.stations.set(st.code, st);
@@ -214,7 +217,13 @@ export class LaunchOverlay {
             </div>
             <button type="button" id="home-start">Start</button>
           </div>
-          <div id="home-facts" aria-live="polite"><span data-facts></span> Your train is <span data-train></span>, <span lang="ml" data-train-ml></span>.</div>
+          <div id="home-trip-meta">
+            <div id="home-facts" aria-live="polite"><span data-facts></span> Your train is <span data-train></span>, <span lang="ml" data-train-ml></span>.</div>
+            <label id="home-nonstop-wrap">
+              <input type="checkbox" id="home-nonstop" />
+              <span>Non-stop (free drive)</span>
+            </label>
+          </div>
         </div>
       </div>
       <footer class="home-foot">Unofficial fan prototype, not affiliated with KMRL. Map data from OpenStreetMap, Microsoft, Copernicus and ESA. Weather from Open-Meteo.</footer>
@@ -246,7 +255,15 @@ export class LaunchOverlay {
       b.addEventListener('click', () => change(weatherOf(b.dataset.sky === 'night', isRain(this.weather))));
     });
     this.q('#home-rain').addEventListener('click', () => change(weatherOf(isNight(this.weather), !isRain(this.weather))));
-    this.q('#home-start').addEventListener('click', () => this.cb.onStart({ from: this.pick.from, to: this.pick.to }));
+    this.q<HTMLInputElement>('#home-nonstop').checked = this.nonStop;
+    this.q<HTMLInputElement>('#home-nonstop').addEventListener('change', (e) => {
+      this.nonStop = (e.currentTarget as HTMLInputElement).checked;
+      this.cb.onChangeNonStop?.(this.nonStop);
+      this.refreshFacts();
+    });
+    this.q('#home-start').addEventListener('click', () =>
+      this.cb.onStart({ from: this.pick.from, to: this.pick.to, nonStop: this.nonStop })
+    );
     this.q('#home-map').addEventListener('click', () => this.cb.onOpenMap());
     this.q('#home-sound').addEventListener('click', () => this.setMuted(this.cb.onToggleSound()));
     const keys = this.q<HTMLDialogElement>('#home-controls');
@@ -280,10 +297,17 @@ export class LaunchOverlay {
   }
 
   private refreshFacts(): void {
-    const f = this.opt.describe(this.pick);
+    const f = this.opt.describe({ ...this.pick, nonStop: this.nonStop });
+    const stopsText = !f
+      ? ''
+      : f.empty
+        ? 'Empty train'
+        : this.nonStop && f.stops > 2
+          ? 'Non-stop'
+          : `${f.stops} stations`;
     this.q('[data-facts]').textContent = !f
       ? ''
-      : `${f.empty ? 'Empty train' : `${f.stops} stations`}, about ${f.minutes} min.${f.pink ? ` ${PINK_NOTICE}` : ''}`;
+      : `${stopsText}, about ${f.minutes} min.${f.pink ? ` ${PINK_NOTICE}` : ''}`;
     this.q('[data-train]').textContent = properCase(this.trainset.name);
     this.q('[data-train-ml]').textContent = this.trainset.nameMl;
   }

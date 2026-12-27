@@ -326,10 +326,37 @@
 #home-start:hover {
   background: #00585c;
 }
-#home-facts {
+#home-trip-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
   padding: 14px 8px 0;
   font-size: 18px;
   line-height: 1.4;
+}
+#home-facts {
+  flex: 1 1 auto;
+}
+#home-nonstop-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--ink);
+  user-select: none;
+}
+#home-nonstop-wrap input {
+  width: 19px;
+  height: 19px;
+  margin: 0;
+  accent-color: var(--teal);
+  cursor: pointer;
+}
+#home-nonstop-wrap span {
+  padding-top: 4px;
 }
 .home-foot {
   align-self: flex-start;

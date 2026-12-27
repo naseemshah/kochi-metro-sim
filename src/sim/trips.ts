@@ -120,9 +120,16 @@ export function createTrips(
     const j = trip.stations.findIndex((st) => st.code === to);
     if (i < 0 || j <= i) return null;
     const t0 = i > 0 ? trip.stations[i].schedSec + DWELL_SEC : 0;
+    const slice = trip.stations.slice(i, j + 1);
     return {
       ...trip,
-      stations: reindex(trip.stations.slice(i, j + 1).map((st) => ({ ...st, schedSec: Math.max(0, st.schedSec - t0) }))),
+      stations: reindex(
+        slice.map((st, idx) => ({
+          ...st,
+          schedSec: Math.max(0, st.schedSec - t0),
+          isTerminal: idx === 0 || idx === slice.length - 1,
+        }))
+      ),
       ends: { [trip.pinkC ? 'pink' : 'blue']: to },
     };
   }
@@ -199,9 +206,10 @@ export function createTrips(
       const run = st.schedSec - to[k].schedSec - (k > 0 ? DWELL_SEC : 0);
       return here.schedSec + run + wait;
     };
+    const tail = to.slice(k + 1);
     const stations = reindex([
       ...trip.stations.slice(0, j + 1).map((st) => ({ ...st, s: st.s + shift, isTerminal: st.index === 0 && st.isTerminal })),
-      ...to.slice(k + 1).map((st) => ({ ...st, schedSec: booked(st) })),
+      ...tail.map((st, idx) => ({ ...st, schedSec: booked(st), isTerminal: idx === tail.length - 1 })),
     ]);
     const base = standard(line === 'pink' ? 'pink' : 'return');
     return { trip: { ...base, stations, ends: trip.ends }, s: s + shift, targetIdx: j };

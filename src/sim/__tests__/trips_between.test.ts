@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PLATFORM_MESSAGES, platformClips } from '../../audio/platformPa';
+import { announcementClips, buildAnnouncement } from '../../audio/announcements';
 import { buildPinkLine } from '../pinkLine';
 import { serviceAt } from '../service';
 import { TrackSpline, buildReversedStations, buildReversedTrackData } from '../spline';
@@ -99,6 +100,19 @@ describe('Trips between any two stations', () => {
     expect(back.trip.stations.map((x) => x.code)).toEqual(['KALR', 'EDAP']);
     expect(back.s).toBeCloseTo(s, 6);
   });
+
+  it('marks the chosen destination as terminal on every sliced and line-switched trip', () => {
+    const klmt = trips.between('ALVA', 'KLMT')!;
+    expect(klmt.stations[klmt.stations.length - 1].isTerminal).toBe(true);
+    expect(klmt.stations[1].isTerminal).toBe(false);
+
+    const edap = trips.between('KALR', 'EDAP')!;
+    const j = trips.jlnIndex(edap);
+    const toPink = trips.changeLine(edap, 'pink', edap.stations[j].s);
+    expect(toPink.trip.stations[toPink.trip.stations.length - 1].isTerminal).toBe(true);
+    const back = trips.changeLine(toPink.trip, 'blue', toPink.s);
+    expect(back.trip.stations[back.trip.stations.length - 1].isTerminal).toBe(true);
+  });
 });
 
 describe('Choosing From and To', () => {
@@ -161,5 +175,41 @@ describe('Platform announcements', () => {
     }
     expect(platformClips('yellow_line', 'english')).toEqual(['platform/chime', 'platform/yellow_line_en']);
     expect(platformClips('yellow_line', 'off')).toEqual([]);
+  });
+});
+
+describe('In-train destination announcements', () => {
+  it('has every clip the game can ask for, in both language modes', () => {
+    const stops = [...south, ...trips.between('JLSD', 'INFO')!.stations];
+    expect(new Set(stops.map((st) => st.code)).size).toBe(35);
+    for (const st of stops) {
+      for (const kind of ['next', 'arriving'] as const) {
+        const said = buildAnnouncement(kind, { ...st, isTerminal: true }, 'right');
+        for (const clip of [...announcementClips(said, false), ...announcementClips(said, true)]) {
+          expect(fs.existsSync(path.resolve(`public/audio/${clip}.mp3`)), clip).toBe(true);
+        }
+      }
+    }
+    // The doors are always announced in English
+    for (const kind of ['doors_open', 'doors_closing'] as const) {
+      const [clip] = announcementClips(buildAnnouncement(kind, stops[0]), true);
+      expect(fs.existsSync(path.resolve(`public/audio/${clip}.mp3`)), clip).toBe(true);
+    }
+  });
+
+  it('appends the terminal notice clip when arriving at the last stop of the trip, whichever it is', () => {
+    const klmtTrip = trips.between('ALVA', 'KLMT')!;
+    const klmtTerm = klmtTrip.stations.at(-1)!;
+    const aKlmtTerm = buildAnnouncement('arriving', klmtTerm, 'right');
+    expect(aKlmtTerm.customAudioKey).toBe('stations/KLMT_arrive');
+    expect(aKlmtTerm.extraAudioKeys).toEqual(['terminal']);
+    expect(aKlmtTerm.captionEn).toContain('This is the terminal station.');
+
+    const fullTrip = trips.between('ALVA', 'TRPT')!;
+    const klmtMid = fullTrip.stations.find((st) => st.code === 'KLMT')!;
+    expect(buildAnnouncement('arriving', klmtMid, 'right').extraAudioKeys).toBeUndefined();
+
+    const trpt = fullTrip.stations.at(-1)!;
+    expect(buildAnnouncement('arriving', trpt, 'right').extraAudioKeys).toEqual(['terminal']);
   });
 });

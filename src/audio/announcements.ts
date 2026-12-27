@@ -1,32 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { StationData } from '../types';
 
-export type AnnouncementKind = 'next' | 'arriving' | 'doors_open' | 'doors_closing' | 'welcome';
+export type AnnouncementKind = 'next' | 'arriving' | 'doors_open' | 'doors_closing';
 export type AnnouncementLangMode = 'trilingual' | 'english' | 'off';
-
-export interface AnnouncementSegment {
-  lang: 'ml-IN' | 'en-IN' | 'hi-IN';
-  text: string;
-  label: 'ML' | 'EN' | 'HI';
-}
 
 export interface AnnouncementPayload {
   kind: AnnouncementKind;
   stationCode?: string;
-  segments: AnnouncementSegment[];
   captionEn: string;
   captionMl: string;
   captionHi: string;
+  /** Clip in public/audio/, without `.mp3`. The English version has `_en` after it. */
   customAudioKey: string;
-  /** Optional follow-up clips played after `customAudioKey` (e.g. terminal alight notice). */
+  /** Follow-up clips played after `customAudioKey` (the last-stop notice). */
   extraAudioKeys?: string[];
 }
 
-export interface BuildAnnouncementOptions {
-  line?: 'Blue' | 'Pink';
+/** The clips to play for an announcement, in order. All are made by scripts/build-train-pa.py. */
+export function announcementClips(payload: AnnouncementPayload, englishOnly: boolean): string[] {
+  const keys = [payload.customAudioKey, ...(payload.extraAudioKeys ?? [])];
+  return englishOnly ? keys.map((k) => `${k}_en`) : keys;
 }
 
-/** Authentic station landmark notes heard on Kochi Metro Blue Line announcements */
+/** Landmarks spoken on arrival. Keep in step with LANDMARKS in scripts/build-train-pa.py. */
 const STATION_LANDMARKS: Record<string, { en: string; ml: string; hi: string }> = {
   ALVA: {
     en: 'Aluva Railway Station and KSRTC Bus Stand.',
@@ -72,37 +68,11 @@ const STATION_LANDMARKS: Record<string, { en: string; ml: string; hi: string }> 
 export function buildAnnouncement(
   kind: AnnouncementKind,
   station?: StationData,
-  side: 'left' | 'right' = 'right',
-  options?: BuildAnnouncementOptions
+  side: 'left' | 'right' = 'right'
 ): AnnouncementPayload {
   const sideEn = side === 'left' ? 'left' : 'right';
   const sideMl = side === 'left' ? 'ഇടതുവശത്ത്' : 'വലതുവശത്ത്';
   const sideHi = side === 'left' ? 'बाईं' : 'दाईं';
-
-  if (kind === 'welcome') {
-    const destEn = station?.name ?? 'Thrippunithura Terminal';
-    const destMl = station?.nameMl ?? 'തൃപ്പൂണിത്തുറ ടെർമിനൽ';
-    const destHi = station?.nameHi ?? 'त्रिप्पुनिथुरा टर्मिनल';
-    const code = station?.code ?? 'TRPT';
-    const line = options?.line ?? (code === 'INFO' || code === 'JLSD' ? 'Pink' : 'Blue');
-    const en = `Welcome aboard Kochi Metro ${line} Line. This train terminates at ${destEn}.`;
-    const ml = `കൊച്ചി മെട്രോയിലേക്ക് സ്വാഗതം. ഈ ട്രെയിൻ ${destMl} വരെ പോകുന്നു.`;
-    const hi = `कोच्चि मेट्रो में आपका स्वागत है। यह ट्रेन ${destHi} तक जाएगी।`;
-    const customAudioKey = line === 'Blue' && code === 'TRPT' ? 'welcome' : `welcome/${line.toLowerCase()}_${code}`;
-    return {
-      kind,
-      stationCode: station?.code,
-      captionEn: en,
-      captionMl: ml,
-      captionHi: hi,
-      customAudioKey,
-      segments: [
-        { lang: 'ml-IN', text: ml, label: 'ML' },
-        { lang: 'en-IN', text: en, label: 'EN' },
-        { lang: 'hi-IN', text: hi, label: 'HI' },
-      ],
-    };
-  }
 
   if (kind === 'doors_closing') {
     const en = 'Doors are closing. Please stand clear of the doors.';
@@ -114,11 +84,6 @@ export function buildAnnouncement(
       captionMl: ml,
       captionHi: hi,
       customAudioKey: 'doors_closing',
-      segments: [
-        { lang: 'ml-IN', text: ml, label: 'ML' },
-        { lang: 'en-IN', text: en, label: 'EN' },
-        { lang: 'hi-IN', text: hi, label: 'HI' },
-      ],
     };
   }
 
@@ -139,11 +104,6 @@ export function buildAnnouncement(
       captionMl: ml,
       captionHi: hi,
       customAudioKey: 'doors_open',
-      segments: [
-        { lang: 'ml-IN', text: ml, label: 'ML' },
-        { lang: 'en-IN', text: en, label: 'EN' },
-        { lang: 'hi-IN', text: hi, label: 'HI' },
-      ],
     };
   }
 
@@ -173,12 +133,7 @@ export function buildAnnouncement(
       captionMl: ml,
       captionHi: hi,
       customAudioKey: `stations/${code}_arrive`,
-      ...(station?.isTerminal && code !== 'TRPT' ? { extraAudioKeys: ['terminal'] } : {}),
-      segments: [
-        { lang: 'ml-IN', text: ml, label: 'ML' },
-        { lang: 'en-IN', text: en, label: 'EN' },
-        { lang: 'hi-IN', text: hi, label: 'HI' },
-      ],
+      ...(station?.isTerminal ? { extraAudioKeys: ['terminal'] } : {}),
     };
   }
 
@@ -193,10 +148,5 @@ export function buildAnnouncement(
     captionMl: ml,
     captionHi: hi,
     customAudioKey: `stations/${code}_next`,
-    segments: [
-      { lang: 'ml-IN', text: ml, label: 'ML' },
-      { lang: 'en-IN', text: en, label: 'EN' },
-      { lang: 'hi-IN', text: hi, label: 'HI' },
-    ],
   };
 }

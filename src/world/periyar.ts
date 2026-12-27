@@ -280,7 +280,6 @@ export function buildPeriyar(road: NorthRoad, metro: TrackSpline, map: OsmCorrid
   });
   const pool = new THREE.MeshBasicMaterial({
     map: glow, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false,
-    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
   });
   mats.pool = pool;
   const patch = new THREE.PlaneGeometry(9, 24).rotateX(-Math.PI / 2);
@@ -372,7 +371,7 @@ export function buildPeriyar(road: NorthRoad, metro: TrackSpline, map: OsmCorrid
       const g = new THREE.ShapeGeometry(shape);
       const guv = g.attributes.uv;
       for (let i = 0; i < guv.count; i++) guv.setXY(i, g.attributes.position.getX(i) / 3, g.attributes.position.getY(i) / 3);
-      b.add('turf', g, at(0, 0.07, 0, -Math.PI / 2));
+      b.add('turf', g, at(0, 0.09, 0, -Math.PI / 2));
       g.dispose();
       // Football turf: a high net round it
       for (let i = 0; i < p.length; i += 2) {
@@ -457,7 +456,7 @@ export function buildPeriyar(road: NorthRoad, metro: TrackSpline, map: OsmCorrid
         const p = (x: number, y: number): THREE.Vector3 => new THREE.Vector3(x, y, 0).applyMatrix4(base);
         b.beam('pole', p(0, h - 0.4), p(d * 2.1, h + 0.25), 0.1);
         lampHead(base.clone().multiply(at(d * 2.5, h + 0.3, 0, 0, Math.PI / 2)));
-        light(b, base.clone().multiply(at(d * 4.6, -0.02, 0)));
+        light(b, base.clone().multiply(at(d * 4.6, arms.length > 1 ? -0.17 : -0.07, 0)));
       }
     };
     for (let a = HIGHWAY_START + 12; a < HIGHWAY_END - 20; a += 30) {
@@ -510,7 +509,7 @@ export function buildPeriyar(road: NorthRoad, metro: TrackSpline, map: OsmCorrid
     // Zebra crossings and stop lines at the junction
     for (const way of [south, north]) {
       for (let r = -W + 0.7; r < W - 0.3; r += 1) {
-        for (const a of [18, 56]) b.box('paint', 0.5, 0.012, 3, frameAt(way, a, r, 0.012));
+        for (const a of [18, 56]) b.box('paint', 0.5, 0.016, 3, frameAt(way, a, r, 0.016));
       }
     }
 
@@ -645,7 +644,7 @@ export function buildPeriyar(road: NorthRoad, metro: TrackSpline, map: OsmCorrid
         const head = m.clone().multiply(at(-out * 1.5, 8.9, 0, 0, Math.PI / 2));
         b.box('pole', 0.34, 0.12, 0.9, head);
         b.box('lamp', 0.26, 0.05, 0.7, head.multiply(at(0, -0.08, 0)));
-        light(b, m.clone().multiply(at(-out * rib, 0, 0)));
+        light(b, m.clone().multiply(at(-out * rib, -0.07, 0)));
       }
     }
     const g = b.build(mats, ['bars', 'lamp', 'warn', 'pool']);

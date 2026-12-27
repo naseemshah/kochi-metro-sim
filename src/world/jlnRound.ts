@@ -257,10 +257,10 @@ export function buildJlnRound(y: number, groundAt: (x: number, z: number) => num
   const rand = seededRandom(20140526);
   const local = (u: number, out: number): number => groundAt(cx + rim(u, out)[0], cz + rim(u, out)[1]) - y;
 
-  // One paved level all round, just above the highest ground it covers
+  // One paved level all round, above both the covered ground and surrounding OSM roads
   let floor = 0;
   for (let i = 0; i < SEGMENTS; i += 2) for (const o of [-WALL_M, 0]) floor = Math.max(floor, local(i, o));
-  floor += 0.18;
+  floor = Math.max(floor + 0.18, 0.36 - y);
 
   const bays = tex(ATLAS.w, ATLAS.h, (c) => drawBays(c, false));
   const baysLit = canvasTexture(ATLAS.w / 2, ATLAS.h / 2, (c) => {
@@ -404,7 +404,8 @@ export function buildJlnRound(y: number, groundAt: (x: number, z: number) => num
     ring.add(key, g);
     g.dispose();
   };
-  const roadY = (u: number): number => Math.min(floor - 0.16, Math.max(local(u, 1), local(u, 5), local(u, 9.5)) + 0.07);
+  const roadY = (u: number): number =>
+    Math.min(floor - 0.16, Math.max(0.18 - y, local(u, 1) + 0.12, local(u, 5) + 0.12, local(u, 9.5) + 0.12));
   const roads = Array.from({ length: SEGMENTS + 1 }, (_, i) => roadY(i));
   const road = (u: number): number => roads[Math.floor(u)] + ((roads[Math.floor(u) + 1] ?? roads[0]) - roads[Math.floor(u)]) * (u % 1);
   strip('paving', -WALL_M - 0.2, 0, () => floor, 4, 4.6);
@@ -568,7 +569,7 @@ export function buildJlnRound(y: number, groundAt: (x: number, z: number) => num
     const rows = Array.from({ length: n + 1 }, (_, i) => {
       const s = from + ((to - from) * i) / n;
       const [a, b] = [onRoad(s, r0), onRoad(s, r1)];
-      return { s, a, b, y: Math.max(groundAt(...a), groundAt(...b)) + 0.2 };
+      return { s, a, b, y: Math.max(groundAt(...a), groundAt(...b), 0.14) + 0.18 };
     });
     for (let i = 0; i < n; i++) {
       const [p, q] = [rows[i], rows[i + 1]];
@@ -587,7 +588,7 @@ export function buildJlnRound(y: number, groundAt: (x: number, z: number) => num
       quad('kerb', [[p.b, p.y - 0.4], [q.b, q.y - 0.4], [q.b, q.y], [p.b, p.y]], k);
     }
     for (const e of [rows[0], rows[n]]) {
-      rb.box('plain', r1 - r0, 0.4, 0.12, face.clone().setPosition((e.a[0] + e.b[0]) / 2, e.y - 0.201, (e.a[1] + e.b[1]) / 2), 0xe9e9e4);
+      rb.box('plain', r1 - r0, 0.4, 0.12, face.clone().setPosition((e.a[0] + e.b[0]) / 2, e.y - 0.205, (e.a[1] + e.b[1]) / 2), 0xe9e9e4);
     }
   };
   path(MEDIAN.from, ROAD_M, MEDIAN.mid - MEDIAN.half, MEDIAN.mid + MEDIAN.half);

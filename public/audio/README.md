@@ -15,6 +15,7 @@ For legal compliance, this repo does **not** bundle copyrighted official KMRL re
 | `chime_open.mp3` | Platform door opening cue (played before `doors_open.mp3`) |
 | `chime_close.mp3` | Platform door closing cue (played before `doors_closing.mp3`) |
 | `welcome.mp3` | Departure from Aluva |
+| `doors-opening.mp3` | Doors opening and closing sound |
 | `doors_open.mp3` | Doors opening (mind the gap) |
 | `doors_closing.mp3` | Doors closing (stand clear) |
 | `stations/<CODE>_next.mp3` | After leaving previous station (e.g. `stations/PNCU_next.mp3`) |

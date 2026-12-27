@@ -59,7 +59,6 @@ import { YardInterlocking, buildYardRoute, smooth01 } from './sim/yardRoute';
 import { buildYardExit, muttomCrossover } from './sim/yardExit';
 import { createPickRules, type TripPick } from './sim/tripPick';
 import { isRain, parseWeather } from './sim/weather';
-import { PlatformPa } from './audio/platformPa';
 
 const STORAGE_BEST_KEY = 'kochi_metro_best_pct_v1';
 const STORAGE_PREFS_KEY = 'kochi_metro_prefs_v1';
@@ -181,11 +180,14 @@ async function bootstrap(): Promise<void> {
   let segEbStartCount = 0;
   let manualNotch: Notch = 0;
   let announcedApproachIdx = -1;
+  let announcedDoorsOpenIdx = -1;
   let whistledArrivalIdx = -1;
   let dwellCountdown: number | null = null;
   let dwellElapsed = 0;
   let signalClearTimer = 0; // Realistic 1.4s RED -> GREEN starter signal release delay after doors close!
   let awaitingSignalGreen = false;
+  let doorClosingAnnouncing = false;
+  let finishDoorClosing: (() => void) | null = null;
   /** Seconds until the points have moved and locked; the starter signal stays at red until then. */
   let pointsLeft = 0;
   /** Position of the points at JLN Stadium: 0 for Aluva, 1 for Infopark. */
@@ -207,7 +209,6 @@ async function bootstrap(): Promise<void> {
   const sound = new SoundEngine();
   sound.langMode = prefs.paMode ?? 'trilingual';
   sound.setMuted(prefs.muted ?? false);
-  const platformPa = new PlatformPa({ muted: () => sound.isMuted, languages: () => sound.langMode });
   let sim: PhysicsState = createInitialPhysicsState(allStations[0].s);
 
   // 3D World
@@ -399,11 +400,14 @@ async function bootstrap(): Promise<void> {
     segEbStartCount = 0;
     manualNotch = 0;
     announcedApproachIdx = -1;
+    announcedDoorsOpenIdx = -1;
     whistledArrivalIdx = -1;
     dwellCountdown = null;
     dwellElapsed = 0;
     signalClearTimer = 0;
     awaitingSignalGreen = false;
+    doorClosingAnnouncing = false;
+    finishDoorClosing = null;
     pendingDoorOpenTimer = 0;
     pendingDoorCloseTimer = 0;
     runFinished = false;
@@ -544,33 +548,39 @@ async function bootstrap(): Promise<void> {
     pendingDoorCloseTimer = 0;
     if (st && Math.abs(sim.s - st.s) <= 45 && !scoredStationIndices.has(st.index)) {
       recordStationStop(st);
-      if (tripService().riders) sound.triggerAnnouncement('doors_open', st, 'right', true);
-      else sound.playDoorBeep(true);
-    } else {
-      sound.playDoorBeep(true);
     }
-    // Start announcement ~1.05s BEFORE sliding doors open (2.2s slide) so voice ends ~1.5-2s after open!
-    pendingDoorOpenTimer = 1.05;
+    if (setDoorCommand(sim, true)) sound.playDoorSound();
   }
 
   function closeDoorsAndAdvance(st: StationData): void {
-    if (pendingDoorCloseTimer > 0 || (sim.doorTarget === 0 && !sim.doorsOpen)) return;
+    if (doorClosingAnnouncing || pendingDoorCloseTimer > 0 || (sim.doorTarget === 0 && !sim.doorsOpen)) return;
     pendingDoorOpenTimer = 0;
     const rec = stationScores.find((r) => r.stationIndex === st.index);
     if (rec && rec.departureSec === undefined) {
       rec.departureSec = Math.round(sim.elapsedSec);
     }
-    if (tripService().boarding) sound.triggerAnnouncement('doors_closing', undefined, 'right', true);
-    else sound.playDoorBeep(false);
-    // Start closing announcement ~1.45s BEFORE sliding doors shut (2.2s slide) so voice ends ~1.5s after closed!
-    pendingDoorCloseTimer = 1.45;
-    // Hold starter signal RED until doors fully shut + 1.4s route clearance!
+    // Hold starter signal RED until announcement finishes and doors fully shut + 1.4s route clearance!
     awaitingSignalGreen = true;
     signalClearTimer = 1.4;
     if (trip.positioning && st.index === 0) {
       // The trip itself starts with this departure
       trip.positioning = false;
       sim.elapsedSec = 0;
+    }
+    const shutDoors = (): void => {
+      finishDoorClosing = null;
+      doorClosingAnnouncing = false;
+      if (setDoorCommand(sim, false)) sound.playDoorSound();
+    };
+    if (tripService().boarding && sound.langMode !== 'off' && !sound.isMuted) {
+      doorClosingAnnouncing = true;
+      finishDoorClosing = shutDoors;
+      sound.triggerAnnouncement('doors_closing', undefined, 'right', {
+        englishOnly: true,
+        onComplete: shutDoors,
+      });
+    } else {
+      shutDoors();
     }
     if (
       targetStationIdx < activeStations.length - 1 &&
@@ -674,7 +684,6 @@ async function bootstrap(): Promise<void> {
   function startTrip(mode: GameMode, pick: TripPick): void {
     inLaunch = false;
     launch.setVisible(false);
-    platformPa.stop();
     hud.setVisible(true);
     resetRun(mode, pick, false);
   }
@@ -693,7 +702,6 @@ async function bootstrap(): Promise<void> {
     launch.setVisible(true);
     launch.setMuted(sound.isMuted);
     sound.clearPaQueue();
-    platformPa.start();
     cameraMode = 'chase';
     sim = createInitialPhysicsState(allStations[0].s);
   }
@@ -707,7 +715,10 @@ async function bootstrap(): Promise<void> {
     },
     onChangeAnnouncementMode: (m) => {
       sound.langMode = m;
-      if (m === 'off') hud.showPaCaption(null);
+      if (m === 'off') {
+        hud.showPaCaption(null);
+        finishDoorClosing?.();
+      }
       savePrefs();
     },
     onChangeGraphics: (g) => applyGraphicsAll(g),
@@ -752,6 +763,7 @@ async function bootstrap(): Promise<void> {
     onToggleMute: () => {
       sound.unlock();
       sound.setMuted(!sound.isMuted);
+      if (sound.isMuted) finishDoorClosing?.();
     },
     onOpenMap: () => mapModal.open(activeSpline.sampleAt(sim.s)),
     onOpenSettings: () => settings.open(),
@@ -789,7 +801,6 @@ async function bootstrap(): Promise<void> {
       onOpenMap: () => mapModal.open(activeSpline.sampleAt(sim.s)),
       onToggleSound: () => {
         sound.setMuted(!sound.isMuted);
-        platformPa.refresh();
         savePrefs();
         return sound.isMuted;
       },
@@ -921,6 +932,7 @@ async function bootstrap(): Promise<void> {
         break;
       case 'KeyM':
         sound.setMuted(!sound.isMuted);
+        if (sound.isMuted) finishDoorClosing?.();
         break;
       case 'Escape':
         if (!mapModal.root.classList.contains('hidden')) {
@@ -1002,6 +1014,7 @@ async function bootstrap(): Promise<void> {
       notch: sim.notch,
       direction: sim.direction,
       doorsOpen: sim.doorsOpen,
+      doorClosingAnnouncing,
       doorProgress: sim.doorProgress,
       atpWarning: false,
       atoActive: (currentMode as GameMode) === 'ato',
@@ -1027,7 +1040,6 @@ async function bootstrap(): Promise<void> {
   if (inLaunch) {
     // Straight from the loader to the river, without the 3D view showing in between
     await Promise.race([launch.backdrop.ready, new Promise((r) => window.setTimeout(r, 3000))]);
-    platformPa.start();
   }
 
   // Smooth fade-out once GPU scene is 100% live behind the curtain
@@ -1122,14 +1134,14 @@ async function bootstrap(): Promise<void> {
           pendingDoorOpenTimer -= FIXED_DT;
           if (pendingDoorOpenTimer <= 0) {
             pendingDoorOpenTimer = 0;
-            setDoorCommand(sim, true);
+            if (setDoorCommand(sim, true)) sound.playDoorSound();
           }
         }
         if (pendingDoorCloseTimer > 0) {
           pendingDoorCloseTimer -= FIXED_DT;
           if (pendingDoorCloseTimer <= 0) {
             pendingDoorCloseTimer = 0;
-            setDoorCommand(sim, false);
+            if (setDoorCommand(sim, false)) sound.playDoorSound();
           }
         }
 
@@ -1151,6 +1163,10 @@ async function bootstrap(): Promise<void> {
         if (distToSt < 240 && distToSt > 120 && announcedApproachIdx !== st.index) {
           announcedApproachIdx = st.index;
           if (tripService().riders) sound.triggerAnnouncement('arriving', st, 'right');
+        }
+        if (distToSt <= 95 && distToSt > 10 && !st.isYard && announcedDoorsOpenIdx !== st.index) {
+          announcedDoorsOpenIdx = st.index;
+          if (tripService().riders) sound.triggerAnnouncement('doors_open', st, 'right', { englishOnly: true });
         }
 
         // The guard stands at the head end of the platform: two short blasts to
@@ -1203,7 +1219,11 @@ async function bootstrap(): Promise<void> {
 
         // Traction interlock: hold train until doors shut, lead-in done, AND starter signal turns GREEN!
         const signalHold =
-          awaitingSignalGreen || sim.doorsOpen || pendingDoorOpenTimer > 0 || pendingDoorCloseTimer > 0;
+          awaitingSignalGreen ||
+          doorClosingAnnouncing ||
+          sim.doorsOpen ||
+          pendingDoorOpenTimer > 0 ||
+          pendingDoorCloseTimer > 0;
         const effectiveNotch: Notch = signalHold && commandNotch > 0 ? 0 : commandNotch;
 
         if (signalHold && commandDemand !== undefined) commandDemand = Math.min(0, commandDemand);
@@ -1310,6 +1330,7 @@ async function bootstrap(): Promise<void> {
       notch: sim.notch,
       direction: sim.direction,
       doorsOpen: sim.doorsOpen,
+      doorClosingAnnouncing,
       doorProgress: sim.doorProgress,
       atpWarning: latestCbtc.overspeedWarning || latestCbtc.interventionActive,
       atoActive: (currentMode as GameMode) === 'ato',
@@ -1433,7 +1454,7 @@ async function bootstrap(): Promise<void> {
     (window as unknown as Record<string, unknown>).__km = {
       rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkLine, chooseLine, changeTrack, sound, hud, THREE, forwardSpline, allStations,
       get sim() { return sim; },
-      trips, startTrip, applyWeatherAll, backToLaunch, launch, platformPa,
+      trips, startTrip, applyWeatherAll, backToLaunch, launch,
       get trip() { return { ...trip, targetStationIdx, stationScores, awaitingSignalGreen }; },
       setNotch: (n: Notch) => { currentMode = 'drive'; manualNotch = n; },
       setFreeCam: (fn: (() => void) | null) => { freeCam = fn; },

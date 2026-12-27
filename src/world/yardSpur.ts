@@ -34,11 +34,16 @@ import {
   type TrackMaterials,
 } from './trackShapes';
 import type { Line } from './yardGeometry';
+import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
 
 export interface SpurPlan {
   /** The driven track, on the main line's side of the deck, and the second track to its right. */
   drive: Line;
   south: Line;
+  /** Northbound Blue Line track around the turnout, for clean rail/plinth merging. */
+  mainNorth: Line;
+  /** Distance along `drive` where `south` branches off. */
+  branchStartD: number;
   /** Distance along each track to where it reaches the yard's own ground level. */
   driveFoot: number;
   southFoot: number;
@@ -93,14 +98,18 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
     const i = Math.max(0, Math.min(gapTable.length - 2, Math.floor(d)));
     return gapTable[i] + (gapTable[i + 1] - gapTable[i]) * Math.min(1, Math.max(0, d - i));
   };
-  // The right-hand wall leaves the main viaduct's own wall line, then eases out to full width
-  const wallR = (d: number): number => {
-    const t = Math.min(1, d / 20);
-    return gap(d) + WALL_M - 0.44 * (1 - t * t * (3 - 2 * t));
-  };
   const mainLat = (d: number): number => {
     const p = drive.at(d);
     return plan.deckLateral(p.x, p.z);
+  };
+  const wallStartD = (() => {
+    for (let d = 0; d < driveFoot; d += 0.5) if (mainLat(d) + WALL_M - 0.44 > MAIN_DECK_EDGE_M) return d;
+    return 0;
+  })();
+  // The right-hand wall leaves the main viaduct's own wall line, then eases out to full width
+  const wallR = (d: number): number => {
+    const t = Math.max(0, Math.min(1, (d - wallStartD) / 20));
+    return gap(d) + WALL_M - 0.44 * (1 - t * t * (3 - 2 * t));
   };
   /** The deck starts at the main deck's edge until it is clear of it. */
   const deckL = (d: number): number => -Math.min(WALL_M + 0.11, mainLat(d) - MAIN_DECK_EDGE_M);
@@ -185,7 +194,7 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
   const head = hammerheadGeometry();
   const column = columnGeometry();
   const mural = muralGeometry();
-  for (let d = 38; d < solidFrom - 8; ) {
+  for (let d = Math.max(38, Math.ceil(wallStartD + 20)); d < solidFrom - 8; ) {
     const mid = gap(d) / 2;
     const width = gap(d) + 4.4;
     const p = drive.at(d);
@@ -218,19 +227,36 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
   for (const run of runs(0, driveFoot, (d) => gap(d) > 3.9 && !onSlab(d), slab)) {
     b.ribbon('plinth', D, run, moved(troughAt, (d) => gap(d) / 2), capped);
   }
+  const mainRef = new TrackProximityIndex(10);
+  mainRef.addSampled(0, (d) => plan.mainNorth.at(d), 0, plan.mainNorth.lengthM, 1);
+  const spurRef = new TrackProximityIndex(10);
+  spurRef.addSampled(0, (d) => plan.mainNorth.at(d), 0, plan.mainNorth.lengthM, 1);
+  spurRef.addSampled(1, (d) => drive.at(d), 0, Math.min(driveFoot, 160), 1);
+
   const clipAt: THREE.Matrix4[] = [];
   const bracketAt: THREE.Matrix4[] = [];
-  ([[D, driveFoot], [S, southFoot]] as const).forEach(([path, foot], line) => {
-    const steps = runs(0, foot, () => true)[0];
-    // Where the two tracks still overlap, one sits a hair lower so their faces do not flicker
-    const sink = (pr: Profile): Profile => pr.map(([r, u]) => [r, u - line * 0.004]);
-    for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
-      b.ribbon('plinth', path, steps, sink(plinthAt(r)), closed);
-      b.ribbon('railWeb', path, steps, sink(railWeb(r)), closed);
-      b.ribbon('railHead', path, steps, sink(railTop(r)));
-      for (let d = 0.3; d < foot; d += CLIP_SPACING_M) clipAt.push(frameAt(path, d, r, -0.098));
+  ([[D, driveFoot, mainRef, 110], [S, southFoot, spurRef, 90]] as const).forEach(([path, foot, ref, mergeM], line) => {
+    const splitD = Math.min(foot, mergeM);
+    const mergeSteps = Array.from({ length: Math.max(1, Math.ceil(splitD)) + 1 }, (_, i) => (splitD * i) / Math.max(1, Math.ceil(splitD)));
+    emitMergedMetroTrack(b, path, mergeSteps, ref);
+    if (foot > splitD + 0.1) {
+      const steps = runs(splitD, foot, () => true)[0];
+      for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+        b.ribbon('plinth', path, steps, plinthAt(r), closed);
+        b.ribbon('railWeb', path, steps, railWeb(r), closed);
+        b.ribbon('railHead', path, steps, railTop(r));
+      }
+    }
+    for (let d = 0.3; d < foot; d += CLIP_SPACING_M) {
+      const p = path.sampleAt(d);
+      for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+        if (d < splitD && nearAnyRail(ref, p.x + p.rx * r, p.z + p.rz * r, HALF_GAUGE, 0.44)) continue;
+        clipAt.push(frameAt(path, d, r, -0.098));
+      }
     }
     const open = (d: number): boolean => {
+      if (line === 0 && (d < plan.branchStartD + 8 || gap(d) <= 3.1)) return false;
+      if (line === 1 && d < 48) return false;
       const p = path.sampleAt(d);
       return plan.trackDist(p.x + p.rx * THIRD_RAIL_M, p.z + p.rz * THIRD_RAIL_M, line) > 1.9;
     };

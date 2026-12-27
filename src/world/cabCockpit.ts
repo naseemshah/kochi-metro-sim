@@ -30,6 +30,7 @@ export type CabAction =
 export interface CabState {
   notch: Notch;
   doorsOpen: boolean;
+  doorClosingAnnouncing?: boolean;
   atoActive: boolean;
   direction: 1 | -1;
   headlight: boolean;
@@ -868,7 +869,7 @@ export function buildCabCockpit(
   mesh(fasciaPatch(RIGHT_D0, RIGHT_D0 + PANEL_W, ...PANEL_V, 0.002), std({ map: keep(rightPanelTexture()), roughness: 0.55 }));
   const breakers = std({ map: keep(breakerTexture()), roughness: 0.5 });
   mesh(new THREE.PlaneGeometry(0.62, 0.78), breakers, cab, at(-0.87, 2.4, 2.155, 0, Math.PI, 0));
-  const card = desk(0.02, 0.222, 2.0605);
+  const card = desk(0.02, 0.222, 2.0615);
   mesh(new THREE.PlaneGeometry(0.17, 0.1195), std({ map: keep(timetableTexture()), roughness: 0.85 }), cab, at(card.x, card.y, card.z, -Math.PI / 2 + 0.29));
   mesh(new THREE.PlaneGeometry(0.36, 0.72), basic({ map: keep(rearDoorTexture()), color: 0xb8b8b8 }), cab, at(0, 2.52, 2.384, 0, Math.PI, 0));
 
@@ -881,10 +882,11 @@ export function buildCabCockpit(
   mesh(scrGeo, cctvMat, cab, fasciaFrame(0.325, 0.5, 0.0072));
   const cctvOverlayMesh = mesh(
     new THREE.PlaneGeometry(0.297, 0.0209),
-    basic({ map: cctvOverlayTex, transparent: true }),
+    basic({ map: cctvOverlayTex, transparent: true, depthWrite: false }),
     cab,
-    fasciaFrame(0.325, 0.5, 0.0078).multiply(at(0, 0.094, 0))
+    fasciaFrame(0.325, 0.5, 0.0082).multiply(at(0, 0.094, 0))
   );
+  cctvOverlayMesh.renderOrder = 1;
   cctvOverlayMesh.visible = false;
 
   // --- Moving parts ---
@@ -927,6 +929,14 @@ export function buildCabCockpit(
   };
   pushButton(onLeft(0.867, ROW_HIGH), 0x1fae63, { action: 'doorsOpen', label: 'Open doors', key: 'E' });
   pushButton(onLeft(0.867, ROW_LOW), 0xd9a514, { action: 'doorsClose', label: 'Close doors', key: 'E' });
+  // Small pilot LED centered between the Open and Close buttons inside the DOORS box
+  const doorLedRoot = mount(onLeft(0.867, 0.42));
+  const doorLedBezel = new THREE.CylinderGeometry(0.0082, 0.0088, 0.0035, 24);
+  doorLedBezel.rotateX(Math.PI / 2);
+  mesh(doorLedBezel, std({ color: 0x1c2226, roughness: 0.4, metalness: 0.6 }), doorLedRoot, at(0, 0, 0.0018));
+  const doorLedMat = std({ color: 0x3b1208, roughness: 0.22, emissive: 0xff451a, emissiveIntensity: 0 });
+  const doorLedDome = new THREE.SphereGeometry(0.0058, 20, 12);
+  mesh(doorLedDome, doorLedMat, doorLedRoot, at(0, 0, 0.0035).scale(new THREE.Vector3(1, 1, 0.65)));
   pushButton(onLeft(0.66, ROW_HIGH), 0x2b6fd0, { action: 'horn', label: 'Horn (hold)', key: 'H' });
   pushButton(onRight(0.56, ROW_HIGH), 0x16b3a8, { action: 'ato', label: 'Autopilot', key: 'A' });
 
@@ -944,7 +954,7 @@ export function buildCabCockpit(
     mesh(knobGeo, knobMat, knob, at(0, 0, 0.008));
     const gripMat = std({ color: 0x2b3134, roughness: 0.45, emissive: 0x2fb7b2, emissiveIntensity: 0 });
     mesh(gripGeo, gripMat, knob, at(0, 0, 0.021));
-    mesh(lineGeo, pointerMat, knob, at(0, 0.0105, 0.0279));
+    mesh(lineGeo, pointerMat, knob, at(0, 0.0105, 0.0282));
     knobs[spot.action] = knob;
     target(spot, hitGeo, root, at(0, 0, 0.012));
     register(spot, [{ mat: gripMat, base: 0, lit: 0 }]);
@@ -1066,6 +1076,9 @@ export function buildCabCockpit(
       c.press?.(c.t);
       for (const m of c.mats) m.mat.emissiveIntensity = (lit[action] ? m.lit : m.base) + (hover === action ? 0.3 : 0);
     }
+    const ledLit = Boolean(st.doorClosingAnnouncing);
+    doorLedMat.color.setHex(ledLit ? 0xff7b47 : 0x3b1208);
+    doorLedMat.emissiveIntensity = ledLit ? 3.2 : 0;
     const turn: Array<[CabAction, boolean]> = [
       ['wiper', st.wiper],
       ['headlight', st.headlight],

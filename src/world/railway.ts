@@ -4,6 +4,18 @@ import type { WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, seededRandom, type PathLike, type Profile } from './geoKit';
 import { isNight, isRain } from '../sim/weather';
+import {
+  TrackProximityIndex,
+  clippedBallastProfile,
+  evaluateMergedRail,
+  hermiteBlendLine,
+  lineTangent,
+  shapedRailProfile,
+  snapPointToLine,
+  splitActiveRuns,
+  type TangentJoin,
+} from './trackMerge';
+import type { Line } from './yardGeometry';
 
 /**
  * The Indian Railways main line that keeps the metro company: beside it from Pulinchodu to
@@ -47,6 +59,7 @@ class RailPath implements PathLike {
   readonly length: number;
   private readonly pts: { x: number; y: number; z: number; rx: number; rz: number }[] = [];
   private readonly step: number;
+  private customSampleAt: ((s: number) => { x: number; y: number; z: number; rx: number; rz: number }) | null = null;
 
   constructor(flat: number[], ground: (x: number, z: number) => number) {
     const v: THREE.Vector3[] = [];
@@ -71,7 +84,7 @@ class RailPath implements PathLike {
     }
   }
 
-  sampleAt(s: number) {
+  private baseSampleAt(s: number) {
     const f = Math.min(this.pts.length - 1, Math.max(0, s / this.step));
     const i = Math.min(this.pts.length - 2, Math.floor(f));
     const a = this.pts[i];
@@ -81,6 +94,27 @@ class RailPath implements PathLike {
     const rz = a.rz + (b.rz - a.rz) * t;
     const l = Math.hypot(rx, rz) || 1;
     return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, rx: rx / l, rz: rz / l };
+  }
+
+  sampleAt(s: number) {
+    return this.customSampleAt ? this.customSampleAt(s) : this.baseSampleAt(s);
+  }
+
+  applyTurnoutBlend(start?: TangentJoin, end?: TangentJoin): void {
+    if (!start && !end) return;
+    const baseLine: Line = {
+      name: 'rail',
+      lengthM: this.length,
+      at: (d) => {
+        const p = this.baseSampleAt(d);
+        return { ...p, yaw: Math.atan2(p.rz, -p.rx) };
+      },
+    };
+    const blended = hermiteBlendLine(baseLine, { start, end, leadM: 24 });
+    this.customSampleAt = (s) => {
+      const q = blended.at(s);
+      return { x: q.x, y: q.y, z: q.z, rx: q.rx, rz: q.rz };
+    };
   }
 
   steps(from = 0, to = this.length): number[] {
@@ -278,7 +312,36 @@ export function buildRailway(
   };
   const signs: THREE.Texture[] = [];
 
-  const lines = data.lines.map((l) => ({ path: new RailPath(l.p, ground), yard: l.y === 1 }));
+  const lines = data.lines
+    .map((l) => ({ path: new RailPath(l.p, ground), yard: l.y === 1 }))
+    .sort((a, b) => Number(a.yard) - Number(b.yard) || b.path.length - a.path.length);
+
+  // Snap branch endpoints tangentially onto parent lines before building ballast and rails
+  const snapIndex = new TrackProximityIndex(16);
+  const asLine = (p: RailPath): Line => ({
+    name: 'ir',
+    lengthM: p.length,
+    at: (d) => {
+      const q = p.sampleAt(d);
+      return { ...q, yaw: Math.atan2(q.rz, -q.rx) };
+    },
+  });
+  lines.forEach((item, idx) => {
+    const p0 = item.path.sampleAt(0);
+    const t0 = lineTangent(p0);
+    const p1 = item.path.sampleAt(item.path.length);
+    const t1 = lineTangent(p1);
+    const findEndJoin = (pt: typeof p0, dir: { tx: number; tz: number }): TangentJoin | undefined => {
+      const hit = snapIndex.nearestTrack(pt.x, pt.z, pt.rx, pt.rz, dir.tx, dir.tz);
+      if (!hit || hit.dist > 3.0) return undefined;
+      const s = snapPointToLine(asLine(lines[hit.id].path), pt.x, pt.z, 4);
+      if (s.dist > 2.6) return undefined;
+      const sign = s.tx * dir.tx + s.tz * dir.tz >= 0 ? 1 : -1;
+      return { x: s.x, y: s.y, z: s.z, tx: s.tx * sign, tz: s.tz * sign };
+    };
+    item.path.applyTurnoutBlend(findEndJoin(p0, t0), findEndJoin(p1, t1));
+    snapIndex.addSampled(idx, (d) => item.path.sampleAt(d), 0, item.path.length, 4);
+  });
   const grid = new SegmentGrid();
   const nearestS = (x: number, z: number): { s: number; d: number } => {
     let best = { s: 0, d: Infinity };
@@ -300,11 +363,11 @@ export function buildRailway(
 
   // --- Track, 200 m at a time so each piece lands in the block it is seen from ----------------------
   const BALLAST: Profile = [[-3.0, -0.1], [-1.75, RAIL_TOP - 0.17], [1.75, RAIL_TOP - 0.17], [3.0, -0.1]];
-  const railBar = (x: number): Profile => [
-    [x - 0.036, RAIL_TOP - 0.17],
-    [x - 0.036, RAIL_TOP],
-    [x + 0.036, RAIL_TOP],
-    [x + 0.036, RAIL_TOP - 0.17],
+  const RAIL_BAR_ZERO: Profile = [
+    [-0.036, RAIL_TOP - 0.17],
+    [-0.036, RAIL_TOP],
+    [0.036, RAIL_TOP],
+    [0.036, RAIL_TOP - 0.17],
   ];
   /** Room for a mast: not between two tracks, nor on a platform. */
   const mastSide = (path: RailPath, s: number): 1 | -1 | 0 => {
@@ -324,15 +387,43 @@ export function buildRailway(
       grid.add(a.x, a.z, b.x, b.z, 2.2);
     }
   }
-  for (const { path, yard } of lines) {
+  const laidIndex = new TrackProximityIndex(16);
+  lines.forEach(({ path, yard }, li) => {
     for (let from = 0; from < path.length - 0.5; from += 200) {
       const to = Math.min(path.length, from + 200);
       const mid = path.sampleAt((from + to) / 2);
       const near = nearestS(mid.x, mid.z);
       const b = blockAt(near.s);
-      const steps = path.steps(from, to);
-      b.ribbon('track', path, steps, BALLAST, { uv: [1 / 6.3, 1 / 2.4] });
-      for (const x of [-0.84, 0.84]) b.ribbon('rail', path, steps, railBar(x), { uv: [1, 0.1] });
+      const steps: number[] = [from];
+      let cur = from;
+      while (cur < to - 0.01) {
+        const p = path.sampleAt(cur);
+        const t = lineTangent(p);
+        const nearEnd = cur < 32 || path.length - cur < 32;
+        const nearOther = laidIndex.nearestTrack(p.x, p.z, p.rx, p.rz, t.tx, t.tz, li)?.dist ?? 99;
+        cur = Math.min(to, cur + (nearEnd || nearOther < 6 ? 2 : 9));
+        steps.push(cur);
+      }
+      const ballastAt = (s: number) => {
+        const p = path.sampleAt(s);
+        const t = lineTangent(p);
+        const q = laidIndex.nearestTrack(p.x, p.z, p.rx, p.rz, t.tx, t.tz, li);
+        return clippedBallastProfile(q?.lat ?? null, q?.sinAngle ?? 0, 1.75, 3.0, RAIL_TOP - 0.17, -0.1);
+      };
+      for (const run of splitActiveRuns(steps, (s) => ballastAt(s) !== null)) {
+        b.ribbon('track', path, run, (s) => ballastAt(s) ?? BALLAST, { uv: [1 / 6.3, 1 / 2.4] });
+      }
+      for (const x of [-0.84, 0.84]) {
+        const shapeAt = (s: number) => {
+          const p = path.sampleAt(s);
+          const t = lineTangent(p);
+          const q = laidIndex.nearestRail(p.x + p.rx * x, p.z + p.rz * x, p.rx, p.rz, t.tx, t.tz, 0.84, li);
+          return evaluateMergedRail(q?.lat ?? null, q?.dist ?? Infinity, q?.sinAngle ?? 0);
+        };
+        for (const run of splitActiveRuns(steps, (s) => shapeAt(s).keep)) {
+          b.ribbon('rail', path, run, (s) => shapedRailProfile(RAIL_BAR_ZERO, x, shapeAt(s)), { uv: [1, 0.1] });
+        }
+      }
       if (yard || near.d > 420) continue;
       // 25 kV overhead line: masts, cantilevers and the two wires
       const spans = Math.max(1, Math.round((to - from) / 50));
@@ -362,7 +453,8 @@ export function buildRailway(
         b.box('paint', 0.3, 0.16, 0.16, f.clone().multiply(at(X - side * 0.35, RAIL_TOP + 6.93, 0)), 0x7a3b22);
       }
     }
-  }
+    laidIndex.addSampled(li, (d) => path.sampleAt(d), 0, path.length, 3);
+  });
 
   // --- Stations -------------------------------------------------------------------------------------
   const coach = (b: GeoBatch, path: RailPath, s: number, kind: 'lhb' | 'icf') => {

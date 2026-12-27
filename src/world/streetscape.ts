@@ -533,8 +533,8 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
   const block = (b: GeoBatch, m: THREE.Matrix4, q: Block) => {
     b.box(`f${q.style}`, q.w, q.h, q.d, m.clone().multiply(at(0, q.h / 2, 0)));
     b.box('concrete', q.w + 0.5, 0.9, q.d + 0.5, m.clone().multiply(at(0, q.h + 0.3, 0)));
-    b.box('concrete', 4, 2.6, 3.4, m.clone().multiply(at(q.w * 0.2, q.h + 1.9, 0)));
-    b.box('paint', 1.5, 1.5, 1.5, m.clone().multiply(at(-q.w * 0.28, q.h + 1.4, q.d * 0.2)), 0x1b2026);
+    b.box('concrete', 4, 2.6, 3.4, m.clone().multiply(at(q.w * 0.2, q.h + 2.05, 0)));
+    b.box('paint', 1.5, 1.5, 1.5, m.clone().multiply(at(-q.w * 0.28, q.h + 1.5, q.d * 0.2)), 0x1b2026);
   };
 
   function southTurn(): THREE.Group {
@@ -587,10 +587,10 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
     for (let s = 0; s <= FLYOVER.length; s += 7) steps.push(s);
     const H = FLYOVER.half;
     b.ribbon('concrete', path, steps, [[-H, 0.02], [H, 0.02], [H, -0.55], [H - 1.6, -1.3], [-H + 1.6, -1.3], [-H, -0.55]], { closed: true });
-    b.ribbon('asphalt', path, steps, [[-H + 0.5, 0.06], [H - 0.5, 0.06]]);
-    for (const x of [-H + 0.75, H - 0.75]) b.ribbon('paint', path, steps, [[x - 0.07, 0.08], [x + 0.07, 0.08]], { color: 0xe8e6de });
+    b.ribbon('asphalt', path, steps, [[-H + 0.5, 0.07], [H - 0.5, 0.07]]);
+    for (const x of [-H + 0.75, H - 0.75]) b.ribbon('paint', path, steps, [[x - 0.07, 0.1], [x + 0.07, 0.1]], { color: 0xe8e6de });
     for (let s = 6; s < FLYOVER.length - 4; s += 9) {
-      b.ribbon('paint', path, [s, s + 3.5], [[-0.07, 0.08], [0.07, 0.08]], { color: 0xe8e6de });
+      b.ribbon('paint', path, [s, s + 3.5], [[-0.07, 0.1], [0.07, 0.1]], { color: 0xe8e6de });
     }
     for (const side of [1, -1]) {
       const x = side * (H - 0.22);

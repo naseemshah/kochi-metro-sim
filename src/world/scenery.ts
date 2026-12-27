@@ -177,11 +177,11 @@ function buildProceduralBuildings(
         wb.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
 
-      // Low concrete parapet coping wall around flat terraces (huge silhouette upgrade!)
+      // Low concrete parapet coping wall around flat terraces (starts cleanly at roof level h with zero wall overlap)
       if (roofStyle === 0 && h >= 5.5) {
         const pb = parapetBucket.pos.length / 3;
         const pH = h + 0.72;
-        parapetBucket.pos.push(x0, h - 0.1, z0, x1, h - 0.1, z1, x1, pH, z1, x0, pH, z0);
+        parapetBucket.pos.push(x0, h, z0, x1, h, z1, x1, pH, z1, x0, pH, z0);
         parapetBucket.uv.push(u0, 0, u1, 0, u1, 0.2, u0, 0.2);
         if (area >= 0) {
           parapetBucket.idx.push(pb, pb + 2, pb + 1, pb, pb + 3, pb + 2);
@@ -298,9 +298,11 @@ function buildOsmRoads(items: Array<[number, number, number, number[]]>, y: numb
         if (ax * bx + az * bz > 0.995 * Math.hypot(ax, az) * Math.hypot(bx, bz)) continue;
       }
       const b = pos.length / 3;
+      // Place bend/end caps slightly below the straight quads so overlapping join triangles are never coplanar
+      const capY = y - 0.002;
       for (let k = 0; k < 10; k++) {
         const t = (k / 10) * Math.PI * 2;
-        pos.push(flat[i * 2] + Math.cos(t) * hw, y, flat[i * 2 + 1] + Math.sin(t) * hw);
+        pos.push(flat[i * 2] + Math.cos(t) * hw, capY, flat[i * 2 + 1] + Math.sin(t) * hw);
         if (k > 1) idx.push(b, b + k, b + k - 1);
       }
     }

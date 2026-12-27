@@ -263,10 +263,6 @@ export async function loadGeoLayers(): Promise<LoadedGeoLayers | null> {
         roughnessMap: roughTex,
         roughness: 1.0,
         metalness: 0.06,
-        // Roads, grass and water lie a few centimetres above the ground: from far off they must win
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 4,
       });
       const mesh = new THREE.Mesh(geo, material);
       mesh.name = 'copernicus-worldcover-terrain';

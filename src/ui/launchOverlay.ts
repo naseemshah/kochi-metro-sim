@@ -75,6 +75,14 @@ const icon = (d: string, size = 22, width = 2.8): string =>
 /** Train names are stored in capitals, as painted on the coaches. */
 const properCase = (s: string): string => s.toLowerCase().replace(/(^|[\s-])\p{L}/gu, (c) => c.toUpperCase());
 
+const CITY_NAMES: ReadonlyArray<{ text: string; lang: string }> = [
+  { text: 'കൊച്ചി', lang: 'ml' },
+  { text: 'कोच्चि', lang: 'hi' },
+  { text: 'Kochi', lang: 'en' },
+];
+const CITY_CYCLE_MS = 2600;
+const CITY_FADE_MS = 300;
+
 /** The first screen: choose where to go and in what conditions, then start. */
 export class LaunchOverlay {
   readonly root = document.createElement('div');
@@ -85,6 +93,9 @@ export class LaunchOverlay {
   private trainset: TrainsetInfo;
   private readonly stations = new Map<string, Station>();
   private readonly tabs: Array<{ id: string; button: HTMLButtonElement; panel: HTMLElement }> = [];
+  private cityIdx = 0;
+  private cityTimer: number | null = null;
+  private cityFadeTimer: number | null = null;
 
   constructor(container: HTMLElement, private readonly opt: LaunchOptions, private readonly cb: LaunchCallbacks) {
     this.pick = { ...opt.pick };
@@ -101,6 +112,35 @@ export class LaunchOverlay {
     this.setMuted(opt.muted);
     this.setWeather(opt.weather);
     this.refreshTrip();
+    this.startCityCycle();
+  }
+
+  private startCityCycle(): void {
+    if (this.cityTimer !== null) return;
+    const el = this.q('#home-city');
+    this.cityTimer = window.setInterval(() => {
+      el.classList.add('fading');
+      if (this.cityFadeTimer !== null) window.clearTimeout(this.cityFadeTimer);
+      this.cityFadeTimer = window.setTimeout(() => {
+        this.cityFadeTimer = null;
+        this.cityIdx = (this.cityIdx + 1) % CITY_NAMES.length;
+        const next = CITY_NAMES[this.cityIdx];
+        el.textContent = next.text;
+        el.lang = next.lang;
+        el.classList.remove('fading');
+      }, CITY_FADE_MS);
+    }, CITY_CYCLE_MS);
+  }
+
+  private stopCityCycle(): void {
+    if (this.cityTimer !== null) {
+      window.clearInterval(this.cityTimer);
+      this.cityTimer = null;
+    }
+    if (this.cityFadeTimer !== null) {
+      window.clearTimeout(this.cityFadeTimer);
+      this.cityFadeTimer = null;
+    }
   }
 
   /** Adds a way to play. The row of tabs appears once there is more than one. */
@@ -150,7 +190,12 @@ export class LaunchOverlay {
   setVisible(visible: boolean): void {
     this.root.classList.toggle('hidden', !visible);
     this.backdrop.setVisible(visible);
-    if (!visible) this.q<HTMLDialogElement>('#home-controls').close();
+    if (visible) {
+      this.startCityCycle();
+    } else {
+      this.stopCityCycle();
+      this.q<HTMLDialogElement>('#home-controls').close();
+    }
   }
 
   setWeather(w: WeatherMode): void {
@@ -190,8 +235,8 @@ export class LaunchOverlay {
     return /* html */ `
       <header class="home-head">
         <div>
-          <h1>Kochi Metro</h1>
-          <div lang="ml" class="home-ml">കൊച്ചി മെട്രോ</div>
+          <h1>Metro Driving Experience</h1>
+          <div id="home-city" lang="ml" class="home-ml">കൊച്ചി</div>
         </div>
         <nav class="home-links">
           <button type="button" id="home-map">Map</button>
@@ -302,7 +347,7 @@ export class LaunchOverlay {
       ? ''
       : f.empty
         ? 'Empty train'
-        : this.nonStop && f.stops > 2
+        : this.nonStop
           ? 'Non-stop'
           : `${f.stops} stations`;
     this.q('[data-facts]').textContent = !f

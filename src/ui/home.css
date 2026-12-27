@@ -82,6 +82,10 @@
   font-size: clamp(20px, 2vw, 28px);
   line-height: 1.4;
   font-weight: 700;
+  transition: opacity 0.3s ease;
+}
+#home-city.fading {
+  opacity: 0;
 }
 .home-links {
   display: flex;
@@ -447,7 +451,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   #home-backdrop img,
-  #home-rain i::after {
+  #home-rain i::after,
+  .home-ml {
     transition: none;
   }
 }

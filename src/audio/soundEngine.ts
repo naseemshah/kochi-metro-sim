@@ -14,6 +14,14 @@ interface QueuedAnnouncement {
   kind: AnnouncementKind;
   payload: AnnouncementPayload;
   precedeWithDoorChime: boolean;
+  englishOnly: boolean;
+  onComplete?: () => void;
+}
+
+export interface AnnouncementOptions {
+  precedeWithDoorChime?: boolean;
+  englishOnly?: boolean;
+  onComplete?: () => void;
 }
 
 /**
@@ -39,6 +47,8 @@ export class SoundEngine {
   private horn: HeldHorn | null = null;
   private hornBus: GainNode | null = null;
   private whistleBus: StereoPannerNode | null = null;
+  private doorAudioBuf: Promise<AudioBuffer | null> | null = null;
+  private doorSrc: AudioBufferSourceNode | null = null;
 
   // Strict single-channel FIFO PA queue
   private paQueue: QueuedAnnouncement[] = [];
@@ -376,12 +386,42 @@ export class SoundEngine {
     void this.playCleanBell('pa');
   }
 
-  playDoorBeep(opening: boolean): void {
+  playDoorBeep(_opening: boolean): void {
+    this.playDoorSound();
+  }
+
+  /** Plays the door opening/closing audio clip independently of the PA announcement queue. */
+  playDoorSound(): void {
     if (this.muted) return;
-    const key = opening ? 'chime_open' : 'chime_close';
-    const token = this.paAbortToken;
-    void this.playAudioFile(key, token).then((ok) => {
-      if (!ok) void this.playCleanBell(opening ? 'door_open' : 'door_close');
+    if (!this.ctx || !this.masterGain) {
+      const audio = new Audio('/audio/doors-opening.mp3');
+      audio.volume = 0.88;
+      void audio.play().catch(() => {});
+      return;
+    }
+    const ctx = this.ctx;
+    const out = this.masterGain;
+    if (!this.doorAudioBuf) {
+      this.doorAudioBuf = fetch('/audio/doors-opening.mp3')
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+        .then((buf) => ctx.decodeAudioData(buf))
+        .catch(() => null);
+    }
+    void this.doorAudioBuf.then((buf) => {
+      if (!buf || this.muted) return;
+      try {
+        this.doorSrc?.stop();
+      } catch {
+        // ignore if already ended
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(out);
+      src.onended = () => {
+        if (this.doorSrc === src) this.doorSrc = null;
+      };
+      this.doorSrc = src;
+      src.start();
     });
   }
 
@@ -398,9 +438,14 @@ export class SoundEngine {
     kind: AnnouncementKind,
     station?: StationData,
     side: 'left' | 'right' = 'right',
-    precedeWithDoorChime = false
+    options: boolean | AnnouncementOptions = false
   ): void {
-    if (this.langMode === 'off') return;
+    const opts: AnnouncementOptions =
+      typeof options === 'boolean' ? { precedeWithDoorChime: options } : options;
+    if (this.langMode === 'off') {
+      opts.onComplete?.();
+      return;
+    }
     const payload = buildAnnouncement(kind, station, side);
 
     // Prevent stale queued announcements from piling up:
@@ -411,10 +456,23 @@ export class SoundEngine {
     // Avoid duplicating identical announcement already at tail of queue
     const last = this.paQueue[this.paQueue.length - 1];
     if (last && last.payload.customAudioKey === payload.customAudioKey) {
+      if (opts.onComplete) {
+        const prev = last.onComplete;
+        last.onComplete = () => {
+          prev?.();
+          opts.onComplete?.();
+        };
+      }
       return;
     }
 
-    this.paQueue.push({ kind, payload, precedeWithDoorChime });
+    this.paQueue.push({
+      kind,
+      payload,
+      precedeWithDoorChime: Boolean(opts.precedeWithDoorChime),
+      englishOnly: Boolean(opts.englishOnly),
+      onComplete: opts.onComplete,
+    });
     if (!this.paPlaying) {
       void this.drainPaQueue();
     }
@@ -427,7 +485,7 @@ export class SoundEngine {
 
     while (this.paQueue.length > 0 && token === this.paAbortToken) {
       const item = this.paQueue.shift()!;
-      const { kind, payload, precedeWithDoorChime } = item;
+      const { kind, payload, precedeWithDoorChime, englishOnly, onComplete } = item;
 
       // Update live trilingual caption strictly when THIS clip actually begins speaking!
       this.onCaption?.(payload);
@@ -446,21 +504,21 @@ export class SoundEngine {
           await new Promise((r) => window.setTimeout(r, 80));
         }
 
-        // 2. Play pre-made neural trilingual MP3 file when available
+        // 2. Play pre-made neural trilingual MP3 file when available (unless English-only requested)
         let playedFile = false;
-        if (this.langMode === 'trilingual') {
+        if (this.langMode === 'trilingual' && !englishOnly) {
           playedFile = await this.playAudioFile(payload.customAudioKey, token);
           if (token !== this.paAbortToken) break;
         }
 
-        // 3. Fallback to browser Web Speech (for English-only mode or missing MP3)
+        // 3. Fallback to browser Web Speech (for English-only mode, English-only cues, or missing MP3)
         if (!playedFile && typeof window !== 'undefined' && 'speechSynthesis' in window) {
           if (kind === 'next' || kind === 'arriving' || kind === 'welcome') {
             await this.playCleanBell('pa');
             if (token !== this.paAbortToken) break;
           }
           const segments =
-            this.langMode === 'english'
+            englishOnly || this.langMode === 'english'
               ? payload.segments.filter((s) => s.lang === 'en-IN')
               : payload.segments;
           for (const seg of segments) {
@@ -484,10 +542,13 @@ export class SoundEngine {
             });
           }
         }
-      } else {
+      } else if (!onComplete) {
         // Still pace captions cleanly when muted
         await new Promise((r) => window.setTimeout(r, 3200));
       }
+
+      if (token !== this.paAbortToken) break;
+      onComplete?.();
 
       // Natural 550ms breathing pause between consecutive announcements
       if (this.paQueue.length > 0 && token === this.paAbortToken) {

@@ -35,7 +35,8 @@ export interface SceneRig {
     midPose: SplinePose,
     speedMs: number,
     /** Puts the camera at the driver's eye; used in cab mode. */
-    placeInCab: (camera: THREE.PerspectiveCamera) => void
+    placeInCab: (camera: THREE.PerspectiveCamera) => void,
+    towing?: boolean
   ) => void;
   resize: () => void;
   dispose: () => void;
@@ -728,7 +729,8 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     leadPose: SplinePose,
     midPose: SplinePose,
     speedMs: number,
-    placeInCab: (camera: THREE.PerspectiveCamera) => void
+    placeInCab: (camera: THREE.PerspectiveCamera) => void,
+    towing = false
   ): void {
     const modeChanged = mode !== currentCamMode;
     currentCamMode = mode;
@@ -743,18 +745,20 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     }
 
     if (mode === 'chase') {
-      const backDist = 42;
-      const sideBias = 11.5;
-      const height = 13.5;
+      const ref = towing ? leadPose : midPose;
+      const backDist = towing ? 86 : 42;
+      const sideBias = towing ? 16 : 11.5;
+      const height = towing ? 13.5 : 13.5;
       const targetPos = new THREE.Vector3(
-        midPose.x - midPose.tx * backDist + midPose.rx * sideBias,
-        midPose.y + height,
-        midPose.z - midPose.tz * backDist + midPose.rz * sideBias
+        ref.x - ref.tx * backDist + ref.rx * sideBias,
+        ref.y + height,
+        ref.z - ref.tz * backDist + ref.rz * sideBias
       );
+      const lookBack = towing ? 58 : 16;
       const targetLook = new THREE.Vector3(
-        leadPose.x - leadPose.tx * 16,
-        leadPose.y + 2.2,
-        leadPose.z - leadPose.tz * 16
+        leadPose.x - leadPose.tx * lookBack,
+        leadPose.y + 2.0,
+        leadPose.z - leadPose.tz * lookBack
       );
       if (!camInitialized || modeChanged) {
         camPos.copy(targetPos);

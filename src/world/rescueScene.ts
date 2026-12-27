@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { isNight } from '../sim/weather';
 import { COUPLED_GAP_M, failedNoseS, type RescueTrack } from '../sim/rescueTrack';
 import type { TrainsetInfo, WeatherMode } from '../types';
+import { COACH_LAYOUT, HALF_BOGIE_M } from './corridor';
 import { GeoBatch, at, disposeGroup, frameAt } from './geoKit';
 import { noseZ, type MetroTrainKit } from './metroTrain';
 
@@ -92,6 +93,62 @@ export function buildRescueScene(kit: MetroTrainKit, info: TrainsetInfo, track: 
 
   // ---- staff and signal, one mesh for each material
   const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 });
+  // ---- visible rigid rescue tow bar + hazard collar + brake hoses connecting the two trains ----
+  const towGroup = new THREE.Group();
+  const towBeamMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.4,
+    metalness: 0.25,
+    emissive: 0x7a4200,
+    emissiveIntensity: 0.45,
+  });
+  const towMetalMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.48,
+    metalness: 0.55,
+  });
+  const towBaseSpan = 1.86;
+  const towBatch = new GeoBatch();
+  // Main high-visibility safety-amber rigid drawbar shaft spanning the full coupling gap
+  towBatch.box('beam', 0.36, 0.24, towBaseSpan, at(0, 0.04, 0), 0xffb81c);
+  // Wide top warning plate + elevated anti-climber safety bridge so it clears the viaduct parapet wall
+  towBatch.box('beam', 0.56, 0.12, towBaseSpan * 0.86, at(0, 0.24, 0), 0xff9f1a);
+  towBatch.box('beam', 0.44, 0.1, towBaseSpan * 0.72, at(0, 0.38, 0), 0xffc833);
+  // End coupler pockets/yokes locking into both train noses + vertical chrome locking pins
+  for (const sz of [-1, 1]) {
+    const z = sz * (towBaseSpan * 0.36);
+    towBatch.box('metal', 0.52, 0.42, 0.34, at(0, 0.1, z), 0x22272a);
+    towBatch.box('beam', 0.62, 0.12, 0.18, at(0, 0.34, z), 0xff9f1a);
+    towBatch.box('metal', 0.09, 0.52, 0.09, at(0, 0.18, z), 0xd8dfe3);
+  }
+  // Centre locking sleeve with dark housing and safety-yellow striker collars
+  towBatch.box('metal', 0.48, 0.38, 0.36, at(0, 0.12, 0), 0x181c1f);
+  for (const z of [-0.21, 0.21]) towBatch.box('beam', 0.52, 0.38, 0.09, at(0, 0.14, z), 0xffc833);
+  towBatch.box('metal', 0.1, 0.54, 0.1, at(0, 0.18, 0), 0xe2e8f0);
+  // Twin sagging pneumatic brake & control jumper hoses flanking the drawbar, looping up to anti-climber level
+  const segs = 5;
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < segs; i++) {
+      const t0 = i / segs - 0.5;
+      const t1 = (i + 1) / segs - 0.5;
+      const y0 = 0.26 - 0.18 * (1 - (2 * t0) ** 2);
+      const y1 = 0.26 - 0.18 * (1 - (2 * t1) ** 2);
+      towBatch.beam(
+        'beam',
+        new THREE.Vector3(side * 0.42, y0, t0 * towBaseSpan * 0.88),
+        new THREE.Vector3(side * 0.42, y1, t1 * towBaseSpan * 0.88),
+        0.06,
+        0.06,
+        side === 1 ? 0xe11d48 : 0xff6b1a
+      );
+    }
+  }
+  const towGeos = towBatch.geometries(true);
+  if (towGeos.get('beam')) towGroup.add(new THREE.Mesh(towGeos.get('beam')!, towBeamMat));
+  if (towGeos.get('metal')) towGroup.add(new THREE.Mesh(towGeos.get('metal')!, towMetalMat));
+  towGroup.visible = false;
+  group.add(towGroup);
+
   const staff = new GeoBatch();
   for (const p of STAFF) staffFigure(staff, frameAt(path, track.failedS + p.ahead, p.side, 0.02, p.turn));
   const crew = new THREE.Group();
@@ -125,11 +182,29 @@ export function buildRescueScene(kit: MetroTrainKit, info: TrainsetInfo, track: 
 
   let halo = 0.9;
   let towing = false;
+  const towEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const towAnchorPlayer = new THREE.Vector3();
+  const towAnchorFailed = new THREE.Vector3();
+  const towOffset = new THREE.Vector3();
+
   function update(f: RescueFrame | null): void {
     group.visible = !!f;
     if (!f) return;
     towing = !!f.trip.tow;
-    failed.place(path, failedNoseS(track, f.trip, f.s), 1);
+    const failedS = failedNoseS(track, f.trip, f.s);
+    failed.place(path, failedS, 1);
+    towGroup.visible = towing;
+    if (towing) {
+      const pPlayer = path.bogiePose(f.s - COACH_LAYOUT[2].centre, HALF_BOGIE_M);
+      towEuler.set(-pPlayer.pitch, pPlayer.yaw, 0);
+      towAnchorPlayer.copy(towOffset.set(0, 0.78, -10.85).applyEuler(towEuler)).add(pPlayer);
+      const pFailed = path.bogiePose(failedS - COACH_LAYOUT[0].centre, HALF_BOGIE_M);
+      towEuler.set(-pFailed.pitch, pFailed.yaw, 0);
+      towAnchorFailed.copy(towOffset.set(0, 0.78, 10.85).applyEuler(towEuler)).add(pFailed);
+      towGroup.position.addVectors(towAnchorPlayer, towAnchorFailed).multiplyScalar(0.5);
+      towGroup.lookAt(towAnchorPlayer);
+      towGroup.scale.set(1, 1, Math.max(0.5, towAnchorPlayer.distanceTo(towAnchorFailed) / towBaseSpan));
+    }
     const lit = f.elapsedSec % 1.1 < 0.6;
     lampMat.color.setHex(lit ? 0xffa826 : 0x3a2204);
     haloMat.opacity = lit ? halo : 0;
@@ -157,8 +232,9 @@ export function buildRescueScene(kit: MetroTrainKit, info: TrainsetInfo, track: 
     dispose: () => {
       failed.dispose();
       disposeGroup(crew);
+      disposeGroup(towGroup);
       for (const x of [lampGeo, lens]) x.dispose();
-      for (const x of [lampMat, haloMat, paint, ...signals.flatMap((s) => s.lights)]) x.dispose();
+      for (const x of [lampMat, haloMat, paint, towBeamMat, towMetalMat, ...signals.flatMap((s) => s.lights)]) x.dispose();
       haloTex.dispose();
     },
   };

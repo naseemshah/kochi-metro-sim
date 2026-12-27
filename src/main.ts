@@ -1705,7 +1705,7 @@ async function bootstrap(): Promise<void> {
       );
       rig.camera.lookAt(midPose.x, midPose.y + 2.5, midPose.z + 6);
     } else {
-      rig.updateCamera(cameraMode, frameDt, leadPose, midPose, sim.speedMs, placeInCab);
+      rig.updateCamera(cameraMode, frameDt, leadPose, midPose, sim.speedMs, placeInCab, Boolean(trip.tow));
     }
     freeCam?.();
     train3d.cab.syncLight(rig.camera);

@@ -64,6 +64,8 @@ export interface TrainSystem {
     input: TrainUpdateInput,
     spline: TrackSpline
   ) => void;
+  /** Pre-compiles shaders for the live CCTV render target behind the loading screen. */
+  prewarmCctv: (renderer: THREE.WebGLRenderer, scene: THREE.Scene, spline: TrackSpline, s: number) => void;
   dispose: () => void;
 }
 
@@ -464,6 +466,48 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     cctvOverlayTex.needsUpdate = true;
   }
 
+  function aimCctvCam(spline: TrackSpline, s: number, override?: { from: THREE.Vector3; look: THREE.Vector3 }): void {
+    const camPose = spline.sampleAt(Math.max(12, s - 2.0));
+    const lookPose = spline.sampleAt(Math.max(0, s - 42.0));
+    // Mount CCTV on the right platform overhang looking back down the flank of the train + commuters!
+    cctvCam.position.set(
+      camPose.x + camPose.rx * 2.55,
+      camPose.y + 3.15,
+      camPose.z + camPose.rz * 2.55
+    );
+    cctvCam.lookAt(
+      lookPose.x + lookPose.rx * 1.9,
+      lookPose.y + 1.85,
+      lookPose.z + lookPose.rz * 1.9
+    );
+    if (override) {
+      cctvCam.position.copy(override.from);
+      cctvCam.lookAt(override.look);
+    }
+  }
+
+  function renderToCctvTarget(renderer: THREE.WebGLRenderer, scene: THREE.Scene, compileFirst = false): void {
+    // Temporarily reveal lead coach exterior & hide cab overlay during CCTV render pass!
+    const prevCabVis = cab.group.visible;
+    const prevLeadVis = lead.visible;
+    cab.group.visible = false;
+    lead.visible = true;
+
+    const prevTarget = renderer.getRenderTarget();
+    const prevShadow = renderer.shadowMap.autoUpdate;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.setRenderTarget(cctvRT);
+    if (compileFirst) renderer.compile(scene, cctvCam);
+    renderer.clear();
+    renderer.render(scene, cctvCam);
+    renderer.setRenderTarget(prevTarget);
+    renderer.shadowMap.autoUpdate = prevShadow;
+
+    // Restore visibility
+    cab.group.visible = prevCabVis;
+    lead.visible = prevLeadVis;
+  }
+
   /**
    * Renders a REAL live 3D platform CCTV feed from a camera mounted beside the lead coach
    * looking back down the platform (real articulated commuters, open doors, yellow edge, signs!).
@@ -490,47 +534,19 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     lastCctvRender = input.elapsedSec;
 
     updateCctvOverlay(input);
-    const camPose = spline.sampleAt(Math.max(12, input.s - 2.0));
-    const lookPose = spline.sampleAt(Math.max(0, input.s - 42.0));
-    // Mount CCTV on the right platform overhang looking back down the flank of the train + commuters!
-    cctvCam.position.set(
-      camPose.x + camPose.rx * 2.55,
-      camPose.y + 3.15,
-      camPose.z + camPose.rz * 2.55
-    );
-    cctvCam.lookAt(
-      lookPose.x + lookPose.rx * 1.9,
-      lookPose.y + 1.85,
-      lookPose.z + lookPose.rz * 1.9
-    );
-    if (input.camera) {
-      cctvCam.position.copy(input.camera.from);
-      cctvCam.lookAt(input.camera.look);
-    }
-
-    // Temporarily reveal lead coach exterior & hide cab overlay during CCTV render pass!
-    const prevCabVis = cab.group.visible;
-    cab.group.visible = false;
-    lead.visible = true;
-
-    const prevTarget = renderer.getRenderTarget();
-    const prevShadow = renderer.shadowMap.autoUpdate;
-    renderer.shadowMap.autoUpdate = false;
-    renderer.setRenderTarget(cctvRT);
-    renderer.clear();
-    renderer.render(scene, cctvCam);
-    renderer.setRenderTarget(prevTarget);
-    renderer.shadowMap.autoUpdate = prevShadow;
-
-    // Restore cab view visibility
-    cab.group.visible = prevCabVis;
-    lead.visible = !prevCabVis;
+    aimCctvCam(spline, input.s, input.camera);
+    renderToCctvTarget(renderer, scene);
 
     if (cctvScreenMat.map !== cctvRT.texture) {
       cctvScreenMat.map = cctvRT.texture;
       cctvScreenMat.needsUpdate = true;
     }
     cctvOverlayMesh.visible = true;
+  }
+
+  function prewarmCctv(renderer: THREE.WebGLRenderer, scene: THREE.Scene, spline: TrackSpline, s: number): void {
+    aimCctvCam(spline, s);
+    renderToCctvTarget(renderer, scene, true);
   }
 
   function setTrainset(info: TrainsetInfo): void {
@@ -629,6 +645,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     setWeather,
     update,
     renderLiveCctv,
+    prewarmCctv,
     dispose,
   };
 }

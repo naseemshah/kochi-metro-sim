@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { existsSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CHALLENGES, MEDAL_TOTAL, SOURCES, challenge, nextChallenge } from '../registry';
 import { ChallengeStore } from '../store';
@@ -60,6 +62,14 @@ describe('the list of challenges', () => {
     for (const c of CHALLENGES) {
       const next = nextChallenge(c.id);
       if (next) expect(challenge(next.id).play).toBeTruthy();
+    }
+  });
+
+  it('gives every challenge a card image in public/challenges', () => {
+    for (const c of CHALLENGES) {
+      const file = resolve(process.cwd(), 'public', 'challenges', `${c.id}.webp`);
+      expect(existsSync(file), file).toBe(true);
+      expect(statSync(file).size, file).toBeGreaterThan(1024);
     }
   });
 });

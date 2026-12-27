@@ -30,7 +30,7 @@ import type { NorthRoad } from './northRoad';
 import { INNER_LANE_M, LANE_GAP_M, createTrafficFlow } from './traffic';
 import type { PeriyarSystem } from './periyar';
 import { buildInfillBuildings } from './infillBuildings';
-import { buildVegetation } from './vegetation';
+import { buildVegetation, type FoliageTextures } from './vegetation';
 import { isNight, isRain } from '../sim/weather';
 
 export interface OsmCorridorData {
@@ -73,6 +73,7 @@ export interface SceneryKit {
   lampPole: THREE.MeshStandardMaterial;
   lampBulb: THREE.MeshStandardMaterial;
   props: Record<'tank' | 'penthouse' | 'ac', { geo: THREE.BufferGeometry; mat: THREE.Material }>;
+  foliage: FoliageTextures;
 }
 
 const CHUNK_SIZE_M = 500;
@@ -1079,6 +1080,7 @@ export function buildScenery(
     mainRoad: mainRoadMat, majorRoad: osmMajorRoadMat, minorRoad: osmMinorRoadMat, walls: bldgWallMats, terrace: roofMat,
     tiles: tileRoofMat, parapet: parapetMat, water: waterMat, lampPole: lampPoleMat, lampBulb: lampBulbMat,
     props: { tank: { geo: tankGeo, mat: tankMat }, penthouse: { geo: penthouseGeo, mat: penthouseMat }, ac: { geo: acGeo, mat: acMat } },
+    foliage: vegetation.textures,
   };
   return { group, update, setWeather, setChunkRadius, setKeepOut, dispose, aiTrains, kit };
 }

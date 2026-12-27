@@ -23,6 +23,8 @@ export interface ChallengeHost {
   startRun: (setup: RunSetup, startIdx: number, doorsOpen: boolean) => void;
   /** Puts the train where a part of a run begins. */
   startPart: (at: PartStart) => void;
+  /** Moves the train back smoothly after a soft bump without ending the run. */
+  reposition: (s: number, message: string) => void;
   /** Stops the clock and the train. */
   freeze: () => void;
   showWeather: (w: WeatherMode) => void;
@@ -194,6 +196,10 @@ export class ChallengeController {
     return this.playing ? this.run!.rules.hint?.(ctx) : undefined;
   }
 
+  sightM(ctx: RulesContext): number | null {
+    return this.playing ? this.run!.rules.sightM?.(ctx) ?? null : null;
+  }
+
   say(text: string): void {
     this.hud.say(text);
   }
@@ -208,6 +214,11 @@ export class ChallengeController {
     if (typeof status === 'object' && 'checkpoint' in status) {
       r.checkpoint = { idx: status.checkpoint, doorsOpen: false, state: r.rules.save() };
       r.fails = 0;
+      return;
+    }
+    if (typeof status === 'object' && 'resetS' in status) {
+      this.host.reposition(status.resetS, status.message);
+      this.hud.say(status.message);
       return;
     }
     r.over = true;

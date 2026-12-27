@@ -94,6 +94,8 @@ export interface PhysicsInput {
   maxS: number;
   /** Set while another train with no brakes of its own is coupled on: the part of each notch that is left. */
   towShare?: number;
+  /** Scales dry service braking (e.g. damp rail); defaults to monsoon factor when wet, else 1. */
+  brakeFactor?: number;
 }
 
 export function createInitialPhysicsState(startS: number): PhysicsState {
@@ -125,13 +127,14 @@ export function createInitialPhysicsState(startS: number): PhysicsState {
 }
 
 /** Acceleration (m/s²) each master controller notch asks for, before any physical limit. */
-export function notchDemand(notch: Notch, monsoon: boolean): number {
+export function notchDemand(notch: Notch, monsoon: boolean, brakeFactor?: number): number {
   const c = TRAIN_CONSTANTS;
   if (notch > 0) return c.maxAccelMs2 * (notch === 1 ? 0.36 : notch === 2 ? 0.68 : 1.0);
   if (notch === 0) return 0;
   if (notch === -4) return -c.emergencyBrakeMs2 * (monsoon ? 0.88 : 1.0);
   const frac = notch === -1 ? 0.34 : notch === -2 ? 0.67 : 1.0;
-  return -c.maxServiceBrakeMs2 * frac * (monsoon ? c.monsoonBrakeFactor : 1.0);
+  const bf = brakeFactor ?? (monsoon ? c.monsoonBrakeFactor : 1.0);
+  return -c.maxServiceBrakeMs2 * frac * bf;
 }
 
 /** Most acceleration the motors can give at this speed: constant force, then constant power. */
@@ -171,9 +174,11 @@ export function stepPhysics(state: PhysicsState, input: PhysicsInput, dt: number
 
   // ---- 1. Demand -------------------------------------------------------------------------
   const emergency = input.notch === -4;
-  let target = emergency ? notchDemand(-4, input.monsoon) : (input.demandMs2 ?? notchDemand(input.notch, input.monsoon));
+  let target = emergency
+    ? notchDemand(-4, input.monsoon, input.brakeFactor)
+    : (input.demandMs2 ?? notchDemand(input.notch, input.monsoon, input.brakeFactor));
   if (state.doorsOpen && target > 0) target = 0; // door / traction interlock
-  if (input.atpIntervention) target = Math.min(target, notchDemand(-3, input.monsoon));
+  if (input.atpIntervention) target = Math.min(target, notchDemand(-3, input.monsoon, input.brakeFactor));
 
   // Holding brake: keeps a stopped train still on any gradient until traction is asked for.
   if (state.speedMs <= 0.03 && target <= 0) {

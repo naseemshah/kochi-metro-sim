@@ -34,6 +34,8 @@ export interface StoryShot {
   cue?: 'ferry-leaves';
   /** The train stands on one of the rescue's two tracks instead; `trainS` is then a place on it. */
   on?: 'rescueOut' | 'rescueTow';
+  /** Optional dawn sight distance in metres for pre-dawn story shots. */
+  sightM?: number;
 }
 
 /** Tracks made for the challenges alone. */
@@ -90,6 +92,12 @@ export interface RunSetup {
   weather: WeatherMode;
   /** The run begins at the platform with the doors open. */
   doorsOpen: boolean;
+  /** Skip intermediate stops on the route. */
+  nonStop?: boolean;
+  /** Run without passengers or platform boarding. */
+  empty?: boolean;
+  /** Scale dry service braking (e.g. damp rail); defaults to 1. */
+  brakeFactor?: number;
 }
 
 export interface ChallengeResult {
@@ -127,7 +135,9 @@ export type RulesStatus =
   /** A part has begun, with the train still moving. */
   | { checkpoint: number }
   /** A scene, and then a part that begins elsewhere. */
-  | { scene: string; then: number };
+  | { scene: string; then: number }
+  /** Soft bump / reset: stop and reposition the train without ending the run. */
+  | { resetS: number; message: string };
 
 /** The rules of one run. All state lives in what `save` returns, so a checkpoint is a plain copy. */
 export interface ChallengeRules {
@@ -154,6 +164,8 @@ export interface ChallengeRules {
   signalClear?(id: string): boolean;
   /** Where the last checkpoint is, if not where its part begins. */
   checkpointName?(): string | null;
+  /** Sight distance (m) for pre-dawn runs, or null when unrestricted. */
+  sightM?(ctx: RulesContext): number | null;
   /** Leaves out the leg from the last checkpoint, at a price. */
   pass?(): void;
   hud(ctx: RulesContext): ChallengeHudState;

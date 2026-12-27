@@ -60,8 +60,8 @@ export interface ViaductSystem {
   /** Builds and drops detail around the viewpoint. Call every frame with the train's chainage. */
   update: (worldS: number, budget?: number) => void;
   updateSignals: LineSigns['update'];
-  /** Called with every piece of full-detail viaduct as it is built, before it is shown. */
-  onChunkBuilt: (fn: (piece: THREE.Group, fromS: number, toS: number) => void) => void;
+  /** Called with every piece of full-detail viaduct as it is built, before it is shown. May yield. */
+  onChunkBuilt: (fn: (piece: THREE.Group, fromS: number, toS: number) => void | Generator<void, void>) => void;
   dispose: () => void;
 }
 
@@ -457,7 +457,7 @@ export function buildViaduct(
   }
 
   // --- Full detail -----------------------------------------------------------------------------
-  function buildNear(from: number, to: number): THREE.Group {
+  function* buildNearSteps(from: number, to: number): Generator<void, THREE.Group> {
     const b = new GeoBatch();
     for (const sec of sections(from, to)) {
       const steps = ribbonSteps(spline, sec.from, sec.to);
@@ -501,6 +501,7 @@ export function buildViaduct(
         b.ribbon('third', line, steps, thirdCover(inner * THIRD_RAIL_M), { closed: true, offset: off });
         b.ribbon('railHead', line, steps, contactRail(inner * THIRD_RAIL_M), { closed: true, offset: off });
       }
+      yield;
     }
     for (const p of piers) if ((p.s >= from || from === 0) && p.s < to) addPier(b, p, false);
     if (TRUSS_BRIDGE.from >= from && TRUSS_BRIDGE.from < to) addTruss(b);
@@ -508,6 +509,7 @@ export function buildViaduct(
       const [a, z] = [Math.max(from, x.from), Math.min(to, x.to)];
       if (z > a) addCrossoverRails(b, x.path, a, z, [line, oppositeLine]);
     }
+    yield;
     return b.build(mats, ['railHead', 'cable', 'lamp', 'deck']);
   }
 
@@ -632,26 +634,85 @@ export function buildViaduct(
     brackets.instanceMatrix.needsUpdate = true;
   }
 
-  let chunkBuilt: ((piece: THREE.Group, fromS: number, toS: number) => void) | null = null;
+  let chunkBuilt: ((piece: THREE.Group, fromS: number, toS: number) => void | Generator<void, void>) | null = null;
+  let building: { chunk: Chunk; piece: THREE.Group | null; work: Generator<void, void> } | null = null;
+
+  function* buildChunkJob(c: Chunk, jobRef: { piece: THREE.Group | null }): Generator<void, void> {
+    const piece = yield* buildNearSteps(c.from, c.to);
+    jobRef.piece = piece;
+    const hook = chunkBuilt?.(piece, c.from, c.to);
+    if (hook) yield* hook;
+  }
+
+  function finishSync(c: Chunk): void {
+    const jobRef: { piece: THREE.Group | null } = { piece: null };
+    const work = buildChunkJob(c, jobRef);
+    while (!work.next().done) {
+      // synchronous flush for boot / jumps
+    }
+    c.near = jobRef.piece!;
+    group.add(c.near);
+    c.far.visible = false;
+  }
+
   function update(worldS: number, budget = 1): void {
     placeFastenings(worldS);
-    let left = budget;
     const ordered = chunks
       .map((c) => ({ c, d: Math.max(0, c.from - worldS, worldS - c.to) }))
       .sort((p, q) => p.d - q.d);
+
     for (const { c, d } of ordered) {
-      if (d < NEAR_RANGE_M && !c.near && left > 0) {
-        c.near = buildNear(c.from, c.to);
-        chunkBuilt?.(c.near, c.from, c.to);
-        group.add(c.near);
-        left--;
-      } else if (c.near && d > NEAR_RANGE_M + 200) {
-        group.remove(c.near);
-        disposeGroup(c.near);
-        c.near = null;
+      if (d > NEAR_RANGE_M + 200) {
+        if (building?.chunk === c) {
+          if (building.piece) disposeGroup(building.piece);
+          building = null;
+        }
+        if (c.near) {
+          group.remove(c.near);
+          disposeGroup(c.near);
+          c.near = null;
+        }
+        c.far.visible = true;
       }
-      c.far.visible = !c.near;
     }
+
+    if (budget > 1) {
+      if (building) {
+        while (!building.work.next().done) {
+          // drain active job
+        }
+        building.chunk.near = building.piece!;
+        group.add(building.chunk.near);
+        building.chunk.far.visible = false;
+        building = null;
+        budget--;
+      }
+      for (const { c, d } of ordered) {
+        if (d < NEAR_RANGE_M && !c.near && budget > 0) {
+          finishSync(c);
+          budget--;
+        }
+        c.far.visible = !c.near;
+      }
+      return;
+    }
+
+    const deadline = performance.now() + 2.5;
+    do {
+      if (!building) {
+        const next = ordered.find(({ c, d }) => d < NEAR_RANGE_M && !c.near);
+        if (!next) break;
+        const job = { chunk: next.c, piece: null as THREE.Group | null, work: null as unknown as Generator<void, void> };
+        job.work = buildChunkJob(next.c, job);
+        building = job;
+      }
+      if (building.work.next().done) {
+        building.chunk.near = building.piece!;
+        group.add(building.chunk.near);
+        building.chunk.far.visible = false;
+        building = null;
+      }
+    } while (performance.now() < deadline);
   }
 
   const signs = buildLineSigns(spline, stations, mats.galv);
@@ -688,6 +749,8 @@ export function buildViaduct(
   }
 
   function dispose(): void {
+    if (building?.piece) disposeGroup(building.piece);
+    building = null;
     for (const c of chunks) {
       disposeGroup(c.far);
       if (c.near) disposeGroup(c.near);

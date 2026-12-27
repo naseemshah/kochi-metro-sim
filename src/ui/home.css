@@ -378,9 +378,28 @@
   flex: 10 1 210px;
   min-width: 0;
   min-height: 122px;
-  padding: 14px 18px 8px;
+  padding: 12px 16px 8px;
+  border: 2px solid transparent;
   border-radius: 10px;
   background: #eef5f5;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+.home-group:hover {
+  border-color: var(--teal);
+}
+#home .home-ch-link {
+  display: inline;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: 400;
+  text-align: left;
+}
+#home .home-ch-link:hover {
+  color: var(--teal);
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 .home-group i {
   display: inline-block;

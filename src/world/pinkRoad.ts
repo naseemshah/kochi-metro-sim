@@ -41,10 +41,19 @@ export const BLUE_LAND_M = 445;
 export const givenUpByBlue = (c: number): number => (c < 640 || c > 1500 ? 0 : Math.min(130, 14 + (c - 640) * 0.8));
 
 const given = Array.from({ length: 108 }, (_, i) => ({ c: 640 + i * 8, p: PINK_CENTRE[150 + 640 + i * 8] }));
+let gx0 = Infinity, gx1 = -Infinity, gz0 = Infinity, gz1 = -Infinity;
+for (const { p } of given) {
+  if (p.x < gx0) gx0 = p.x;
+  if (p.x > gx1) gx1 = p.x;
+  if (p.z < gz0) gz0 = p.z;
+  if (p.z > gz1) gz1 = p.z;
+}
+const GIVEN_PAD = 140;
 
 /** Whether a spot, with `margin` metres round it, lies on ground the Pink Line dresses. */
 export function isPinkLand(x: number, z: number, distToBlue: number, margin = 0): boolean {
   if (distToBlue > BLUE_LAND_M + margin) return true;
+  if (x < gx0 - GIVEN_PAD || x > gx1 + GIVEN_PAD || z < gz0 - GIVEN_PAD || z > gz1 + GIVEN_PAD) return false;
   return given.some(({ c, p }) => Math.hypot(p.x - x, p.z - z) < givenUpByBlue(c) - margin);
 }
 

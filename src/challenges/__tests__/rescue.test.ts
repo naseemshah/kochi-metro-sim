@@ -107,6 +107,7 @@ function drive(p: Person, random = reds(...REDS[0])) {
       part = status.checkpoint;
       continue;
     }
+    if (!('scene' in status)) continue;
     part = status.then;
     visited.push(part);
     begin = rules.start(part);

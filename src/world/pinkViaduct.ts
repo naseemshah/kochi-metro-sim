@@ -36,7 +36,7 @@ import {
 } from './trackShapes';
 import { BLADE_M, buildSwitchPoints } from './switchPoints';
 import { addCrossoverRails, stepsOutside } from './viaduct';
-import { cutViaductForTracks, type Line } from './yardGeometry';
+import { cutViaductForTracks, cutViaductForTracksSteps, type Line } from './yardGeometry';
 import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
 
 export interface PinkViaduct {
@@ -47,6 +47,7 @@ export interface PinkViaduct {
   isNear: (x: number, z: number, margin: number) => boolean;
   /** Opens the Blue Line's edge walls where the two pink tracks leave its deck. */
   openViaduct: (piece: THREE.Object3D, fromS: number, toS: number) => void;
+  openViaductSteps: (piece: THREE.Object3D, fromS: number, toS: number) => Generator<void, void>;
   /** `c` is the chainage of the viewpoint; far below zero when the train is nowhere near. */
   update: (c: number, budget?: number) => void;
   /** Points of the Infopark-bound track at JLN Stadium: 0 set for Aluva, 1 for Infopark. */
@@ -573,6 +574,10 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     openViaduct: (piece, fromS, toS) => {
       if (toS < cutRange[0] || fromS > cutRange[1]) return;
       cutViaductForTracks(piece, blue, cutLines, cutRange);
+    },
+    openViaductSteps: function* (piece, fromS, toS) {
+      if (toS < cutRange[0] || fromS > cutRange[1]) return;
+      yield* cutViaductForTracksSteps(piece, blue, cutLines, cutRange);
     },
     update: (c, budget) => {
       points.group.visible = Math.abs(c - toeC) < 500;

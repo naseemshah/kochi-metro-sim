@@ -162,19 +162,28 @@ export function insidePolygon(x: number, z: number, poly: Array<{ x: number; z: 
  * they are small, then those inside the train's clearance are removed. Only the edge of the deck
  * (more than `EDGE_M` from its centre) is touched, so rails, track bed and walkway stay whole.
  */
-export function cutViaductForTracks(root: THREE.Object3D, main: TrackSpline, lines: Line[], fwdRange: [number, number]): number {
+/**
+ * Incremental generator version of `cutViaductForTracks`, yielding periodically so large cuts can be
+ * spread across frames without stalling.
+ */
+export function* cutViaductForTracksSteps(
+  root: THREE.Object3D,
+  main: TrackSpline,
+  lines: Line[],
+  fwdRange: [number, number]
+): Generator<void, number> {
   const EDGE_M = 3.95;
   const HALF_CLEAR_M = 2.05;
   /** A strip of edge wall this close to two depot tracks is standing between them. */
   const BETWEEN_M = 3.6;
+  const CELL = 12;
   const deck: Array<{ x: number; z: number; rx: number; rz: number }> = [];
   for (let s = fwdRange[0]; s <= fwdRange[1]; s += main.stepM) {
     const p = main.sampleAt(s);
     const off = -main.getTrackCentreAt(s) / 2;
     deck.push({ x: p.x + p.rx * off, z: p.z + p.rz * off, rx: p.rx, rz: p.rz });
   }
-  const track: LinePose[] = [];
-  const perLine: LinePose[][] = [];
+  const track: Array<{ p: LinePose; lineIdx: number }> = [];
   const box = new THREE.Box3();
   const lateral = (x: number, z: number): number => {
     let best = Infinity;
@@ -188,57 +197,117 @@ export function cutViaductForTracks(root: THREE.Object3D, main: TrackSpline, lin
     }
     return best > 900 ? Infinity : lat;
   };
-  for (const l of lines) {
-    const own: LinePose[] = [];
-    perLine.push(own);
+  let minTrackY = Infinity;
+  let maxTrackY = -Infinity;
+  lines.forEach((l, lineIdx) => {
     for (let d = 0; d <= l.lengthM; d += 1) {
       const p = l.at(d);
       // Only the stretch where the depot track is still on or near the main deck matters
       const lat = lateral(p.x, p.z);
       if (lat < 8) {
-        track.push(p);
-        own.push(p);
+        track.push({ p, lineIdx });
+        minTrackY = Math.min(minTrackY, p.y);
+        maxTrackY = Math.max(maxTrackY, p.y);
         box.expandByPoint(new THREE.Vector3(p.x, p.y, p.z));
       }
     }
-  }
+  });
   if (track.length === 0) return 0;
   box.expandByVector(new THREE.Vector3(3, 5, 3));
+  const minCutY = minTrackY - 0.28;
+  const maxCutY = maxTrackY + 4.6;
 
+  // Spatial hash of track points for O(1) nearTrack and mustGo lookups
+  const grid = new Map<number, Array<{ p: LinePose; lineIdx: number }>>();
+  const cellKey = (ix: number, iz: number): number => (ix + 32768) * 65536 + (iz + 32768);
+  for (const item of track) {
+    const k = cellKey(Math.floor(item.p.x / CELL), Math.floor(item.p.z / CELL));
+    let bucket = grid.get(k);
+    if (!bucket) {
+      bucket = [];
+      grid.set(k, bucket);
+    }
+    bucket.push(item);
+  }
+
+  const lineCount = lines.length;
   const mustGo = (x: number, y: number, z: number): boolean => {
     if (x < box.min.x || x > box.max.x || z < box.min.z || z > box.max.z) return false;
+    if (y <= minCutY || y >= maxCutY) return false;
     let best = Infinity;
     let bp: LinePose | null = null;
-    for (const p of track) {
-      const d2 = (p.x - x) ** 2 + (p.z - z) ** 2;
-      if (d2 < best) {
-        best = d2;
-        bp = p;
+    let seenMask = 0;
+    const m2 = BETWEEN_M * BETWEEN_M;
+    const ix0 = Math.floor((x - BETWEEN_M) / CELL);
+    const ix1 = Math.floor((x + BETWEEN_M) / CELL);
+    const iz0 = Math.floor((z - BETWEEN_M) / CELL);
+    const iz1 = Math.floor((z + BETWEEN_M) / CELL);
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const bucket = grid.get(cellKey(ix, iz));
+        if (!bucket) continue;
+        for (const item of bucket) {
+          const p = item.p;
+          const d2 = (p.x - x) ** 2 + (p.z - z) ** 2;
+          if (d2 < best) {
+            best = d2;
+            bp = p;
+          }
+          if (d2 < m2) seenMask |= 1 << item.lineIdx;
+        }
       }
     }
     if (!bp) return false;
     if (best > HALF_CLEAR_M * HALF_CLEAR_M) {
-      if (perLine.length < 2) return false;
-      const m2 = BETWEEN_M * BETWEEN_M;
-      if (!perLine.every((l) => l.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < m2))) return false;
+      if (lineCount < 2 || seenMask !== (1 << lineCount) - 1) return false;
     }
     return y > bp.y - 0.28 && y < bp.y + 4.6 && lateral(x, z) > EDGE_M;
   };
 
   /** Quick test: could any of this box lie in a train's way? */
-  const nearTrack = (b: THREE.Box3): boolean =>
-    track.some(
-      (p) =>
+  const nearTrack = (b: THREE.Box3): boolean => {
+    const ix0 = Math.floor((b.min.x - BETWEEN_M) / CELL);
+    const ix1 = Math.floor((b.max.x + BETWEEN_M) / CELL);
+    const iz0 = Math.floor((b.min.z - BETWEEN_M) / CELL);
+    const iz1 = Math.floor((b.max.z + BETWEEN_M) / CELL);
+    if ((ix1 - ix0 + 1) * (iz1 - iz0 + 1) <= 16) {
+      for (let ix = ix0; ix <= ix1; ix++) {
+        for (let iz = iz0; iz <= iz1; iz++) {
+          const bucket = grid.get(cellKey(ix, iz));
+          if (!bucket) continue;
+          for (const { p } of bucket) {
+            if (
+              p.x > b.min.x - BETWEEN_M && p.x < b.max.x + BETWEEN_M &&
+              p.z > b.min.z - BETWEEN_M && p.z < b.max.z + BETWEEN_M &&
+              b.max.y > p.y - 0.28
+            ) return true;
+          }
+        }
+      }
+      return false;
+    }
+    return track.some(
+      ({ p }) =>
         p.x > b.min.x - BETWEEN_M && p.x < b.max.x + BETWEEN_M &&
         p.z > b.min.z - BETWEEN_M && p.z < b.max.z + BETWEEN_M &&
         b.max.y > p.y - 0.28
     );
+  };
 
   let removed = 0;
   const v = new THREE.Vector3();
   const m4 = new THREE.Matrix4();
+  const meshBox = new THREE.Box3();
+  const triBox = new THREE.Box3();
+  const A = new THREE.Vector3();
+  const B = new THREE.Vector3();
+  const C = new THREE.Vector3();
   root.updateMatrixWorld(true);
-  root.traverse((o) => {
+
+  const objects: THREE.Object3D[] = [];
+  root.traverse((o) => objects.push(o));
+
+  for (const o of objects) {
     if (o instanceof THREE.InstancedMesh) {
       for (let i = 0; i < o.count; i++) {
         o.getMatrixAt(i, m4);
@@ -249,38 +318,65 @@ export function cutViaductForTracks(root: THREE.Object3D, main: TrackSpline, lin
           removed++;
         }
       }
-      return;
+      continue;
     }
-    if (!(o instanceof THREE.Mesh)) return;
+    if (!(o instanceof THREE.Mesh)) continue;
     const geo = o.geometry as THREE.BufferGeometry;
     const index = geo.getIndex();
-    if (!index) return;
-    geo.computeBoundingBox();
-    if (!geo.boundingBox!.clone().applyMatrix4(o.matrixWorld).intersectsBox(box)) return;
+    if (!index) continue;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    meshBox.copy(geo.boundingBox!).applyMatrix4(o.matrixWorld);
+    if (!meshBox.intersectsBox(box) || meshBox.max.y <= minCutY || meshBox.min.y >= maxCutY) continue;
 
-    // Vertex records hold every attribute back to back, so new vertices can be interpolated
+    // Read directly from typed arrays; only allocate extra midpoint storage if subdivided.
     const names = Object.keys(geo.attributes);
-    const sizes = names.map((n) => geo.attributes[n].itemSize);
-    const data = names.map((n) => Array.from(geo.attributes[n].array as Float32Array));
+    const attrs = names.map((n) => geo.attributes[n]);
+    const sizes = attrs.map((a) => a.itemSize);
+    const srcArrays = attrs.map((a) => a.array as ArrayLike<number>);
     const posI = names.indexOf('position');
-    const world = (i: number): THREE.Vector3 =>
-      new THREE.Vector3(data[posI][i * 3], data[posI][i * 3 + 1], data[posI][i * 3 + 2]).applyMatrix4(o.matrixWorld);
+    const srcCount = attrs[posI].count;
+    const extra: number[][] = names.map(() => []);
+    let extraCount = 0;
+
+    const readComp = (arrIdx: number, vertIdx: number, comp: number): number =>
+      vertIdx < srcCount
+        ? srcArrays[arrIdx][vertIdx * sizes[arrIdx] + comp]
+        : extra[arrIdx][(vertIdx - srcCount) * sizes[arrIdx] + comp];
+
+    const world = (i: number, out: THREE.Vector3): THREE.Vector3 =>
+      out.set(readComp(posI, i, 0), readComp(posI, i, 1), readComp(posI, i, 2)).applyMatrix4(o.matrixWorld);
+
     const midpoint = (a: number, b: number): number => {
-      const n = data[posI].length / 3;
-      data.forEach((arr, k) => {
-        for (let c = 0; c < sizes[k]; c++) arr.push((arr[a * sizes[k] + c] + arr[b * sizes[k] + c]) / 2);
-      });
-      return n;
+      const idx = srcCount + extraCount++;
+      for (let k = 0; k < names.length; k++) {
+        const s = sizes[k];
+        const e = extra[k];
+        for (let c = 0; c < s; c++) e.push((readComp(k, a, c) + readComp(k, b, c)) * 0.5);
+      }
+      return idx;
     };
+
     const keep: number[] = [];
     let cutHere = 0;
-    const triBox = new THREE.Box3();
     const visit = (a: number, b: number, c: number, depth: number): void => {
-      const A = world(a);
-      const B = world(b);
-      const C = world(c);
-      triBox.setFromPoints([A, B, C]);
-      if (!triBox.intersectsBox(box) || !nearTrack(triBox)) {
+      world(a, A);
+      world(b, B);
+      world(c, C);
+      triBox.min.set(Math.min(A.x, B.x, C.x), Math.min(A.y, B.y, C.y), Math.min(A.z, B.z, C.z));
+      triBox.max.set(Math.max(A.x, B.x, C.x), Math.max(A.y, B.y, C.y), Math.max(A.z, B.z, C.z));
+      if (
+        triBox.max.y <= minCutY ||
+        triBox.min.y >= maxCutY ||
+        !triBox.intersectsBox(box) ||
+        !nearTrack(triBox)
+      ) {
+        keep.push(a, b, c);
+        return;
+      }
+      const mx = (A.x + B.x + C.x) / 3;
+      const mz = (A.z + B.z + C.z) / 3;
+      const r2 = Math.max((A.x - mx) ** 2 + (A.z - mz) ** 2, (B.x - mx) ** 2 + (B.z - mz) ** 2, (C.x - mx) ** 2 + (C.z - mz) ** 2);
+      if (lateral(mx, mz) + Math.sqrt(r2) + 0.35 < EDGE_M) {
         keep.push(a, b, c);
         return;
       }
@@ -304,17 +400,37 @@ export function cutViaductForTracks(root: THREE.Object3D, main: TrackSpline, lin
         }
         return;
       }
-      if (mustGo((A.x + B.x + C.x) / 3, (A.y + B.y + C.y) / 3, (A.z + B.z + C.z) / 3)) cutHere++;
+      if (mustGo(mx, (A.y + B.y + C.y) / 3, mz)) cutHere++;
       else keep.push(a, b, c);
     };
-    for (let i = 0; i < index.count; i += 3) visit(index.getX(i), index.getX(i + 1), index.getX(i + 2), 0);
-    if (cutHere === 0) return;
+
+    for (let i = 0; i < index.count; i += 3) {
+      visit(index.getX(i), index.getX(i + 1), index.getX(i + 2), 0);
+      if ((i / 3) % 256 === 255) yield;
+    }
+    if (cutHere === 0) continue;
     removed += cutHere;
-    names.forEach((n, k) => geo.setAttribute(n, new THREE.Float32BufferAttribute(data[k], sizes[k])));
+    names.forEach((n, k) => {
+      const s = sizes[k];
+      const merged = new Float32Array((srcCount + extraCount) * s);
+      const src = srcArrays[k];
+      for (let j = 0; j < srcCount * s; j++) merged[j] = src[j];
+      if (extraCount > 0) merged.set(extra[k], srcCount * s);
+      geo.setAttribute(n, new THREE.Float32BufferAttribute(merged, s));
+    });
     geo.setIndex(keep);
     geo.computeBoundingSphere();
-  });
+    yield;
+  }
   return removed;
+}
+
+export function cutViaductForTracks(root: THREE.Object3D, main: TrackSpline, lines: Line[], fwdRange: [number, number]): number {
+  const g = cutViaductForTracksSteps(root, main, lines, fwdRange);
+  for (;;) {
+    const r = g.next();
+    if (r.done) return r.value;
+  }
 }
 
 /** Levels the terrain mesh under a polygon, easing back to the natural ground outside it. */

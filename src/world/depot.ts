@@ -27,7 +27,7 @@ import type { TrackMaterials } from './trackShapes';
 import { buildTrainWash } from './trainWash';
 import { buildYardSpur } from './yardSpur';
 import { isNight, isRain } from '../sim/weather';
-import { Bucket, cutViaductForTracks, flattenTerrain, insidePolygon, type Line, type LinePose } from './yardGeometry';
+import { Bucket, cutViaductForTracks, cutViaductForTracksSteps, flattenTerrain, insidePolygon, type Line, type LinePose } from './yardGeometry';
 import {
   TrackProximityIndex,
   clippedBallastProfile,
@@ -63,6 +63,7 @@ export interface DepotSystem {
   fitIntoWorld: (scene: THREE.Object3D, viaduct: THREE.Object3D) => void;
   /** Opens the edge wall in a piece of viaduct built later, if the turnout runs through it. */
   openViaduct: (piece: THREE.Object3D, fromS: number, toS: number) => void;
+  openViaductSteps: (piece: THREE.Object3D, fromS: number, toS: number) => Generator<void, void>;
   update: (f: DepotFrame) => void;
   setWeather: (mode: WeatherMode) => void;
   dispose: () => void;
@@ -956,6 +957,11 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     flattenTerrain(scene, fence);
   }
 
+  function* openViaductSteps(piece: THREE.Object3D, fromS: number, toS: number): Generator<void, void> {
+    if (toS < cutRange[0] || fromS > cutRange[1]) return;
+    yield* cutViaductForTracksSteps(piece, main, [drive, south], cutRange);
+  }
+
   function openViaduct(piece: THREE.Object3D, fromS: number, toS: number): void {
     if (toS < cutRange[0] || fromS > cutRange[1]) return;
     cutViaductForTracks(piece, main, [drive, south], cutRange);
@@ -969,5 +975,5 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     textures.forEach((t) => t.dispose());
   }
 
-  return { group, exclusionZones, fitIntoWorld, openViaduct, update, setWeather, dispose };
+  return { group, exclusionZones, fitIntoWorld, openViaduct, openViaductSteps, update, setWeather, dispose };
 }

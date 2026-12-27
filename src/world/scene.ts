@@ -22,6 +22,8 @@ export interface SceneRig {
   weather: WeatherMode;
   applyWeather: (mode: WeatherMode) => void;
   applyLiveWeather: (info: LiveWeatherInfo) => void;
+  /** Dawn visibility override for First Train Out (120..300 m), or null to restore weather. */
+  setDawnSight: (sightM: number | null) => void;
   applyGraphics: (g: GraphicsSettings) => void;
   attachTerrain: (geo: LoadedGeoLayers, spline: TrackSpline, cut?: (material: THREE.Material) => void, corridor?: GroundCorridor) => void;
   updateEnvironment: (dt: number, focusPos: THREE.Vector3, elapsedSec: number) => void;
@@ -555,27 +557,78 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       for (const q of Array.isArray(m) ? m : [m]) if (q.visible) (q.transparent ? seeThrough : solid).add(q);
     });
 
-    // The slices overlap by a hair, so that no gap shows between them
-    show(seeThrough, false);
-    slice(near, SLICE_M + 0.01, 0, 0.5);
-    show(seeThrough, true);
-    scene.background = null; // A background colour would wipe what is there
-    renderer.autoClear = false;
-    renderer.shadowMap.autoUpdate = false;
-    slice(SLICE_M - 0.01, far, 0.5, 1);
-    show(solid, false);
-    slice(near, SLICE_M + 0.01, 0, 0.5);
-    show(solid, true);
-
-    seeThrough.clear();
-    solid.clear();
-    gl.depthRange(0, 1);
-    renderer.autoClear = true;
-    renderer.shadowMap.autoUpdate = shadows;
-    scene.background = background;
+    const prevMatrixAuto = scene.matrixWorldAutoUpdate;
+    scene.updateMatrixWorld();
+    scene.matrixWorldAutoUpdate = false;
+    try {
+      // The slices overlap by a hair, so that no gap shows between them
+      show(seeThrough, false);
+      slice(near, SLICE_M + 0.01, 0, 0.5);
+      show(seeThrough, true);
+      scene.background = null; // A background colour would wipe what is there
+      renderer.autoClear = false;
+      renderer.shadowMap.autoUpdate = false;
+      slice(SLICE_M - 0.01, far, 0.5, 1);
+      show(solid, false);
+      slice(near, SLICE_M + 0.01, 0, 0.5);
+      show(solid, true);
+    } finally {
+      seeThrough.clear();
+      solid.clear();
+      gl.depthRange(0, 1);
+      renderer.autoClear = true;
+      renderer.shadowMap.autoUpdate = shadows;
+      scene.matrixWorldAutoUpdate = prevMatrixAuto;
+      scene.background = background;
+    }
     camera.near = near;
     camera.far = far;
     camera.updateProjectionMatrix();
+  }
+
+  let dawnSightM: number | null = null;
+  const DAWN_FOG_DARK = new THREE.Color('#1c2c3a');
+  const DAWN_FOG_LIGHT = new THREE.Color('#667b8a');
+  const DAWN_ZENITH_DARK = new THREE.Color('#0c1b33');
+  const DAWN_ZENITH_LIGHT = new THREE.Color('#2a5586');
+  const DAWN_HORIZON_DARK = new THREE.Color('#283b4a');
+  const DAWN_HORIZON_LIGHT = new THREE.Color('#8ba0ad');
+  const DAWN_SUN_DARK = new THREE.Color('#8ca8c7');
+  const DAWN_SUN_LIGHT = new THREE.Color('#ffd3ae');
+
+  function setDawnSight(sightM: number | null): void {
+    if (sightM === null) {
+      if (dawnSightM !== null) {
+        dawnSightM = null;
+        applyWeather(weather);
+      }
+      return;
+    }
+    dawnSightM = sightM;
+    const t = Math.max(0, Math.min(1, (sightM - 120) / (300 - 120)));
+    skyUniforms.uSunDir.value.set(0.76, 0.05 + 0.14 * t, 0.38).normalize();
+    skyUniforms.uZenithTint.value.copy(DAWN_ZENITH_DARK).lerp(DAWN_ZENITH_LIGHT, t);
+    skyUniforms.uHorizonTint.value.copy(DAWN_HORIZON_DARK).lerp(DAWN_HORIZON_LIGHT, t);
+    skyUniforms.uCloudCover.value = 0.62 - 0.14 * t;
+    skyUniforms.uCloudDark.value = 0.52 - 0.28 * t;
+    skyUniforms.uTurbidity.value = 1.6;
+    skyUniforms.uNightAmt.value = 0.68 - 0.52 * t;
+    skyUniforms.uRainAmt.value = 0;
+
+    fog.color.copy(DAWN_FOG_DARK).lerp(DAWN_FOG_LIGHT, t);
+    fog.density = 1.732 / Math.max(40, sightM);
+
+    hemiLight.color.set('#5a7a96').lerp(new THREE.Color('#bfd6e4'), t);
+    hemiLight.groundColor.set('#18242b').lerp(new THREE.Color('#34463d'), t);
+    hemiLight.intensity = 0.48 + 0.44 * t;
+    sunLight.color.copy(DAWN_SUN_DARK).lerp(DAWN_SUN_LIGHT, t);
+    sunLight.intensity = 0.22 + 0.78 * t;
+    fillLight.color.set('#285a68').lerp(new THREE.Color('#66aab6'), t);
+    fillLight.intensity = 0.22 + 0.2 * t;
+
+    stars.visible = t < 0.25;
+    rainMesh.visible = false;
+    renderer.toneMappingExposure = 1.12 - 0.06 * t;
   }
 
   function applyLiveWeather(info: LiveWeatherInfo): void {
@@ -780,6 +833,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     },
     applyWeather,
     applyLiveWeather,
+    setDawnSight,
     applyGraphics,
     attachTerrain,
     updateEnvironment,

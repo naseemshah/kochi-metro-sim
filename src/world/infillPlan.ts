@@ -177,7 +177,8 @@ function makeCounter(src: InfillSource, radius: number): (x: number, z: number) 
   };
 }
 
-export function planInfill(src: InfillSource): InfillBuilding[] {
+/** Incremental generator version of `planInfill`, yielding periodically so frames stay short. */
+export function* planInfillSteps(src: InfillSource): Generator<void, InfillBuilding[]> {
   const out: InfillBuilding[] = [];
   const cover = src.sampleLandCover;
   if (!cover) return out;
@@ -277,6 +278,7 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
         line = setback;
       }
     }
+    yield;
   }
 
   const houseKind = (h: number, s: number): InfillKind => {
@@ -309,6 +311,7 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
   for (const [hint, width, major, line] of src.osm?.roads ?? []) {
     roadId++;
     if (major || width > 8) continue;
+    if (roadId % 40 === 0) yield;
     for (let k = 0; k + 3 < line.length; k += 2) {
       const dx = line[k + 2] - line[k];
       const dz = line[k + 3] - line[k + 1];
@@ -348,7 +351,9 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
   const rows = Math.floor((reachM - 36) / 19);
   const plots = Array.from({ length: Math.ceil((lineEnd - 20) / 19) - 1 }, (_, i) => i + 1);
   for (let i = 0; i * 19 > spline.startM + 20; i--) plots.push(i);
-  for (const i of plots) {
+  for (let plotIdx = 0; plotIdx < plots.length; plotIdx++) {
+    const i = plots[plotIdx];
+    if (plotIdx > 0 && plotIdx % 35 === 0) yield;
     for (const side of [-1, 1]) {
       for (let r = 0; r <= rows; r++) {
         const j = side * (r + 1);
@@ -378,4 +383,12 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
     }
   }
   return out;
+}
+
+export function planInfill(src: InfillSource): InfillBuilding[] {
+  const g = planInfillSteps(src);
+  for (;;) {
+    const r = g.next();
+    if (r.done) return r.value;
+  }
 }

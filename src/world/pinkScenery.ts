@@ -11,10 +11,11 @@ import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
 import { GeoBatch, disposeGroup, type PathLike } from './geoKit';
 import { buildInfillBuildings, type InfillSystem } from './infillBuildings';
+import { planInfillSteps } from './infillPlan';
 import { addPinkFlyover } from './pinkFlyover';
 import { PINK_CELL_M } from './pinkGround';
 import { buildPinkLandmarks, type PinkLandmarks } from './pinkLandmarks';
-import { planPinkLine, type PinkCorridorData, type PinkPlan } from './pinkPlan';
+import { planPinkLineSteps, type PinkCorridorData, type PinkPlan } from './pinkPlan';
 import { PINK_FLYOVER_C, PINK_ROAD } from './pinkRoad';
 import { buildPinkTraffic, type PinkTraffic } from './pinkTraffic';
 import { buildFlatPolygons, buildProceduralBuildings, type GeomBucket, type SceneryKit } from './scenery';
@@ -91,6 +92,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
   const wallMats = kit.walls.map(painted);
   const terraceMat = painted(kit.terrace);
   let world: World | null = null;
+  let prepareWork: Generator<void, void> | null = null;
   let loading: Promise<void> | null = null;
   let weather: WeatherMode = 'day';
   let radius = 3;
@@ -103,7 +105,9 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
         if (!r.ok) throw new Error(`${opts.dataUrl}: ${r.status}`);
         return r.json() as Promise<PinkCorridorData>;
       })
-      .then(prepare)
+      .then((data) => {
+        if (!world && !prepareWork) prepareWork = prepareSteps(data);
+      })
       .catch((err) => {
         console.warn('Surroundings of the Pink Line could not be loaded; the ground stays plain', err);
         loading = null;
@@ -111,11 +115,14 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
     return loading;
   }
 
-  function prepare(data: PinkCorridorData): void {
-    const plan = planPinkLine({ data, blue: opts.blue, heightAt, sampleLandCover: opts.sampleLandCover });
+  function* prepareSteps(data: PinkCorridorData): Generator<void, void> {
+    const plan = yield* planPinkLineSteps({ data, blue: opts.blue, heightAt, sampleLandCover: opts.sampleLandCover });
     const { land, flyover } = plan;
     // Its footprints go into the index, so it has to come before anything is planted
-    const infill = buildInfillBuildings(plan.infill);
+    const plannedInfill = yield* planInfillSteps(plan.infill);
+    yield;
+    const infill = buildInfillBuildings(plan.infill, plannedInfill);
+    yield;
     const nearPier = (c: number): boolean => {
       const off = (((c - 606) % 25) + 25) % 25;
       return Math.min(off, 25 - off) < 2.3;
@@ -129,6 +136,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
       groundY: 0.03,
       lush: () => 1.3,
       seed: 5,
+      textures: kit.foliage,
       median: {
         centreOffset: 0,
         halfWidth: PINK_ROAD.medianHalf - 0.2,
@@ -136,6 +144,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
         isClear: (c) => c > PINK_ROAD.from && c < PINK_ROAD.to - 60 && !nearPier(c) && !PINK_STOPS.some((st) => Math.abs(st.c - c) < 60),
       },
     });
+    yield;
     const street = buildStreetscape(land, opts.stations.map((st) => ({ ...st, s: opts.cAt(st.s) })), {
       roadHalf: PINK_ROAD.half,
       heightAt,
@@ -149,7 +158,9 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
       },
     };
     const traffic = buildPinkTraffic(road, PINK_ROAD.from + 30, PINK_ROAD.to - 20, { length: flyover.length, sampleAt: flyover.sampleAt }, PINK_FLYOVER_C);
+    yield;
     const landmarks = buildPinkLandmarks(plan, heightAt);
+    yield;
     const fb = new GeoBatch();
     addPinkFlyover(fb, flyover, heightAt);
     const deck = fb.build(site.mats, ['lamp']);
@@ -408,18 +419,36 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
   function update(c: number, dt: number, elapsedSec: number, camera: THREE.Camera, atOnce = false): void {
     // From a Blue Line train the first houses show some way before the junction
     const wanted = c > -1300;
-    group.visible = wanted && !!world;
     if (!wanted) {
+      group.visible = false;
       if (chunks.size) for (const i of [...chunks.keys()]) dropChunk(i);
       return;
     }
-    if (!world) return void load();
-    const w = world;
+    if (!world && !prepareWork) {
+      group.visible = false;
+      void load();
+      return;
+    }
+    const end = performance.now() + (atOnce ? Infinity : 3);
+    if (!world && prepareWork) {
+      do {
+        if (prepareWork.next().done) {
+          prepareWork = null;
+          break;
+        }
+      } while (performance.now() < end);
+      if (!world || !atOnce) {
+        group.visible = Boolean(world);
+        return;
+      }
+    }
+    group.visible = true;
+    const w = world!;
     const cur = Math.floor(Math.max(0, c) / CHUNK_M);
     const [lo, hi] = [Math.max(1, cur - radius), Math.min(Math.floor((PINK_END_C - 1) / CHUNK_M), cur + radius)];
     for (const i of [...chunks.keys()]) if (i < lo || i > hi) dropChunk(i);
     const bare = !chunks.has(Math.max(1, cur));
-    const end = performance.now() + (atOnce ? Infinity : bare || building?.index === cur ? 12 : 3);
+    const chunkEnd = atOnce ? Infinity : c > 0 && (bare || building?.index === cur) ? performance.now() + 8 : end;
     do {
       if (!building) {
         let next: number | null = null;
@@ -430,7 +459,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
         building = { index: next, work: createChunk(w, next) };
       }
       if (building.work.next().done) building = null;
-    } while (performance.now() < end);
+    } while (performance.now() < chunkEnd);
     if (atOnce) {
       w.infill.flush();
       w.vegetation.flush(camera);
@@ -457,6 +486,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
   }
 
   function dispose(): void {
+    prepareWork = null;
     for (const i of [...chunks.keys()]) dropChunk(i);
     if (world) {
       world.infill.dispose();

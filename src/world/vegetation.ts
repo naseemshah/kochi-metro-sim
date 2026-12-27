@@ -23,6 +23,12 @@ import {
 } from './vegPlacement';
 import { isRain } from '../sim/weather';
 
+export interface FoliageTextures {
+  atlas: THREE.DataTexture;
+  detail: THREE.CanvasTexture;
+  noise: THREE.DataTexture;
+}
+
 export interface VegetationOptions {
   spline: TrackSpline;
   /** ESA WorldCover class at a spot. Without it everything counts as grassland. */
@@ -44,11 +50,15 @@ export interface VegetationOptions {
   groundReach?: number;
   /** Plant growth by chainage. */
   lush?: (s: number) => number;
+  /** Reused foliage textures from another VegetationSystem so they are only drawn once. */
+  textures?: FoliageTextures;
 }
 
 export interface VegetationSystem {
   /** Grass and plants; add it to the scene once. */
   group: THREE.Group;
+  /** Foliage textures created for (or shared with) this system. */
+  readonly textures: FoliageTextures;
   /** Queues the stretch and returns its ground, to be added to the scene by the caller. */
   buildChunk(from: number, to: number): THREE.Group;
   disposeChunk(g: THREE.Group): void;
@@ -275,9 +285,13 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
   const group = new THREE.Group();
   group.name = 'vegetation';
 
-  const atlas = makeFoliageAtlas();
-  const detail = makeGroundDetailTexture();
-  const noise = makeNoiseTexture();
+  const ownTextures = !opts.textures;
+  const textures: FoliageTextures = opts.textures ?? {
+    atlas: makeFoliageAtlas(),
+    detail: makeGroundDetailTexture(),
+    noise: makeNoiseTexture(),
+  };
+  const { atlas, detail, noise } = textures;
   const plants = buildPlantLibrary();
 
   const shared: Uniforms = {
@@ -828,13 +842,15 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
     grassMat.dispose();
     groundMat.dispose();
     plants.dispose();
-    atlas.dispose();
-    detail.dispose();
-    noise.dispose();
+    if (ownTextures) {
+      atlas.dispose();
+      detail.dispose();
+      noise.dispose();
+    }
     group.clear();
     group.removeFromParent();
   }
 
   setWeather('day');
-  return { group, buildChunk, disposeChunk, update, setWeather, setDensity, flush, dispose };
+  return { group, textures, buildChunk, disposeChunk, update, setWeather, setDensity, flush, dispose };
 }

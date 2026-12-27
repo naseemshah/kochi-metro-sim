@@ -145,8 +145,8 @@ function patch(material: THREE.Material, key: string, uniforms: Record<string, T
   material.customProgramCacheKey = () => `infill-${key}`;
 }
 
-export function buildInfillBuildings(source: InfillSource): InfillSystem {
-  const buildings = planInfill(source).sort((a, b) => a.s - b.s);
+export function buildInfillBuildings(source: InfillSource, preplanned?: InfillBuilding[]): InfillSystem {
+  const buildings = (preplanned ? [...preplanned] : planInfill(source)).sort((a, b) => a.s - b.s);
   const group = new THREE.Group();
   group.name = 'infill-buildings';
 

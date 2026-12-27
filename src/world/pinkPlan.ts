@@ -96,7 +96,15 @@ export function blueDistance(blue: TrackSpline): (x: number, z: number) => numbe
   return (x, z) => {
     if (Math.hypot(x - home.x, z - home.z) > 2600) return 1e4;
     let d = Infinity;
-    for (let i = 0; i < near.length; i += 2) d = Math.min(d, (near[i] - x) ** 2 + (near[i + 1] - z) ** 2);
+    for (let i = 0; i < near.length; i += 2) {
+      const dx = near[i] - x;
+      const dx2 = dx * dx;
+      if (dx2 < d) {
+        const dz = near[i + 1] - z;
+        const d2 = dx2 + dz * dz;
+        if (d2 < d) d = d2;
+      }
+    }
     return Math.sqrt(d);
   };
 }
@@ -281,10 +289,12 @@ export const PINK_INFILL: InfillProfile = {
 
 const COVER = [30, 60, 10, 20, 60];
 
-export function planPinkLine(src: PinkPlanSource): PinkPlan {
+/** Incremental generator version of `planPinkLine`, yielding periodically so frames stay short. */
+export function* planPinkLineSteps(src: PinkPlanSource): Generator<void, PinkPlan> {
   const { data, heightAt } = src;
   const land = buildLandSpline(heightAt);
   const distToBlue = blueDistance(src.blue);
+  yield;
   const sites = planSites(data);
   const taken = new Set(PINK_SITES.flatMap((s) => [s.way ?? 0, ...(s.also ?? [])]));
   const flyover = planFlyover(data.flyover, heightAt);
@@ -295,17 +305,25 @@ export function planPinkLine(src: PinkPlanSource): PinkPlan {
       deck.push(p.x + p.rx * side * (flyover.half + 1.5), p.z + p.rz * side * (flyover.half + 1.5));
     }
   }
+  yield;
   const plots = sites.map((b) => boxCorners(b, 1.5));
-  const buildings = data.buildings.filter((b) => !taken.has(b[4]) && !plots.some((p) => overlap(p, b[3])) && !overlap(deck, b[3]));
-
+  const buildings: PinkCorridorData['buildings'] = [];
   const footprints = createFootprintIndex();
   // Tiled roofs overhang their walls by about half a metre
-  for (const b of buildings) footprints.addPolygon(b[3], 0.5);
+  for (let i = 0; i < data.buildings.length; i++) {
+    const b = data.buildings[i];
+    if (!taken.has(b[4]) && !plots.some((p) => overlap(p, b[3])) && !overlap(deck, b[3])) {
+      buildings.push(b);
+      footprints.addPolygon(b[3], 0.5);
+    }
+    if (i % 150 === 149) yield;
+  }
   for (const b of sites) footprints.addPolygon(boxCorners(b), b.site.pad ?? 1.5);
   footprints.addPolygon(deck);
   for (const r of data.roads) footprints.addPolyline(r[3], r[1] / 2);
   for (const w of data.waters) footprints.addPolygon(w[1], 0.8);
   for (const w of data.canals) footprints.addPolyline(w[2], w[1] / 2 + 0.5);
+  yield;
   footprints.addTrackStrip(land, PINK_ROAD.from - 10, PINK_ROAD.to + 20, 0, PINK_ROAD.path + 0.2);
   // Past the end of the road the tail tracks still need their room, and so do the piers on the way in
   footprints.addTrackStrip(land, PINK_ROAD.to, PINK_END_C, 0, 8.5);
@@ -338,8 +356,11 @@ export function planPinkLine(src: PinkPlanSource): PinkPlan {
     return v > 0.62 ? 10 : v > 0.3 ? 30 : 50;
   });
 
-  const isBlocked = (x: number, z: number, margin: number): boolean =>
-    footprints.isBlocked(x, z, margin) || (distToBlue(x, z) < BLUE_LAND_M + 20 && !isPinkLand(x, z, distToBlue(x, z), margin));
+  const isBlocked = (x: number, z: number, margin: number): boolean => {
+    if (footprints.isBlocked(x, z, margin)) return true;
+    const dBlue = distToBlue(x, z);
+    return dBlue < BLUE_LAND_M + 20 && !isPinkLand(x, z, dBlue, margin);
+  };
 
   const infill: InfillSource = {
     spline: land,
@@ -357,4 +378,12 @@ export function planPinkLine(src: PinkPlanSource): PinkPlan {
     seed: 5,
   };
   return { land, footprints, buildings, sites, flyover, infill, cover, plantCover, isBlocked, distToBlue };
+}
+
+export function planPinkLine(src: PinkPlanSource): PinkPlan {
+  const g = planPinkLineSteps(src);
+  for (;;) {
+    const r = g.next();
+    if (r.done) return r.value;
+  }
 }

@@ -2,6 +2,7 @@
 //
 // The ten challenges, as data, from the simplest to the most complex.
 import { BOAT, BoatRules } from './rules/boat';
+import { FIRST_TRAIN, FirstTrainRules } from './rules/firsttrain';
 import { RESCUE, RescueRules } from './rules/rescue';
 import { clock, type ChallengeGroup, type ChallengeId, type ChallengeInfo } from './types';
 
@@ -105,6 +106,60 @@ export const CHALLENGES: ChallengeInfo[] = [
     tale: 'The storm went out to sea at four. Nobody has seen the track since. You are the inspection.',
     stretch: ['ALVA', 'MUTT'],
     medals: { bronze: 'Under 14:00', silver: 'Under 11:30', gold: 'Under 10:00, all six found' }, sources: [11],
+    play: (() => {
+      let attempt = 0;
+      return {
+        story: [
+          {
+            lines: ['Aluva, 5.45 am, wet platform, first grey light.', 'The storm went out to sea at four. Nobody has seen the track since.'],
+            weather: 'night', trainS: 128.33, sec: 13, sightM: 120,
+            from: [95, 11, 14.5], to: [122, 7.5, 13.8], look: [132, 0, 12.8],
+          },
+          {
+            lines: ['Cab, headlights on the rail.', 'Your train is empty. You are the inspection.'],
+            weather: 'night', trainS: 128.33, sec: 11, cab: true, sightM: 120,
+            from: [100, 10, 14], to: [120, 7, 13.5], look: [200, 0, 12.5],
+          },
+          {
+            lines: ['A clock at the platform.', 'The first passengers are already on the stairs.'],
+            weather: 'night', trainS: 128.33, sec: 12, sightM: 135,
+            from: [136, 5.4, 14.2], to: [116, 4.6, 13.9], look: [128, 3.5, 13.5],
+          },
+        ],
+        briefing: {
+          goal: 'Inspect the line from Aluva to Muttom before opening time. Report all six storm hazards and stop at Muttom within 10:00 for gold.',
+          rules: [
+            'Sight starts at 120 m in the pre-dawn mist and grows to 300 m by Muttom. Damp rail cuts B3 to 0.9 m/s².',
+            'Four hazards lie on the track: stop at least 5 m short and press H to clear (+25 s). Hitting one adds 20 s and resets 300 m back.',
+            'Two hazards are beside the track: press H while passing without stopping.',
+          ],
+          keys: [['W / S', 'Power and brake'], ['H', 'Report hazard'], ['R', 'Reverse (if < 5 m)']],
+        },
+        setup: {
+          from: 'ALVA',
+          to: 'MUTT',
+          north: false,
+          weather: 'night',
+          doorsOpen: false,
+          nonStop: true,
+          empty: true,
+          brakeFactor: FIRST_TRAIN.dampBrakeFactor,
+        },
+        createRules: () => new FirstTrainRules(attempt++),
+        outro: (r) => [
+          {
+            lines: [
+              r.medal === 'gold'
+                ? 'Line clear at Muttom. The first passenger train pulls onto the platform.'
+                : 'Inspection complete at Muttom.',
+              `Total time: ${r.figure}.`,
+            ],
+            weather: 'day', trainS: 4798.93, sec: 13, sightM: 300,
+            from: [4765, 15, 16.5], to: [4820, 12, 14.8], look: [4795, 0, 13],
+          },
+        ],
+      };
+    })(),
   },
   {
     id: 'flood', name: 'The Flood Day', group: 'medium',
@@ -133,7 +188,7 @@ export const CHALLENGES: ChallengeInfo[] = [
     medals: { bronze: 'Two shifts by 5 am', silver: 'All three', gold: 'All three, fewest moves, no hints' },
   },
   {
-    id: 'rescue', name: 'Rescue from Muttom', group: 'hard',
+    id: 'rescue', name: 'Rescue from CUSAT', group: 'hard',
     line: 'Tow a failed train home.',
     place: 'Yard, CUSAT, yard', minutes: '25 min', skill: 'Heavy train',
     hard: ['Two trains, one set of brakes', 'Signals that may be red', 'A ramp where B1 will not hold'],

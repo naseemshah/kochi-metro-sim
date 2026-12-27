@@ -513,6 +513,8 @@ export function buildStations(
   opts: {
     /** Street level under the line; 0 where not given. */
     groundAt?: (s: number) => number;
+    /** A station with another road passing under its middle: no columns there, and the street entrances moved out. */
+    openBelow?: { code: string; hallShift: number };
     /** Where trains go from here, forwards (`up`) and back, if not to the first and last of `stations`. */
     ends?: { up: StationData; down: StationData };
     /** Platform lights of another line, borrowed while the train is on this one. */
@@ -889,7 +891,10 @@ export function buildStations(
     }
     /** Rail above the street. */
     const y = spline.sampleAt(mid).y - (opts.groundAt?.(mid) ?? 0);
+    const open = opts.openBelow?.code === st.code ? opts.openBelow : null;
+    if (open) for (const x of [-7.6, 7.6]) shell.box('concrete', 1.3, 1.5, 27, frameAt(spline, mid, centre(mid) + x, -6.75));
     for (let s = cFrom + 4; s <= cTo - 3; s += 13.3) {
+      if (open && Math.abs(s - mid) < 6) continue;
       for (const x of [-7.6, 7.6]) {
         const m = frameAt(spline, s, centre(s) + x, 0);
         shell.box('concrete', 1.3, y - 6, 1.3, m.clone().multiply(at(0, -(y + 6) / 2, 0)));
@@ -909,7 +914,7 @@ export function buildStations(
     }
     // Street entrances: a glazed stair and escalator hall on each side
     for (const side of [1, -1]) {
-      const m = frameAt(spline, mid + side * 16, centre(mid) + side * 13.4, -y);
+      const m = frameAt(spline, mid + side * (16 + (open?.hallShift ?? 0)), centre(mid) + side * 13.4, -y);
       const h = y - 1.6;
       const slope = Math.atan2(h - 3.4, 15);
       shell.box('panel', 4.6, 3.6, 6.5, m.clone().multiply(at(0, 1.8, 10)));

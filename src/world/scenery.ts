@@ -56,6 +56,22 @@ export interface ScenerySystem {
   setKeepOut: (zone: { from: number; to: number } | null) => void;
   dispose: () => void;
   aiTrains: AiTrain[];
+  /** Materials that another line's surroundings share; `setWeather` here looks after them. */
+  kit: SceneryKit;
+}
+
+export interface SceneryKit {
+  mainRoad: THREE.MeshStandardMaterial;
+  majorRoad: THREE.MeshStandardMaterial;
+  minorRoad: THREE.MeshStandardMaterial;
+  walls: THREE.MeshStandardMaterial[];
+  terrace: THREE.MeshStandardMaterial;
+  tiles: THREE.MeshStandardMaterial;
+  parapet: THREE.MeshStandardMaterial;
+  water: THREE.MeshPhysicalMaterial;
+  lampPole: THREE.MeshStandardMaterial;
+  lampBulb: THREE.MeshStandardMaterial;
+  props: Record<'tank' | 'penthouse' | 'ac', { geo: THREE.BufferGeometry; mat: THREE.Material }>;
 }
 
 const CHUNK_SIZE_M = 500;
@@ -99,7 +115,7 @@ const AI_SETS: TrainsetInfo[] = [
   ['KM15', 'Kaveri', 'കാവേരി'], ['KM18', 'Yamuna', 'യമുന'], ['KM21', 'Ganga', 'ഗംഗ'],
 ].map(([id, name, nameMl]) => ({ id, name, nameMl, accent: '#14a5a6' }));
 
-interface UnifiedBuilding {
+export interface UnifiedBuilding {
   sApprox: number;
   h: number;
   cidx: number;
@@ -107,14 +123,14 @@ interface UnifiedBuilding {
   flat: number[];
 }
 
-interface GeomBucket {
+export interface GeomBucket {
   pos: number[];
   uv: number[];
   idx: number[];
 }
 
 /** Builds procedural extruded walls + parapet lip / pitched Mangalore roof + rooftop prop anchors! */
-function buildProceduralBuildings(
+export function buildProceduralBuildings(
   items: UnifiedBuilding[],
   wallBuckets: GeomBucket[],
   terraceRoofBucket: GeomBucket,
@@ -241,7 +257,7 @@ function buildProceduralBuildings(
   }
 }
 
-function buildFlatPolygons(items: Array<[number, number[]]>, y: number): THREE.BufferGeometry | null {
+export function buildFlatPolygons(items: Array<[number, number[]]>, y: number): THREE.BufferGeometry | null {
   const pos: number[] = [];
   const uv: number[] = [];
   const idx: number[] = [];
@@ -1120,5 +1136,10 @@ export function buildScenery(
     activeRadiusChunks = Math.max(2, Math.min(5, Math.round(r)));
   }
 
-  return { group, update, setWeather, setChunkRadius, setKeepOut, dispose, aiTrains };
+  const kit: SceneryKit = {
+    mainRoad: mainRoadMat, majorRoad: osmMajorRoadMat, minorRoad: osmMinorRoadMat, walls: bldgWallMats, terrace: roofMat,
+    tiles: tileRoofMat, parapet: parapetMat, water: waterMat, lampPole: lampPoleMat, lampBulb: lampBulbMat,
+    props: { tank: { geo: tankGeo, mat: tankMat }, penthouse: { geo: penthouseGeo, mat: penthouseMat }, ac: { geo: acGeo, mat: acMat } },
+  };
+  return { group, update, setWeather, setChunkRadius, setKeepOut, dispose, aiTrains, kit };
 }

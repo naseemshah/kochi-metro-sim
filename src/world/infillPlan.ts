@@ -58,11 +58,28 @@ export interface InfillSource {
   osm?: (NonNullable<CorridorFootprintSources['osm']> & { parks?: ReadonlyArray<readonly [number, number[]]> }) | null;
   msBuildings?: CorridorFootprintSources['msBuildings'];
   seed?: number;
+  /** Another line's own measures; the Blue Line's without it. */
+  profile?: InfillProfile;
+  /** Height of the ground, for drawing. Level without it. */
+  heightAt?: (x: number, z: number) => number;
+}
+
+export interface InfillProfile {
+  /** Road under the viaduct: its centre to the right of the track, and half its width. */
+  roadCentre: number;
+  roadHalf: number;
+  minSetback: number;
+  reachM: number;
+  /** Stretches with walls and trees instead of shops, and sites kept free: from, to, offset, half width. */
+  quiet: ReadonlyArray<readonly [number, number]>;
+  drawnSites: ReadonlyArray<readonly [number, number, number, number]>;
+  /** 0 in a village, 1 in the city: flat roofs and taller shops. */
+  city: (s: number) => number;
 }
 
 /** The highway under the viaduct, as in footprints.ts. */
-const ROAD_CENTRE = -1.85;
-const ROAD_HALF = 12.6;
+const BLUE_ROAD_CENTRE = -1.85;
+const BLUE_ROAD_HALF = 12.6;
 /** Station buildings and their stairs stay within 18 m of the road centre, so nothing comes closer. */
 const STATION_HALF = 18;
 const MIN_SETBACK = 6.5;
@@ -167,6 +184,12 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
   const cover = src.sampleLandCover;
   if (!cover) return out;
   const { spline, footprints } = src;
+  const ROAD_CENTRE = src.profile?.roadCentre ?? BLUE_ROAD_CENTRE;
+  const ROAD_HALF = src.profile?.roadHalf ?? BLUE_ROAD_HALF;
+  const setback = src.profile?.minSetback ?? MIN_SETBACK;
+  const reachM = src.profile?.reachM ?? INFILL_REACH_M;
+  const quietParts = src.profile?.quiet ?? QUIET_FRONTAGE;
+  const drawnSites = src.profile?.drawnSites ?? DRAWN_SITES;
   const seed = (src.seed ?? 1) + 700;
   const lineEnd = spline.totalLengthM;
   // Same seed as the vegetation, so that houses and garden plants agree on where the town ends.
@@ -177,7 +200,7 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
   const open = createFootprintIndex();
   for (const p of src.osm?.parks ?? []) open.addPolygon(p[1], 2);
   open.addTrackStrip(spline, spline.startM, lineEnd, ROAD_CENTRE, STATION_HALF);
-  for (const [from, to, centre, half] of DRAWN_SITES) if (to < lineEnd) open.addTrackStrip(spline, from, to, centre, half);
+  for (const [from, to, centre, half] of drawnSites) if (to < lineEnd) open.addTrackStrip(spline, from, to, centre, half);
 
   /**
    * Chance that an unmapped building stands here: high on built-up land, lower on wooded squares
@@ -215,15 +238,15 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
   // 1. Shops, in rows that share a building line. The highway past Aluva comes after the line itself.
   const stretches = [[40, lineEnd - 40], ...(spline.startM < -200 ? [[spline.startM + 40, -290], [-88, -30]] : [])];
   for (const [side, [begin, end]] of stretches.flatMap((r) => [[-1, r], [1, r]] as Array<[number, number[]]>)) {
-    let line = MIN_SETBACK;
+    let line = setback;
     for (let s = begin; s < end; ) {
       const i = Math.round(s * 2);
       const j = side * 17;
       const h = (n: number): number => hashCell(i, j, seed + n);
-      const quiet = QUIET_FRONTAGE.some(([a, b]) => s > a && s < b);
+      const quiet = quietParts.some(([a, b]) => s > a && s < b);
       const lively = smoothstep(0.1, 0.3, valueNoise(s / 95, side * 7.3, seed + 1)) * (quiet ? 0.22 : 0.96);
       const pick = h(2);
-      const city = smoothstep(9000, 12500, s);
+      const city = src.profile?.city(s) ?? smoothstep(9000, 12500, s);
       const kind: InfillKind = pick < 0.48 - 0.26 * city ? 'shopRow1' : pick < 0.86 ? 'shopRow2' : pick < 0.93 ? 'showroom' : 'shed';
       const size = 0.92 + 0.16 * h(3);
       const w = INFILL_SIZE[kind][0] * size * 1.05;
@@ -235,7 +258,7 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
       let placed: InfillBuilding | null = null;
       if (h(4) < lively * demand(probe.x, probe.z)) {
         // Carriageways and service roads beside the highway push the building line back.
-        for (const start of line > MIN_SETBACK ? [line, MIN_SETBACK] : [MIN_SETBACK]) {
+        for (const start of line > setback ? [line, setback] : [setback]) {
           for (let set = start; set <= MAX_SETBACK && !placed; set += 1.5) {
             const b = at(ROAD_HALF + set + probe.d / 2);
             b.forecourt = 3;
@@ -253,14 +276,14 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
         s += placed.w + (h(5) < 0.7 ? 1.3 + h(6) : 4 + 9 * h(6));
       } else {
         s += 6;
-        line = MIN_SETBACK;
+        line = setback;
       }
     }
   }
 
   const houseKind = (h: number, s: number): InfillKind => {
     // Flat concrete roofs take over from tiles towards the city.
-    const t = h + 0.16 * smoothstep(9000, 13000, s);
+    const t = h + 0.16 * (src.profile?.city(s) ?? smoothstep(9000, 13000, s));
     return t < 0.27 ? 'tileHouse1' : t < 0.45 ? 'tileHouse2' : t < 0.58 ? 'gableHouse' : t < 0.79 ? 'flatHouse1' : 'flatHouse2';
   };
   const HOUSE_GAP = 2.2;
@@ -308,7 +331,7 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
           const tz = cz + nz * 14;
           if (h(32) > demand(tx, tz)) continue;
           const [s, lat] = locate(tx, tz, hint);
-          if (lat > INFILL_REACH_M) continue;
+          if (lat > reachM) continue;
           const yaw = Math.atan2(-nx, -nz) + (h(33) - 0.5) * 0.07;
           const first = houseKind(h(34), s);
           for (const kind of first === 'gableHouse' ? [first] : [first, 'gableHouse' as const]) {
@@ -324,7 +347,7 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
   }
 
   // 3. Everything behind, on a loose grid along the line.
-  const rows = Math.floor((INFILL_REACH_M - 36) / 19);
+  const rows = Math.floor((reachM - 36) / 19);
   const plots = Array.from({ length: Math.ceil((lineEnd - 20) / 19) - 1 }, (_, i) => i + 1);
   for (let i = 0; i * 19 > spline.startM + 20; i--) plots.push(i);
   for (const i of plots) {
@@ -340,7 +363,7 @@ export function planInfill(src: InfillSource): InfillBuilding[] {
         // Some plots stay empty, in patches.
         const lived = smoothstep(0.16, 0.36, valueNoise(x / 48, z / 48, seed + 52));
         if (h(53) > lived * demand(x, z)) continue;
-        const shed = r < 5 && h(54) < 0.1 && !QUIET_FRONTAGE.some(([a, b]) => s > a && s < b);
+        const shed = r < 5 && h(54) < 0.1 && !quietParts.some(([a, b]) => s > a && s < b);
         const first = shed ? 'shed' : houseKind(h(55), s);
         // Neighbours stand at similar angles; most look towards the highway.
         const drift = (valueNoise(x / 130, z / 130, seed + 56) - 0.5) * 1.1;

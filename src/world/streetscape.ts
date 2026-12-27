@@ -38,7 +38,7 @@ export interface Circle {
 }
 
 /** Half the carriageway under the viaduct, from the middle of the deck. */
-const ROAD_HALF_M = 12.6;
+const BLUE_HALF_M = 12.6;
 const ATLAS_W = 2048;
 const ATLAS_H = 1024;
 
@@ -313,7 +313,20 @@ const BRIDGE_BUILDINGS: Array<Block & { x: number; z: number; yaw: number }> = [
   { x: -168, z: 17176, yaw: -0.1, w: 24, d: 16, h: 17, style: 3 },
 ];
 
-export function buildStreetscape(spline: TrackSpline, stations: StationData[]): Streetscape {
+/** What another line's street does differently. */
+export interface StreetOptions {
+  roadHalf?: number;
+  /** Ground that is not level. */
+  heightAt?: (x: number, z: number) => number;
+  /** Named buildings that invented adverts keep clear of. */
+  named?: Circle[];
+  /** Leaves out the Blue Line's two set pieces. */
+  plain?: boolean;
+}
+
+export function buildStreetscape(spline: TrackSpline, stations: StationData[], opts: StreetOptions = {}): Streetscape {
+  const ROAD_HALF_M = opts.roadHalf ?? BLUE_HALF_M;
+  const ground = opts.heightAt ?? (() => 0);
   const atlas = makeAtlas();
   const kerbTex = canvasTexture(32, 64, (ctx) => {
     ctx.fillStyle = '#e4e2da';
@@ -369,12 +382,13 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
     sampleAt: (s) => {
       const p = spline.sampleAt(s);
       const mid = -spline.getTrackCentreAt(s) / 2;
-      return { x: p.x + p.rx * mid, y: 0, z: p.z + p.rz * mid, rx: p.rx, rz: p.rz };
+      const [x, z] = [p.x + p.rx * mid, p.z + p.rz * mid];
+      return { x, y: ground(x, z), z, rx: p.rx, rz: p.rz };
     },
   };
   const platforms = stations.map((st) => platformZone(st, spline));
   // Invented adverts keep clear of the real, named buildings and their signs
-  const named = [...mallZones(), ...brandZones(), ...aluvaZones(spline)];
+  const named = opts.named ?? [...mallZones(), ...brandZones(), ...aluvaZones(spline)];
   const hidesNamed = (x: number, z: number) => named.some((c) => Math.hypot(c.x - x, c.z - z) < 52);
   const atStation = (s: number, pad: number) => platforms.some((z) => s > z.from - pad && s < z.to + pad);
 
@@ -382,6 +396,7 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
   const shopRow = (b: GeoBatch, ax: number, az: number, bx: number, bz: number, pick: () => number, sign?: number) => {
     const len = Math.hypot(bx - ax, bz - az);
     const n = Math.max(1, Math.round(len / 5.2));
+    const floor = ground((ax + bx) / 2, (az + bz) / 2);
     const w = len / n;
     const ux = (bx - ax) / len;
     const uz = (bz - az) / len;
@@ -392,7 +407,7 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
         new THREE.Vector3(0, 1, 0),
         new THREE.Vector3(-uz, 0, ux)
       );
-      m.setPosition(ax + ux * t - uz * out, up, az + uz * t + ux * out);
+      m.setPosition(ax + ux * t - uz * out, floor + up, az + uz * t + ux * out);
       return tilt ? m.multiply(at(0, 0, 0, tilt)) : m;
     };
     for (let i = 0; i < n; i++) {
@@ -626,7 +641,7 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
     return b.build(mats, ['paint', 'atlas']);
   }
 
-  const pieces = [
+  const pieces = opts.plain ? [] : [
     { g: southTurn(), mid: (SOUTH_TURN.from + SOUTH_TURN.to) / 2 },
     { g: bridgeSurroundings(), mid: (TRUSS_BRIDGE.from + TRUSS_BRIDGE.to) / 2 },
   ];

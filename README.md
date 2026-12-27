@@ -81,6 +81,7 @@ npm run build && npx wrangler deploy
 Bundled open datasets in `public/data/` (~1.5 MB total):
 
 - OpenStreetMap (`relation/7752157`: 3,762 buildings, 1,744 roads, 13 waterways, 32 parks; plus railway and yard tracks)
+- © OpenStreetMap contributors, ODbL: surroundings of the Pink Line (`public/data/pink_corridor.json`: 1,861 buildings, 1,192 road pieces, 17 waters, 61 green areas, made by `scripts/build-pink-corridor.ts`)
 - Microsoft Global ML Building Footprints (337 deduplicated footprints)
 - Copernicus GLO-30 DEM (`-2 m` to `79 m`)
 - ESA WorldCover 10 m 2021 v200

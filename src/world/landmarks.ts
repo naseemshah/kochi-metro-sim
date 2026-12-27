@@ -10,6 +10,7 @@ import type { WeatherMode } from '../types';
 import { buildMalls, mallZones } from './malls';
 import { aluvaZones, buildAluva } from './aluva';
 import { brandZones, buildBrandSites } from './brandSites';
+import { buildJlnRound, JLN_ROUND_ZONES, type JlnRound } from './jlnRound';
 import { buildJlnStadium, JLN_STADIUM_ZONE, stadiumGround } from './jlnStadium';
 import { setPieceZones } from './streetscape';
 import type { TrackSpline } from '../sim/spline';
@@ -20,6 +21,7 @@ export interface LandmarkSystem {
   exclusionZones: Array<{ x: number; z: number; r: number }>;
   setWeather: (mode: WeatherMode) => void;
   update: (elapsedSec: number, eye: THREE.Vector3) => void;
+  addDiners: JlnRound['addDiners'];
   dispose: () => void;
 }
 
@@ -301,6 +303,7 @@ export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: numbe
       return { x: p.x + p.rx * off, z: p.z + p.rz * off, r };
     }),
     JLN_STADIUM_ZONE,
+    ...JLN_ROUND_ZONES,
     ...setPieceZones(spline),
     ...mallZones(),
     ...brandZones(),
@@ -621,11 +624,10 @@ export function buildCorridorLandmarks(
   // =========================================================================
   // #10 Jawaharlal Nehru International Stadium (Kaloor), at its mapped place 265 m from the line
   // =========================================================================
-  {
-    const jlnSign = makeSignMat({ bg: '#0c3b6e', fg: '#ffffff', accent: '#38bdf8', title: 'JLN INTERNATIONAL STADIUM', subtitle: 'KALOOR · KOCHI', w: 1360, h: 192 });
-    const looks = { dark: concreteDarkMat, steel: steelMat, bulbs: floodBulbMat, sign: jlnSign };
-    group.add(buildJlnStadium(looks, stadiumGround(groundAt), trackGeo, trackMat));
-  }
+  const jlnY = stadiumGround(groundAt);
+  group.add(buildJlnStadium({ dark: concreteDarkMat, steel: steelMat, bulbs: floodBulbMat }, jlnY, trackGeo, trackMat));
+  const jlnRound = buildJlnRound(jlnY, groundAt);
+  group.add(...jlnRound.groups);
 
   // =========================================================================
   // #12 Lisie Hospital Campus (s = 16100m, west/right off Banerji Road)
@@ -908,6 +910,7 @@ export function buildCorridorLandmarks(
     malls.setWeather(mode);
     brands.setWeather(mode);
     aluva.setWeather(mode);
+    jlnRound.setWeather(mode);
     for (const g of glowMaterials) {
       g.mat.emissiveIntensity = isNight(mode) ? g.night : isRain(mode) ? g.monsoon : g.day;
     }
@@ -928,6 +931,7 @@ export function buildCorridorLandmarks(
 
   function update(elapsedSec: number, eye: THREE.Vector3): void {
     for (const r of reach) r.o.visible = Math.hypot(eye.x - r.x, eye.z - r.z) < r.d;
+    jlnRound.update(eye);
     // Aviation red obstruction beacon pulse
     const pulse = 0.55 + 0.45 * Math.sin(elapsedSec * 4.2);
     beaconMat.color.setRGB(pulse > 0.7 ? 1 : 0.35, 0.08, 0.08);
@@ -939,6 +943,7 @@ export function buildCorridorLandmarks(
 
   function dispose(): void {
     malls.dispose();
+    jlnRound.dispose();
     brands.dispose();
     aluva.dispose();
     geos.forEach((g) => g.dispose());
@@ -946,5 +951,5 @@ export function buildCorridorLandmarks(
     textures.forEach((t) => t.dispose());
   }
 
-  return { group, exclusionZones, setWeather, update, dispose };
+  return { group, exclusionZones, setWeather, update, addDiners: jlnRound.addDiners, dispose };
 }

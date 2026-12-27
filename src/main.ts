@@ -254,7 +254,9 @@ async function bootstrap(): Promise<void> {
   const railway = railwayData ? buildRailway(railwayData, forwardSpline, terrainAt) : null;
   void passengersReady.then(() => {
     const riders = stations3d.riders();
-    if (riders) trainKit.setRiders(riders.make, riders.material);
+    if (!riders) return;
+    trainKit.setRiders(riders.make, riders.material);
+    landmarks.addDiners(riders.make, riders.material);
   });
   const train3d = buildTrain(currentTrainset, trainKit);
   const scenery = buildScenery(

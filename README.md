@@ -26,7 +26,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 - **Weather:** day or night, each with or without rain.
 - **North of Aluva:** NH 544 continues past the terminus to the Periyar and over the two arched Marthanda Varma bridges (1940 and 2002), with slip roads, crossings, signs, river banks, and the far bank.
 - **Aluva & Muttom Yard:** Extended Aluva dead-end spur on its own pier with buffer stops and the glazed highway footbridge. Drivable Muttom Yard spur over the railway, ramp, drive-through train washer, OSM track centrelines, sheds, solar canopies, and 10 parked trainsets.
-- **Landmarks along the line:** LuLu Mall, Kochi Marriott, and the Edappally metro-coach skywalk; Ginger hotel and Njalakam Juma Masjid (Kalamassery); Kinder Hospital (Pathadipalam); Pothys (Kaloor); Seematti; ibis hotel and Centre Square Mall (MG Road); The Chennai Silks; Malayala Manorama (Manorama Junction); Choice Paradise; Changampuzha Park, CUSAT gate, JLN Stadium (at its mapped place and size), Lisie Hospital, Maharaja's College, GCDA and Rajiv Gandhi Indoor Stadium, Vyttila Mobility Hub with Water Metro jetty, and Kaniyampuzha River bridge.
+- **Landmarks along the line:** LuLu Mall, Kochi Marriott, and the Edappally metro-coach skywalk; Ginger hotel and Njalakam Juma Masjid (Kalamassery); Kinder Hospital (Pathadipalam); Pothys (Kaloor); Seematti; ibis hotel and Centre Square Mall (MG Road); The Chennai Silks; Malayala Manorama (Manorama Junction); Choice Paradise; Changampuzha Park, CUSAT gate, JLN Stadium (at its mapped place and size, with its ring of eateries, parked cars and autos, the Stadium Road arch, and the golden football), Lisie Hospital, Maharaja's College, GCDA and Rajiv Gandhi Indoor Stadium, Vyttila Mobility Hub with Water Metro jetty, and Kaniyampuzha River bridge.
 - **Track & surroundings:** Steel truss bridge before Thrippunithura, the Ernakulam South cantilever curve, 750 V DC third-rail hood, M-headed starter signals, and the mapped Indian Railways main line alongside and under the viaduct with electrification, stations, and parked trains. Kerbs, footpaths, shopfronts, power lines, billboards, infill houses/shops/sheds, and procedural grass, bushes, and trees keep clear of buildings, stations, and tracks.
 - **Stations & people:** Platforms with LED train boards, louvred walls, signage, and Blender-sculpted passengers and guards who wait near the train berth, sit, and board.
 - **Simulation & cab:** 60 Hz 1D spline physics, CBTC/ATP curves, starter signal interlock, ATO autopilot, and missed-stop scoring if you run past a station without opening doors. Randomly assigned river trainset per run (25 total), interactive 3D cab desk with drag-to-look controls, 3-screen console (TCMS, ATP speedometer, platform cameras), trilingual PA queue (`ML → EN → HI`), day or night with or without rain, live Open-Meteo weather sync, and tabbed graphics settings.
@@ -35,7 +35,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 ```bash
 npm install
-npm test      # Vitest suite (17 files, 110 tests)
+npm test      # Vitest suite (18 files, 116 tests)
 npm run build # TypeScript check + production bundle
 npm run dev   # Local dev server
 ```
@@ -98,5 +98,9 @@ Station names, distances, curves, gradients, and structures follow public docume
 - Structures: Swarajya on the [steel span at Palarivattom](https://swarajyamag.com/news-brief/kochis-palarivattom-flyover-to-soar-over-metro-viaduct-in-edappallyaroor-highway-upgrade-nhai-revises-plan) and the [U-girders](https://swarajyamag.com/news-brief/kochi-metro-begins-girder-installation-on-palarivattomkakkanad-extension)
 
 The centreline, turn directions, levels at JLN Stadium and Alinchuvadu, and the 18.5 minute trip are estimates made for this game. They are not from KMRL. Trains here keep to the right, so the junction at JLN Stadium is a mirror image of the real layout.
+
+### JLN Stadium sources
+
+The stadium's outline is from OpenStreetMap. Its look, the shops, the arch, and the football are drawn in code after a [short film of Stadium Road](https://www.instagram.com/p/DTcRHNjEgaQ/), Google Maps and Street View, and published aerial photos; none of those pictures are in the game. Heights and sizes are judged by eye, and shop positions are approximate. Shop and club names belong to their owners, who have no link to this project.
 
 Original code, shaders, procedural 3D geometry, textures, and docs are licensed under **GPL-3.0-or-later** — see [LICENSE](LICENSE). Third-party data, npm dependencies, trademark notes, and TTS audio notices are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

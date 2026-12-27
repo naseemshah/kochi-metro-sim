@@ -34,6 +34,8 @@ export interface ChallengeHost {
   /** Back to the player's own weather. */
   restoreWeather: () => void;
   backToLaunch: () => void;
+  /** Opens the way into a race against a friend. */
+  raceFriend: () => void;
   /** Pictures taken on this run, as addresses of images. */
   pictures: () => readonly string[];
 }
@@ -58,6 +60,8 @@ export class ChallengeController {
   private run: Run | null = null;
   /** The challenge being told, explained or played. */
   private current: ChallengeInfo | null = null;
+  /** The run is against a friend: it cannot be stopped or begun again by one player. */
+  private match: { over: () => void; quit: () => void } | null = null;
   /** A challenge screen or run is up: the player's own weather and trips are set aside. */
   engaged = false;
 
@@ -70,6 +74,7 @@ export class ChallengeController {
       },
       onDrive: (id) => this.brief(id),
       onBack: () => this.leave(),
+      onFriend: () => host.raceFriend(),
     });
     this.story = new StoryPlayer(container, (shot) => host.stageShot(shot));
     this.hud = new ChallengeHud(container);
@@ -82,6 +87,11 @@ export class ChallengeController {
     return !!this.run && !this.run.over;
   }
 
+  /** The clock belongs to both players and does not stop. */
+  get live(): boolean {
+    return this.playing && !!this.match;
+  }
+
   /** The challenge has the line to itself. */
   get alone(): boolean {
     return !!this.current?.play?.setup?.alone;
@@ -90,6 +100,16 @@ export class ChallengeController {
   /** The run is seen from the driver's seat only. */
   get cabOnly(): boolean {
     return this.playing && !!this.run!.play.setup?.cabOnly;
+  }
+
+  /** The line is shut, with nobody on the platforms. */
+  get closed(): boolean {
+    return !!this.current?.play?.setup?.closed;
+  }
+
+  /** The automatic protection is switched off for this run. */
+  get unprotected(): boolean {
+    return this.playing && !!this.run!.play.setup?.unprotected;
   }
 
   /** The speed the driver keeps when the player leaves the train to them; null where there is no driver. */
@@ -107,6 +127,8 @@ export class ChallengeController {
   }
 
   openPage(id?: ChallengeId): void {
+    this.match?.quit();
+    this.match = null;
     this.run = null;
     this.current = null;
     this.engaged = true;
@@ -117,6 +139,8 @@ export class ChallengeController {
   }
 
   leave(): void {
+    this.match?.quit();
+    this.match = null;
     this.run = null;
     this.current = null;
     this.engaged = false;
@@ -142,6 +166,7 @@ export class ChallengeController {
   }
 
   restart(): void {
+    if (this.match) return this.hud.say('No starting again against a friend.');
     if (this.run) this.begin(this.run.info.id);
   }
 
@@ -150,6 +175,24 @@ export class ChallengeController {
     this.engaged = true;
     this.host.openStage();
     this.begin(id);
+  }
+
+  /** The quiet view of a challenge, behind the cards of a race between friends. */
+  openLobby(id: ChallengeId): void {
+    this.match = null;
+    this.run = null;
+    this.current = challenge(id);
+    this.engaged = true;
+    this.page.hide();
+    this.hud.clear();
+    this.host.openStage();
+    this.host.stageShot(this.current.play!.story[0]);
+  }
+
+  /** A run against a friend, by rules that know the friend's train. */
+  startMatch(id: ChallengeId, rules: ChallengeRules, match: { over: () => void; quit: () => void }): void {
+    this.begin(id, rules);
+    this.match = match;
   }
 
   private tell(id: ChallengeId): void {
@@ -171,12 +214,13 @@ export class ChallengeController {
     this.hud.briefing(c, () => this.begin(id), () => this.openPage(id));
   }
 
-  private begin(id: ChallengeId): void {
+  private begin(id: ChallengeId, given?: ChallengeRules): void {
     const info = challenge(id);
     const play = info.play;
     if (!play) return;
     this.current = info;
-    const rules = play.createRules(this.host.world);
+    this.match = null;
+    const rules = given ?? play.createRules(this.host.world);
     this.run = {
       info, play, rules, fails: 0, over: false,
       checkpoint: { idx: 0, doorsOpen: play.setup?.doorsOpen ?? false, state: rules.save() },
@@ -339,6 +383,7 @@ export class ChallengeController {
     }
     const result = r.rules.result();
     const news = this.store.finish(info.id, result);
+    if (this.match) return this.match.over();
     const show = (): void => {
       this.resultCard.show(info, result, news, {
         retry: () => this.begin(info.id),

@@ -312,9 +312,24 @@ function flyoverPoint(s: number): { x: number; y: number; z: number; rx: number;
 const BRIDGE_BUILDINGS: Array<Block & { x: number; z: number; yaw: number }> = [
   { x: -22, z: 17272, yaw: 0.35, w: 34, d: 15, h: 14, style: 7 }, // inside the bend
   { x: -176, z: 17286, yaw: 0.2, w: 20, d: 20, h: 48, style: 8 },
-  { x: -206, z: 17262, yaw: 0.2, w: 20, d: 20, h: 41, style: 8 },
+  { x: -207, z: 17296, yaw: 0.2, w: 20, d: 20, h: 41, style: 8 },
   { x: -168, z: 17176, yaw: -0.1, w: 24, d: 16, h: 17, style: 3 },
 ];
+
+/** Ground plans of the set pieces' buildings; the front looks along (sin yaw, cos yaw). */
+export function setPieceFootprints(spline: TrackSpline): Array<{ x: number; z: number; yaw: number; w: number; d: number }> {
+  const south = SOUTH_BUILDINGS.map(({ s, right, w, d }) => {
+    const p = spline.sampleAt(s);
+    const side = Math.sign(right);
+    return { x: p.x + p.rx * right, z: p.z + p.rz * right, yaw: Math.atan2(-side * p.rx, -side * p.rz), w, d };
+  });
+  return [...south, ...BRIDGE_BUILDINGS.map(({ x, z, yaw, w, d }) => ({ x, z, yaw, w, d }))];
+}
+
+/** Middle of the road flyover under the steel bridge, every 5 m. */
+export function bridgeRoadLine(): Array<{ x: number; z: number }> {
+  return Array.from({ length: FLYOVER.length / 5 + 1 }, (_, i) => flyoverPoint(i * 5));
+}
 
 /** What another line's street does differently. */
 export interface StreetOptions {

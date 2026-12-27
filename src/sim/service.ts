@@ -8,6 +8,8 @@ export interface ServiceState {
   riders: boolean;
   /** People may get on at the stop the train is at or heading for. */
   boarding: boolean;
+  /** The line is shut for the night, with nobody on the platforms. */
+  closed?: boolean;
 }
 
 /**

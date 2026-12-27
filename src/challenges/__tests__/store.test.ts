@@ -37,10 +37,10 @@ describe('saved medals', () => {
 });
 
 describe('the list of challenges', () => {
-  it('has ten, with 24 medals', () => {
-    expect(CHALLENGES.map((c) => c.group)).toEqual([...Array(3).fill('easy'), ...Array(4).fill('medium'), ...Array(3).fill('hard')]);
-    expect(MEDAL_TOTAL).toBe(24);
-    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(10);
+  it('has eleven, with 27 medals', () => {
+    expect(CHALLENGES.map((c) => c.group)).toEqual([...Array(3).fill('easy'), ...Array(4).fill('medium'), ...Array(4).fill('hard')]);
+    expect(MEDAL_TOTAL).toBe(27);
+    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(11);
   });
 
   it('names real stations and sources, and runs that a train can make', () => {

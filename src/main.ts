@@ -39,6 +39,7 @@ import { buildFirstTrainScene, type FirstTrainScene } from './world/firstTrainSc
 import type { FaceKit } from './world/passengers';
 import { buildPowerCutScene, emergencyLight, type PowerCutScene } from './world/powerCutScene';
 import { VIEWS, buildDiwaliScene, type DiwaliScene, type DiwaliView } from './world/diwaliScene';
+import { buildRaceScene, type RaceScene } from './world/raceScene';
 import { buildStreetscape } from './world/streetscape';
 import { createMetroTrainKit } from './world/metroTrain';
 import { buildTrain } from './world/train';
@@ -48,6 +49,7 @@ import { loadGeoLayers } from './world/geoLayers';
 import { fetchKochiLiveWeather, type LiveWeatherInfo } from './world/weatherApi';
 import { SoundEngine } from './audio/soundEngine';
 import { createFireworkSound } from './audio/fireworkSound';
+import { createRaceSound } from './audio/raceSound';
 import type { AnnouncementLangMode } from './audio/announcements';
 import { CabControls } from './ui/cabControls';
 import { HudController, type HudCallbacks, type HudUpdateData } from './ui/hud';
@@ -72,9 +74,13 @@ import { BLADE_M } from './world/switchPoints';
 import { ChallengeController } from './challenges/controller';
 import { DIWALI } from './challenges/rules/diwali';
 import { FirstTrainRules } from './challenges/rules/firsttrain';
+import { FriendRace } from './challenges/friendRace';
+import { GhostBook } from './challenges/ghost';
 import { NoPowerRules } from './challenges/rules/nopower';
+import { RaceRules, bendsOf, startLights } from './challenges/rules/race';
 import { TeaRules } from './challenges/rules/tea';
 import type { RulesContext, SkyState, StoryShot, TrainTrouble } from './challenges/types';
+import { challenge } from './challenges/registry';
 import { reducedMotion } from './ui/challengeKit';
 import { DiwaliBar } from './ui/diwaliBar';
 import { challengesTab, medalNote } from './ui/challengesTab';
@@ -107,6 +113,8 @@ const LINKED_TRIPS: Record<string, TripPick> = {
   pink: { from: 'JLSD', to: 'INFO' },
   pinkReturn: { from: 'INFO', to: 'JLSD' },
 };
+/** Two trains standing side by side, before a race. */
+const STILL = { push: 0, liftAt: 3, shake: 0, flats: 0, sliding: false, lifting: false, sway: 0 };
 const FRESH_TEA = { tea: 100, along: 0, across: 0, spilling: false, heat: 1 };
 const FIRST_TRIP: TripPick = { from: 'ALVA', to: 'KLMT' };
 
@@ -689,6 +697,12 @@ async function bootstrap(): Promise<void> {
     return kmh ? { ...c, permittedSpeedKmh: Math.min(c.permittedSpeedKmh, kmh + 3.2) } : c;
   }
 
+  /** With the protection switched off only the boards at the track are left. */
+  function protection(c: CbtcStatus): CbtcStatus {
+    if (!challenges.unprotected) return c;
+    return { ...c, permittedSpeedKmh: c.staticLimitKmh, overspeedWarning: false, brakeSoon: false, interventionActive: false };
+  }
+
   /** The run as the rules of a challenge see it. */
   function rulesContext(): RulesContext {
     return {
@@ -1263,6 +1277,22 @@ async function bootstrap(): Promise<void> {
     return rescueScene;
   }
 
+  let raceScene: RaceScene | null = null;
+  /** The other train of a race, made when a race first needs it. */
+  function raceWorld(): RaceScene {
+    if (!raceScene) {
+      raceScene = buildRaceScene({
+        kit: trainKit, spline: forwardSpline, bends: bendsOf(forwardSpline), coaches: train3d.coaches, reducedMotion,
+        rival: trainsets.find((t) => t.id !== currentTrainset.id) ?? currentTrainset,
+      });
+      rig.scene.add(raceScene.group);
+    }
+    return raceScene;
+  }
+  /** Lights of the start signal that the player last saw change. */
+  let lastLights = '';
+  const raceSound = createRaceSound(() => sound.mixer);
+
   let firstTrainScene: FirstTrainScene | null = null;
   /** Where the mouse is on the picture, or what a finger last tapped: a finger cannot stay on a thing and tap Horn. */
   let mouseAt: { x: number; y: number } | null = null;
@@ -1308,8 +1338,27 @@ async function bootstrap(): Promise<void> {
     return firstTrainScene;
   }
 
-  const challenges = new ChallengeController(uiRoot, allStations, {
-    world: { rescue: rescueTrack, trip: (from, to, nonStop) => trips.between(from, to, nonStop)! },
+  const ghosts = new GhostBook();
+  const raceStations = trips.between('MACE', 'VYTL')!.stations;
+  const friendRace: FriendRace = new FriendRace(uiRoot, {
+    trains: trainsets.map((t) => t.name),
+    myTrain: () => trainsets.findIndex((t) => t.id === currentTrainset.id),
+    rules: challenge('race').play!.briefing.rules,
+    startS: raceStations[0].s,
+    openLobby: () => challenges.openLobby('race'),
+    leave: () => challenges.openPage('race'),
+    start: (rival, mine, friendTrain) => {
+      const rules = new RaceRules(bendsOf(forwardSpline), null, ghosts, rival);
+      raceWorld().setRival(trainsets[friendTrain] ?? currentTrainset);
+      challenges.startMatch('race', rules, { over: () => friendRace.finished(rules), quit: () => friendRace.close() });
+      currentTrainset = trainsets[mine] ?? currentTrainset;
+      train3d.setTrainset(currentTrainset);
+      return rules;
+    },
+  });
+  const challenges: ChallengeController = new ChallengeController(uiRoot, allStations, {
+    world: { rescue: rescueTrack, trip: (from, to, nonStop) => trips.between(from, to, nonStop)!, blue: forwardSpline, stations: raceStations, ghosts },
+    raceFriend: () => friendRace.open(),
     openStage,
     fetchFaces: () => void stations3d.loadFaces(),
     stageShot,
@@ -1539,7 +1588,9 @@ async function bootstrap(): Promise<void> {
   const qp = new URLSearchParams(window.location.search);
   const explicitWeather = parseWeather(qp.get('weather'));
   if (explicitWeather) applyWeatherAll(explicitWeather);
-  if (qp.get('start') === '1') {
+  const roomLink = /^#race=(.+)$/.exec(window.location.hash);
+  if (roomLink) friendRace.join(roomLink[1]);
+  else if (qp.get('start') === '1') {
     const linked = { from: qp.get('from') ?? '', to: qp.get('to') ?? '' };
     const basePick = trips.between(linked.from, linked.to) ? linked : (LINKED_TRIPS[qp.get('route') ?? ''] ?? FIRST_TRIP);
     startTrip(
@@ -1676,10 +1727,13 @@ async function bootstrap(): Promise<void> {
     // Auto-sync pause state with open Settings / Map overlays (Esc toggles cleanly!)
     const overlayOpen =
       !settings.root.classList.contains('hidden') || !mapModal.root.classList.contains('hidden') || !!touch?.menuOpen;
-    if (isPaused !== overlayOpen && !inLaunch) {
-      setPaused(overlayOpen);
+    // A friend's train does not wait
+    const pause = overlayOpen && !challenges.live;
+    if (isPaused !== pause && !inLaunch) {
+      setPaused(pause);
     }
 
+    friendRace.frame(sim);
     const simDt = isPaused ? 0 : frameDt;
     elapsedRenderSec += simDt;
     if (inLaunch && stageMs) {
@@ -1707,16 +1761,18 @@ async function bootstrap(): Promise<void> {
     const isFinalSt = targetStationIdx >= activeStations.length - 1;
     const atpTargetS = (stationS: number): number =>
       yardLocking()?.atpTargetS(sim.s, stationS) ?? challenges.atpTargetS(rulesContext(), stationS);
-    let latestCbtc = cbtc.update(sim.s, sim.speedMs, atpTargetS(targetSt.s), activeSpline, !railGrip && isRain(currentWeather), trip.tow?.share ?? railGrip?.atpShare ?? challengeBrakeFactor);
+    let latestCbtc = protection(cbtc.update(sim.s, sim.speedMs, atpTargetS(targetSt.s), activeSpline, !railGrip && isRain(currentWeather), trip.tow?.share ?? railGrip?.atpShare ?? challengeBrakeFactor));
 
     if (!inLaunch && !runFinished && !isPaused) {
-      accumulator += simDt;
+      // Against a friend both trains keep to one clock, also after a slow frame or a hidden tab
+      if (challenges.live) accumulator = Math.max(0, Math.min(3, friendRace.now - (challenges.rules as RaceRules).t));
+      else accumulator += simDt;
       while (accumulator >= FIXED_DT) {
         const st = activeStations[targetStationIdx];
         const under = activeSpline.profileUnderTrain(sim.s, trip.tow?.lengthM ?? TRAIN_CONSTANTS.lengthM);
         yardLocking()?.update(FIXED_DT, sim.s);
         railGrip = gripNow();
-        latestCbtc = cbtc.update(sim.s, sim.speedMs, atpTargetS(st.s), activeSpline, !railGrip && isRain(currentWeather), trip.tow?.share ?? railGrip?.atpShare ?? challengeBrakeFactor);
+        latestCbtc = protection(cbtc.update(sim.s, sim.speedMs, atpTargetS(st.s), activeSpline, !railGrip && isRain(currentWeather), trip.tow?.share ?? railGrip?.atpShare ?? challengeBrakeFactor));
 
         let commandNotch: Notch = manualNotch;
         let commandDemand: number | undefined;
@@ -1762,7 +1818,7 @@ async function bootstrap(): Promise<void> {
         // The whole train is past the platform and nobody stopped: count it as missed and carry on
         if (
           distToSt < -(TRAIN_CONSTANTS.lengthM + 10) && !st.isYard && !yardLocking() && sim.doorTarget === 0 &&
-          challenges.playing
+          challenges.playing && !challenges.rules!.runsThrough
         ) {
           challenges.missed(rulesContext(), st);
           if (runFinished) break;
@@ -1770,7 +1826,7 @@ async function bootstrap(): Promise<void> {
           distToSt < -(TRAIN_CONSTANTS.lengthM + 10) && !st.isYard && !yardLocking() && sim.doorTarget === 0 &&
           targetStationIdx < activeStations.length - 1
         ) {
-          if (!scoredStationIndices.has(st.index)) {
+          if (!challenges.playing && !scoredStationIndices.has(st.index)) {
             scoredStationIndices.add(st.index);
             const missed = scoreMissedStop(st, sim.elapsedSec);
             stationScores.push(missed);
@@ -1789,7 +1845,7 @@ async function bootstrap(): Promise<void> {
 
         // The guard stands at the head end of the platform: two short blasts to
         // clear the edge as the train runs in
-        if (distToSt < 135 && distToSt > 40 && sim.speedMs > 4 && trip.scope !== 'rescue' && whistledArrivalIdx !== st.index) {
+        if (distToSt < 135 && distToSt > 40 && sim.speedMs > 4 && trip.scope !== 'rescue' && !challenges.rules?.runsThrough && whistledArrivalIdx !== st.index) {
           whistledArrivalIdx = st.index;
           sound.playGuardWhistle('arrival', distToSt * 0.6, 0.35);
         }
@@ -1831,7 +1887,7 @@ async function bootstrap(): Promise<void> {
             if (clockFromGreen) sim.elapsedSec = 0;
             clockFromGreen = false;
             sound.playNotchClick();
-            if (!runFinished && trip.scope !== 'rescue') sound.playGuardWhistle('departure', 14, 0.75);
+            if (!runFinished && trip.scope !== 'rescue' && !challenges.rules?.runsThrough) sound.playGuardWhistle('departure', 14, 0.75);
             challenges.doorsShut(rulesContext());
           }
         }
@@ -1848,7 +1904,9 @@ async function bootstrap(): Promise<void> {
           commandNotch = manualNotch = 0;
           challenges.say('Nothing happens. The motors have no power.');
         }
-        const effectiveNotch: Notch = trouble?.notch ?? (signalHold && commandNotch > 0 ? 0 : commandNotch);
+        const effects = challenges.playing ? challenges.rules!.drive?.(rulesContext()) : undefined;
+        const effectiveNotch: Notch = trouble?.notch
+          ?? (effects?.stop ? -4 : (signalHold || effects?.hold) && commandNotch > 0 ? 0 : commandNotch);
 
         if (signalHold && commandDemand !== undefined) commandDemand = Math.min(0, commandDemand);
 
@@ -1866,7 +1924,9 @@ async function bootstrap(): Promise<void> {
             grip: railGrip?.grip,
             maxS: activeSpline.totalLengthM,
             towShare: trip.tow?.share,
-            brakeFactor: challengeBrakeFactor,
+            brakeFactor: effects?.brakeFactor ?? challengeBrakeFactor,
+            tractionShare: effects?.tractionShare,
+            dragMs2: effects?.dragMs2,
             dead: trouble?.dead,
           },
           FIXED_DT
@@ -1916,7 +1976,8 @@ async function bootstrap(): Promise<void> {
       holdRedSignal && !toYard && !onRescue && pinkC < 150,
       called ? new Set([blueIdx]) : new Set(),
       trip.north,
-      onRescue ? new Set(['KLMT'].filter((code) => !challenges.signalClear(code))) : undefined
+      onRescue ? new Set(['KLMT'].filter((code) => !challenges.signalClear(code))) : undefined,
+      challenges.rules instanceof RaceRules && challenges.playing ? startLights(challenges.rules.t) : undefined
     );
     pinkViaduct.signs.update(pinkS, pinkIdx, holdRedSignal && !!trip.pinkC, called ? new Set([pinkIdx]) : new Set(), !pinkUp);
     viaduct.update(worldS);
@@ -1946,7 +2007,7 @@ async function bootstrap(): Promise<void> {
           }
         : null
     );
-    const service = inLaunch && !onRescue ? { riders: true, boarding: true } : tripService();
+    const service = { ...(inLaunch && !onRescue ? { riders: true, boarding: true } : tripService()), closed: challenges.closed };
     stations3d.updateLights(worldS, currentWeather);
     pinkStations3d.updateLights(pinkS, currentWeather);
     // Only the line the train is on has people making for its doors
@@ -1973,6 +2034,7 @@ async function bootstrap(): Promise<void> {
       doorClosingAnnouncing,
       doorProgress: sim.doorProgress,
       atpWarning: latestCbtc.overspeedWarning || latestCbtc.interventionActive,
+      unprotected: challenges.unprotected,
       atoActive: (currentMode as GameMode) === 'ato',
       cameraMode: (inLaunch && !stageCab) || freeCam ? ('chase' as CameraMode) : cameraMode,
       nextStation: inLaunch ? allStations[0] : curTarget,
@@ -2004,6 +2066,7 @@ async function bootstrap(): Promise<void> {
     train3d.cab.setRain(rainK);
     if (trainUpdatePayload.camera) rescueWorld().couplerView(couplerCamera.from, couplerCamera.look);
 
+    cabControls.noTip = challenges.unprotected;
     cabControls.setMode(
       trainUpdatePayload.cameraMode !== 'cab' || inLaunch ? 'off' : isPaused || runFinished ? 'paused' : 'on'
     );
@@ -2018,6 +2081,29 @@ async function bootstrap(): Promise<void> {
     train3d.cab.setTea(tea, Math.min(0.1, simDt));
     if (teaStall) teaStall.update(worldS, elapsedRenderSec);
     updatePowerCut(simDt, worldS);
+
+    const race = challenges.rules instanceof RaceRules ? challenges.rules : null;
+    const racing = race && challenges.playing ? race : null;
+    if (racing) {
+      raceWorld().update(isPaused ? 0 : simDt, {
+        feel: racing.feel(rulesContext()), playerS: renderS, speedMs: sim.speedMs, ghost: racing.ghostNow((alpha - 1) * FIXED_DT),
+      });
+    } else if (inLaunch && challenges.showing === 'race') {
+      raceWorld().update(simDt, { feel: STILL, playerS: renderS, speedMs: 0, ghost: { s: renderS, speedMs: 0, flags: 0 } });
+    } else {
+      raceScene?.update(0, null);
+    }
+    const lights = racing && racing.t < 1 ? JSON.stringify(startLights(racing.t)) : '';
+    if (lights && !isPaused && lights !== lastLights) raceSound.beat(racing!.t >= 0);
+    if (!isPaused) lastLights = lights;
+    if (racing && !isPaused) {
+      const feel = racing.feel(rulesContext());
+      raceSound.update({
+        speedMs: sim.speedMs, push: feel.push / feel.liftAt, sliding: feel.sliding, lifting: feel.lifting, stopping: racing.wear.check !== null,
+        flats: feel.flats, heat: racing.wear.heat, sway: feel.sway, brake: Math.min(1, Math.max(0, -sim.demandMs2)),
+        rival: raceWorld().rivalNear(), rivalStrain: raceWorld().rivalStrain(),
+      });
+    } else raceSound.update(null);
 
     scenery.setOtherTrains(!challenges.alone);
     scenery.update(worldS, simDt, elapsedRenderSec, trip.north);
@@ -2042,6 +2128,7 @@ async function bootstrap(): Promise<void> {
       diwali.placeCamera(diwaliView, Math.min(0.1, frameDt));
     } else {
       rig.updateCamera(cameraMode, frameDt, leadPose, midPose, sim.speedMs, placeInCab, Boolean(trip.tow));
+      raceScene?.shakeCamera(rig.camera, cameraMode === 'cab');
     }
     freeCam?.();
     train3d.cab.syncLight(rig.camera);

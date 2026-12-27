@@ -1013,6 +1013,7 @@ export function buildStations(
     eye: THREE.Vector3,
     service: ServiceState
   ): void {
+    people.group.visible = people.shadowMaterial.visible = !service.closed;
     // The next platform the train will berth at, or the one it is standing in
     let berth: { frontS: number; key: number; side: 1 | -1 } | null = null;
     // Nobody gets on or off a train that is out of service

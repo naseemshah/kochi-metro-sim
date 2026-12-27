@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The ten challenges, as data, from the simplest to the most complex.
+// The eleven challenges, as data, from the simplest to the most complex.
 import { BOAT, BoatRules } from './rules/boat';
 import { FIRST_TRAIN, FirstTrainRules } from './rules/firsttrain';
 import { RESCUE, RescueRules } from './rules/rescue';
 import { EDAVAPATHI, EdavapathiRules, MAX_POINTS } from './rules/edavapathi';
 import { NO_POWER, NoPowerRules } from './rules/nopower';
 import { DIWALI, DiwaliRules } from './rules/diwali';
+import { paceGhost } from './rules/paceTrain';
+import { RACE, RaceRules, bendsOf, raceClock } from './rules/race';
 import { TEA, TeaRules } from './rules/tea';
 import { clock, type ChallengeGroup, type ChallengeId, type ChallengeInfo } from './types';
 
@@ -419,6 +421,40 @@ export const CHALLENGES: ChallengeInfo[] = [
       ],
     },
   },
+  {
+    id: 'race', name: 'Night Race', group: 'hard',
+    line: 'Race your own best run.',
+    place: 'Maharaja\u2019s College to Vyttila', minutes: '5 min', skill: 'Speed and wear',
+    hard: ['No speed protection, and stronger motors', 'Worn wheels sway, slide and lift', 'One stop for repairs, and you choose where'],
+    tale: 'The line is closed for the night. Two test trains, two tracks, five tight bends. The other train drives as you did on your best night.',
+    stretch: ['MACE', 'VYTL'],
+    medals: { bronze: raceClock(RACE.medals.bronze), silver: raceClock(RACE.medals.silver), gold: raceClock(RACE.medals.gold) }, sources: [16], friend: true,
+    play: {
+      story: [
+        {
+          lines: ['1.30 am. The last passengers are home.', 'Two test trains stand at Maharaja\u2019s College.'],
+          weather: 'night', trainS: 18220.93, sec: 13,
+          from: [18268, -15, 17.5], to: [18252, -9, 15.2], look: [18214, -1.8, 13.6],
+        },
+        {
+          lines: ['The speed protection is switched off.', 'The bends are not.'],
+          weather: 'night', trainS: 18220.93, sec: 12, cab: true,
+          from: [18225, 0, 15], to: [18225, 0, 15], look: [18300, 0, 13],
+        },
+      ],
+      briefing: {
+        goal: 'Be first past Vyttila. The first rival is a careful pace train; after that you race your own best run.',
+        rules: [
+          'Fast bends wear the wheels. Worn wheels pull less, brake less and sway at speed, even on the straight. If they lift off the rail, the train stops itself.',
+          'Brake before a bend, not in it: sliding wheels get flat spots and thump. Brakes that get hot fade.',
+          `Make one stop for repairs, at Ernakulam South (${RACE.repairSec.ERNS} s), Kadavanthra (${RACE.repairSec.KDVN} s) or Elamkulam (${RACE.repairSec.ELMK} s). The closer to the mark, the more is put right. No stop adds ${RACE.noStopSec} s.`,
+        ],
+        keys: [['W / S', 'Power and brake'], ['E', 'Doors open: repairs']],
+      },
+      setup: { from: 'MACE', to: 'VYTL', north: false, weather: 'night', doorsOpen: false, empty: true, alone: true, closed: true, unprotected: true },
+      createRules: ({ blue, stations, ghosts }) => new RaceRules(bendsOf(blue), ghosts.best ?? paceGhost(blue, stations), ghosts),
+    },
+  },
 ];
 
 /** Medals that can be won in all, each silver counting as two and each gold as three. */
@@ -454,4 +490,5 @@ export const SOURCES: Source[] = [
   { n: 13, title: 'Onmanorama, cracker hours, 23 October 2024', url: 'https://www.onmanorama.com/news/kerala/2024/10/23/kerala-diwali-firecrackers-restriction-green.html' },
   { n: 14, title: 'Onmanorama, Deepavali in Kerala', url: 'https://onmanorama.com/travel/essential-kerala/celebrating-deepavali-in-kerala.html' },
   { n: 15, title: 'Free Press Journal, Chennai Metro, 2 December 2025', url: 'https://www.freepressjournal.in/india/chennai-metro-train-halts-in-tunnel-on-blue-line-amid-rain-due-to-cyclone-ditwah-passengers-walk-to-reach-nearest-station-video' },
+  { n: 16, title: 'Onmanorama, the railway crossing at Ernakulam South, 22 July 2019', url: 'https://www.onmanorama.com/news/kerala/2019/07/22/kochi-metro-complete-trial-run-canteliver-bridge.html' },
 ];

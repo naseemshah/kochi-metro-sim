@@ -4,11 +4,13 @@
 // tested without any 3D.
 import type { PhysicsState } from '../sim/physics';
 import type { RescueTrack } from '../sim/rescueTrack';
+import type { TrackSpline } from '../sim/spline';
 import type { StartedTrip, Trip } from '../sim/trips';
 import type { Notch, StationData, WeatherMode } from '../types';
+import type { GhostBook } from './ghost';
 
 export type ChallengeId =
-  | 'boat' | 'tea' | 'diwali' | 'nopower' | 'edavapathi' | 'firsttrain' | 'flood' | 'corridor' | 'nightshift' | 'rescue';
+  | 'boat' | 'tea' | 'diwali' | 'nopower' | 'edavapathi' | 'firsttrain' | 'flood' | 'corridor' | 'nightshift' | 'rescue' | 'race';
 export type ChallengeGroup = 'easy' | 'medium' | 'hard';
 export type Medal = 'bronze' | 'silver' | 'gold';
 export const MEDALS: readonly Medal[] = ['bronze', 'silver', 'gold'];
@@ -44,11 +46,17 @@ export interface StoryShot {
   sky?: SkyState;
 }
 
-/** Tracks made for the challenges alone, and the ordinary ones. */
+/** What the rules of a challenge may need of the world. */
 export interface ChallengeWorld {
+  /** Tracks made for the challenge alone. */
   rescue: RescueTrack;
   /** The trip between two stations of the Blue Line, by code. */
   trip: (from: string, to: string, nonStop?: boolean) => Trip;
+  /** The Blue Line towards Thrippunithura, and the stations of the race on it. */
+  blue: TrackSpline;
+  stations: StationData[];
+  /** Drives kept to race against. */
+  ghosts: GhostBook;
 }
 
 /** The sky over a run that brings its own weather: monsoon cloud, with or without rain. */
@@ -98,6 +106,8 @@ export interface ChallengeInfo {
   sources?: number[];
   /** Filled in once the challenge can be played. */
   play?: ChallengePlay;
+  /** It can also be raced against a friend. */
+  friend?: boolean;
 }
 
 export interface ChallengePlay {
@@ -134,6 +144,21 @@ export interface RunSetup {
   autoKmh?: number;
   /** Scale dry service braking (e.g. damp rail); defaults to 1. */
   brakeFactor?: number;
+  /** The line is shut for the night: nobody stands on the platforms. */
+  closed?: boolean;
+  /** The automatic protection is switched off: nothing holds the train to a speed. */
+  unprotected?: boolean;
+}
+
+/** What the rules do to the train itself. */
+export interface DriveEffects {
+  tractionShare: number;
+  brakeFactor: number;
+  dragMs2: number;
+  /** The train may not set off yet. */
+  hold: boolean;
+  /** The train puts on its own emergency brake. */
+  stop: boolean;
 }
 
 export interface ChallengeResult {
@@ -148,8 +173,11 @@ export interface ChallengeResult {
 }
 
 export interface ChallengeHudState {
-  /** A `bar` is drawn under its row, filled from 0 to 1, with a mark on it if there is one. */
-  rows: Array<{ label: string; value: string; tone?: 'good' | 'warn' | 'bad'; bar?: { fill: number; mark?: number } }>;
+  /**
+   * A `bar` from 0 to 1 draws the row as a gauge. One with a `fill` is drawn under the figure instead,
+   * with a mark on it if there is one.
+   */
+  rows: Array<{ label: string; value: string; tone?: 'good' | 'warn' | 'bad'; bar?: number | { fill: number; mark?: number } }>;
   note?: string;
 }
 
@@ -195,6 +223,10 @@ export interface ChallengeRules {
   boardingPct?(ctx: RulesContext): number | null;
   /** The station was run through without a stop. Nothing to fail when absent. */
   missed?(st: StationData): RulesStatus;
+  /** Stations may be run through; the next one is then the target. */
+  readonly runsThrough?: boolean;
+  /** Before every physics step: wear and other changes to the train. */
+  drive?(ctx: RulesContext): DriveEffects;
   /** For a run in parts: the trip and place a part begins with. */
   start?(part: number): PartStart;
   /** H or E was pressed. A text to show, '' for nothing to say, or null to let the key do its usual work. */

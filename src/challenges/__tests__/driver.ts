@@ -12,6 +12,7 @@ import { createTrips, type Trip } from '../../sim/trips';
 import { buildYardExit } from '../../sim/yardExit';
 import { buildYardRoute } from '../../sim/yardRoute';
 import type { Notch, StationData, TrackData } from '../../types';
+import { GhostBook } from '../ghost';
 import type { ChallengeRules, ChallengeWorld, RulesContext, RunSetup } from '../types';
 
 const read = <T>(f: string): T => JSON.parse(fs.readFileSync(path.join(process.cwd(), 'data/processed', f), 'utf8')) as T;
@@ -25,7 +26,10 @@ export const trips = createTrips(
   yard, buildPinkLine(blue, south), buildYardExit(blue, south, yard)
 );
 
-export const world: ChallengeWorld = { rescue, trip: (from, to, nonStop) => trips.between(from, to, nonStop)! };
+export const world: ChallengeWorld = {
+  rescue, trip: (from, to, nonStop) => trips.between(from, to, nonStop)!,
+  blue, stations: trips.between('MACE', 'VYTL')!.stations, ghosts: new GhostBook(),
+};
 
 export interface Driver {
   /** Seconds between moves of the lever, one notch at a time. */

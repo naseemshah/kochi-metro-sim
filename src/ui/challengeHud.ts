@@ -56,7 +56,9 @@ export class ChallengeHud {
     this.panel.innerHTML = /* html */ `
       <div class="text-xs font-bold text-teal-200">${name}</div>
       <dl class="mt-1 space-y-0.5">${state.rows
-        .map((r) => `<div class="flex items-baseline justify-between gap-3"><dt class="text-xs text-slate-200">${r.label}</dt><dd class="m-0 text-base font-extrabold tabular-nums ${r.tone ? TONE[r.tone] : ''}">${r.value}</dd></div>${r.bar ? bar(r.bar, r.tone) : ''}`)
+        .map((r) => (typeof r.bar !== 'number'
+          ? `<div class="flex items-baseline justify-between gap-3"><dt class="text-xs text-slate-200">${r.label}</dt><dd class="m-0 whitespace-nowrap text-base font-extrabold tabular-nums ${r.tone ? TONE[r.tone] : ''}">${r.value}</dd></div>${r.bar ? bar(r.bar, r.tone) : ''}`
+          : `<div class="gauge flex items-center gap-2 py-0.5"><dt class="w-[4.6rem] shrink-0 text-xs text-slate-200">${r.label}</dt><dd class="m-0 flex flex-1 items-center gap-2"><span class="h-2 flex-1 overflow-hidden rounded-full bg-white/15"><span class="block h-full rounded-full ${FILL[r.tone ?? 'good']}" style="width:${Math.round(r.bar * 100)}%"></span></span>${r.value ? `<span class="w-9 text-right text-xs font-bold tabular-nums">${r.value}</span>` : ''}</dd></div>`))
         .join('')}</dl>
       ${state.note ? `<p class="mt-2 border-t border-white/15 pt-2 text-[13px] font-semibold leading-snug text-amber-100">${words(state.note)}</p>` : ''}`;
   }

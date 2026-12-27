@@ -18,6 +18,7 @@ export interface ChallengesPageCallbacks {
   /** A card was opened, so its story may be next. */
   onPick: (id: ChallengeId) => void;
   onBack: () => void;
+  onFriend: () => void;
 }
 
 export class ChallengesPage {
@@ -170,12 +171,14 @@ export class ChallengesPage {
       </div>
       <div class="flex shrink-0 flex-col gap-2 border-t border-[#d5e4e4] bg-[#eef5f5] p-3">
         <button data-main class="${TRIP_BTN_MAIN}" ${c.play ? '' : 'disabled'}>${main}</button>
+        ${c.friend ? `<button data-friend class="${TRIP_BTN_SUB}">Race a friend</button>` : ''}
         ${second ? `<button data-second class="${TRIP_BTN_SUB}">${second}</button>` : ''}
       </div>`;
     const story = (): void => this.cb.onStory(id);
     const drive = (): void => this.cb.onDrive(id);
     this.panel.querySelector('[data-main]')!.addEventListener('click', rec.storySeen ? drive : story);
     this.panel.querySelector('[data-second]')?.addEventListener('click', rec.storySeen ? story : drive);
+    this.panel.querySelector('[data-friend]')?.addEventListener('click', () => this.cb.onFriend());
     this.panel.querySelector('[data-close]')!.addEventListener('click', () => {
       this.sheet(false);
       this.root.querySelector<HTMLElement>(`[data-card="${id}"]`)?.focus({ preventScroll: true });

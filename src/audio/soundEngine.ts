@@ -6,7 +6,7 @@ import {
   type AnnouncementLangMode,
   type AnnouncementPayload,
 } from './announcements';
-import { blowWhistle, makeEcho, startHorn, type HeldHorn } from './railSignals';
+import { blowWhistle, makeEcho } from './railSignals';
 
 export type CaptionListener = (payload: AnnouncementPayload | null) => void;
 
@@ -21,8 +21,13 @@ interface QueuedAnnouncement {
 export interface AnnouncementOptions {
   precedeWithDoorChime?: boolean;
   englishOnly?: boolean;
+  line?: 'Blue' | 'Pink';
   onComplete?: () => void;
 }
+
+// This steady slice sustains the horn without retriggering the recorded blast or its silent tail.
+const HORN_SUSTAIN_START_SEC = 0.2735;
+const HORN_SUSTAIN_END_SEC = 0.3235;
 
 /**
  * Procedural Web Audio synthesizer + STRICT FIFO Trilingual Kochi Metro PA System.
@@ -44,7 +49,10 @@ export class SoundEngine {
   private rumbleFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
   private lastAtpBeepTime = 0;
-  private horn: HeldHorn | null = null;
+  private hornHeld = false;
+  private hornAudioBuf: Promise<AudioBuffer | null> | null = null;
+  private hornSource: AudioBufferSourceNode | null = null;
+  private hornGain: GainNode | null = null;
   private hornBus: GainNode | null = null;
   private whistleBus: StereoPannerNode | null = null;
   private doorAudioBuf: Promise<AudioBuffer | null> | null = null;
@@ -353,16 +361,54 @@ export class SoundEngine {
     }
   }
 
-  /** Sounds the horn until `hornUp`. */
+  /** Plays the horn while held, looping only the audible part of the recording. */
   hornDown(): void {
     this.unlock();
-    if (!this.ctx || !this.hornBus || this.muted || this.horn) return;
-    this.horn = startHorn(this.ctx, this.hornBus);
+    if (!this.ctx || !this.hornBus || this.muted || this.hornHeld) return;
+    this.hornHeld = true;
+    const ctx = this.ctx;
+    if (!this.hornAudioBuf) {
+      this.hornAudioBuf = fetch('/audio/metro-horn.mp3')
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+        .then((buf) => ctx.decodeAudioData(buf))
+        .catch((error: unknown) => {
+          console.error('Unable to load metro horn audio', error);
+          return null;
+        });
+    }
+    void this.hornAudioBuf.then((buffer) => {
+      if (!buffer || !this.hornHeld || this.ctx !== ctx || !this.hornBus || this.muted) return;
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.loopStart = HORN_SUSTAIN_START_SEC;
+      source.loopEnd = HORN_SUSTAIN_END_SEC;
+      const gain = ctx.createGain();
+      const now = ctx.currentTime;
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(0.65, now + 0.025);
+      source.connect(gain).connect(this.hornBus);
+      source.onended = () => {
+        source.disconnect();
+        gain.disconnect();
+        if (this.hornSource === source) {
+          this.hornSource = null;
+          this.hornGain = null;
+        }
+      };
+      this.hornSource = source;
+      this.hornGain = gain;
+      source.start(now);
+    });
   }
 
   hornUp(): void {
-    this.horn?.release();
-    this.horn = null;
+    this.hornHeld = false;
+    if (!this.ctx || !this.hornSource || !this.hornGain) return;
+    const now = this.ctx.currentTime;
+    this.hornGain.gain.cancelScheduledValues(now);
+    this.hornGain.gain.setTargetAtTime(0, now, 0.008);
+    this.hornSource.stop(now + 0.04);
   }
 
   /**
@@ -446,7 +492,7 @@ export class SoundEngine {
       opts.onComplete?.();
       return;
     }
-    const payload = buildAnnouncement(kind, station, side);
+    const payload = buildAnnouncement(kind, station, side, { line: opts.line });
 
     // Prevent stale queued announcements from piling up:
     // - Urgent door actions replace stale `next` or `welcome` waiting in line
@@ -509,6 +555,13 @@ export class SoundEngine {
         if (this.langMode === 'trilingual' && !englishOnly) {
           playedFile = await this.playAudioFile(payload.customAudioKey, token);
           if (token !== this.paAbortToken) break;
+          if (playedFile && payload.extraAudioKeys?.length) {
+            for (const extraKey of payload.extraAudioKeys) {
+              if (token !== this.paAbortToken || this.muted) break;
+              await this.playAudioFile(extraKey, token);
+            }
+            if (token !== this.paAbortToken) break;
+          }
         }
 
         // 3. Fallback to browser Web Speech (for English-only mode, English-only cues, or missing MP3)

@@ -38,6 +38,12 @@ export interface VegetationOptions {
   /** Trees placed by hand. */
   fixed?: readonly FixedPlant[];
   seed?: number;
+  /** Ground that is not level: its height, and the grid its triangles lie on. */
+  relief?: { heightAt: (x: number, z: number) => number; cellM: number };
+  /** How far the ground sheet reaches from the line. */
+  groundReach?: number;
+  /** Plant growth by chainage. */
+  lush?: (s: number) => number;
 }
 
 export interface VegetationSystem {
@@ -56,8 +62,6 @@ export interface VegetationSystem {
   dispose(): void;
 }
 
-const GROUND_CELL = 14;
-const GROUND_REACH = 235;
 const GRASS_FAR = 108;
 const FRAME_BUDGET_MS = 2.2;
 const CATCH_UP_BUDGET_MS = 9;
@@ -261,7 +265,12 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
     isBlocked: opts.isBlocked,
     seed: opts.seed ?? 1,
     fixed: opts.fixed,
+    heightAt: opts.relief?.heightAt,
+    lush: opts.lush,
   };
+  const GROUND_CELL = opts.relief?.cellM ?? 14;
+  const GROUND_REACH = opts.groundReach ?? 235;
+  const heightAt = opts.relief?.heightAt ?? (() => 0);
   const groundY = opts.groundY ?? 0.02;
   const group = new THREE.Group();
   group.name = 'vegetation';
@@ -341,7 +350,7 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
         let d = Infinity;
         for (let i = 0; i < frame.x.length; i++) d = Math.min(d, (x - frame.x[i]) ** 2 + (z - frame.z[i]) ** 2);
         const fade = Math.max(0, Math.min(1, (GROUND_REACH - 12 - Math.sqrt(d)) / 60));
-        pos.push(x, groundY, z);
+        pos.push(x, heightAt(x, z) + groundY, z);
         veg.push(greenAt(src, x, z), fade * fade * (3 - 2 * fade));
       }
       return id;
@@ -371,7 +380,7 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
         const base = veg.length / 2;
         for (const [o, h, green] of rows) {
           const off = med.centreOffset + o * med.halfWidth;
-          pos.push(p.x + p.rx * off, h ? med.topY : 0, p.z + p.rz * off);
+          pos.push(p.x + p.rx * off, heightAt(p.x, p.z) + (h ? med.topY : 0), p.z + p.rz * off);
           veg.push(green, 1);
         }
         if (prev >= 0) {
@@ -729,7 +738,7 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
     const seen: GrassTile[] = [];
     for (const t of tiles.values()) {
       t.d = Math.hypot(t.x - eye.x, t.z - eye.z);
-      if (t.d < far + 12 && visible(t.x, 0.5, t.z, 14)) seen.push(t);
+      if (t.d < far + 12 && visible(t.x, (t.data[7] ?? 0) + 0.5, t.z, 14)) seen.push(t);
     }
     seen.sort((a, b) => a.d - b.d);
     let used = 0;

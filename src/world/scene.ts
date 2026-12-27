@@ -17,6 +17,8 @@ export interface SceneRig {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
+  /** Draws the scene as the camera sees it. Use this rather than `renderer.render`, or far surfaces flicker. */
+  draw: () => void;
   weather: WeatherMode;
   applyWeather: (mode: WeatherMode) => void;
   applyLiveWeather: (info: LiveWeatherInfo) => void;
@@ -70,11 +72,13 @@ function makeFallbackGroundTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Where the near and far slices of a frame meet, in metres from the camera. */
+const SLICE_M = 25;
+
 export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
-    logarithmicDepthBuffer: true,
     powerPreference: 'high-performance',
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -522,6 +526,58 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     applyWeather(weather);
   }
 
+  const seeThrough = new Set<THREE.Material>();
+  const solid = new Set<THREE.Material>();
+
+  /**
+   * One depth buffer cannot tell apart a cab desk 30 cm away and two roofs 5 cm apart at 2 km: far
+   * surfaces would flicker. So a frame is drawn in two slices, near and far, each with a depth range
+   * of its own. The solid things nearby come first, because they save the graphics chip from shading
+   * what they hide; glass, rain and the like nearby come last. A logarithmic depth buffer also cures
+   * the flicker, but then every hidden surface is shaded: a frame took more than twice as long.
+   */
+  function draw(): void {
+    const gl = renderer.getContext();
+    const { near, far } = camera;
+    const { background } = scene;
+    const shadows = renderer.shadowMap.autoUpdate;
+    const slice = (from: number, to: number, d0: number, d1: number): void => {
+      camera.near = from;
+      camera.far = to;
+      camera.updateProjectionMatrix();
+      gl.depthRange(d0, d1);
+      renderer.render(scene, camera);
+    };
+    const show = (list: Set<THREE.Material>, on: boolean): void => list.forEach((m) => void (m.visible = on));
+    scene.traverseVisible((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (!m) return;
+      for (const q of Array.isArray(m) ? m : [m]) if (q.visible) (q.transparent ? seeThrough : solid).add(q);
+    });
+
+    // The slices overlap by a hair, so that no gap shows between them
+    show(seeThrough, false);
+    slice(near, SLICE_M + 0.01, 0, 0.5);
+    show(seeThrough, true);
+    scene.background = null; // A background colour would wipe what is there
+    renderer.autoClear = false;
+    renderer.shadowMap.autoUpdate = false;
+    slice(SLICE_M - 0.01, far, 0.5, 1);
+    show(solid, false);
+    slice(near, SLICE_M + 0.01, 0, 0.5);
+    show(solid, true);
+
+    seeThrough.clear();
+    solid.clear();
+    gl.depthRange(0, 1);
+    renderer.autoClear = true;
+    renderer.shadowMap.autoUpdate = shadows;
+    scene.background = background;
+    camera.near = near;
+    camera.far = far;
+    camera.updateProjectionMatrix();
+  }
+
   function applyLiveWeather(info: LiveWeatherInfo): void {
     applyWeather(info.suggestedMode);
     skyUniforms.uCloudCover.value = Math.max(0.18, Math.min(0.95, info.cloudCoverPct / 100));
@@ -718,6 +774,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     renderer,
     scene,
     camera,
+    draw,
     get weather() {
       return weather;
     },

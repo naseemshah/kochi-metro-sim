@@ -20,7 +20,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 ## What's in it
 
 - **Trips:** choose From and To on the home page and drive between any two stations, in either direction. Muttom Yard is in both lists: yard trains run to and from Muttom only, either into the yard over the washer or out of it by the second ramp and a crossover. Pink Line stations are listed as a preview of a line under construction. Includes a zoomable corridor map, with Roads, Waterways, Parks, and Speed Limits toggles, that can also start a trip. A trip can be linked with `?from=ALVA&to=EDAP`.
-- **Pink Line preview:** the Phase 2 line under construction, JLN Stadium to Infopark (11 stations, about 10 km), driven by hand or in ATO. Trains leave from platform 1 at JLN Stadium onto the line's own viaduct; trains towards JLN Stadium cross above both Blue Line tracks and stop at platform 2. This first build stands on plain ground, without the real roads and buildings yet. Unofficial, and details may differ from the line that is built.
+- **Pink Line preview:** the Phase 2 line under construction, JLN Stadium to Infopark (11 stations, about 10 km), driven by hand or in ATO. Trains leave from platform 1 at JLN Stadium onto the line's own viaduct; trains towards JLN Stadium cross above both Blue Line tracks and stop at platform 2. Roads, buildings, water and greenery along it come from OpenStreetMap, with the well-known places drawn by hand from Palarivattom to Infopark; heights, and the sizes of a few buildings missing from the map, are estimates. Unofficial, and details may differ from the line that is built.
 - **Choosing the line and changing tracks:** at JLN Stadium pick the Blue Line to Aluva or the Pink Line to Infopark; the points slide across while the starter signal stays red. At Aluva, Thrippunithura, and Infopark the train can change tracks and go back the other way.
 - **Home page:** the Periyar bridges at Aluva in the chosen weather (stills taken in the game, with smaller ones for phones), and platform announcements in Malayalam, English and Hindi behind an original chime. Sound starts at the first click or tap and can be switched off there.
 - **Weather:** day or night, each with or without rain.
@@ -83,6 +83,7 @@ npm run build && npx wrangler deploy
 Bundled open datasets in `public/data/` (~1.5 MB total):
 
 - OpenStreetMap (`relation/7752157`: 3,762 buildings, 1,744 roads, 13 waterways, 32 parks; plus railway and yard tracks)
+- © OpenStreetMap contributors, ODbL: surroundings of the Pink Line (`public/data/pink_corridor.json`: 1,861 buildings, 1,192 road pieces, 17 waters, 61 green areas, made by `scripts/build-pink-corridor.ts`)
 - Microsoft Global ML Building Footprints (337 deduplicated footprints)
 - Copernicus GLO-30 DEM (`-2 m` to `79 m`)
 - ESA WorldCover 10 m 2021 v200

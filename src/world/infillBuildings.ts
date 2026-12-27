@@ -10,7 +10,7 @@
  */
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
-import { INFILL_KIND, INFILL_KINDS, INFILL_SIZE, planInfill, type InfillBuilding, type InfillSource } from './infillPlan';
+import { INFILL_KIND, INFILL_KINDS, INFILL_SIZE, infillCorners, planInfill, type InfillBuilding, type InfillSource } from './infillPlan';
 import { INFILL_HEIGHT, LAYER, SIGN_COUNT, buildForecourt, buildInfillModels, makeInfillTexture } from './infillModels';
 
 export interface InfillSystem {
@@ -242,6 +242,13 @@ export function buildInfillBuildings(source: InfillSource): InfillSystem {
   const accents = ACCENTS.map(pack);
   const pickFrom = (list: readonly string[], u: number): THREE.Color => colour.set(list[Math.floor(u * list.length) % list.length]);
 
+  /** A house stands at the level of its lowest corner. */
+  const groundUnder = (b: InfillBuilding): number => {
+    if (!source.heightAt) return 0;
+    const c = infillCorners(b);
+    return Math.min(source.heightAt(c[0], c[1]), source.heightAt(c[2], c[3]), source.heightAt(c[4], c[5]), source.heightAt(c[6], c[7]));
+  };
+
   function prepare(b: InfillBuilding): Placed {
     const kind = INFILL_KINDS[b.kind];
     const [w, d] = INFILL_SIZE[kind];
@@ -249,7 +256,8 @@ export function buildInfillBuildings(source: InfillSource): InfillSystem {
     const [sx, sz] = [b.w / w, b.d / d];
     const height = INFILL_HEIGHT[kind] * b.tall;
     const data = new Float32Array(STRIDE);
-    data.set([cos * sx, 0, -sin * sx, 0, 0, b.tall, 0, 0, sin * sz, 0, cos * sz, 0, b.x, 0, b.z, 1]);
+    const y = groundUnder(b);
+    data.set([cos * sx, 0, -sin * sx, 0, 0, b.tall, 0, 0, sin * sz, 0, cos * sz, 0, b.x, y, b.z, 1]);
     const age = 0.82 + 0.22 * ((b.seed * 7.7) % 1);
     pickFrom(WALLS, b.wall).multiplyScalar(age).toArray(data, 16);
     data[19] = b.seed;
@@ -260,9 +268,15 @@ export function buildInfillBuildings(source: InfillSource): InfillSystem {
     if (b.forecourt > 0) {
       forecourt = new Float32Array(data);
       const o = b.d / 2;
-      forecourt.set([cos * b.w, 0, -sin * b.w, 0, 0, 1, 0, 0, sin * b.forecourt, 0, cos * b.forecourt, 0, b.x + sin * o, FORECOURT_Y, b.z + cos * o, 1]);
+      const [x, z] = [b.x + sin * o, b.z + cos * o];
+      const at = source.heightAt ?? (() => 0);
+      // Paving lies on the slope
+      const y0 = at(x, z);
+      const across = at(x + (cos * b.w) / 2, z - (sin * b.w) / 2) - at(x - (cos * b.w) / 2, z + (sin * b.w) / 2);
+      const out = at(x + sin * b.forecourt, z + cos * b.forecourt) - y0;
+      forecourt.set([cos * b.w, across, -sin * b.w, 0, 0, 1, 0, 0, sin * b.forecourt, out, cos * b.forecourt, 0, x, y0 + FORECOURT_Y, z, 1]);
     }
-    return { kind: b.kind, x: b.x, z: b.z, midY: height / 2, bound: Math.hypot(b.w, b.d, height) / 2 + 1 + b.forecourt, data, forecourt };
+    return { kind: b.kind, x: b.x, z: b.z, midY: y + height / 2, bound: Math.hypot(b.w, b.d, height) / 2 + 1 + b.forecourt, data, forecourt };
   }
 
   // --- Work queue ---------------------------------------------------------------------------

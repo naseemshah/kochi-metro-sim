@@ -17,7 +17,7 @@ export function challengesTab(won: number, open: () => void): LaunchTab {
       ).join('')}
       <button type="button" id="home-open-challenges">Choose</button>
     </div>
-    <p id="home-challenges-about">Ten runs from the real line. Pick one, read its story, then drive.</p>`;
+    <p id="home-challenges-about">${CHALLENGES.every((c) => c.play) ? 'Pick one, read its story, then drive.' : `Ready to drive: ${CHALLENGES.filter((c) => c.play).map((c) => c.name).join(', ')}. <b>More challenges are coming soon.</b>`}</p>`;
   panel.querySelector('button')!.addEventListener('click', open);
   return {
     id: 'challenges',

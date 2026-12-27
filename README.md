@@ -20,20 +20,22 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 ## What's in it
 
 - **Trips:** choose From and To on the home page and drive between any two stations, in either direction. Muttom Yard is in both lists: yard trains run to and from Muttom only, either into the yard over the washer or out of it by the second ramp and a crossover. Pink Line stations are listed as a preview of a line under construction. Includes a zoomable corridor map, with Roads, Waterways, Parks, and Speed Limits toggles, that can also start a trip. A trip can be linked with `?from=ALVA&to=EDAP`.
+- **Pink Line preview:** the Phase 2 line under construction, JLN Stadium to Infopark (11 stations, about 10 km), driven by hand or in ATO. Trains leave from platform 1 at JLN Stadium onto the line's own viaduct; trains towards JLN Stadium cross above both Blue Line tracks and stop at platform 2. This first build stands on plain ground, without the real roads and buildings yet. Unofficial, and details may differ from the line that is built.
+- **Choosing the line and changing tracks:** at JLN Stadium pick the Blue Line to Aluva or the Pink Line to Infopark; the points slide across while the starter signal stays red. At Aluva, Thrippunithura, and Infopark the train can change tracks and go back the other way.
 - **Home page:** the Periyar bridges at Aluva in the chosen weather (stills taken in the game, with smaller ones for phones), and platform announcements in Malayalam, English and Hindi behind an original chime. Sound starts at the first click or tap and can be switched off there.
 - **Weather:** day or night, each with or without rain.
 - **North of Aluva:** NH 544 continues past the terminus to the Periyar and over the two arched Marthanda Varma bridges (1940 and 2002), with slip roads, crossings, signs, river banks, and the far bank.
 - **Aluva & Muttom Yard:** Extended Aluva dead-end spur on its own pier with buffer stops and the glazed highway footbridge. Drivable Muttom Yard spur over the railway, ramp, drive-through train washer, OSM track centrelines, sheds, solar canopies, and 10 parked trainsets.
-- **Landmarks along the line:** LuLu Mall, Kochi Marriott, and the Edappally metro-coach skywalk; Ginger hotel and Njalakam Juma Masjid (Kalamassery); Kinder Hospital (Pathadipalam); Pothys (Kaloor); Seematti; ibis hotel and Centre Square Mall (MG Road); The Chennai Silks; Malayala Manorama (Manorama Junction); Choice Paradise; Changampuzha Park, CUSAT gate, JLN Stadium, Lisie Hospital, Maharaja's College, GCDA and Rajiv Gandhi Indoor Stadium, Vyttila Mobility Hub with Water Metro jetty, Kaniyampuzha River bridge, and the Phase 2 Pink Line junction.
+- **Landmarks along the line:** LuLu Mall, Kochi Marriott, and the Edappally metro-coach skywalk; Ginger hotel and Njalakam Juma Masjid (Kalamassery); Kinder Hospital (Pathadipalam); Pothys (Kaloor); Seematti; ibis hotel and Centre Square Mall (MG Road); The Chennai Silks; Malayala Manorama (Manorama Junction); Choice Paradise; Changampuzha Park, CUSAT gate, JLN Stadium (at its mapped place and size), Lisie Hospital, Maharaja's College, GCDA and Rajiv Gandhi Indoor Stadium, Vyttila Mobility Hub with Water Metro jetty, and Kaniyampuzha River bridge.
 - **Track & surroundings:** Steel truss bridge before Thrippunithura, the Ernakulam South cantilever curve, 750 V DC third-rail hood, M-headed starter signals, and the mapped Indian Railways main line alongside and under the viaduct with electrification, stations, and parked trains. Kerbs, footpaths, shopfronts, power lines, billboards, infill houses/shops/sheds, and procedural grass, bushes, and trees keep clear of buildings, stations, and tracks.
 - **Stations & people:** Platforms with LED train boards, louvred walls, signage, and Blender-sculpted passengers and guards who wait near the train berth, sit, and board.
-- **Simulation & cab:** 60 Hz 1D spline physics, CBTC/ATP curves, starter signal interlock, ATO autopilot, and missed-stop scoring if you run past a station without opening doors. Randomly assigned river trainset per run (25 total), interactive 3D cab desk with drag-to-look controls, 3-screen console (TCMS, ATP speedometer, platform cameras), trilingual PA queue (`ML → EN → HI`), Day/Night/Monsoon presets, live Open-Meteo weather sync, and tabbed graphics settings.
+- **Simulation & cab:** 60 Hz 1D spline physics, CBTC/ATP curves, starter signal interlock, ATO autopilot, and missed-stop scoring if you run past a station without opening doors. Randomly assigned river trainset per run (25 total), interactive 3D cab desk with drag-to-look controls, 3-screen console (TCMS, ATP speedometer, platform cameras), trilingual PA queue (`ML → EN → HI`), day or night with or without rain, live Open-Meteo weather sync, and tabbed graphics settings.
 
 ## Run locally
 
 ```bash
 npm install
-npm test      # Vitest suite (16 files, 107 tests)
+npm test      # Vitest suite (17 files, 110 tests)
 npm run build # TypeScript check + production bundle
 npm run dev   # Local dev server
 ```
@@ -60,6 +62,7 @@ npm run build && npx wrangler deploy
 | `C` | Cycle camera (`Cab` / `Chase` / `Trackside`) |
 | `←` / `→` | Look around in cab |
 | `V` | Reset cab view ahead |
+| `1` / `2` | At JLN Stadium: Blue Line to Aluva / Pink Line to Infopark |
 | `H` | Horn (hold) |
 | `M` | Mute audio |
 | `Esc` | Pause / resume |
@@ -84,5 +87,16 @@ Bundled open datasets in `public/data/` (~1.5 MB total):
 - Copernicus GLO-30 DEM (`-2 m` to `79 m`)
 - ESA WorldCover 10 m 2021 v200
 - Live weather from [Open-Meteo.com](https://open-meteo.com/)
+
+### Pink Line sources
+
+Station names, distances, curves, gradients, and structures follow public documents:
+
+- Kochi Metro Rail Limited, [Detailed Project Report (Revised), February 2018](https://kochimetro.org/wp-content/uploads/2026/06/DPR&AAR-Kochi_Metro_Phase_II_Corridor-%20JLN_Stadium%20_to_Infopark_via_Kakkanad.pdf)
+- [EIA Due Diligence Report, January 2024](https://www.aiib.org/en/projects/details/2023/_download/India/EDDR-Final-R1-31-01-24.pdf) and [tender notice KBC-3, September 2023](https://www.aiib.org/en/opportunities/business/project-procurement/_download/India/1.SPN-01.09.2023-NIT.pdf), published by AIIB
+- JLN Stadium platforms, tracks, and flyover: [Metro Rail News](https://metrorailnews.in/kochi-metro-jln-stadium-interchange-pink-line/), [Swarajya](https://swarajyamag.com/news-brief/jln-stadium-confirmed-as-key-transfer-point-between-kochi-metros-blue-and-pink-lines-from-august-2027), [Urban Acres](https://urbanacres.in/kochi-metro-pink-line-to-make-jln-stadium-a-key-interchange-ua74fa4103bf7d7bfb/)
+- Structures: Swarajya on the [steel span at Palarivattom](https://swarajyamag.com/news-brief/kochis-palarivattom-flyover-to-soar-over-metro-viaduct-in-edappallyaroor-highway-upgrade-nhai-revises-plan) and the [U-girders](https://swarajyamag.com/news-brief/kochi-metro-begins-girder-installation-on-palarivattomkakkanad-extension)
+
+The centreline, turn directions, levels at JLN Stadium and Alinchuvadu, and the 18.5 minute trip are estimates made for this game. They are not from KMRL. Trains here keep to the right, so the junction at JLN Stadium is a mirror image of the real layout.
 
 Original code, shaders, procedural 3D geometry, textures, and docs are licensed under **GPL-3.0-or-later** — see [LICENSE](LICENSE). Third-party data, npm dependencies, trademark notes, and TTS audio notices are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

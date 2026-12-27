@@ -34,7 +34,8 @@ import {
   tube,
   type TrackMaterials,
 } from './trackShapes';
-import { addCrossoverRails } from './viaduct';
+import { BLADE_M, buildSwitchPoints } from './switchPoints';
+import { addCrossoverRails, stepsOutside } from './viaduct';
 import { cutViaductForTracks, type Line } from './yardGeometry';
 
 export interface PinkViaduct {
@@ -47,6 +48,8 @@ export interface PinkViaduct {
   openViaduct: (piece: THREE.Object3D, fromS: number, toS: number) => void;
   /** `c` is the chainage of the viewpoint; far below zero when the train is nowhere near. */
   update: (c: number, budget?: number) => void;
+  /** Points of the Infopark-bound track at JLN Stadium: 0 set for Aluva, 1 for Infopark. */
+  setPoints: (position: number) => void;
   dispose: () => void;
 }
 
@@ -341,8 +344,11 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
       const sink = (p: Profile): Profile => (from < webFrom[side] ? p.map(([r, u]) => [r, u - 0.004]) : p);
       for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
         b.ribbon('plinth', path, cs, sink(plinthAt(r)), { closed: true });
-        b.ribbon('railWeb', path, cs, sink(railWeb(r)), { closed: true });
-        b.ribbon('railHead', path, cs, sink(railTop(r)));
+        const isBlade = side === 1 && r < 0;
+        for (const run of isBlade ? stepsOutside(cs, { from: toeC, to: toeC + BLADE_M }) : [cs]) {
+          b.ribbon('railWeb', path, run, sink(railWeb(r)), { closed: true });
+          b.ribbon('railHead', path, run, sink(railTop(r)));
+        }
       }
       for (const [f, t] of thirdSpans(side, from, to)) {
         const run = steps(f, t, 10);
@@ -464,6 +470,21 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     },
   }));
 
+  // --- The moving points in front of JLN Stadium's platform 1 ----------------------------------------
+  const points = buildSwitchPoints(
+    {
+      sampleAt: (d) => {
+        const s = pink.toeS - d;
+        const p = blue.sampleAt(s);
+        const off = -blue.getTrackCentreAt(s);
+        return { ...p, x: p.x + p.rx * off, z: p.z + p.rz * off, rx: -p.rx, rz: -p.rz };
+      },
+    },
+    { sampleAt: (d) => O.sampleAt(toeC + d) },
+    mats
+  );
+  group.add(points.group);
+
   const nearPts: Array<{ x: number; z: number }> = [];
   const exclusionZones: PinkViaduct['exclusionZones'] = [];
   for (let c = Math.ceil(webFrom[1]); c <= 1500; c += 8) {
@@ -488,6 +509,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     [column, columnFar, mural, head, clipGeo, bracketGeo].forEach((g) => g.dispose());
     clips.dispose();
     brackets.dispose();
+    points.dispose();
     signs.dispose();
   }
 
@@ -500,7 +522,11 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
       if (toS < cutRange[0] || fromS > cutRange[1]) return;
       cutViaductForTracks(piece, blue, cutLines, cutRange);
     },
-    update,
+    update: (c, budget) => {
+      points.group.visible = Math.abs(c - toeC) < 500;
+      update(c, budget);
+    },
+    setPoints: points.set,
     dispose,
   };
 }

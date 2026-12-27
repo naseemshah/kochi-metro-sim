@@ -16,6 +16,8 @@ export class RouteCard {
   private readonly textEl: HTMLElement;
   private readonly stateEl: HTMLElement;
   private readonly rowEl: HTMLElement;
+  private readonly planEl: SVGElement;
+  private readonly bladeEl: SVGPathElement;
   private shown = '';
 
   constructor(container: HTMLElement, onChoose: (line: JlnLine) => void) {
@@ -27,6 +29,14 @@ export class RouteCard {
       <div class="text-xs font-bold text-teal-300">Route set</div>
       <div data-text class="mt-1 text-sm font-bold leading-snug text-white"></div>
       <div data-state class="mt-1 text-xs leading-snug"></div>
+      <svg data-plan viewBox="0 0 224 50" class="mt-2 block w-full" fill="none" stroke-width="3.5" stroke-linecap="round" aria-hidden="true">
+        <path data-leg="blue" d="M92 12H172" />
+        <path data-leg="pink" d="M92 21C112 30 122 38 142 38H160" />
+        <path data-entry d="M22 12H60" class="stroke-white" />
+        <path data-blade class="stroke-white" />
+        <path d="M4 7h12l4 5-4 5H4z" class="fill-white" stroke="none" />
+        <g stroke="none" class="fill-slate-200" font-size="10.5" font-weight="700"><text x="179" y="15.5">Aluva</text><text x="167" y="41.5">Infopark</text></g>
+      </svg>
       <div data-row class="mt-2.5 grid gap-1.5">
         <button data-line="blue">Blue Line to Aluva (1)</button>
         <button data-line="pink">Pink Line to Infopark (2)</button>
@@ -34,6 +44,8 @@ export class RouteCard {
     this.textEl = this.root.querySelector('[data-text]')!;
     this.stateEl = this.root.querySelector('[data-state]')!;
     this.rowEl = this.root.querySelector('[data-row]')!;
+    this.planEl = this.root.querySelector('[data-plan]')!;
+    this.bladeEl = this.root.querySelector('[data-blade]')!;
     this.root.querySelectorAll<HTMLButtonElement>('[data-line]').forEach((b) => {
       b.addEventListener('click', () => {
         onChoose(b.dataset.line as JlnLine);
@@ -43,7 +55,9 @@ export class RouteCard {
     container.appendChild(this.root);
   }
 
-  update(state: RouteCardState | null): void {
+  /** `points` is where the points at JLN Stadium lie: 0 for Aluva, 1 for Infopark. */
+  update(state: RouteCardState | null, points: number): void {
+    if (state?.choice) this.bladeEl.setAttribute('d', `M60 12L88 ${(12 + points * 7.5).toFixed(1)}`);
     const key = JSON.stringify(state);
     if (key === this.shown) return;
     this.shown = key;
@@ -52,6 +66,11 @@ export class RouteCard {
     this.textEl.textContent = state.text;
     this.stateEl.textContent = state.moving ? 'Points moving. Hold at the red signal.' : 'Points set and locked.';
     this.stateEl.className = `mt-1 text-xs leading-snug ${state.moving ? 'text-red-300' : 'text-emerald-300'}`;
+    this.planEl.classList.toggle('hidden', !state.choice);
+    this.root.querySelectorAll<SVGPathElement>('[data-leg]').forEach((p) => {
+      const set = p.dataset.leg === state.choice;
+      p.setAttribute('class', !set ? 'stroke-white/25' : state.moving ? 'stroke-red-300' : 'stroke-emerald-300');
+    });
     this.rowEl.classList.toggle('hidden', !state.choice);
     this.rowEl.classList.toggle('grid', !!state.choice);
     this.root.querySelectorAll<HTMLButtonElement>('[data-line]').forEach((b) => {

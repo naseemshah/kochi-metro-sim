@@ -82,7 +82,6 @@ const DRAWN_SITES: ReadonlyArray<readonly [number, number, number, number]> = [
   [205, 270, -34, 20], // forecourt at Aluva
   [7065, 7190, -50, 28],
   [12110, 12215, 46, 32],
-  [13145, 13215, -76, 70], // footbridge to the stadium
   [15555, 15695, 12, 114], // railway crossing at Ernakulam Town
   [18015, 18105, 126, 28],
   [19050, 19225, 2, 130], // railway crossing at Ernakulam South

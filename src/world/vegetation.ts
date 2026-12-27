@@ -629,12 +629,24 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
     }
   }
 
+  const lineX: number[] = [];
+  const lineZ: number[] = [];
+  for (let s = 0; s <= opts.spline.totalLengthM; s += 40) {
+    const p = opts.spline.sampleAt(s);
+    lineX.push(p.x);
+    lineZ.push(p.z);
+  }
+  /** Grass grows on the ground sheet only, which ends at some distance from the line. */
+  const hasSheet = (x: number, z: number): boolean => lineX.some((lx, i) => Math.hypot(lx - x, lineZ[i] - z) < GROUND_REACH);
+
   function growNextTile(): void {
     const t = missingTiles.pop()!;
+    const x = (t.tx + 0.5) * TILE_M;
+    const z = (t.tz + 0.5) * TILE_M;
     tiles.set(t.key, {
-      data: planGrassTile(src, t.tx, t.tz, groundY),
-      x: (t.tx + 0.5) * TILE_M,
-      z: (t.tz + 0.5) * TILE_M,
+      data: hasSheet(x, z) ? planGrassTile(src, t.tx, t.tz, groundY) : new Float32Array(0),
+      x,
+      z,
       d: 0,
     });
     dirty = true;

@@ -54,7 +54,8 @@ import { ALUVA_CROSSOVER, PINK_CENTRE, TRIPUNITHURA_CROSSOVER, buildPinkLine, pi
 import { DWELL_SEC, POINTS_SEC, createTrips, standingAt, type JlnLine, type StartedTrip, type Trip } from './sim/trips';
 import { buildPinkGround } from './world/pinkGround';
 import { buildPinkViaduct } from './world/pinkViaduct';
-import { YardInterlocking, buildYardRoute } from './sim/yardRoute';
+import { BLADE_M } from './world/switchPoints';
+import { YardInterlocking, buildYardRoute, smooth01 } from './sim/yardRoute';
 import { buildYardExit, muttomCrossover } from './sim/yardExit';
 import { createPickRules, type TripPick } from './sim/tripPick';
 import { isRain, parseWeather } from './sim/weather';
@@ -185,8 +186,10 @@ async function bootstrap(): Promise<void> {
   let dwellElapsed = 0;
   let signalClearTimer = 0; // Realistic 1.4s RED -> GREEN starter signal release delay after doors close!
   let awaitingSignalGreen = false;
-  /** The points have to move before this departure, so the starter signal takes longer to clear. */
-  let pointsPending = false;
+  /** Seconds until the points have moved and locked; the starter signal stays at red until then. */
+  let pointsLeft = 0;
+  /** Position of the points at JLN Stadium: 0 for Aluva, 1 for Infopark. */
+  let pointsPos = 0;
   /** The trip is timed from the signal clearing, not from the points starting to move. */
   let clockFromGreen = false;
   let pendingDoorOpenTimer = 0;
@@ -225,7 +228,7 @@ async function bootstrap(): Promise<void> {
         },
       },
     },
-  ]);
+  ], { from: pinkLine.toeS - BLADE_M, to: pinkLine.toeS });
   const pinkViaduct = buildPinkViaduct(pinkLine, forwardSpline, pinkStations, viaduct.materials);
   const stations3d = buildStations(forwardSpline, allStations);
   const pinkStations3d = buildStations(pinkLine.out.spline, pinkStations, {
@@ -237,19 +240,18 @@ async function bootstrap(): Promise<void> {
     .catch((err) => console.warn('Passengers could not be loaded; platforms stay empty', err));
   const trainKit = createMetroTrainKit();
   const depot3d = buildMuttomDepot(forwardSpline, yardRoute, { railway: !railwayData, trains: trainKit, track: viaduct.materials, exit: yardExit });
-  const landmarks = buildCorridorLandmarks(forwardSpline);
+  const terrainAt = (x: number, z: number): number => {
+    if (!geoLayers) return 0;
+    let d2 = Infinity;
+    for (let s = 0; s <= forwardSpline.totalLengthM; s += 100) {
+      const p = forwardSpline.sampleAt(s);
+      d2 = Math.min(d2, (p.x - x) ** 2 + (p.z - z) ** 2);
+    }
+    return Math.max(0, geoLayers.groundHeight(x, z, Math.sqrt(d2)));
+  };
+  const landmarks = buildCorridorLandmarks(forwardSpline, terrainAt);
   const street = buildStreetscape(forwardSpline, allStations);
-  const railway = railwayData
-    ? buildRailway(railwayData, forwardSpline, (x, z) => {
-        if (!geoLayers) return 0;
-        let d2 = Infinity;
-        for (let s = 0; s <= forwardSpline.totalLengthM; s += 100) {
-          const p = forwardSpline.sampleAt(s);
-          d2 = Math.min(d2, (p.x - x) ** 2 + (p.z - z) ** 2);
-        }
-        return Math.max(0, geoLayers.groundHeight(x, z, Math.sqrt(d2)));
-      })
-    : null;
+  const railway = railwayData ? buildRailway(railwayData, forwardSpline, terrainAt) : null;
   void passengersReady.then(() => {
     const riders = stations3d.riders();
     if (riders) trainKit.setRiders(riders.make, riders.material);
@@ -361,8 +363,8 @@ async function bootstrap(): Promise<void> {
     beginTrip({ trip: next, s: next.stations[0].s, targetIdx: 1 });
     cameraMode = mode === 'ato' ? 'chase' : 'cab';
     settings.syncState(currentWeather, cameraMode, currentTrainset);
-    // The line has to be set before a train leaves JLN Stadium, and the points before one leaves for or from the yard
-    if (trips.jlnIndex(trip) === 0 || yardLocking()) {
+    // The line has to be set before a train leaves JLN Stadium for Infopark, and the points before one leaves for or from the yard
+    if ((trips.jlnIndex(trip) === 0 && trips.lineAtJln(trip) === 'pink') || yardLocking()) {
       clockFromGreen = true;
       holdForPoints();
     }
@@ -370,9 +372,9 @@ async function bootstrap(): Promise<void> {
 
   /** Keeps the starter signal at red while points move. */
   function holdForPoints(): void {
-    pointsPending = false;
+    pointsLeft = POINTS_SEC;
     awaitingSignalGreen = true;
-    signalClearTimer = POINTS_SEC;
+    signalClearTimer = 0;
   }
 
   /** Puts the train on a new trip, standing where the last one left it or at a station. */
@@ -400,7 +402,8 @@ async function bootstrap(): Promise<void> {
     pendingDoorOpenTimer = 0;
     pendingDoorCloseTimer = 0;
     runFinished = false;
-    pointsPending = false;
+    pointsLeft = 0;
+    pointsPos = 0;
     clockFromGreen = false;
     scenery.setKeepOut(trip.keepOut ?? null);
     hud.hideRunSummary();
@@ -441,7 +444,7 @@ async function bootstrap(): Promise<void> {
     prevSimS = start.s;
     targetStationIdx = atPlatform;
     if (sim.doorTarget === 0 && !sim.doorsOpen && pendingDoorOpenTimer <= 0) holdForPoints();
-    else pointsPending = true;
+    else pointsLeft = POINTS_SEC;
     sound.unlock();
     sound.playNotchClick();
     sound.clearPaQueue();
@@ -465,7 +468,7 @@ async function bootstrap(): Promise<void> {
   function routeCardState(): RouteCardState | null {
     // The yard runs have a card of their own
     if (inLaunch || runFinished || yardLocking()) return null;
-    const moving = awaitingSignalGreen || pointsPending;
+    const moving = pointsLeft > 0;
     if (canChooseLine()) {
       const choice = trips.lineAtJln(trip);
       return { text: choice === 'pink' ? 'Pink Line to Infopark' : 'Blue Line to Aluva', moving, choice };
@@ -523,7 +526,6 @@ async function bootstrap(): Promise<void> {
     // Hold starter signal RED until doors fully shut + 1.4s route clearance!
     awaitingSignalGreen = true;
     signalClearTimer = 1.4;
-    if (pointsPending) holdForPoints();
     if (trip.positioning && st.index === 0) {
       // The trip itself starts with this departure
       trip.positioning = false;
@@ -1126,10 +1128,19 @@ async function bootstrap(): Promise<void> {
           dwellCountdown = null;
         }
 
+        if (pointsLeft > 0) pointsLeft = Math.max(0, pointsLeft - FIXED_DT);
+        // Unlock, slide over, lock. They go back once a train for Infopark is clear of them.
+        const pointsTo = trip.scope === 'pink' && toPinkC(sim.s) < 260 ? 1 : 0;
+        if (pointsPos !== pointsTo && pointsLeft < POINTS_SEC - 0.7) {
+          const move = FIXED_DT / 3.2;
+          pointsPos = pointsTo > pointsPos ? Math.min(1, pointsPos + move) : Math.max(0, pointsPos - move);
+          if (pointsPos === pointsTo && canChooseLine()) sound.playNotchClick();
+        }
+
         // Starter signal aspect release: wait until doors are shut, then count 1.4s -> GREEN!
         if (awaitingSignalGreen && !sim.doorsOpen && sim.doorTarget === 0) {
           signalClearTimer -= FIXED_DT;
-          if (signalClearTimer <= 0) {
+          if (signalClearTimer <= 0 && pointsLeft <= 0) {
             awaitingSignalGreen = false;
             signalClearTimer = 0;
             if (clockFromGreen) sim.elapsedSec = 0;
@@ -1202,7 +1213,8 @@ async function bootstrap(): Promise<void> {
     pinkViaduct.signs.update(pinkS, pinkIdx, holdRedSignal && !!trip.pinkC, called ? new Set([pinkIdx]) : new Set(), !pinkUp);
     viaduct.update(worldS);
     pinkViaduct.update(pinkC);
-    routeCard.update(routeCardState());
+    pinkViaduct.setPoints(smooth01(pointsPos));
+    routeCard.update(routeCardState(), smooth01(pointsPos));
     if (trip.keepOut && trip.crossing && sim.s > trip.crossing.clearS) {
       trip.keepOut = undefined;
       scenery.setKeepOut(null);
@@ -1349,7 +1361,7 @@ async function bootstrap(): Promise<void> {
         cameraMode,
         facingDesk: cabControls.facingDesk,
         muted: sound.isMuted,
-        line: trip.pinkC ? 'Pink Line preview' : 'Blue Line',
+        line: trip.pinkC ? 'Pink Line' : 'Blue Line',
         gradePct: leadPose.grade * 100,
         weather: currentWeather,
         mode: currentMode,

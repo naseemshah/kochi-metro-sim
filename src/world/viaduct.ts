@@ -177,6 +177,16 @@ interface Chunk {
 const CHUNK_M = 250;
 const NEAR_RANGE_M = 620;
 
+/** The parts of a run of steps that lie outside a zone. */
+export function stepsOutside(steps: number[], zone: Zone): number[][] {
+  const [from, to] = [steps[0], steps[steps.length - 1]];
+  if (zone.to <= from || zone.from >= to) return [steps];
+  const out: number[][] = [];
+  if (zone.from > from) out.push([...steps.filter((s) => s < zone.from), zone.from]);
+  if (zone.to < to) out.push([zone.to, ...steps.filter((s) => s > zone.to)]);
+  return out;
+}
+
 /** Rails of a track that wanders across the deck. */
 export function addCrossoverRails(b: GeoBatch, path: PathLike, from: number, to: number): void {
   const n = Math.max(1, Math.ceil((to - from) / 3));
@@ -196,7 +206,13 @@ export function addCrossoverRails(b: GeoBatch, path: PathLike, from: number, to:
  * each track (away from the platforms). A light version of the whole line is always present;
  * full detail is built around the train and dropped behind it.
  */
-export function buildViaduct(spline: TrackSpline, stations: StationData[] = [], crossovers: CrossoverPath[] = []): ViaductSystem {
+export function buildViaduct(
+  spline: TrackSpline,
+  stations: StationData[] = [],
+  crossovers: CrossoverPath[] = [],
+  /** Stretch of the Aluva-bound track whose outer rail is a moving switch blade, drawn elsewhere. */
+  blade: Zone | null = null
+): ViaductSystem {
   const group = new THREE.Group();
   group.name = 'viaduct';
   const total = spline.totalLengthM;
@@ -367,8 +383,10 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = [], 
       for (const [off, inner] of [[undefined, -1], [opposite, 1]] as const) {
         for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
           b.ribbon('plinth', line, steps, plinthAt(r), { closed: true, offset: off });
-          b.ribbon('railWeb', line, steps, railWeb(r), { closed: true, offset: off });
-          b.ribbon('railHead', line, steps, railTop(r), { offset: off });
+          for (const run of blade && off && r < 0 ? stepsOutside(steps, blade) : [steps]) {
+            b.ribbon('railWeb', line, run, railWeb(r), { closed: true, offset: off });
+            b.ribbon('railHead', line, run, railTop(r), { offset: off });
+          }
         }
         if (gap) continue;
         b.ribbon('third', line, steps, thirdCover(inner * THIRD_RAIL_M), { closed: true, offset: off });

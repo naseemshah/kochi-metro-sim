@@ -75,13 +75,16 @@ export class HomeBackdrop {
     const next = this.picture(this.weather);
     // Keep the last picture up until the new one can replace it
     if (!next.complete || !next.naturalWidth) return;
+    // The first picture is there at once, so the 3D view does not show as the loader fades
+    const first = this.coveredAt === Infinity;
     if (!next.classList.contains('on')) {
+      next.style.transition = first ? 'none' : '';
       // The new picture fades in over the last one, so the 3D view never shows through
       for (const img of this.pictures.values()) {
         img.classList.toggle('under', img.classList.contains('on'));
         img.classList.toggle('on', img === next);
       }
     }
-    if (this.coveredAt === Infinity) this.coveredAt = performance.now() + 600;
+    if (first) this.coveredAt = performance.now();
   }
 }

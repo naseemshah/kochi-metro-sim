@@ -33,18 +33,19 @@ const plan = planPinkLine({ data, blue, heightAt, sampleLandCover });
 function onLine(x: number, z: number): { c: number; off: number } {
   let best = 0;
   let d = Infinity;
-  // Coarse first: every 64th point, then its neighbours, which is safe as the line never turns tightly
-  for (let i = 0; i < PINK_CENTRE.length; i += 64) {
+  for (let i = 0; i < PINK_CENTRE.length; i += 32) {
     const q = (PINK_CENTRE[i].x - x) ** 2 + (PINK_CENTRE[i].z - z) ** 2;
     if (q < d) [d, best] = [q, i];
   }
-  const mid = best;
-  for (let i = Math.max(0, mid - 128); i <= Math.min(PINK_CENTRE.length - 1, mid + 128); i += 2) {
-    const q = (PINK_CENTRE[i].x - x) ** 2 + (PINK_CENTRE[i].z - z) ** 2;
+  d = Math.sqrt(d);
+  // Points lie a metre apart, so one that is too far away rules out as many steps as it is too far
+  for (let i = 0; i < PINK_CENTRE.length; ) {
+    const q = Math.sqrt((PINK_CENTRE[i].x - x) ** 2 + (PINK_CENTRE[i].z - z) ** 2);
     if (q < d) [d, best] = [q, i];
+    i += Math.max(1, Math.floor((q - d) / 1.05));
   }
   const p = PINK_CENTRE[best];
-  return { c: best - 150, off: Math.sign((x - p.x) * p.rx + (z - p.z) * p.rz) * Math.sqrt(d) };
+  return { c: best - 150, off: Math.sign((x - p.x) * p.rx + (z - p.z) * p.rz) * d };
 }
 
 /** Half the width that trains, girder, piers, road and stations take at a chainage; entrance halls included. */

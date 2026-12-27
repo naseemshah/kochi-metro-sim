@@ -34,11 +34,23 @@ export interface Plant {
   rank: number;
 }
 
+/** A tree that belongs to a drawn place and stands where it is told. */
+export interface FixedPlant {
+  kind: PlantKind;
+  x: number;
+  z: number;
+  scale: number;
+  /** Height relative to width; varied by default. */
+  stretch?: number;
+}
+
 export interface PlacementSource {
   spline: TrackSpline;
   sampleLandCover?: (x: number, z: number) => number;
   isBlocked: (x: number, z: number, margin: number) => boolean;
   seed: number;
+  /** Trees placed by hand; the others make room for them. */
+  fixed?: readonly FixedPlant[];
 }
 
 export interface MedianSpec {
@@ -252,6 +264,16 @@ export function* planPlants(src: PlacementSource, frame: ChunkFrame, median?: Me
     return false;
   };
 
+  for (const f of src.fixed ?? []) {
+    if (frame.lateral(f.x, f.z) < 0) continue;
+    place(f.kind, f.x, f.z, f.scale, Math.round(f.x), Math.round(f.z));
+    const p = plants[plants.length - 1];
+    p.rank = 0;
+    p.lean = 0;
+    p.stretch = f.stretch ?? p.stretch;
+  }
+  const handPlaced = plants.length;
+
   const per = 8;
   for (const [bx, bz] of frame.blocks(TREE_CELL * per, NEAR_BELT_M)) {
     for (let k = 0; k < per * per; k++) {
@@ -301,7 +323,7 @@ export function* planPlants(src: PlacementSource, frame: ChunkFrame, median?: Me
   }
 
   // No lone palms: one without company becomes a broadleaf tree, or goes.
-  for (let i = plants.length - 1; i >= 0; i--) {
+  for (let i = plants.length - 1; i >= handPlaced; i--) {
     const p = plants[i];
     if (!isPalm(p.kind)) continue;
     let company = false;

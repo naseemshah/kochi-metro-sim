@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { mallZones } from './malls';
 import { aluvaZones } from './aluva';
+import { blueZones } from './blueSites';
 import { brandZones } from './brandSites';
+import { flyoverZones } from './vyttilaFlyover';
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
@@ -375,7 +377,7 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
   };
   const platforms = stations.map((st) => platformZone(st, spline));
   // Invented adverts keep clear of the real, named buildings and their signs
-  const named = [...mallZones(), ...brandZones(), ...aluvaZones(spline)];
+  const named = [...mallZones(), ...brandZones(), ...blueZones(spline), ...flyoverZones(), ...aluvaZones(spline)];
   const hidesNamed = (x: number, z: number) => named.some((c) => Math.hypot(c.x - x, c.z - z) < 52);
   const atStation = (s: number, pad: number) => platforms.some((z) => s > z.from - pad && s < z.to + pad);
 

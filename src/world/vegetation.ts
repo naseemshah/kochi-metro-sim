@@ -19,7 +19,7 @@ import { makeFoliageAtlas, makeGroundDetailTexture, makeNoiseTexture, ATLAS } fr
 import { buildPlantLibrary, type FarShape, type TreeSpecies } from './treeGen';
 import {
   ChunkFrame, KIND, KINDS, TILE_M, TUFT_STRIDE, TUFTS_PER_TILE,
-  greenAt, planGrassTile, planPlants, type MedianSpec, type PlacementSource, type Plant,
+  greenAt, planGrassTile, planPlants, type FixedPlant, type MedianSpec, type PlacementSource, type Plant,
 } from './vegPlacement';
 import { isRain } from '../sim/weather';
 
@@ -35,6 +35,8 @@ export interface VegetationOptions {
   groundY?: number;
   /** Planted strip under the viaduct. Left out by default. */
   median?: MedianSpec;
+  /** Trees placed by hand. */
+  fixed?: readonly FixedPlant[];
   seed?: number;
 }
 
@@ -258,6 +260,7 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
     sampleLandCover: opts.sampleLandCover,
     isBlocked: opts.isBlocked,
     seed: opts.seed ?? 1,
+    fixed: opts.fixed,
   };
   const groundY = opts.groundY ?? 0.02;
   const group = new THREE.Group();

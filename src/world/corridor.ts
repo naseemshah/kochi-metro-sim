@@ -40,8 +40,33 @@ export function platformEdgeAt(spline: TrackSpline, s: number): number {
 /** Steel through-truss before Thrippunithura Terminal, on a curve over the NH 85 road flyover. */
 export const TRUSS_BRIDGE: Zone = { from: 27224, to: 27281 };
 
-/** Concrete balanced-cantilever span over the railway beside Ernakulam South. */
-export const CANTILEVER_SPAN: Zone = { from: 19110, to: 19260 };
+/** Smooth concrete box-girder span over the railway beside Ernakulam Junction, on the double curve. */
+export const CANTILEVER_SPAN: Zone = { from: 19338, to: 19561 };
+
+/**
+ * Its two mint-green piers. The first stands before the tracks; the second, between two of them, is
+ * turned to run along the rails (`along` is that bearing, atan2(z, x) in radians).
+ */
+export const LONG_SPAN_PIERS: ReadonlyArray<{ s: number; along?: number }> = [
+  { s: 19386 },
+  { s: 19510, along: (85 * Math.PI) / 180 },
+];
+
+/** Depth of that girder under the deck slab: slim between piers, deeper over them. */
+export function longSpanDepth(s: number): number {
+  const [a, b] = LONG_SPAN_PIERS.map((p) => p.s);
+  const t = Math.min(1, Math.min(Math.abs(s - a), Math.abs(s - b)) / ((b - a) / 2));
+  return 1.5 + 1.5 * (1 - t) ** 3;
+}
+
+/** Where the edge wall wears cobalt-blue panels under a white railing; `side` 1 is the right. */
+export const BLUE_WALLS: ReadonlyArray<Zone & { side: 1 | -1 }> = [
+  { side: 1, from: 19410, to: 19855 },
+  { side: -1, from: 19600, to: 19850 },
+  // Where the line passes over the Vyttila flyover
+  { side: 1, from: 22440, to: 22515 },
+  { side: -1, from: 22440, to: 22515 },
+];
 
 /** The right-angle turn off M. G. Road on the approach to Ernakulam South. */
 export const SOUTH_TURN: Zone = { from: 18610, to: 18830 };

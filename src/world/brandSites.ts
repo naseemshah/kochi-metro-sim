@@ -133,7 +133,7 @@ const manoramaMl = (ctx: Ctx): void => {
   for (const x of [502, 578]) ctx.fillRect(x - 6, 40, 12, 72);
 };
 
-const board = (text: string, bg: string, fg: string, font: string) => (ctx: Ctx): void => {
+export const board = (text: string, bg: string, fg: string, font: string) => (ctx: Ctx): void => {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   ctx.strokeStyle = fg;
@@ -149,7 +149,7 @@ const board = (text: string, bg: string, fg: string, font: string) => (ctx: Ctx)
 // --- Walls ------------------------------------------------------------------------------------------------
 
 /** Rows of windows on a plain wall. One tile is one storey high and `cols` windows wide. */
-function windowWall(
+export function windowWall(
   wall: string, cols: number, lit: boolean, seed: number,
   o: { w?: number; h?: number; frame?: string; hood?: string; pane?: string; stagger?: boolean; rows?: number } = {}
 ): (ctx: Ctx) => void {

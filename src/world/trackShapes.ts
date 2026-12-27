@@ -96,7 +96,16 @@ export interface TrackMaterials {
 /** Main-line piers stand every 25 m from chainage 12, on 3.4 m bases. */
 export const PIER_FIRST_M = 12;
 export const PIER_SPACING_M = 25;
+/**
+ * Where a pier of that grid really stands, or null for none. Over the Vyttila flyover the line has one
+ * longer span, so that no pier comes down through the flyover's deck. North of Ernakulam Junction one
+ * pier stands 12 m early, between two sidings that cross below the line.
+ */
+export function pierAt(s: number): number | null {
+  return s === 22487 ? null : s === 22512 ? 22499 : s === 19312 ? 19300 : s;
+}
 export function clearOfPier(s: number): boolean {
+  if (Math.abs(s - 22499) < 2.4 || Math.abs(s - 19300) < 2.4) return false;
   const d = (((s - PIER_FIRST_M) % PIER_SPACING_M) + PIER_SPACING_M) % PIER_SPACING_M;
   return Math.min(d, PIER_SPACING_M - d) > 2.4;
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { blueTrees } from './blueSites';
 import { noseStopS } from '../sim/berth';
 import * as THREE from 'three';
 import type { StationData, TrainsetInfo, WeatherMode } from '../types';
@@ -608,6 +609,7 @@ export function buildScenery(
     isBlocked: footprints.isBlocked,
     cutGround: north?.periyar.cut,
     median: { centreOffset: -1.85, halfWidth: 1.5, topY: 0.32, isClear: clearOfPier },
+    fixed: blueTrees(spline),
   });
   group.add(vegetation.group);
 

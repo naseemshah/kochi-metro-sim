@@ -85,9 +85,7 @@ const DRAWN_SITES: ReadonlyArray<readonly [number, number, number, number]> = [
   [15555, 15695, 12, 114], // railway crossing at Ernakulam Town
   [18015, 18105, 126, 28],
   [19050, 19225, 2, 130], // railway crossing at Ernakulam South
-  [20380, 20555, 68, 40],
   [22505, 22645, -92, 52], // Vyttila hub and jetty
-  [22650, 22905, -16, 26],
   [24765, 24895, -26, 28],
   [27795, 27915, 48, 18],
 ];

@@ -40,6 +40,7 @@ import type { FaceKit } from './world/passengers';
 import { buildPowerCutScene, emergencyLight, type PowerCutScene } from './world/powerCutScene';
 import { VIEWS, buildDiwaliScene, type DiwaliScene, type DiwaliView } from './world/diwaliScene';
 import { buildRaceScene, type RaceScene } from './world/raceScene';
+import { buildCorridorScene, type CorridorScene } from './world/corridorScene';
 import { buildStreetscape } from './world/streetscape';
 import { createMetroTrainKit } from './world/metroTrain';
 import { buildTrain } from './world/train';
@@ -72,6 +73,7 @@ import { blueDistance } from './world/pinkPlan';
 import { PINK_FLYOVER_C } from './world/pinkRoad';
 import { BLADE_M } from './world/switchPoints';
 import { ChallengeController } from './challenges/controller';
+import { CorridorRules } from './challenges/rules/corridor';
 import { DIWALI } from './challenges/rules/diwali';
 import { FirstTrainRules } from './challenges/rules/firsttrain';
 import { FriendRace } from './challenges/friendRace';
@@ -1034,10 +1036,10 @@ async function bootstrap(): Promise<void> {
     return new THREE.Vector3(p.x + p.rx * right, up, p.z + p.rz * right);
   }
 
-  /** The grip of the rail, where a challenge sets it. */
+  /** The grip of the rail, and what the protection counts on, where a challenge sets them. */
   function gripNow(): TrainTrouble | null {
     const t = challenges.trouble(rulesContext());
-    return t?.grip ? t : null;
+    return t?.grip || t?.atpShare ? t : null;
   }
 
   function stageShot(shot: StoryShot): void {
@@ -1045,7 +1047,7 @@ async function bootstrap(): Promise<void> {
     shotSightM = shot.sightM ?? null;
     shotSky = shot.sky ?? null;
     skyAtOnce = true;
-    const on = shot.on === 'rescueOut' ? rescueTrack.out : shot.on === 'rescueTow' ? rescueTrack.tow : null;
+    const on = shot.on === 'rescueOut' ? rescueTrack.out : shot.on === 'rescueTow' ? rescueTrack.tow : shot.on === 'return' ? returnTrip : null;
     if (Math.abs(sim.s - shot.trainS) > 1 || !inLaunch || (on ? trip !== on : trip.scope !== 'full')) stageTrain(shot.trainS, on ?? trips.standard('full'));
     endCloseUp();
     const token = closeUpToken;
@@ -1069,6 +1071,10 @@ async function bootstrap(): Promise<void> {
     } else endDiwali();
     if (shot.cab) {
       director = stageTea ? towardsTheTea(shot.sec) : null;
+      return;
+    }
+    if (shot.cue === 'heart-box') {
+      director = towardsTheBox(shot.sec);
       return;
     }
     const [from, to, look, lookTo] = [shot.from, shot.to, shot.look, shot.lookTo ?? shot.look].map(spotAt);
@@ -1107,6 +1113,37 @@ async function bootstrap(): Promise<void> {
       camera.lookAt(glass);
       camera.quaternion.slerpQuaternions(from, camera.quaternion.clone(), Math.min(1, k * 1.6));
     };
+  }
+
+  /** Along the middle coach to the box on its seat, with the doctor beside it. */
+  function towardsTheBox(sec: number): (camera: THREE.PerspectiveCamera, dt: number) => void {
+    const still = reducedMotion();
+    const near = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    let t = 0;
+    return (camera, dt) => {
+      t += dt;
+      const k = still ? 1 : smooth01(Math.min(1, t / sec));
+      const w = corridorWorld();
+      w.inCoach(camera.position.set(0.75 - 0.35 * k, 2.62 - 0.42 * k, -1.7 + 0.85 * k));
+      camera.lookAt(w.boxAt(near).lerp(w.inCoach(look.set(-1.05, 2, 0.5)), 0.45 - 0.2 * k));
+      if (camera.fov !== 50) {
+        camera.fov = 50;
+        camera.updateProjectionMatrix();
+      }
+    };
+  }
+
+  /** The line towards Aluva, for a story that is told there. */
+  const returnTrip = trips.standard('return');
+  let corridorScene: CorridorScene | null = null;
+  /** The wet slopes, the work zone and the box, made when Green Corridor first needs them. */
+  function corridorWorld(): CorridorScene {
+    if (!corridorScene) {
+      corridorScene = buildCorridorScene(reverseSpline, reversedStations, stations3d.riders(), train3d.coaches[1]);
+      rig.scene.add(corridorScene.group);
+    }
+    return corridorScene;
   }
 
   /** No Power: seconds since the lights went in a story shot, and whether the station in it is dark. */
@@ -1393,8 +1430,9 @@ async function bootstrap(): Promise<void> {
       }
       settings.syncState(currentWeather, cameraMode, currentTrainset);
     },
-    startPart: (part) => {
-      challengeEmpty = false;
+    startPart: (part, setup) => {
+      skyAtOnce = true;
+      challengeEmpty = Boolean(setup?.empty);
       challengeBrakeFactor = undefined;
       openRun();
       endDiwali();
@@ -1768,6 +1806,7 @@ async function bootstrap(): Promise<void> {
     }
 
     const targetSt = activeStations[targetStationIdx] ?? activeStations[activeStations.length - 1];
+    if (challenges.playing && challenges.rules!.spline) activeSpline = challenges.rules!.spline();
     // A challenge that sets the grip of the rail replaces the ordinary wet rail
     let railGrip = gripNow();
     const isFinalSt = targetStationIdx >= activeStations.length - 1;
@@ -2019,7 +2058,8 @@ async function bootstrap(): Promise<void> {
           }
         : null
     );
-    const service = { ...(inLaunch && !onRescue ? { riders: true, boarding: true } : tripService()), closed: challenges.closed };
+    const onCorridor = challenges.showing === 'corridor';
+    const service = { ...(inLaunch && !onRescue ? { riders: !onCorridor, boarding: true } : tripService()), closed: challenges.closed };
     stations3d.updateLights(worldS, currentWeather);
     pinkStations3d.updateLights(pinkS, currentWeather);
     // Only the line the train is on has people making for its doors
@@ -2072,6 +2112,9 @@ async function bootstrap(): Promise<void> {
       firstTrainScene?.update(null, elapsedRenderSec);
       rig.setDawnSight(inLaunch ? shotSightM : null);
     }
+    if (onCorridor) {
+      corridorWorld().update(true, challenges.rules instanceof CorridorRules ? challenges.rules : null, simDt, elapsedRenderSec);
+    } else corridorScene?.update(false, null, 0, 0);
     if (!inLaunch && sky && sky.rain > 0 !== isRain(currentWeather)) showWeather(sky.rain > 0 ? 'day-rain' : 'day');
     const rainK = rig.setStorm(sky, simDt, skyAtOnce);
     skyAtOnce = false;

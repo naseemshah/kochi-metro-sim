@@ -25,7 +25,7 @@ export interface ChallengeHost {
   /** Puts the train at a stop of the challenge, ready to drive. */
   startRun: (setup: RunSetup, startIdx: number, doorsOpen: boolean) => void;
   /** Puts the train where a part of a run begins. */
-  startPart: (at: PartStart) => void;
+  startPart: (at: PartStart, setup: RunSetup | undefined) => void;
   /** Moves the train back smoothly after a soft bump without ending the run. */
   reposition: (s: number, message: string) => void;
   /** Stops the clock and the train. */
@@ -237,7 +237,7 @@ export class ChallengeController {
     // The rules may go on changing what they were given
     r.checkpoint.state = r.rules.save();
     r.over = false;
-    if (r.rules.start) this.host.startPart(r.rules.start(r.checkpoint.idx));
+    if (r.rules.start) this.host.startPart(r.rules.start(r.checkpoint.idx), r.play.setup);
     else this.host.startRun(r.play.setup!, r.checkpoint.idx, r.checkpoint.doorsOpen);
   }
 

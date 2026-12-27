@@ -10,13 +10,16 @@ import { DIWALI, DiwaliRules } from './rules/diwali';
 import { paceGhost } from './rules/paceTrain';
 import { RACE, RaceRules, bendsOf, raceClock } from './rules/race';
 import { TEA, TeaRules } from './rules/tea';
-import { clock, type ChallengeGroup, type ChallengeId, type ChallengeInfo } from './types';
+import { CORRIDOR, CorridorRules, WORK } from './rules/corridor';
+import { clock, type ChallengeGroup, type ChallengeId, type ChallengeInfo, type Medal } from './types';
 
 export const GROUPS: Array<{ id: ChallengeGroup; name: string }> = [
   { id: 'easy', name: 'Easy' },
   { id: 'medium', name: 'Medium' },
   { id: 'hard', name: 'Hard' },
 ];
+
+const corridorMedal = (m: Medal): string => `${clock(CORRIDOR.medals[m].sec)}, box at ${CORRIDOR.medals[m].box}`;
 
 export const CHALLENGES: ChallengeInfo[] = [
   {
@@ -347,10 +350,50 @@ export const CHALLENGES: ChallengeInfo[] = [
     id: 'corridor', name: 'Green Corridor', group: 'hard',
     line: 'Carry a heart 12 km without a stop.',
     place: 'Thrippunithura to Town Hall', minutes: '14 min', skill: 'Speed and care',
-    hard: ['Ten turns at 40 km/h', 'Five slippery slopes', 'A box that must not be shaken'],
+    hard: ['Eleven turns at 40 or 45 km/h', 'Five slippery slopes', 'A box that must not be shaken'],
     tale: 'What if the road were full, and the hospital 12 km away? Go fast. Keep the box still.',
     stretch: ['LSSE', 'TRPT'],
-    medals: { bronze: '16:30, box at 40', silver: '15:20, box at 60', gold: '14:20, box at 75' }, sources: [9, 10],
+    medals: { bronze: corridorMedal('bronze'), silver: corridorMedal('silver'), gold: corridorMedal('gold') }, sources: [9, 10],
+    play: {
+      story: [
+        {
+          lines: ['What if a heart had come this far by road?', 'Thrippunithura, after rain. The roads into town are full.'],
+          weather: 'day', on: 'return', trainS: 127.5, sec: 13, sky: { rain: 0, sightM: null },
+          from: [27694, -8, 17], to: [27712, -5.5, 15.5], look: [27765, -1.5, 14],
+        },
+        {
+          lines: ['Lisie Hospital is near Town Hall. Twelve kilometres.', 'Every signal is being cleared for you.'],
+          weather: 'day', on: 'return', trainS: 127.5, sec: 12, sky: { rain: 0, sightM: null }, cue: 'heart-box',
+          from: [27700, 0, 15], to: [27700, 0, 15], look: [27710, 0, 14],
+        },
+        {
+          lines: ['Go fast. Keep the box still.', 'You will want to do both.'],
+          weather: 'day', on: 'return', trainS: 4130, trainMs: 6, sec: 12, cab: true, sky: { rain: 0, sightM: null },
+          from: [23700, 0, 15], to: [23700, 0, 15], look: [23600, 0, 13],
+        },
+      ],
+      briefing: {
+        goal: `Twelve kilometres to Town Hall without a stop. Gold needs ${clock(CORRIDOR.medals.gold.sec)} with the box at ${CORRIDOR.medals.gold.box} or more.`,
+        rules: [
+          `Five slopes are wet, and only B1 and P1 hold there. The box loses ${CORRIDOR.slideCost} for each second of wheel slide, ${CORRIDOR.fullBrakeCost} for each B3 and ${CORRIDOR.joltCost} for each automatic or emergency braking.`,
+          `People stand near the edge at Vyttila, Kadavanthra and M. G. Road. Press H when you are told to, or it is ${CORRIDOR.platformKmh} km/h past the platform.`,
+          `After Maharaja\u2019s College people work beside the track: ${WORK.kmh} km/h. The strip shows everything on the next ${CORRIDOR.stripM / 1000} km.`,
+        ],
+        keys: [['W / S', 'Power and brake'], ['X', 'Lever to 0'], ['H', 'Horn'], ['E', 'Doors, at Town Hall']],
+      },
+      setup: { from: 'TRPT', to: 'LSSE', north: true, weather: 'day', doorsOpen: false, nonStop: true, empty: true, alone: true },
+      createRules: ({ trip }) => new CorridorRules(trip),
+      parts: ['Thrippunithura', 'Vyttila'],
+      outro: (r) => [
+        {
+          lines: r.medal
+            ? ['Town Hall. The crew is already running.', r.medal === 'gold' ? 'Lisie Hospital is just past the platform, with time to spare.' : 'Lisie Hospital is just past the platform.']
+            : ['Town Hall. A road ambulance is standing by.', 'The box goes on. You know this line better now.'],
+          weather: 'day', on: 'return', trainS: 12158.5, sec: 13, sky: { rain: 0, sightM: null },
+          from: [15700, -24, 30], to: [15740, -20, 26], look: [16090, 40, 16],
+        },
+      ],
+    },
   },
   {
     id: 'nightshift', name: 'Night Shift at Muttom', group: 'hard',

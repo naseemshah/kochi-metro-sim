@@ -1,39 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The Challenges tab on the first screen: what there is, and the way in.
-import { CHALLENGES, GROUPS, MEDAL_TOTAL } from '../challenges/registry';
-import type { ChallengeId } from '../challenges/types';
-import { GROUP_DOT } from './challengeKit';
+import { MEDAL_TOTAL } from '../challenges/registry';
 import type { LaunchTab } from './launchOverlay';
 
 export const medalNote = (won: number): string => `${won} of ${MEDAL_TOTAL} medals`;
 
-export function challengesTab(won: number, open: (id?: ChallengeId) => void): LaunchTab {
+export function challengesTab(won: number, open: () => void): LaunchTab {
   const panel = document.createElement('div');
   panel.id = 'home-challenges';
   panel.innerHTML = /* html */ `
     <div class="home-row">
-      ${GROUPS.map((g) => {
-        const list = CHALLENGES.filter((c) => c.group === g.id);
-        const firstPlayable = list.find((c) => c.play) ?? list[0];
-        const links = list
-          .map((c) => `<button type="button" class="home-ch-link" data-challenge="${c.id}">${c.name}</button>`)
-          .join(', ');
-        return `<div class="home-group" data-group-open="${firstPlayable?.id ?? ''}"><div class="home-label"><i class="${GROUP_DOT[g.id]}" aria-hidden="true"></i>${g.name}</div><p>${links}</p></div>`;
-      }).join('')}
+      <p id="home-challenges-about">Step into a moment on or around the Kochi Metro. Each challenge is a short, story-led experience with its own situation—from a relaxed ride to a test of timing, control or judgement. Choose one to read its story and see what you’ll do before you begin.</p>
       <button type="button" id="home-open-challenges">Choose</button>
-    </div>
-    <p id="home-challenges-about">${CHALLENGES.every((c) => c.play) ? 'Pick one, read its story, then drive.' : `Ready to drive: ${CHALLENGES.filter((c) => c.play).map((c) => c.name).join(', ')}. <b>More challenges are coming soon.</b>`}</p>`;
+    </div>`;
   panel.querySelector('#home-open-challenges')!.addEventListener('click', () => open());
-  panel.querySelectorAll<HTMLButtonElement>('[data-challenge]').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      open(btn.dataset.challenge as ChallengeId);
-    });
-  });
-  panel.querySelectorAll<HTMLElement>('[data-group-open]').forEach((card) => {
-    card.addEventListener('click', () => open((card.dataset.groupOpen || undefined) as ChallengeId | undefined));
-  });
   return {
     id: 'challenges',
     label: 'Challenges',

@@ -1098,7 +1098,7 @@ async function bootstrap(): Promise<void> {
     },
     backToLaunch: () => backToLaunch(),
   });
-  launch.addTab(challengesTab(challenges.store.medalCount(), (id) => challenges.openPage(id)));
+  launch.addTab(challengesTab(challenges.store.medalCount(), () => challenges.openPage()));
 
   applyWeatherAll(currentWeather);
   sound.onCaption = (payload) => hud.showPaCaption(payload);

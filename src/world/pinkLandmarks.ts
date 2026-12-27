@@ -51,6 +51,38 @@ function text(t: string, fg: string, o: { bg?: string; font?: string; weight?: n
   };
 }
 
+/** Two ribbons crossing into a heart, over the tower's name on three lines. */
+function goldTowerName(name: string, gold: string): SignArt {
+  return {
+    w: 420, h: 330, draw: (c) => {
+      c.lineCap = 'round';
+      c.strokeStyle = name;
+      for (const e of [-1, 1]) {
+        c.lineWidth = 17;
+        c.beginPath();
+        c.moveTo(210 - e * 30, 44);
+        c.bezierCurveTo(210 + e * 10, 60, 210 + e * 78, 104, 210 + e * 22, 140);
+        c.stroke();
+        c.lineWidth = 13;
+        c.beginPath();
+        c.moveTo(210 - e * 30, 44);
+        c.bezierCurveTo(210 - e * 66, 4, 210 - e * 104, 66, 210 - e * 22, 140);
+        c.stroke();
+      }
+      c.textAlign = 'center';
+      c.fillStyle = name;
+      c.font = `italic 700 80px ${ROUND}`;
+      c.fillText('Joyalukkas', 210, 226, 408);
+      c.fillStyle = gold;
+      c.font = `italic 800 50px ${SANS}`;
+      c.fillText('GOLD TOWER', 210, 278, 350);
+      c.font = `italic 700 34px ${SANS}`;
+      c.fillText('KOCHI', 210, 320);
+      for (const x of [30, 280]) c.fillRect(x, 306, 110, 4);
+    },
+  };
+}
+
 const ART: Record<string, SignArt> = {
   white: { w: 24, h: 24, draw: (c, w, h) => { c.fillStyle = '#fff4d8'; c.fillRect(0, 0, w, h); } },
   red: { w: 24, h: 24, draw: (c, w, h) => { c.fillStyle = '#d3202a'; c.fillRect(0, 0, w, h); } },
@@ -107,9 +139,28 @@ const ART: Record<string, SignArt> = {
   },
   chopstix: text('chopstix', '#fff6ee', { bg: '#cf2230', font: ROUND, italic: true, w: 520 }),
   chopstixSub: text('MULTI CUISINE RESTAURANT', '#ffe9d8', { bg: '#cf2230', w: 700 }),
-  goldtower: text('ALUKKAS GOLD TOWER', '#f2c14a', { font: SERIF, w: 860 }),
+  goldtower: goldTowerName('#f4f1ea', '#e3c078'),
+  goldtowerPorch: goldTowerName('#b98f45', '#a87f3a'),
   // Padamugal and Kakkanad
-  bilal: text('BILAL CAFE', '#ffe6b8', { bg: '#7a1f1c', font: SERIF, w: 520 }),
+  bilal: {
+    // Fat glowing yellow letters on black
+    w: 640, h: 130, draw: (c, w, h) => {
+      c.fillStyle = '#0d0c0c';
+      c.fillRect(0, 0, w, h);
+      c.font = `900 96px "Cooper Black", Rockwell, "Roboto Slab", ${SERIF}`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.lineJoin = 'round';
+      c.shadowColor = '#ffb400';
+      c.shadowBlur = 14;
+      c.strokeStyle = '#ffe14a';
+      c.lineWidth = 7;
+      c.strokeText('Bilal Café', w / 2, 70, w - 50);
+      c.shadowBlur = 0;
+      c.fillStyle = '#fff27a';
+      c.fillText('Bilal Café', w / 2, 70, w - 50);
+    },
+  },
   zain: text('ROOMS', '#ffffff', { bg: '#c9252c', w: 280 }),
   milkyway: text('MILKY WAY', '#f4f8fd', { w: 480 }),
   petrol: text('Bharat Petroleum', '#1d4f9f', { bg: '#ffd400', w: 640 }),
@@ -208,7 +259,6 @@ const ART: Record<string, SignArt> = {
   noelShop: text('THE FOOD COURT', '#f6d9a0', { bg: '#23272c', w: 620 }),
   mather: text('MATHER ESPERANZA', '#fff0dc', { font: SERIF, w: 780 }),
   coral: text('CORAL REEF', '#a3402f', { font: SERIF, w: 520 }),
-  zoro: text('CLUB ZORO', '#ffd23c', { bg: '#15161a', italic: true, w: 460 }),
   aabasoft: text('aabasoft', '#f4f7fa', { font: ROUND, w: 420 }),
   galaxy: text('GALAXY GREENS', '#f2fff0', { font: SERIF, w: 640 }),
   // Expressway
@@ -531,22 +581,36 @@ export function buildPinkLandmarks(plan: PinkPlan, heightAt: (x: number, z: numb
     },
     goldtower: (T) => {
       const { W, D, H, F } = T;
-      T.block('win', W, D, 0, 0, 0, 7, 0xd9d5ca);
-      T.block('bal', W * 0.78, 24, 0, F - 18, 7, H, 0xe6e6e2, 0xd8d8d4);
-      for (const x of [-0.39, -0.13, 0.13, 0.39]) T.box(2.6, H - 6, 1.4, x * W, 7, F - 5.6, 0x9ba0a3);
-      T.box(W * 0.3, 7, 14, 0, H, F - 18, 0xd2d2ce);
-      T.roofSign('goldtower', 4, 0, H + 1, F - 6.6, W * 0.8);
-      T.sideSigns('goldtower', 3, H - 4, W * 0.78, 24, F - 18, 0x3a3630);
-      T.wallSign('goldtower', 2, 0, 5.4, F, W * 0.8, 0x3a3630);
+      const f = F - 6; // Front of the tower, behind the gateway and porch
+      const w = W * 0.72;
+      T.block('win', W, D - 6, 0, -3, 0, 6.4, 0xe4e2da);
+      T.block('bal', w, 24, 0, f - 12, 6.4, H, 0xe9e9e5, 0xdcdcd8);
+      // Broad blank walls at both sides, slim piers between the balconies
+      for (const e of [-1, 1]) {
+        T.box(w * 0.2, H - 5.4, 25, e * w * 0.42, 6.4, f - 12, e < 0 ? 0xdedcd5 : 0xe8e7e2);
+        T.box(1.1, H - 4, 1.2, e * w * 0.13, 6.4, f + 0.2, 0xefeeea);
+        T.box(w * 0.05, H - 14, 25.4, e * w * 0.5, 6.4, f - 12, 0xa9aba9);
+      }
+      T.box(w * 0.56, 4.5, 14, 0, H, f - 9, 0xdcdcd8);
+      // Porch with the name in gold at its right-hand end
+      T.box(W * 0.46, 1.7, 5, 0, 4.6, f + 2, 0xe9e7e0);
+      for (const x of [-0.19, 0.19]) T.box(0.9, 4.6, 0.9, x * W, 0, f + 3.8, 0xc9c5bb);
+      T.sign('goldtowerPorch', 1.55, W * 0.15, 5.45, f + 4.56);
+      // Gateway of dark granite by the road, its broad left leg carrying the name
+      const g = F + 0.6;
+      T.box(6.2, 9.4 - T.sink, 1.3, -W * 0.3, T.sink, g, 0x34363a);
+      T.box(2.2, 9.4 - T.sink, 1.3, W * 0.3, T.sink, g, 0x34363a);
+      T.box(W * 0.6 + 4, 1.9, 1.5, -1, 8, g, 0x3b3d41);
+      T.sign('goldtower', 4.2, -W * 0.3, 5.4, g + 0.72);
     },
     bilal: (T) => {
       const { W, D, H, F } = T;
       T.block('win', W, D, 0, 0, 0, H, 0xf0f1f0);
       T.box(W + 0.3, 3.2, 0.6, 0, 0, F + 0.05, 0x23262a);
       T.block('glass', W * 0.5, 0.4, -W * 0.2, F + 0.3, 0.4, 2.9, 0x8f9da0, 0x23262a);
-      T.box(W + 0.3, 1.8, 0.9, 0, 3.2, F + 0.1, 0x7a1f1c);
-      T.wallSign('bilal', 1.5, 0, 4.1, F + 0.35);
-      T.sideSigns('bilal', 1.5, 5);
+      T.box(W + 0.3, 2.5, 0.9, 0, 3.25, F + 0.1, 0x0d0c0c);
+      T.wallSign('bilal', 2.2, 0, 4.5, F + 0.35);
+      T.sideSigns('bilal', 1.9, 4.6);
       T.box(0.25, 2.2, 2.4, -W / 2 + 1, 6, F + 1.3, 0xc9252c);
       for (const [e, f] of [[-0.18, 'left'], [0.18, 'right']] as const) T.sign('zain', 0.75, -W / 2 + 1 + e, 7.1, F + 1.3, { face: f });
       T.roofKit(H, 3);
@@ -726,14 +790,10 @@ export function buildPinkLandmarks(plan: PinkPlan, heightAt: (x: number, z: numb
       T.box(W * 0.3, 2.4, 1.2, 0, H + 0.4, F - 0.2, 0xe6dcc8);
       for (let i = 0; i < 5; i++) for (let k = 0; k < 3; k++) T.block('glass', W * 0.12, 0.3, -W * 0.4 + (W * 0.8 * i) / 4, F + 0.1, 6 + k * 3.7, 8.6 + k * 3.7, 0x5fa9c9, 0xe6dcc8);
       T.wallSign('coral', 1.6, 0, H + 1.9, F + 0.3, W * 0.5);
-      T.wallSign('zoro', 1.7, 0, 3, F + 0.3, W * 0.5);
       T.sideSigns('coral', 1.9, H - 3.2, W, D, 0, 0xf1e9d8);
       // Pylon by the road
-      T.box(0.5, 9, 2.6, -W / 2 + 1.5, 0, F + 1.6, 0x15161a);
-      for (const [e, f] of [[-0.3, 'left'], [0.3, 'right']] as const) {
-        T.sign('zoro', 0.48, -W / 2 + 1.5 + e, 8, F + 1.6, { face: f });
-        T.sign('coral', 0.4, -W / 2 + 1.5 + e, 6.9, F + 1.6, { face: f });
-      }
+      T.box(0.5, 9, 2, -W / 2 + 1.5, 0, F + 1.6, 0xf1e9d8);
+      for (const [e, f] of [[-0.3, 'left'], [0.3, 'right']] as const) T.sign('coral', 1.4, -W / 2 + 1.5 + e, 4.8, F + 1.6, { face: f, turn: 90 });
     },
     aabasoft: (T) => {
       const { W, D, H, F } = T;

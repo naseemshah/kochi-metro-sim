@@ -69,9 +69,20 @@ function* edgePoints(p: readonly number[]): Generator<[number, number]> {
     for (let k = 0; k < n; k++) yield [ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n];
   }
 }
+/** Middle of an outline, and its farthest corner from there. */
+function around(p: readonly number[]): { x: number; z: number; reach: number } {
+  let [x, z, reach] = [0, 0, 0];
+  for (let i = 0; i < p.length; i += 2) [x, z] = [x + (p[i] * 2) / p.length, z + (p[i + 1] * 2) / p.length];
+  for (let i = 0; i < p.length; i += 2) reach = Math.max(reach, Math.hypot(p[i] - x, p[i + 1] - z));
+  return { x, z, reach };
+}
 /** The deepest that an outline reaches into the room of the line, in metres. */
 function intrusion(p: readonly number[]): number {
   let worst = -Infinity;
+  // Nothing needs more than 17 m on a side: an outline too far off to come that close is settled by its first corner
+  const { reach } = around(p);
+  const first = Math.abs(onLine(p[0], p[1]).off);
+  if (first - 2 * reach > 20) return 20 + 2 * reach - first;
   for (const [x, z] of edgePoints(p)) {
     const { c, off } = onLine(x, z);
     worst = Math.max(worst, taken(c, off) - Math.abs(off));
@@ -108,12 +119,18 @@ describe('surroundings of the Pink Line', () => {
   });
 
   it('puts no two buildings on the same ground', () => {
-    const sites = plan.sites.map((b) => ({ key: b.site.key, p: boxCorners(b) }));
-    sites.forEach((a, i) => sites.slice(i + 1).forEach((b) => expect(overlap(a.p, b.p), `${a.key} and ${b.key}`).toBe(false)));
-    for (const s of sites) {
-      for (const b of plan.buildings) expect(overlap(s.p, b[3]), `${s.key} and way ${b[4]}`).toBe(false);
-      for (const b of infill) expect(overlap(s.p, infillCorners(b)), `${s.key} and infill at ${b.s}`).toBe(false);
-    }
+    const item = (name: string, p: number[]) => ({ name, p, ...around(p) });
+    const sites = plan.sites.map((b) => item(b.site.key, boxCorners(b)));
+    const others = [
+      ...plan.buildings.map((b) => item(`way ${b[4]}`, b[3])),
+      ...infill.map((b) => item(`infill at ${b.s}`, infillCorners(b))),
+    ];
+    sites.forEach((a, i) => {
+      for (const b of [...sites.slice(i + 1), ...others]) {
+        if (Math.hypot(a.x - b.x, a.z - b.z) > a.reach + b.reach) continue;
+        expect(overlap(a.p, b.p), `${a.name} and ${b.name}`).toBe(false);
+      }
+    });
   });
 
   it('plants no tree in a building, on a road or in the room of the line', () => {

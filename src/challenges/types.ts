@@ -4,8 +4,8 @@
 // tested without any 3D.
 import type { PhysicsState } from '../sim/physics';
 import type { RescueTrack } from '../sim/rescueTrack';
-import type { StartedTrip } from '../sim/trips';
-import type { StationData, WeatherMode } from '../types';
+import type { StartedTrip, Trip } from '../sim/trips';
+import type { Notch, StationData, WeatherMode } from '../types';
 
 export type ChallengeId =
   | 'boat' | 'tea' | 'diwali' | 'nopower' | 'edavapathi' | 'firsttrain' | 'flood' | 'corridor' | 'nightshift' | 'rescue';
@@ -31,7 +31,9 @@ export interface StoryShot {
   /** Seen from the driver's seat; the places above are then not used. */
   cab?: boolean;
   /** Something in the world to set going. */
-  cue?: 'ferry-leaves' | 'tea-stall' | 'tea-glass' | 'lamp-balcony';
+  /** The camera is inside a coach, near its riders. */
+  aboard?: boolean;
+  cue?: 'lights-out' | 'dark-station' | 'ferry-leaves' | 'tea-stall' | 'tea-glass' | 'lamp-balcony';
   /** The train runs past at this speed, m/s, in place of standing there. */
   trainMs?: number;
   /** The train stands on one of the rescue's two tracks instead; `trainS` is then a place on it. */
@@ -40,15 +42,31 @@ export interface StoryShot {
   sightM?: number;
 }
 
-/** Tracks made for the challenges alone. */
+/** Tracks made for the challenges alone, and the ordinary ones. */
 export interface ChallengeWorld {
   rescue: RescueTrack;
+  /** The trip between two stations of the Blue Line, by code. */
+  trip: (from: string, to: string, nonStop?: boolean) => Trip;
+}
+
+/** What is wrong with the train or the rail. */
+export interface TrainTrouble {
+  /** The supply is gone: no motors, and hills are felt in full. */
+  dead?: boolean;
+  /** The most the rail will take, m/s². The weather's own effect on the brakes is then left out. */
+  grip?: number;
+  /** The part of its usual braking that the automatic protection counts on. */
+  atpShare?: number;
+  /** A lever position the driver cannot change. */
+  notch?: Notch;
 }
 
 /** Where a part of a run begins, when it is not at a stop of an ordinary trip. */
 export interface PartStart extends StartedTrip {
   /** Control sets the route first, with the signal at red. */
   waits?: boolean;
+  /** The train is already running. */
+  speedMs?: number;
 }
 
 export interface ChallengeInfo {
@@ -120,7 +138,8 @@ export interface ChallengeResult {
 }
 
 export interface ChallengeHudState {
-  rows: Array<{ label: string; value: string; tone?: 'good' | 'warn' | 'bad' }>;
+  /** A `bar` is drawn under its row, filled from 0 to 1, with a mark on it if there is one. */
+  rows: Array<{ label: string; value: string; tone?: 'good' | 'warn' | 'bad'; bar?: { fill: number; mark?: number } }>;
   note?: string;
 }
 
@@ -136,6 +155,8 @@ export interface RulesContext {
   protecting?: boolean;
   /** Radius of the curve at the cab in metres, negative where it turns left. */
   bendM?: number;
+  /** The speed limit where the train is, km/h. */
+  limitKmh?: number;
   /** What the cursor is on, for rules that ask the player to point at things. */
   pointedAt?: number | null;
 }
@@ -170,6 +191,10 @@ export interface ChallengeRules {
   key?(which: 'horn' | 'doors', ctx: RulesContext): string | null;
   /** Where the automatic protection wants the train to stop. */
   atpTargetS?(ctx: RulesContext, stationS: number): number;
+  /** What is wrong with the train or the rail just now. */
+  trouble?(ctx: RulesContext): TrainTrouble | null;
+  /** A second mark on the speedometer, km/h. */
+  markKmh?(ctx: RulesContext): number | null;
   /** What to do next, for the line at the top; undefined leaves the usual warnings there. */
   hint?(ctx: RulesContext): string | undefined;
   /** Whether a signal shows green. Signals the rules say nothing about do. */

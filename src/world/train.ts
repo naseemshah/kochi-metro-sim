@@ -23,6 +23,10 @@ export interface TrainUpdateInput {
   nextStation: StationData;
   upcomingStations: StationData[];
   distToNextM: number;
+  /** A second mark on the speedometer, km/h: the speed a train without power needs. */
+  markKmh?: number | null;
+  /** The supply is gone: the cab lamp is out. */
+  dark?: boolean;
   boardingPct: number | null;
   /** False on runs to or from the yard, which carry nobody. */
   inService: boolean;
@@ -386,6 +390,17 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
       }
     }
 
+    if (input.markKmh) {
+      const a = startA + sweepA * Math.min(1, input.markKmh / 100);
+      const p = (d: number, off: number): [number, number] => [cx + Math.cos(a + off) * d, cy + Math.sin(a + off) * d];
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.moveTo(...p(r - 4, 0));
+      ctx.lineTo(...p(r + 20, 0.11));
+      ctx.lineTo(...p(r + 20, -0.11));
+      ctx.fill();
+    }
+
     const spdKmh = input.speedMs * 3.6;
     const spdFrac = Math.min(1, spdKmh / 100);
     const na = startA + sweepA * spdFrac;
@@ -601,6 +616,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
           atoActive: input.atoActive,
           direction: input.direction,
           ...switches,
+          cabLight: switches.cabLight && !input.dark,
           elapsedSec: input.elapsedSec,
         },
         Math.min(0.1, Math.max(0, input.elapsedSec - lastCabSec))

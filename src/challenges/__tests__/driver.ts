@@ -12,7 +12,7 @@ import { createTrips, type Trip } from '../../sim/trips';
 import { buildYardExit } from '../../sim/yardExit';
 import { buildYardRoute } from '../../sim/yardRoute';
 import type { Notch, StationData, TrackData } from '../../types';
-import type { ChallengeRules, RulesContext, RunSetup } from '../types';
+import type { ChallengeRules, ChallengeWorld, RulesContext, RunSetup } from '../types';
 
 const read = <T>(f: string): T => JSON.parse(fs.readFileSync(path.join(process.cwd(), 'data/processed', f), 'utf8')) as T;
 const track = read<TrackData>('track_blue_line.json');
@@ -24,6 +24,8 @@ export const trips = createTrips(
   blue, new TrackSpline(buildReversedTrackData(track)), south, buildReversedStations(south, blue.totalLengthM),
   yard, buildPinkLine(blue, south), buildYardExit(blue, south, yard)
 );
+
+export const world: ChallengeWorld = { rescue, trip: (from, to, nonStop) => trips.between(from, to, nonStop)! };
 
 export interface Driver {
   /** Seconds between moves of the lever, one notch at a time. */

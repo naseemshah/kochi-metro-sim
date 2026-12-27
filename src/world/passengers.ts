@@ -36,6 +36,7 @@ interface PersonInfo {
   walk: boolean;
   sit: boolean;
   floor: number;
+  neck: [number, number, number];
   bones: Record<string, [number, number, number][]>;
   lod: LodInfo[];
 }
@@ -64,6 +65,20 @@ interface Walker {
   stride: number;
 }
 
+interface FaceInfo extends LodInfo {
+  name: string;
+  /** The triangles of the full-detail figure that are left without its own head and hair. */
+  body: number;
+  bodyTris: number;
+}
+
+export interface FaceKit {
+  /** The heads made carry one morph target: everyone looking up at the ceiling. */
+  /** The same people as `riders().make` gives for the same spots and seed; those that pass `near` in full detail. */
+  make: (spots: RiderSpot[], seed: number, near: (at: THREE.Vector3) => boolean) => { people: THREE.BufferGeometry; faces: THREE.BufferGeometry };
+  material: THREE.Material;
+}
+
 export interface PassengerSystem {
   shadowMaterial: THREE.MeshBasicMaterial;
   /** Crowd and guard for one platform. `seats` are where a seated person's hips go. */
@@ -72,8 +87,12 @@ export interface PassengerSystem {
   load: () => Promise<void>;
   /** One mesh of low-detail people for the inside of a coach; null until loaded. */
   riders: () => { make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry; material: THREE.Material } | null;
+  /** Heads fine enough to fill the screen. Fetched on the first call, which only a close-up makes. */
+  loadFaces: () => Promise<FaceKit | null>;
   setWeather: (mode: WeatherMode) => void;
   group: THREE.Group;
+  /** False clears the platforms, for a station that is closed. */
+  setWaiting: (on: boolean) => void;
   update: (
     dt: number,
     elapsedSec: number,
@@ -84,6 +103,40 @@ export interface PassengerSystem {
     riders: boolean
   ) => void;
   dispose: () => void;
+}
+
+/** Degrees each of these holds the head down, over a phone; the rest look about level. */
+const LOOKS_DOWN: Record<string, number> = { man_phone: 24, woman_kurta: 24, sit_phone: 27 };
+
+/** Only three people were modelled sitting, so in a close-up they share the heads of others with the same skin. */
+const HEADS: Record<string, string[]> = {
+  sit_man: ['sit_man', 'man_mundu', 'man_tee'],
+  sit_phone: ['sit_phone', 'man_office', 'man_phone'],
+  sit_woman: ['sit_woman', 'woman_kurta'],
+};
+
+/** The head tipped back about the foot of the neck, with the neck bending in between. */
+function lookingUp(face: THREE.BufferGeometry, info: PersonInfo): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  const turn = THREE.MathUtils.degToRad((LOOKS_DOWN[info.name] ?? 4) + 13);
+  const pos = face.attributes.position;
+  const nor = face.attributes.normal;
+  const p = new Float32Array(pos.count * 3);
+  const n = new Float32Array(pos.count * 3);
+  const [, ny, nz] = info.neck;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i) - ny;
+    const a = -turn * smooth(-0.01, 0.1, y);
+    const [c, s] = [Math.cos(a), Math.sin(a)];
+    const z = pos.getZ(i) - nz;
+    p.set([pos.getX(i), ny + y * c - z * s, nz + y * s + z * c], i * 3);
+    n.set([nor.getX(i), nor.getY(i) * c - nor.getZ(i) * s, nor.getY(i) * s + nor.getZ(i) * c], i * 3);
+  }
+  g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
+  g.setAttribute('uv', face.attributes.uv);
+  g.setIndex(face.index);
+  return g;
 }
 
 const smooth = (a: number, b: number, x: number): number => {
@@ -198,6 +251,14 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
   let lodState: Int8Array = new Int8Array(0);
   let disposed = false;
   let riderKit: ReturnType<PassengerSystem['riders']> = null;
+  let fetchFaces: (() => Promise<FaceKit | null>) | null = null;
+  let faces: Promise<FaceKit | null> | null = null;
+  function loadFaces(): Promise<FaceKit | null> {
+    if (!fetchFaces) return Promise.resolve(null);
+    // A failed download leaves the plain heads, and the next close-up tries again
+    faces ??= fetchFaces().catch(() => (faces = null));
+    return faces;
+  }
 
   const lateral = (side: 1 | -1, s: number, d: number) =>
     side === 1 ? platformEdgeAt(spline, s) + d : -spline.getTrackCentreAt(s) - platformEdgeAt(spline, s) - d;
@@ -323,24 +384,35 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
     batch.sortObjects = false;
     batch.frustumCulled = false;
     geoIds = geos.map((g) => [batch!.addGeometry(g[0]), batch!.addGeometry(g[1])]);
-    const seated = posed.map(({ p }, k) => ({ p, g: geos[k][1] })).filter(({ p }) => p.sit);
-    const upright = posed.map(({ p }, k) => ({ p, g: geos[k][1] })).filter(({ p }) => !p.sit && p.name !== 'guard');
+    const seated = posed.map(({ p }, k) => ({ p, g: geos[k][1], full: geos[k][0] })).filter(({ p }) => p.sit);
+    const upright = posed.map(({ p }, k) => ({ p, g: geos[k][1], full: geos[k][0] })).filter(({ p }) => !p.sit && p.name !== 'guard');
     disposables.push(...geos.flat());
-    const aboard = new THREE.MeshStandardMaterial({ map, normalMap, vertexColors: true, roughness: 0.8 });
-    aboard.onBeforeCompile = (sh) => {
-      sh.uniforms.uGlow = uGlow;
-      sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uGlow;')
-        .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += diffuseColor.rgb * (0.16 + uGlow);');
+    const lit = (m: THREE.MeshStandardMaterial, glow = 0.16): THREE.MeshStandardMaterial => {
+      m.onBeforeCompile = (sh) => {
+        sh.uniforms.uGlow = uGlow;
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform float uGlow;')
+          .replace('#include <emissivemap_fragment>', `totalEmissiveRadiance += diffuseColor.rgb * (${glow.toFixed(2)} + uGlow);`);
+      };
+      m.customProgramCacheKey = () => `km-aboard-${glow}`;
+      disposables.push(m);
+      return m;
     };
-    disposables.push(aboard);
-    const make = (spots: RiderSpot[], seed: number): THREE.BufferGeometry => {
+    const aboard = lit(new THREE.MeshStandardMaterial({ map, normalMap, vertexColors: true, roughness: 0.8 }));
+    interface Close {
+      body: THREE.BufferGeometry;
+      face: THREE.BufferGeometry;
+      raised: THREE.BufferGeometry;
+    }
+    const seatAll = (b: GeoBatch, spots: RiderSpot[], seed: number, close?: (spot: RiderSpot, p: PersonInfo) => Close | null): void => {
       const r = seededRandom(seed);
-      const b = new GeoBatch();
       for (const spot of spots) {
         const pool = spot.seated ? seated : upright;
-        const { p, g } = pool[Math.floor(r() * pool.length)];
+        const { p, g: far } = pool[Math.floor(r() * pool.length)];
         const dye = tintFor(p.name, Math.floor(r() * 1e6));
+        const fine = close?.(spot, p);
+        const g = fine?.body ?? far;
+        const m = spot.matrix.clone().multiply(at(0, p.sit ? -p.floor : 0, 0));
         const mask = g.attributes.kmMask;
         const col = new Float32Array(mask.count * 3);
         for (let i = 0; i < mask.count; i++) {
@@ -350,12 +422,67 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
           col[i * 3 + 2] = on ? dye.b : 1;
         }
         g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-        b.add('people', g, spot.matrix.clone().multiply(at(0, p.sit ? -p.floor : 0, 0)));
+        b.add('people', g, m);
         g.deleteAttribute('color');
+        if (fine) {
+          b.add('faces', fine.face, m);
+          b.add('raised', fine.raised, m);
+        }
       }
+    };
+    const make = (spots: RiderSpot[], seed: number): THREE.BufferGeometry => {
+      const b = new GeoBatch();
+      seatAll(b, spots, seed);
       return b.geometries(true).get('people')!;
     };
     riderKit = { make, material: aboard };
+
+    fetchFaces = async () => {
+      const [list, raw, skin, bumps] = await Promise.all([
+        fetch(`${base}faces.json`).then((r) => r.json() as Promise<{ faces: FaceInfo[] }>),
+        fetch(`${base}faces.bin`).then((r) => r.arrayBuffer()),
+        textures.loadAsync(`${base}faces_colour.webp`),
+        textures.loadAsync(`${base}faces_normal.webp`),
+      ]);
+      skin.colorSpace = THREE.SRGBColorSpace;
+      skin.anisotropy = 8;
+      disposables.push(skin, bumps);
+      if (disposed) {
+        skin.dispose();
+        bumps.dispose();
+        return null;
+      }
+      const close = new Map<string, Close>();
+      for (const f of list.faces) {
+        const { p, full } = [...seated, ...upright].find((x) => x.p.name === f.name)!;
+        const body = new THREE.BufferGeometry();
+        for (const [k, a] of Object.entries(full.attributes)) body.setAttribute(k, a);
+        body.setIndex(new THREE.BufferAttribute(new Uint16Array(raw, f.body, f.bodyTris * 3), 1));
+        const face = readGeometry(raw, f);
+        const raised = lookingUp(face, p);
+        disposables.push(body, face, raised);
+        close.set(f.name, { body, face, raised });
+      }
+      const where = new THREE.Vector3();
+      return {
+        make: (spots, seed, near) => {
+          const b = new GeoBatch();
+          const met: Record<string, number> = {};
+          seatAll(b, spots, seed, (spot, p) => {
+            if (!near(where.setFromMatrixPosition(spot.matrix))) return null;
+            const heads = HEADS[p.name] ?? [p.name];
+            const head = close.get(heads[(met[p.name] = (met[p.name] ?? -1) + 1) % heads.length])!;
+            return { ...head, body: close.get(p.name)!.body };
+          });
+          const made = b.geometries(true);
+          const faces = made.get('faces') ?? new THREE.BufferGeometry();
+          const raised = made.get('raised');
+          if (raised) faces.morphAttributes = { position: [raised.attributes.position], normal: [raised.attributes.normal] };
+          return { people: made.get('people')!, faces };
+        },
+        material: lit(new THREE.MeshStandardMaterial({ map: skin, normalMap: bumps, roughness: 0.62 }), 0.06),
+      };
+    };
     const of = (test: (p: PersonInfo) => boolean) => posed.map(({ p }, k) => (test(p) ? k : -1)).filter((k) => k >= 0);
     const pools = {
       guard: of((p) => p.name === 'guard'),
@@ -465,12 +592,18 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
   let sinceLod = 1;
   const pos = new THREE.Vector3();
 
+  let waiting = true;
+  function setWaiting(on: boolean): void {
+    if (on !== waiting) sinceLod = 1;
+    waiting = on;
+  }
+
   function updateCrowd(worldS: number, eye: THREE.Vector3): void {
     if (!batch) return;
     for (let i = 0; i < placements.length; i++) {
       const pl = placements[i];
       let want = -1;
-      if (Math.abs(pl.s - worldS) < VISIBLE_M + 160) {
+      if (waiting && Math.abs(pl.s - worldS) < VISIBLE_M + 160) {
         const d = pos.setFromMatrixPosition(pl.matrix).distanceTo(eye);
         want = d < FULL_DETAIL_M ? 0 : d < VISIBLE_M ? 1 : -1;
       }
@@ -550,5 +683,5 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
     disposables.forEach((d) => d.dispose());
   }
 
-  return { shadowMaterial, addCrowd, load, riders: () => riderKit, setWeather, group, update, dispose };
+  return { shadowMaterial, addCrowd, load, riders: () => riderKit, loadFaces, setWaiting, setWeather, group, update, dispose };
 }

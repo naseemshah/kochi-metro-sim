@@ -36,6 +36,8 @@ import { buildRescueScene, type RescueScene } from './world/rescueScene';
 import { FAILED_AT, buildRescueTrack } from './sim/rescueTrack';
 import { buildTeaStall, type TeaStall } from './world/teaStall';
 import { buildFirstTrainScene, type FirstTrainScene } from './world/firstTrainScene';
+import type { FaceKit } from './world/passengers';
+import { buildPowerCutScene, emergencyLight, type PowerCutScene } from './world/powerCutScene';
 import { VIEWS, buildDiwaliScene, type DiwaliScene, type DiwaliView } from './world/diwaliScene';
 import { buildStreetscape } from './world/streetscape';
 import { createMetroTrainKit } from './world/metroTrain';
@@ -70,6 +72,7 @@ import { BLADE_M } from './world/switchPoints';
 import { ChallengeController } from './challenges/controller';
 import { DIWALI } from './challenges/rules/diwali';
 import { FirstTrainRules } from './challenges/rules/firsttrain';
+import { NoPowerRules } from './challenges/rules/nopower';
 import { TeaRules } from './challenges/rules/tea';
 import type { RulesContext, StoryShot } from './challenges/types';
 import { reducedMotion } from './ui/challengeKit';
@@ -691,7 +694,7 @@ async function bootstrap(): Promise<void> {
     return {
       sim, stations: activeStations, targetIdx: targetStationIdx,
       called: scoredStationIndices.has(targetStationIdx), waiting: awaitingSignalGreen, protecting,
-      bendM: activeSpline.bendAt(sim.s),
+      bendM: activeSpline.bendAt(sim.s), limitKmh: activeSpline.limitAt(sim.s),
     };
   }
 
@@ -833,6 +836,7 @@ async function bootstrap(): Promise<void> {
     rig.setDawnSight(null);
     landmarks.jetty.reset();
     stageMs = 0;
+    endCloseUp();
     endDiwali();
     launch.setTabNote('challenges', medalNote(challenges.store.medalCount()));
     trip = trips.standard('demo');
@@ -999,6 +1003,16 @@ async function bootstrap(): Promise<void> {
     viaduct.update(toWorldS(s), 8);
   }
 
+  let closeUpToken = 0;
+  /** Heads to put on the riders round a story camera, once the train stands in its place. */
+  let closeUpWaiting: { kit: FaceKit | null; at: THREE.Vector3 } | null = null;
+
+  function endCloseUp(): void {
+    closeUpToken++;
+    closeUpWaiting = null;
+    trainKit.setCloseUp(null);
+  }
+
   /** A place beside the line, in the world. */
   function spotAt([s, right, up]: [number, number, number]): THREE.Vector3 {
     const p = forwardSpline.sampleAt(s);
@@ -1010,11 +1024,20 @@ async function bootstrap(): Promise<void> {
     shotSightM = shot.sightM ?? null;
     const on = shot.on === 'rescueOut' ? rescueTrack.out : shot.on === 'rescueTow' ? rescueTrack.tow : null;
     if (Math.abs(sim.s - shot.trainS) > 1 || !inLaunch || (on ? trip !== on : trip.scope !== 'full')) stageTrain(shot.trainS, on ?? trips.standard('full'));
+    endCloseUp();
+    const token = closeUpToken;
+    if (shot.aboard) {
+      void stations3d.loadFaces().then((kit) => {
+        if (token === closeUpToken) closeUpWaiting = { kit, at: spotAt(shot.from) };
+      });
+    }
     stageCab = !!shot.cab;
     cameraMode = shot.cab ? 'cab' : 'chase';
     if (shot.cue === 'ferry-leaves') landmarks.jetty.depart();
     else landmarks.jetty.reset();
     stageTea = shot.cue === 'tea-glass';
+    stageCut = shot.cue === 'lights-out' ? -2 : shot.cue === 'dark-station' ? 60 : null;
+    stageDark = shot.cue === 'dark-station';
     if (shot.cue === 'tea-stall') teaStallWorld();
     stageMs = shot.trainMs ?? 0;
     if (shot.cue === 'lamp-balcony') {
@@ -1063,6 +1086,32 @@ async function bootstrap(): Promise<void> {
     };
   }
 
+  /** No Power: seconds since the lights went in a story shot, and whether the station in it is dark. */
+  let stageCut: number | null = null;
+  let stageDark = false;
+  let powerCut: PowerCutScene | null = null;
+  let coachLight = 1;
+  /** Beyond this the lights of M. G. Road come into sight. */
+  const DARK_TO_S = 16_420;
+  /** The lights, and the staff who come out to a train that stands between stations. */
+  function updatePowerCut(simDt: number, worldS: number): void {
+    const rules = !inLaunch && challenges.rules instanceof NoPowerRules ? challenges.rules : null;
+    if (inLaunch && stageCut !== null) stageCut += simDt;
+    const since = rules ? sim.elapsedSec : inLaunch ? stageCut : null;
+    const light = since === null ? 1 : emergencyLight(since);
+    if (inLaunch && stageCut !== null) trainKit.setLookUp(smooth01(Math.min(1, Math.max(0, (stageCut - 0.4) / 1.3))));
+    if (light !== coachLight) {
+      coachLight = light;
+      trainKit.setCabinLight(light);
+    }
+    stations3d.setPower((rules?.darkTownHall && worldS < DARK_TO_S) || (inLaunch && stageDark) ? 0 : 1);
+    if (rules && !powerCut) {
+      powerCut = buildPowerCutScene(forwardSpline, stations3d.riders());
+      rig.scene.add(powerCut.group);
+    }
+    powerCut?.update(rules?.helpers ?? null, worldS, elapsedRenderSec);
+  }
+
   let teaStall: TeaStall | null = null;
   function teaStallWorld(): TeaStall {
     if (!teaStall) {
@@ -1077,6 +1126,7 @@ async function bootstrap(): Promise<void> {
     phoneStage?.enter();
     touch?.closeMenu();
     director = null;
+    endCloseUp();
     stageCab = false;
     stageTea = false;
     stageMs = 0;
@@ -1248,8 +1298,9 @@ async function bootstrap(): Promise<void> {
   }
 
   const challenges = new ChallengeController(uiRoot, allStations, {
-    world: { rescue: rescueTrack },
+    world: { rescue: rescueTrack, trip: (from, to, nonStop) => trips.between(from, to, nonStop)! },
     openStage,
+    fetchFaces: () => void stations3d.loadFaces(),
     stageShot,
     stageIdle: () => {
       shotSightM = null;
@@ -1282,6 +1333,7 @@ async function bootstrap(): Promise<void> {
       openRun();
       endDiwali();
       beginTrip(part);
+      sim.speedMs = part.speedMs ?? 0;
       if (part.waits) {
         clockFromGreen = true;
         holdForPoints();
@@ -1776,7 +1828,12 @@ async function bootstrap(): Promise<void> {
           sim.doorsOpen ||
           pendingDoorOpenTimer > 0 ||
           pendingDoorCloseTimer > 0;
-        const effectiveNotch: Notch = signalHold && commandNotch > 0 ? 0 : commandNotch;
+        const trouble = challenges.trouble(rulesContext());
+        if (trouble?.dead && commandNotch > 0) {
+          commandNotch = manualNotch = 0;
+          challenges.say('Nothing happens. The motors have no power.');
+        }
+        const effectiveNotch: Notch = trouble?.notch ?? (signalHold && commandNotch > 0 ? 0 : commandNotch);
 
         if (signalHold && commandDemand !== undefined) commandDemand = Math.min(0, commandDemand);
 
@@ -1794,6 +1851,7 @@ async function bootstrap(): Promise<void> {
             maxS: activeSpline.totalLengthM,
             towShare: trip.tow?.share,
             brakeFactor: challengeBrakeFactor,
+            dead: trouble?.dead,
           },
           FIXED_DT
         );
@@ -1909,6 +1967,8 @@ async function bootstrap(): Promise<void> {
       elapsedSec: elapsedRenderSec,
       runElapsedSec: sim.elapsedSec,
       camera: onRescue && !trip.tow && distToStopM < 62 ? couplerCamera : undefined,
+      markKmh: inLaunch ? null : challenges.markKmh(rulesContext()),
+      dark: coachLight < 0.5,
     };
     if (onRescue) rescueWorld().update({ trip, s: renderS, clear: (id) => (id !== 'RS1' || !awaitingSignalGreen) && challenges.signalClear(id), elapsedSec: elapsedRenderSec });
     else rescueScene?.update(null);
@@ -1926,10 +1986,15 @@ async function bootstrap(): Promise<void> {
     );
     cabControls.update(frameDt);
     train3d.update(trainUpdatePayload, activeSpline);
+    if (closeUpWaiting) {
+      trainKit.setCloseUp(closeUpWaiting.kit, closeUpWaiting.at);
+      closeUpWaiting = null;
+    }
     // After a run the story shows the glass as it was brought
     const tea = inLaunch && !stageTea ? null : challenges.rules instanceof TeaRules ? challenges.rules.glass : stageTea ? FRESH_TEA : null;
     train3d.cab.setTea(tea, Math.min(0.1, simDt));
     if (teaStall) teaStall.update(worldS, elapsedRenderSec);
+    updatePowerCut(simDt, worldS);
 
     scenery.setOtherTrains(!challenges.alone);
     scenery.update(worldS, simDt, elapsedRenderSec, trip.north);

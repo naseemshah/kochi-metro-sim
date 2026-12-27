@@ -14,10 +14,13 @@ export interface StationsSystem {
   group: THREE.Group;
   lamps: THREE.PointLight[];
   setWeather: (mode: WeatherMode) => void;
+  /** The lights of the stations: 1 as usual, 0 while the supply is gone. */
+  setPower: (k: number) => void;
   updateLights: (worldS: number, weather: WeatherMode) => void;
   loadPassengers: () => Promise<void>;
   /** People for the inside of the trains, once loaded. */
   riders: PassengerSystem['riders'];
+  loadFaces: PassengerSystem['loadFaces'];
   updatePassengers: (
     dt: number,
     elapsedSec: number,
@@ -970,7 +973,7 @@ export function buildStations(
       }
     }
     if (opts.lamps && best >= 260) return;
-    const k = isNight(weather) ? 46 : isRain(weather) ? 16 : 0;
+    const k = (isNight(weather) ? 46 : isRain(weather) ? 16 : 0) * power;
     lamps.forEach((l, i) => {
       l.intensity = best < 260 ? k : 0;
       const s = near.from + (near.to - near.from) * (i ? 0.73 : 0.27);
@@ -979,15 +982,25 @@ export function buildStations(
     });
   }
 
+  let power = 1;
+  let weatherNow: WeatherMode = 'day';
+  function setPower(k: number): void {
+    if (k === power) return;
+    power = k;
+    people.setWaiting(k > 0);
+    setWeather(weatherNow);
+  }
+
   function setWeather(mode: WeatherMode): void {
+    weatherNow = mode;
     const night = isNight(mode);
     const wet = isRain(mode);
     people.setWeather(mode);
-    for (const m of litMats) m.emissiveIntensity = night ? 0.2 : wet ? 0.08 : 0.05;
-    mats.led.emissiveIntensity = night ? 2.6 : wet ? 1.9 : 1.1;
+    for (const m of litMats) m.emissiveIntensity = night ? 0.03 + 0.17 * power : wet ? 0.08 : 0.05;
+    mats.led.emissiveIntensity = (night ? 2.6 : wet ? 1.9 : 1.1) * power;
     mats.roofIn.emissiveIntensity = night ? 0.03 : wet ? 0.4 : 0.85;
-    mats.glass.emissiveIntensity = night ? 0.75 : wet ? 0.3 : 0.02;
-    signMats.forEach((m) => (m.emissiveIntensity = night ? 0.85 : wet ? 0.5 : 0.3));
+    mats.glass.emissiveIntensity = (night ? 0.75 : wet ? 0.3 : 0.02) * power;
+    signMats.forEach((m) => (m.emissiveIntensity = (night ? 0.85 : wet ? 0.5 : 0.3) * power));
     mats.panel.roughness = wet ? 0.2 : 0.42;
   }
 
@@ -1028,5 +1041,5 @@ export function buildStations(
     signTextures.forEach((t) => t.dispose());
   }
 
-  return { group, lamps, setWeather, updateLights, loadPassengers: people.load, riders: people.riders, updatePassengers, dispose };
+  return { group, lamps, setWeather, setPower, updateLights, loadPassengers: people.load, riders: people.riders, loadFaces: people.loadFaces, updatePassengers, dispose };
 }

@@ -151,6 +151,9 @@ export class RaceRules implements ChallengeRules {
   lead(s: number): number | null {
     const { t } = this.st;
     if (t < 0) return null;
+    const other = this.live ? this.live.at(t) : this.rival && ghostAt(this.rival, t);
+    // Side by side, as when both still stand at the start
+    if (other && Math.abs(other.s - s) < 0.5) return 0;
     if (this.live) {
       const passed = this.live.timeAt(s);
       if (passed !== null) return Math.min(0, passed - t);

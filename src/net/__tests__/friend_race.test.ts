@@ -184,6 +184,28 @@ describe("the friend's train", () => {
     expect(late).toBeCloseTo(-fast, 0);
   });
 
+  it('counts a late start from when each train left', () => {
+    const start = stations[0].s;
+    // One leaves at 2 s, the other at 5 s, both at a steady 10 m/s
+    const at = (leaves: number, t: number): number => start + Math.max(0, t - leaves) * 10;
+    const see = (own: number, other: number, now: number): number => {
+      const live = new LiveRival(start);
+      for (let i = 0; i <= now * 10; i++) live.push({ k: 'at', t: i / 10, s: at(other, i / 10), v: i / 10 >= other ? 10 : 0, a: 0, f: 0 }, i / 10);
+      const rules = new RaceRules(bendsOf(spline), null, null, live);
+      const s = Array.from({ length: now * GHOST_HZ + 1 }, (_, i) => Math.round(at(own, i / GHOST_HZ) * 10));
+      rules.load({ ...(drive({}).save() as object), t: now, s });
+      return rules.lead(at(own, now))!;
+    };
+    // Nobody has moved
+    expect(see(2, 5, 1)).toBe(0);
+    // Only one has
+    expect(see(5, 2, 4)).toBeCloseTo(-2, 0);
+    expect(see(2, 5, 4)).toBeCloseTo(2, 0);
+    // Both are on their way
+    expect(see(5, 2, 20)).toBeCloseTo(-3, 0);
+    expect(see(2, 5, 20)).toBeCloseTo(3, 0);
+  });
+
   it('finds times in a long list', () => {
     expect(firstTimeAt([0, 10, 20], [0, 1, 3], 15)).toBeCloseTo(2);
     expect(firstTimeAt([0, 10], [0, 1], 11)).toBeNull();

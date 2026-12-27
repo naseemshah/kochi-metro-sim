@@ -22,6 +22,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 - **Trips:** choose From and To on the home page and drive between any two stations, in either direction. Muttom Yard is in both lists: yard trains run to and from Muttom only, either into the yard over the washer or out of it by the second ramp and a crossover. Pink Line stations are listed as a preview of a line under construction. Includes a zoomable corridor map, with Roads, Waterways, Parks, and Speed Limits toggles, that can also start a trip. A trip can be linked with `?from=ALVA&to=EDAP`.
 - **Pink Line preview:** the Phase 2 line under construction, JLN Stadium to Infopark (11 stations, about 10 km), driven by hand or in ATO. Trains leave from platform 1 at JLN Stadium onto the line's own viaduct; trains towards JLN Stadium cross above both Blue Line tracks and stop at platform 2. Roads, buildings, water and greenery along it come from OpenStreetMap, with the well-known places drawn by hand from Palarivattom to Infopark; heights, and the sizes of a few buildings missing from the map, are estimates. Unofficial, and details may differ from the line that is built.
 - **Choosing the line and changing tracks:** at JLN Stadium pick the Blue Line to Aluva or the Pink Line to Infopark; the points slide across while the starter signal stays red. At Aluva, Thrippunithura, and Infopark the train can change tracks and go back the other way.
+- **Challenges:** short runs with a story, checkpoints and medals, on their own tab of the home page. Playable now: **Catch the Boat**, from M. G. Road to Vyttila before the ferry leaves, and **Rescue from Muttom**, where you couple up to a failed train and tow it to the yard. More challenges are coming soon. Best results stay in the browser.
 - **Home page:** the Periyar bridges at Aluva in the chosen weather (stills taken in the game, with smaller ones for phones), and platform announcements in Malayalam, English and Hindi behind an original chime. Sound starts at the first click or tap and can be switched off there.
 - **Weather:** day or night, each with or without rain.
 - **North of Aluva:** NH 544 continues past the terminus to the Periyar and over the two arched Marthanda Varma bridges (1940 and 2002), with slip roads, crossings, signs, river banks, and the far bank.
@@ -103,5 +104,9 @@ The centreline, turn directions, levels at JLN Stadium and Alinchuvadu, and the 
 ### JLN Stadium sources
 
 The stadium's outline is from OpenStreetMap. Its look, the shops, the arch, and the football are drawn in code after a [short film of Stadium Road](https://www.instagram.com/p/DTcRHNjEgaQ/), Google Maps and Street View, and published aerial photos; none of those pictures are in the game. Heights and sizes are judged by eye, and shop positions are approximate. Shop and club names belong to their owners, who have no link to this project.
+
+### Challenge sources
+
+The challenges are inspired by reported events, retold with invented people, times and numbers. The articles they draw on are listed under Sources on the challenges page (in [registry.ts](src/challenges/registry.ts)). The Water Metro boats are drawn in code after photos, without logos; none of the photos are in the game.
 
 Original code, shaders, procedural 3D geometry, textures, and docs are licensed under **GPL-3.0-or-later** — see [LICENSE](LICENSE). Third-party data, npm dependencies, trademark notes, and TTS audio notices are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

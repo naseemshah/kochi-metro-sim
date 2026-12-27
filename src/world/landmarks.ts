@@ -14,12 +14,14 @@ import { brandZones, buildBrandSites } from './brandSites';
 import { buildJlnRound, JLN_ROUND_ZONES, type JlnRound } from './jlnRound';
 import { buildJlnStadium, JLN_STADIUM_ZONE, stadiumGround } from './jlnStadium';
 import { setPieceZones } from './streetscape';
+import { JETTY_CLEAR, buildVyttilaJetty, type JettySystem } from './vyttilaJetty';
 import { buildVyttilaFlyover, flyoverZones } from './vyttilaFlyover';
 import type { TrackSpline } from '../sim/spline';
 import { isNight, isRain } from '../sim/weather';
 
 export interface LandmarkSystem {
   group: THREE.Group;
+  jetty: JettySystem;
   exclusionZones: Array<{ x: number; z: number; r: number }>;
   setWeather: (mode: WeatherMode) => void;
   update: (elapsedSec: number, eye: THREE.Vector3) => void;
@@ -303,6 +305,11 @@ export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: numbe
       const p = spline.sampleAt(s);
       return { x: p.x + p.rx * off, z: p.z + p.rz * off, r };
     }),
+    ...JETTY_CLEAR.map(({ x, z, r }) => {
+      // The hub's frame: x away from the line, z along it
+      const p = spline.sampleAt(22590);
+      return { x: p.x - p.rx * (82 + x) + p.tx * z, z: p.z - p.rz * (82 + x) + p.tz * z, r };
+    }),
     JLN_STADIUM_ZONE,
     ...JLN_ROUND_ZONES,
     ...setPieceZones(spline),
@@ -344,7 +351,7 @@ export function buildCorridorLandmarks(
   const glowMaterials: Array<{ mat: THREE.MeshStandardMaterial; day: number; monsoon: number; night: number }> = [];
   const beacons: THREE.MeshBasicMaterial[] = [];
   const floodlightBulbs: THREE.MeshStandardMaterial[] = [];
-  const animatedBoats: Array<{ obj: THREE.Object3D; baseY: number; phase: number }> = [];
+  let jetty!: JettySystem;
 
   const makeSignMat = (opts: SignOpts, emissiveDay = 0.08, emissiveNight = 1.15): THREE.MeshStandardMaterial => {
     const tex = makeSignTex(opts, textures);
@@ -736,30 +743,9 @@ export function buildCorridorLandmarks(
       addBus(g, col, 0.2, row, 0.48, mat);
     }
 
-    // Water Metro Jetty & 2 docked electric teal/white Water Metro catamarans on adjacent canal!
-    const jettyDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(20, 1.4, 34)), concreteMat);
-    jettyDeck.position.set(22, 1.1, -68);
-    const jettyCanopy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(22, 0.65, 36)), tealMat);
-    jettyCanopy.position.set(22, 6.6, -68);
-    const wmSign = makeSignMat({ bg: '#006f78', fg: '#ffffff', title: 'KOCHI WATER METRO', subtitle: 'VYTTILA TERMINAL', w: 768, h: 150 });
-    const ws = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(18, 3.2)), wmSign);
-    ws.position.set(10.8, 6.5, -68);
-    ws.rotation.y = -Math.PI / 2;
-    g.add(jettyDeck, jettyCanopy, ws);
-
-    for (let bi = 0; bi < 2; bi++) {
-      const boat = new THREE.Group();
-      const hull = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.2, 1.4, 16.5)), whiteWallMat);
-      hull.position.y = 0.7;
-      const cabin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 1.9, 11.2)), tealMat);
-      cabin.position.y = 2.05;
-      const bw = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.5, 0.85, 9.8)), glassDarkMat);
-      bw.position.y = 2.25;
-      boat.add(hull, cabin, bw);
-      boat.position.set(36 + bi * 11, 0.25, -68 + bi * 14);
-      g.add(boat);
-      animatedBoats.push({ obj: boat, baseY: 0.25, phase: bi * 1.9 });
-    }
+    // The Water Metro jetty, its canal and boats
+    jetty = buildVyttilaJetty(makeSignMat({ bg: '#006f78', fg: '#ffffff', title: 'KOCHI WATER METRO', subtitle: 'VYTTILA TERMINAL', w: 768, h: 150 }));
+    g.add(jetty.group);
     group.add(g);
   }
 
@@ -886,6 +872,7 @@ export function buildCorridorLandmarks(
 
   function setWeather(mode: WeatherMode): void {
     malls.setWeather(mode);
+    jetty.setWeather(mode);
     brands.setWeather(mode);
     blue.setWeather(mode);
     flyover.setWeather(mode);
@@ -917,13 +904,11 @@ export function buildCorridorLandmarks(
     // Aviation red obstruction beacon pulse
     const pulse = 0.55 + 0.45 * Math.sin(elapsedSec * 4.2);
     beaconMat.color.setRGB(pulse > 0.7 ? 1 : 0.35, 0.08, 0.08);
-    // Gentle Water Metro catamaran bobbing
-    for (const b of animatedBoats) {
-      b.obj.position.y = b.baseY + Math.sin(elapsedSec * 1.4 + b.phase) * 0.14;
-    }
+    jetty.update(elapsedSec);
   }
 
   function dispose(): void {
+    jetty.dispose();
     malls.dispose();
     jlnRound.dispose();
     brands.dispose();
@@ -935,5 +920,5 @@ export function buildCorridorLandmarks(
     textures.forEach((t) => t.dispose());
   }
 
-  return { group, exclusionZones, setWeather, update, addDiners: jlnRound.addDiners, dispose };
+  return { group, jetty, exclusionZones, setWeather, update, addDiners: jlnRound.addDiners, dispose };
 }

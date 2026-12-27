@@ -57,6 +57,8 @@ export interface HudUpdateData {
   weather: WeatherMode;
   mode: GameMode;
   dwellRemainingSec: number | null;
+  /** What to do next, in place of the usual line at the top. */
+  hint?: string;
   boardingPct: number | null;
   stoppedCleanly: boolean;
   spline: TrackSpline;
@@ -149,7 +151,7 @@ export class HudController {
           <span class="text-white tracking-tight">Kochi Metro</span>
           <span id="hud-line" class="text-slate-400 font-semibold">Blue Line</span>
         </div>
-        <div class="glass-pill rounded-full px-3 py-1.5 flex items-center gap-2.5 text-xs font-bold tabular-nums">
+        <div id="hud-scored" class="glass-pill rounded-full px-3 py-1.5 flex items-center gap-2.5 text-xs font-bold tabular-nums">
           <span id="hud-clock" class="text-slate-200">00:00</span>
           <span class="w-px h-3 bg-white/20"></span>
           <span id="hud-score" class="text-teal-300">0 pts</span>
@@ -543,6 +545,11 @@ export class HudController {
     this.root.classList.toggle('hidden', !visible);
   }
 
+  /** Challenges keep their own score, so points and punctuality are hidden there. */
+  setScored(scored: boolean): void {
+    this.root.querySelector('#hud-scored')!.classList.toggle('hidden', !scored);
+  }
+
   update(d: HudUpdateData): void {
     const m = d.distToStopM;
     const far = m >= 1000;
@@ -582,6 +589,9 @@ export class HudController {
       left = 'Doors shut';
       action = 'Hold · red signal';
       tone = 'text-red-400 font-bold';
+    } else if (d.hint !== undefined) {
+      action = d.hint;
+      tone = 'text-amber-200 font-bold';
     } else if (d.nextStation.isYard && d.stoppedCleanly && d.speedKmh < 0.5 && m < 20) {
       left = d.nextStation.isTurnback ? 'Clear of the crossover' : 'On the stabling line';
       action = d.nextStation.isTurnback ? 'Change cabs (E)' : 'Secure train (E)';
@@ -695,7 +705,7 @@ export class HudController {
     this.muteBtnEl.style.opacity = d.muted ? '0.55' : '1';
 
     // Contextual Platform Alignment Bar (-15m to +15m, fades in within 45m while braking before doors open!)
-    const showAlign = !d.doorsOpen && d.distToStopM <= 45 && d.distToStopM >= -20;
+    const showAlign = !d.doorsOpen && d.hint === undefined && d.distToStopM <= 45 && d.distToStopM >= -20;
     this.alignWrapEl.classList.toggle('hidden', !showAlign);
     if (showAlign) {
       const errM = -d.distToStopM;

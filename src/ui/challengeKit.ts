@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Small pieces shared by the challenge screens.
+import { MEDALS, type ChallengeGroup, type ChallengeInfo, type Medal } from '../challenges/types';
+import { medalRank } from '../challenges/store';
+
+export const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-200';
+export const BTN_MAIN = `cursor-pointer rounded-xl bg-teal-400 hover:bg-teal-300 px-4 py-2.5 text-sm font-extrabold text-slate-950 transition disabled:cursor-not-allowed disabled:bg-white/12 disabled:text-slate-300 ${FOCUS}`;
+export const BTN_QUIET = `cursor-pointer rounded-xl bg-white/10 hover:bg-white/20 px-4 py-2.5 text-sm font-bold text-white transition ${FOCUS}`;
+
+export const GROUP_DOT: Record<ChallengeGroup, string> = { easy: 'bg-emerald-400', medium: 'bg-amber-300', hard: 'bg-rose-400' };
+export const GROUP_NAME: Record<ChallengeGroup, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+export const MEDAL_NAME: Record<Medal, string> = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold' };
+export const MEDAL_FILL: Record<Medal, string> = { bronze: '#d08a55', silver: '#cdd6df', gold: '#f2c14b' };
+
+export const pictureOf = (c: ChallengeInfo): string => `/challenges/${c.id}.webp`;
+export const reducedMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Three discs, filled up to the medal won, with the same in words for screen readers. */
+export function medalDiscs(c: ChallengeInfo, medal: Medal | null, size = 12): string {
+  if (!c.medals) return '<span class="text-xs text-slate-300">No medals</span>';
+  const won = medalRank(medal);
+  const discs = MEDALS.map((m, i) => {
+    const on = i < won;
+    return `<circle cx="${8 + i * 15}" cy="8" r="6" fill="${on ? MEDAL_FILL[m] : 'none'}" stroke="${on ? MEDAL_FILL[m] : 'rgba(255,255,255,.45)'}" stroke-width="1.5"/>`;
+  }).join('');
+  return `<svg viewBox="0 0 46 16" height="${size}" width="${(size * 46) / 16}" role="img" aria-label="${medal ? `${MEDAL_NAME[medal]} medal won` : 'No medal yet'}">${discs}</svg>`;
+}
+
+/** Takes the keyboard while a screen is up, so that nothing reaches the train. */
+export class KeyTrap {
+  private on = false;
+  private readonly handler = (e: KeyboardEvent): void => {
+    e.stopPropagation();
+    this.onKey(e);
+  };
+
+  constructor(private readonly onKey: (e: KeyboardEvent) => void) {}
+
+  set(active: boolean): void {
+    if (active === this.on) return;
+    this.on = active;
+    if (active) window.addEventListener('keydown', this.handler, true);
+    else window.removeEventListener('keydown', this.handler, true);
+  }
+}

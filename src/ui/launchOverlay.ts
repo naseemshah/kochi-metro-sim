@@ -173,6 +173,12 @@ export class LaunchOverlay {
     this.showTab(this.tabs[0].id);
   }
 
+  /** Changes the small second line of a tab. */
+  setTabNote(id: string, note: string): void {
+    const tab = this.tabs.find((t) => t.id === id);
+    if (tab) tab.button.querySelector('[data-note]')!.textContent = note;
+  }
+
   showTab(id: string): void {
     for (const t of this.tabs) {
       const on = t.id === id;

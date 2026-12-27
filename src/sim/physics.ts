@@ -92,6 +92,8 @@ export interface PhysicsInput {
   atpIntervention: boolean;
   monsoon: boolean;
   maxS: number;
+  /** Set while another train with no brakes of its own is coupled on: the part of each notch that is left. */
+  towShare?: number;
 }
 
 export function createInitialPhysicsState(startS: number): PhysicsState {
@@ -189,8 +191,11 @@ export function stepPhysics(state: PhysicsState, input: PhysicsInput, dt: number
 
   // Soft stop: service braking eases off over the last walking pace, so the train settles
   // instead of snapping to a halt.
+  const share = input.towShare ?? 1;
   if (target < 0 && !emergency && state.speedMs < 0.8) {
-    target = Math.max(target, -(0.3 + state.speedMs));
+    // With a dead train behind, the ramp has to be held as well before the train can settle
+    const pull = input.towShare ? Math.max(0, -c.gravityMs2 * input.grade * state.direction) : 0;
+    target = Math.max(target, -(0.3 + state.speedMs + pull) / share);
   }
 
   const rising = target > state.demandMs2;
@@ -226,13 +231,15 @@ export function stepPhysics(state: PhysicsState, input: PhysicsInput, dt: number
   let hold = gradeDecel * c.gradeCompensation;
   const coasting = state.demandMs2 === 0 && target === 0;
   if (coasting) hold = clamp(hold, -c.coastHoldMaxMs2, c.coastHoldMaxMs2);
+  // The drive is set up for one train; towing another, the driver feels every hill
+  if (input.towShare) hold = 0;
 
   const wetTraction = input.monsoon ? 0.88 : 1;
   const effort = Math.min(state.demandMs2 + hold, (tractionLimitMs2(state.speedMs) + 0.05) * wetTraction);
 
   // ---- 3. Forces -------------------------------------------------------------------------
   const resistance = runningResistanceMs2(state.speedMs) + (state.speedMs > 0.01 ? curveResistanceMs2(input.radiusM) : 0);
-  const accel = effort - gradeDecel - resistance;
+  const accel = effort * share - gradeDecel - resistance;
 
   const inertiaKg = state.massKg + c.tareMassKg * c.rotaryInertiaFactor;
   state.tractiveEffortKn = (effort * inertiaKg) / 1000;

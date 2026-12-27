@@ -55,6 +55,9 @@ import { DWELL_SEC, POINTS_SEC, createTrips, standingAt, type JlnLine, type Star
 import { buildPinkGround } from './world/pinkGround';
 import { buildPinkViaduct } from './world/pinkViaduct';
 import { BLADE_M } from './world/switchPoints';
+import { ChallengeController } from './challenges/controller';
+import type { RulesContext, StoryShot } from './challenges/types';
+import { reducedMotion } from './ui/challengeKit';
 import { YardInterlocking, buildYardRoute, smooth01 } from './sim/yardRoute';
 
 const STORAGE_BEST_KEY = 'kochi_metro_best_pct_v1';
@@ -140,12 +143,18 @@ async function bootstrap(): Promise<void> {
   // Runtime state — assign a random official Kochi Metro river trainset per ride!
   let currentTrainset: TrainsetInfo = pickRandomTrainset();
   let currentWeather: WeatherMode = prefs.weather ?? 'day';
+  /** The player's own choice, kept while a challenge shows another. */
+  let ownWeather: WeatherMode = currentWeather;
   let currentMode: GameMode = 'drive';
   let currentRouteScope: RouteScope = 'demo';
   let cameraMode: CameraMode = 'chase';
   let inLaunch = true;
   let runFinished = false;
   let isPaused = false;
+  /** Moves the camera instead of the usual views: story shots and the challenges page. */
+  let director: ((camera: THREE.PerspectiveCamera, dt: number) => void) | null = null;
+  /** A story shot from the driver's seat. */
+  let stageCab = false;
 
   // Active station list (Demo = Aluva -> Kalamassery Town, 6 stations; Full = all 25 stations)
   let activeStations: StationData[] = trip.stations;
@@ -281,7 +290,7 @@ async function bootstrap(): Promise<void> {
       localStorage.setItem(
         STORAGE_PREFS_KEY,
         JSON.stringify({
-          weather: currentWeather,
+          weather: ownWeather,
           paMode: sound.langMode,
           graphics: currentGraphics,
         })
@@ -293,6 +302,13 @@ async function bootstrap(): Promise<void> {
 
   function applyWeatherAll(w: WeatherMode, fromLive = false): void {
     if (!fromLive) userOverrodeWeather = true;
+    ownWeather = w;
+    showWeather(w);
+    savePrefs();
+  }
+
+  /** Changes the weather in the world without making it the player's choice. */
+  function showWeather(w: WeatherMode): void {
     currentWeather = w;
     rig.applyWeather(w);
     viaduct.setWeather(w);
@@ -307,10 +323,10 @@ async function bootstrap(): Promise<void> {
     scenery.setWeather(w);
     railway?.setWeather(w);
     settings.syncState(currentWeather, cameraMode, currentTrainset);
-    savePrefs();
   }
 
   function getDwellSec(): number {
+    if (challenges.playing) return challenges.rules!.dwellSec(rulesContext());
     return trip.scope === 'demo' || isYardRun() ? 10 : DWELL_SEC;
   }
 
@@ -529,8 +545,26 @@ async function bootstrap(): Promise<void> {
     }
   }
 
+  /** The run as the rules of a challenge see it. */
+  function rulesContext(): RulesContext {
+    return { sim, stations: activeStations, targetIdx: targetStationIdx, called: scoredStationIndices.has(targetStationIdx) };
+  }
+
+  function toggleAto(): void {
+    if (challenges.playing) return challenges.say('No autopilot in challenges.');
+    currentMode = currentMode === 'ato' ? 'drive' : 'ato';
+    if (currentMode === 'ato') ato.reset();
+    else manualNotch = sim.notch;
+  }
+
+  function openMap(): void {
+    if (challenges.playing) return challenges.say('The map is closed during a challenge.');
+    mapModal.open(activeSpline.sampleAt(sim.s));
+  }
+
   function toggleDoorsAction(): void {
     sound.unlock();
+    if (sim.doorTarget === 1 && challenges.holdsDoors(rulesContext())) return;
     if (sim.doorTarget === 0 && pendingDoorOpenTimer <= 0) {
       openDoorsSynced(activeStations[targetStationIdx]);
     } else {
@@ -541,6 +575,12 @@ async function bootstrap(): Promise<void> {
   function recordStationStop(st: StationData): void {
     scoredStationIndices.add(st.index);
     if (trip.positioning && st.index === 0) {
+      sound.playArrivalChime();
+      dwellElapsed = 0;
+      dwellCountdown = getDwellSec();
+      return;
+    }
+    if (challenges.playing) {
       sound.playArrivalChime();
       dwellElapsed = 0;
       dwellCountdown = getDwellSec();
@@ -612,6 +652,10 @@ async function bootstrap(): Promise<void> {
 
   function backToLaunch(): void {
     inLaunch = true;
+    director = null;
+    stageCab = false;
+    landmarks.jetty.reset();
+    launch.setChallenges(challenges.store.medalCount());
     trip = trips.standard('demo');
     activeSpline = trip.spline;
     scenery.setKeepOut(null);
@@ -628,7 +672,10 @@ async function bootstrap(): Promise<void> {
 
   // UI Controllers
   const settings = new SettingsDrawer(uiRoot, currentGraphics, {
-    onChangeWeather: (w) => applyWeatherAll(w),
+    onChangeWeather: (w) => {
+      if (challenges.engaged) return challenges.say('This challenge sets its own weather.');
+      applyWeatherAll(w);
+    },
     onChangeCamera: (c) => {
       cameraMode = c;
       settings.syncState(currentWeather, cameraMode, currentTrainset);
@@ -639,9 +686,9 @@ async function bootstrap(): Promise<void> {
       savePrefs();
     },
     onChangeGraphics: (g) => applyGraphicsAll(g),
-    onOpenMap: () => mapModal.open(activeSpline.sampleAt(sim.s)),
-    onRestart: () => resetRun(currentMode, currentRouteScope),
-    onBackToLaunch: () => backToLaunch(),
+    onOpenMap: () => openMap(),
+    onRestart: () => (challenges.engaged ? challenges.restart() : resetRun(currentMode, currentRouteScope)),
+    onBackToLaunch: () => (challenges.engaged ? challenges.quit() : backToLaunch()),
   });
 
   const hud = new HudController(uiRoot, {
@@ -661,12 +708,7 @@ async function bootstrap(): Promise<void> {
     },
     onToggleAto: () => {
       sound.unlock();
-      currentMode = currentMode === 'ato' ? 'drive' : 'ato';
-      if (currentMode === 'ato') {
-        ato.reset();
-      } else {
-        manualNotch = sim.notch;
-      }
+      toggleAto();
     },
     onToggleDoors: () => toggleDoorsAction(),
     onHorn: (down) => (down ? sound.hornDown() : sound.hornUp()),
@@ -681,10 +723,10 @@ async function bootstrap(): Promise<void> {
       sound.unlock();
       sound.setMuted(!sound.isMuted);
     },
-    onOpenMap: () => mapModal.open(activeSpline.sampleAt(sim.s)),
+    onOpenMap: () => openMap(),
     onOpenSettings: () => settings.open(),
-    onRestart: () => resetRun(currentMode, currentRouteScope),
-    onBackToLaunch: () => backToLaunch(),
+    onRestart: () => (challenges.engaged ? challenges.restart() : resetRun(currentMode, currentRouteScope)),
+    onBackToLaunch: () => (challenges.engaged ? challenges.quit() : backToLaunch()),
     onChangeTrack: () => changeTrack(),
   });
 
@@ -715,9 +757,115 @@ async function bootstrap(): Promise<void> {
         hud.setVisible(true);
         resetRun(cfg.mode, cfg.routeScope, false, stationCode);
       },
-      onOpenMap: () => mapModal.open(activeSpline.sampleAt(sim.s)),
+      onOpenMap: () => openMap(),
+      onOpenChallenges: () => challenges.openPage(),
     }
   );
+
+  /** The live scene with no home screen, no HUD and no train running. */
+  function openStage(): void {
+    inLaunch = true;
+    runFinished = false;
+    stageCab = false;
+    if (isPaused) setPaused(false);
+    settings.close();
+    launch.setVisible(false);
+    hud.setVisible(false);
+    hud.hideRunSummary();
+    sound.clearPaQueue();
+  }
+
+  /** Stands the train somewhere on the way to Thrippunithura, with the world around it built. */
+  function stageTrain(s: number): void {
+    trip = trips.standard('full');
+    activeSpline = trip.spline;
+    activeStations = trip.stations;
+    scenery.setKeepOut(null);
+    sim = createInitialPhysicsState(s);
+    prevSimS = s;
+    scoredStationIndices.clear();
+    awaitingSignalGreen = false;
+    targetStationIdx = Math.max(0, activeStations.findIndex((st) => st.s >= s - 20));
+    for (let i = 0; i < 6; i++) scenery.update(s, 0, 0, false);
+    viaduct.update(s, 8);
+  }
+
+  /** A place beside the line, in the world. */
+  function spotAt([s, right, up]: [number, number, number]): THREE.Vector3 {
+    const p = forwardSpline.sampleAt(s);
+    return new THREE.Vector3(p.x + p.rx * right, up, p.z + p.rz * right);
+  }
+
+  function stageShot(shot: StoryShot): void {
+    if (shot.weather !== currentWeather) showWeather(shot.weather);
+    if (Math.abs(sim.s - shot.trainS) > 1 || !inLaunch || trip.scope !== 'full') stageTrain(shot.trainS);
+    stageCab = !!shot.cab;
+    cameraMode = shot.cab ? 'cab' : 'chase';
+    if (shot.cue === 'ferry-leaves') landmarks.jetty.depart();
+    else landmarks.jetty.reset();
+    if (shot.cab) {
+      director = null;
+      return;
+    }
+    const [from, to, look, lookTo] = [shot.from, shot.to, shot.look, shot.lookTo ?? shot.look].map(spotAt);
+    const still = reducedMotion();
+    let t = 0;
+    const at = new THREE.Vector3();
+    director = (camera, dt) => {
+      t += dt;
+      const k = still ? 1 : smooth01(Math.min(1, t / shot.sec));
+      camera.position.lerpVectors(from, to, k);
+      camera.lookAt(at.lerpVectors(look, lookTo, k));
+      if (camera.fov !== 50) {
+        camera.fov = 50;
+        camera.updateProjectionMatrix();
+      }
+    };
+  }
+
+  const challenges = new ChallengeController(uiRoot, allStations, {
+    openStage,
+    stageShot,
+    stageIdle: () => stageShot({
+      lines: [], weather: ownWeather, trainS: allStations[14].s, sec: 90,
+      from: [16930, 60, 34], to: [17150, 48, 26], look: [17040, 0, 12],
+    }),
+    startRun: (setup, startIdx, doorsOpen) => {
+      const full = trips.standard(setup.north ? 'return' : 'full');
+      const a = full.stations.findIndex((st) => st.code === setup.from);
+      const b = full.stations.findIndex((st) => st.code === setup.to);
+      const stations = full.stations.slice(a, b + 1).map((st, index) => ({ ...st, index }));
+      director = null;
+      stageCab = false;
+      landmarks.jetty.reset();
+      inLaunch = false;
+      currentMode = 'drive';
+      launch.setVisible(false);
+      hud.setVisible(true);
+      beginTrip({ trip: { ...full, stations }, s: stations[startIdx].s, targetIdx: doorsOpen ? startIdx : startIdx + 1 });
+      if (doorsOpen) {
+        sim.doorsOpen = true;
+        sim.doorProgress = 1;
+        sim.doorTarget = 1;
+        scoredStationIndices.add(startIdx);
+      }
+      cameraMode = 'cab';
+      settings.syncState(currentWeather, cameraMode, currentTrainset);
+    },
+    freeze: () => {
+      runFinished = true;
+      manualNotch = 0;
+      hud.setVisible(false);
+    },
+    showWeather: (w) => {
+      if (w !== currentWeather) showWeather(w);
+    },
+    restoreWeather: () => {
+      if (ownWeather !== currentWeather) showWeather(ownWeather);
+    },
+    backToLaunch: () => backToLaunch(),
+  });
+  launch.setChallenges(challenges.store.medalCount());
 
   applyWeatherAll(currentWeather);
   sound.onCaption = (payload) => hud.showPaCaption(payload);
@@ -747,9 +895,7 @@ async function bootstrap(): Promise<void> {
           currentMode = 'drive';
           break;
         case 'ato':
-          currentMode = currentMode === 'ato' ? 'drive' : 'ato';
-          if (currentMode === 'ato') ato.reset();
-          else manualNotch = sim.notch;
+          toggleAto();
           break;
         case 'direction':
           if (currentMode === 'ato') currentMode = 'drive';
@@ -829,9 +975,7 @@ async function bootstrap(): Promise<void> {
         cycleCamera();
         break;
       case 'KeyA':
-        currentMode = currentMode === 'ato' ? 'drive' : 'ato';
-        if (currentMode === 'ato') ato.reset();
-        else manualNotch = sim.notch;
+        toggleAto();
         break;
       case 'Digit1':
         chooseLine('blue');
@@ -962,7 +1106,9 @@ async function bootstrap(): Promise<void> {
       if (!info) return;
       liveWeather = info;
       hud.setLiveWeather(info);
-      if (!userOverrodeWeather) {
+      if (!userOverrodeWeather && challenges.engaged) ownWeather = info.suggestedMode;
+      else if (!userOverrodeWeather) {
+        ownWeather = info.suggestedMode;
         currentWeather = info.suggestedMode;
         rig.applyLiveWeather(info);
         viaduct.setWeather(currentWeather);
@@ -1069,6 +1215,12 @@ async function bootstrap(): Promise<void> {
         // The whole train is past the platform and nobody stopped: count it as missed and carry on
         if (
           distToSt < -(TRAIN_CONSTANTS.lengthM + 10) && !st.isYard && !isYardRun() && sim.doorTarget === 0 &&
+          challenges.playing
+        ) {
+          challenges.missed(rulesContext(), st);
+          if (runFinished) break;
+        } else if (
+          distToSt < -(TRAIN_CONSTANTS.lengthM + 10) && !st.isYard && !isYardRun() && sim.doorTarget === 0 &&
           targetStationIdx < activeStations.length - 1
         ) {
           if (!scoredStationIndices.has(st.index)) {
@@ -1123,6 +1275,7 @@ async function bootstrap(): Promise<void> {
             clockFromGreen = false;
             sound.playNotchClick();
             if (!runFinished) sound.playGuardWhistle('departure', 14, 0.75);
+            challenges.doorsShut(rulesContext());
           }
         }
 
@@ -1149,6 +1302,10 @@ async function bootstrap(): Promise<void> {
         );
 
         accumulator -= FIXED_DT;
+        if (challenges.playing) {
+          challenges.step(rulesContext(), FIXED_DT);
+          if (runFinished) break;
+        }
       }
     }
 
@@ -1218,7 +1375,9 @@ async function bootstrap(): Promise<void> {
     const dwellSecTotal = getDwellSec();
     const boardingPct =
       service.boarding && sim.doorsOpen && scoredStationIndices.has(curTarget.index)
-        ? Math.min(100, (dwellElapsed / Math.max(1, dwellSecTotal - 2)) * 100)
+        ? challenges.playing
+          ? challenges.rules!.boardingPct?.(rulesContext()) ?? null
+          : Math.min(100, (dwellElapsed / Math.max(1, dwellSecTotal - 2)) * 100)
         : null;
 
     const trainUpdatePayload = {
@@ -1231,7 +1390,7 @@ async function bootstrap(): Promise<void> {
       doorProgress: sim.doorProgress,
       atpWarning: latestCbtc.overspeedWarning || latestCbtc.interventionActive,
       atoActive: (currentMode as GameMode) === 'ato',
-      cameraMode: inLaunch || freeCam ? ('chase' as CameraMode) : cameraMode,
+      cameraMode: (inLaunch && !stageCab) || freeCam ? ('chase' as CameraMode) : cameraMode,
       nextStation: inLaunch ? allStations[0] : curTarget,
       upcomingStations: activeStations.slice(targetStationIdx, targetStationIdx + 6),
       distToNextM: Math.max(0, distToStopM),
@@ -1243,7 +1402,7 @@ async function bootstrap(): Promise<void> {
       runElapsedSec: sim.elapsedSec,
     };
 
-    cabControls.setMode(trainUpdatePayload.cameraMode !== 'cab' ? 'off' : isPaused ? 'paused' : 'on');
+    cabControls.setMode(trainUpdatePayload.cameraMode !== 'cab' || inLaunch ? 'off' : isPaused ? 'paused' : 'on');
     cabControls.update(frameDt);
     train3d.update(trainUpdatePayload, activeSpline);
 
@@ -1253,7 +1412,9 @@ async function bootstrap(): Promise<void> {
     periyar?.update(elapsedRenderSec);
     street.update(worldS);
 
-    if (inLaunch) {
+    if (director) {
+      director(rig.camera, frameDt);
+    } else if (inLaunch && !stageCab) {
       // Gentle scenic orbit over the Aluva station & parked Alstom Metropolis
       const orbitAngle = Math.sin(elapsedRenderSec * 0.16) * 0.35 + 0.55;
       const dist = 54;
@@ -1293,6 +1454,7 @@ async function bootstrap(): Promise<void> {
     // Update HUD at ~20 Hz to keep DOM ultra-light
     if (!inLaunch && nowMs - lastHudUpdate > 50) {
       lastHudUpdate = nowMs;
+      challenges.draw(rulesContext());
       const startS = activeStations[0].s;
       const endS = activeStations[activeStations.length - 1].s;
       const routeProgress = Math.max(0, Math.min(1, (sim.s - startS) / Math.max(1, endS - startS)));
@@ -1348,7 +1510,7 @@ async function bootstrap(): Promise<void> {
   if (import.meta.env.DEV) {
     // Dev-only inspection handle (stripped from production builds)
     (window as unknown as Record<string, unknown>).__km = {
-      rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkLine, chooseLine, changeTrack, sound, hud, THREE, forwardSpline, allStations,
+      rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkLine, chooseLine, changeTrack, challenges, landmarks, sound, hud, THREE, forwardSpline, allStations,
       get sim() { return sim; },
       get trip() { return { ...trip, targetStationIdx, stationScores, awaitingSignalGreen }; },
       setNotch: (n: Notch) => { currentMode = 'drive'; manualNotch = n; },

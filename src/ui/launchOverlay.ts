@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { MEDAL_TOTAL } from '../challenges/registry';
 import { HomeVideo } from './homeVideo';
 import { PINK_NOTICE } from '../sim/pinkLine';
 import type { GameMode, RouteScope, StationData, TrainsetInfo, WeatherMode } from '../types';
@@ -15,6 +16,7 @@ export interface LaunchCallbacks {
   onStart: (cfg: LaunchConfig) => void;
   onQuickStartStation: (stationCode: string, cfg: LaunchConfig) => void;
   onOpenMap: () => void;
+  onOpenChallenges: () => void;
 }
 
 const QUICK_STATIONS: Array<{ code: string; name: string; sub: string }> = [
@@ -143,9 +145,15 @@ export class LaunchOverlay {
 
           <p id="launch-route-info" class="text-xs leading-snug text-slate-200"></p>
 
-          <button id="launch-start" class="cursor-pointer w-full py-3 mt-0.5 rounded-2xl bg-gradient-to-r from-teal-400 to-cyan-400 hover:from-teal-300 hover:to-cyan-300 text-slate-950 font-black text-base tracking-wide shadow-lg shadow-teal-500/25 transition active:scale-[0.99]">
+          <div class="mt-0.5 flex gap-2">
+          <button id="launch-start" class="cursor-pointer flex-1 py-3 rounded-2xl bg-gradient-to-r from-teal-400 to-cyan-400 hover:from-teal-300 hover:to-cyan-300 text-slate-950 font-black text-base tracking-wide shadow-lg shadow-teal-500/25 transition active:scale-[0.99]">
             Start Run →
           </button>
+          <button id="launch-challenges" class="cursor-pointer flex-1 rounded-2xl border border-teal-300/50 bg-teal-950/70 px-3 py-1.5 text-white hover:bg-teal-900 transition active:scale-[0.99]">
+            <span class="block text-base font-black leading-tight">Challenges</span>
+            <span id="launch-medals" class="block text-xs font-semibold text-teal-100 tabular-nums"></span>
+          </button>
+          </div>
         </div>
       </div>
 
@@ -168,6 +176,7 @@ export class LaunchOverlay {
   }
 
   private bind(): void {
+    this.root.querySelector('#launch-challenges')?.addEventListener('click', () => this.cb.onOpenChallenges());
     this.root.querySelector('#launch-map-btn')?.addEventListener('click', () => this.cb.onOpenMap());
     this.root.querySelector('#launch-view-all-map')?.addEventListener('click', () => this.cb.onOpenMap());
 
@@ -227,6 +236,10 @@ export class LaunchOverlay {
       btn.className = `cursor-pointer py-1.5 rounded-lg text-[11px] transition ${btn.dataset.route === 'pink' ? 'col-span-2 ' : ''}${on ? activeCls : idleCls}`;
     });
     this.root.querySelector('#launch-route-info')!.textContent = ROUTE_INFO[this.config.routeScope];
+  }
+
+  setChallenges(medals: number): void {
+    this.root.querySelector('#launch-medals')!.textContent = `${medals} of ${MEDAL_TOTAL} medals`;
   }
 
   setAssignedTrainset(t: TrainsetInfo): void {

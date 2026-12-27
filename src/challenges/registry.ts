@@ -135,17 +135,17 @@ export const CHALLENGES: ChallengeInfo[] = [
   {
     id: 'rescue', name: 'Rescue from Muttom', group: 'hard',
     line: 'Tow a failed train home.',
-    place: 'Yard, main line, yard', minutes: '14 min', skill: 'Heavy train',
-    hard: ['Two trains, one set of brakes', 'A ramp where B1 will not hold', 'A touch at 2 km/h'],
+    place: 'Yard, CUSAT, yard', minutes: '25 min', skill: 'Heavy train',
+    hard: ['Two trains, one set of brakes', 'Signals that may be red', 'A ramp where B1 will not hold'],
     tale: 'A train has lost its brakes and cannot move. Yours is the only one that can reach it. Touch it softly.',
-    stretch: ['MUTT', 'KLMT'],
+    stretch: ['MUTT', 'CCUV'],
     medals: { bronze: 'Bring it home', silver: `${RESCUE.silver} points`, gold: `${RESCUE.gold} points in ${clock(RESCUE.goldSec)}` }, sources: [7],
     play: {
       story: [
         {
-          lines: ['7.40 am. A train has lost its brakes south of Muttom.', 'Everyone is off. It cannot move.'],
-          weather: 'day', on: 'rescueOut', trainS: 1450, sec: 14, // behind the camera, so the track here is built in full
-          from: [4986, -13, 14.5], to: [5003, -9.5, 11.9], look: [5021, -3.7, 10.9],
+          lines: ['7.40 am. A train has lost its brakes at CUSAT.', 'Everyone is off. It cannot move.'],
+          weather: 'day', on: 'rescueOut', trainS: 4556, sec: 14, // behind the camera, so the track here is built in full
+          from: [8098.4, -13, 17.6], to: [8115.4, -9.5, 15], look: [8133.4, -3.7, 14],
         },
         {
           lines: ['Behind it, the whole line is waiting.', 'In Muttom yard, one train has a driver.'],
@@ -159,9 +159,9 @@ export const CHALLENGES: ChallengeInfo[] = [
         },
       ],
       briefing: {
-        goal: 'Drive out of the yard, couple up to the failed train, and tow it home. Four parts, 25 points each.',
+        goal: 'Drive from the yard to CUSAT without a stop at the stations, couple up to the failed train, and tow it home. Four parts, 25 points each.',
         rules: [
-          'Keep to the limits. Each time you go over by more than 3 km/h costs 5 points.',
+          'Going over a limit by more than 3 km/h costs 5 points. Some signals are red: stop before them and wait for green. Passing one at red ends the try.',
           'Stop 20 to 35 m short of the train and sound the horn (H) to call control. Then touch it at 2 km/h or less.',
           'Towing, you have half the power and half the brakes. On the ramp, B1 will not hold you. Stop at the 3C board and press E.',
         ],
@@ -173,20 +173,20 @@ export const CHALLENGES: ChallengeInfo[] = [
         coupled: [
           {
             lines: ['Coupled. The staff test the brakes.', 'Only yours work.'],
-            weather: 'day', on: 'rescueTow', trainS: 2167.91, sec: 10,
-            from: [5013, -9.5, 11.8], to: [5015, -8.2, 11.2], look: [5019.8, -3.7, 10.2],
+            weather: 'day', on: 'rescueTow', trainS: 445.47, sec: 10,
+            from: [8125.4, -9.5, 14.9], to: [8127.4, -8.2, 14.3], look: [8132.2, -3.7, 13.3],
           },
           {
-            lines: ['You walk through to the other cab.', 'Now it is two trains, and home is up over Muttom and down the ramp.'],
-            weather: 'day', on: 'rescueTow', trainS: 2167.91, sec: 12,
-            from: [4938, -11, 14], to: [4932, -9, 13], look: [4985, -3.7, 11],
+            lines: ['You walk through to the other cab.', 'Now it is two trains. Home is past two stations and down the ramp.'],
+            weather: 'day', on: 'rescueTow', trainS: 445.47, sec: 12,
+            from: [8050.4, -11, 17.1], to: [8044.4, -9, 16.1], look: [8097.4, -3.7, 14.1],
           },
         ],
       },
       outro: () => [
         {
           lines: ['Both trains are home.', 'On the line, the first train in half an hour pulls away.'],
-          weather: 'day', on: 'rescueTow', trainS: 3778, sec: 14,
+          weather: 'day', on: 'rescueTow', trainS: 5163, sec: 14,
           from: [3724, -419.2, 6], to: [3707.5, -427.3, 3.4], look: [3662, -446.9, 2.4],
         },
       ],

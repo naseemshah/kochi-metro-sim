@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { CbtcController } from '../../sim/cbtc';
 import { FIXED_DT, TRAIN_CONSTANTS, createInitialPhysicsState, stepPhysics } from '../../sim/physics';
-import { COUPLED_GAP_M, FAILED_NOSE_S, failedNoseS } from '../../sim/rescueTrack';
+import { COUPLED_GAP_M, failedNoseS } from '../../sim/rescueTrack';
 import type { Notch } from '../../types';
 import { RESCUE, RescueRules, bandPoints, touchPoints } from '../rules/rescue';
 import type { RulesContext, RulesStatus } from '../types';
@@ -30,9 +30,17 @@ const PEOPLE: Record<'good' | 'careful' | 'novice', Person> = {
   novice: { delay: 0.9, margin: 4, brake: 0.35, touch: 1.5, stopShort: 29 },
 };
 
-/** Drives all four parts with the lever, H and E alone. */
-function drive(p: Person) {
-  const rules = new RescueRules(rescue);
+/** Makes the first (true) or second signal of each pair red. */
+const reds = (...first: boolean[]) => {
+  const rolls = first.flatMap((f) => [f ? 0 : 0.9, 0.5]);
+  return () => rolls.shift()!;
+};
+const REDS: Array<[boolean, boolean, boolean]> = [[true, true, true], [false, false, false]];
+
+/** Drives all four parts with the lever, H and E alone, and stops at every red signal. */
+function drive(p: Person, random = reds(...REDS[0])) {
+  const rules = new RescueRules(rescue, random);
+  const stoodAt: string[] = [];
   const cbtc = new CbtcController();
   let part = 0;
   let begin = rules.start(0);
@@ -53,7 +61,10 @@ function drive(p: Person) {
     since += FIXED_DT;
     partSec[part] += FIXED_DT;
     const under = trip.spline.profileUnderTrain(sim.s, trip.tow?.lengthM ?? L);
-    const end = part === 3 ? rescue.stopS : part === 2 ? Infinity : rescue.contactS - p.stopShort;
+    const red = (part === 0 ? rescue.signals.out : part === 3 ? rescue.signals.tow : [])
+      .find((sig) => sig.s > sim.s && sig.s < sim.s + RESCUE.seenM && !rules.signalClear(sig.id));
+    if (red && sim.speedMs === 0 && !stoodAt.includes(red.id)) stoodAt.push(red.id);
+    const end = red ? red.s - 25 : part === 3 ? rescue.stopS : part === 2 ? Infinity : rescue.contactS - p.stopShort;
     const dist = end - sim.s;
     if (waiting > 0) notch = 0;
     else if (since >= p.delay) {
@@ -89,11 +100,11 @@ function drive(p: Person) {
     }, FIXED_DT);
     const status: RulesStatus = rules.step(ctx, FIXED_DT);
     if (status === 'running') continue;
-    if (status === 'done') return { ...rules.result(), atp: atp + cbtc.interventionCount, partSec, visited, state: rules.save() as { points: number[]; touchKmh: number; boardM: number; t: number } };
+    if (status === 'done') return { ...rules.result(), atp: atp + cbtc.interventionCount, partSec, visited, stoodAt, state: rules.save() as { points: number[]; touchKmh: number; boardM: number; t: number } };
     if ('failed' in status) throw new Error(`${status.failed} (part ${part + 1})`);
     if ('checkpoint' in status) {
+      if (part !== status.checkpoint) visited.push(status.checkpoint);
       part = status.checkpoint;
-      visited.push(part);
       continue;
     }
     part = status.then;
@@ -132,14 +143,14 @@ describe('the rescue track', () => {
   });
 
   it('couples nose to nose, and keeps the failed train where it stood', () => {
-    expect(rescue.mirror(rescue.contactS) - FAILED_NOSE_S).toBeCloseTo(COUPLED_GAP_M);
-    expect(failedNoseS(rescue.tow, rescue.towS)).toBeCloseTo(FAILED_NOSE_S);
+    expect(rescue.mirror(rescue.contactS) - rescue.failedS).toBeCloseTo(COUPLED_GAP_M);
+    expect(failedNoseS(rescue, rescue.tow, rescue.towS)).toBeCloseTo(rescue.failedS);
     expect(rescue.startS).toBeGreaterThan(L);
   });
 
   it('closes both tracks around the failed train', () => {
     const { from, to } = rescue.out.keepOut!;
-    for (const s of [FAILED_NOSE_S - L, FAILED_NOSE_S, rescue.towS]) {
+    for (const s of [rescue.failedS - L, rescue.failedS, rescue.towS, rescue.signals.tow[0].s]) {
       expect(rescue.tow.blueS(s)).toBeGreaterThan(from);
       expect(rescue.tow.blueS(s)).toBeLessThan(to);
     }
@@ -147,25 +158,27 @@ describe('the rescue track', () => {
 });
 
 describe('two trains on one set of motors and brakes', () => {
-  it('crawls away uphill on P1 and pulls well on P2', () => {
-    const p1 = tow(rescue.towS, 0, 1, (_, t) => t >= 40).kmh;
-    expect(p1).toBeGreaterThan(3);
-    expect(p1).toBeLessThan(9);
-    expect(tow(rescue.towS, 0, 2, (_, t) => t >= 40).kmh).toBeGreaterThan(22);
+  const inYard = (s: number) => s - 3790 + rescue.tow.spline.totalLengthM;
+
+  it('can start again from every red signal, on P2 at the steepest', () => {
+    for (const { s } of rescue.signals.tow) {
+      if (process.env.SHOW) console.log(s.toFixed(0), [1, 2].map((n) => tow(s - 25, 0, n as Notch, (_, t) => t >= 40).kmh.toFixed(1)));
+      expect(tow(s - 25, 0, 2, (_, t) => t >= 40).kmh).toBeGreaterThan(15);
+    }
   });
 
   it('gains speed on the ramp in B1, and stops in B2 and B3', () => {
-    const b1 = tow(2930, 15, -1, (_, t) => t >= 15);
+    const b1 = tow(inYard(2930), 15, -1, (_, t) => t >= 15);
     expect(b1.kmh).toBeGreaterThan(16);
-    const b2 = tow(2930, 15, -2, (v) => v < 0.01);
+    const b2 = tow(inYard(2930), 15, -2, (v) => v < 0.01);
     expect(b2.kmh).toBeLessThan(0.01);
     expect(b2.m).toBeGreaterThan(45);
     expect(b2.m).toBeLessThan(100);
-    expect(tow(2930, 15, -3, (v) => v < 0.01).m).toBeLessThan(40);
+    expect(tow(inYard(2930), 15, -3, (v) => v < 0.01).m).toBeLessThan(40);
   });
 
   it('needs about 46 m to stop from 25 km/h on the level', () => {
-    const b3 = tow(3420, 25, -3, (v) => v < 0.01);
+    const b3 = tow(inYard(3420), 25, -3, (v) => v < 0.01);
     expect(b3.m).toBeGreaterThan(38);
     expect(b3.m).toBeLessThan(54);
   });
@@ -178,10 +191,11 @@ describe('Rescue from Muttom', () => {
     expect([1.9, 2.5, 3.5, 4.5, 5.1].map(touchPoints)).toEqual([25, 18, 10, 4, null]);
   });
 
-  for (const [who, p] of Object.entries(PEOPLE)) {
-    it(`can be finished by a ${who} driver`, () => {
-      const r = drive(p);
-      if (process.env.SHOW) console.log(who, r.figure, r.medal, r.details, r.partSec.map(Math.round), 'atp', r.atp);
+  for (const [who, p] of Object.entries(PEOPLE)) for (const which of REDS) {
+    it(`can be finished by a ${who} driver, with the ${which[0] ? 'first' : 'second'} signal of each pair red`, () => {
+      const r = drive(p, reds(...which));
+      expect(r.stoodAt).toEqual(which[0] ? ['RS2', 'KLMT', 'MY1'] : ['RS3', 'MUTT', 'MY2']);
+      if (process.env.SHOW) console.log(who, which[0], r.figure, r.medal, r.details, r.partSec.map(Math.round), 'atp', r.atp);
       expect(r.visited).toEqual([1, 2, 3]);
       expect(r.atp).toBe(0);
       expect(r.state.touchKmh).toBeLessThan(2.5);
@@ -191,8 +205,8 @@ describe('Rescue from Muttom', () => {
   }
 
   /** The rules in one part, with the train put somewhere at a speed. */
-  function placed(part: number) {
-    const rules = new RescueRules(rescue);
+  function placed(part: number, random?: () => number) {
+    const rules = new RescueRules(rescue, random);
     const { trip, s } = rules.start(0);
     const sim = createInitialPhysicsState(s);
     const ctx: RulesContext = { sim, stations: trip.stations, targetIdx: 1, called: false, waiting: false };
@@ -208,6 +222,54 @@ describe('Rescue from Muttom', () => {
     expect(placed(1).at(rescue.contactS + 0.01, 1)).toHaveProperty('failed');
     expect(placed(2).at(rescue.contactS + 0.01, 6)).toHaveProperty('failed');
     expect(placed(2).at(rescue.contactS + 0.01, 1.5)).toEqual({ scene: 'coupled', then: 3 });
+  });
+
+  it('fails a red signal passed, and starts again from the last one passed at green', () => {
+    const { rules, ctx, at } = placed(3, reds(true, false, true)); // red: Muttom and the ramp
+    const [klmt, mutt] = rescue.signals.tow;
+    expect(rules.signalClear('KLMT')).toBe(true);
+    expect(rules.signalClear('MUTT')).toBe(false);
+    at(klmt.s - 1, 20);
+    expect(at(klmt.s + 1, 20)).toEqual({ checkpoint: 3 });
+    const saved = rules.save();
+    at(mutt.s - 1, 4);
+    expect(at(mutt.s + 1, 4)).toHaveProperty('failed');
+    rules.load(saved);
+    expect(rules.start(3).s).toBeCloseTo(klmt.s - 10);
+    expect(rules.checkpointName()).toMatch(/Kalamassery/);
+    expect(rules.atpTargetS({ ...ctx, sim: { ...ctx.sim, s: mutt.s - 200 } }, rescue.stopS)).toBeCloseTo(mutt.s - 17);
+  });
+
+  it('clears a red signal only for a train that stands at it, and stops the clock meanwhile', () => {
+    const { rules, at } = placed(3, reds(true, true, true));
+    const red = rescue.signals.tow[0];
+    const clockAt = () => (rules.save() as { t: number }).t;
+    for (let i = 0; i < 60 * 60; i++) at(red.s - RESCUE.waitM - 20, 0);
+    for (let i = 0; i < 60 * 60; i++) at(red.s - 30, 3);
+    expect(rules.signalClear(red.id)).toBe(false);
+    const t = clockAt();
+    for (let i = 0; i < 60 * (RESCUE.waitSec[0] - 1); i++) at(red.s - 30, 0);
+    expect(rules.signalClear(red.id)).toBe(false);
+    expect(clockAt()).toBe(t);
+    for (let i = 0; i < 60 * 12; i++) at(red.s - 30, 0);
+    expect(rules.signalClear(red.id)).toBe(true);
+  });
+
+  it('takes points once when the protection has to stop the train at a red', () => {
+    const { rules, ctx, at } = placed(3, reds(true, true, true));
+    ctx.protecting = true;
+    for (const d of [200, 150, 100]) at(rescue.signals.tow[0].s - d, 20);
+    expect((rules.save() as { over: number }).over).toBe(1);
+  });
+
+  it('has one red signal of each pair, and not always the same', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 60; i++) {
+      const { red } = new RescueRules(rescue).save() as { red: Record<string, number> };
+      expect(Object.keys(red)).toHaveLength(3);
+      Object.keys(red).forEach((id) => seen.add(id));
+    }
+    expect(seen.size).toBe(6);
   });
 
   it('answers the horn only when standing near the train', () => {

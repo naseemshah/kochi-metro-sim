@@ -116,6 +116,8 @@ export interface RulesContext {
   called: boolean;
   /** Standing at a red signal while the route is set. */
   waiting?: boolean;
+  /** The automatic protection is braking the train. */
+  protecting?: boolean;
 }
 
 export type RulesStatus =
@@ -148,6 +150,10 @@ export interface ChallengeRules {
   atpTargetS?(ctx: RulesContext, stationS: number): number;
   /** What to do next, for the line at the top; undefined leaves the usual warnings there. */
   hint?(ctx: RulesContext): string | undefined;
+  /** Whether a signal shows green. Signals the rules say nothing about do. */
+  signalClear?(id: string): boolean;
+  /** Where the last checkpoint is, if not where its part begins. */
+  checkpointName?(): string | null;
   /** Leaves out the leg from the last checkpoint, at a price. */
   pass?(): void;
   hud(ctx: RulesContext): ChallengeHudState;

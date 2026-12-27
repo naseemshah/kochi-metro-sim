@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // What the rescue adds to the world: the failed train with its hazard lights, two staff beside it,
-// and the signal that lets a train out of the yard against the usual direction.
+// and the signals for a train that runs against the usual direction.
 import * as THREE from 'three';
 import { isNight } from '../sim/weather';
-import { COUPLED_GAP_M, FAILED_NOSE_S, failedNoseS, type RescueTrack } from '../sim/rescueTrack';
+import { COUPLED_GAP_M, failedNoseS, type RescueTrack } from '../sim/rescueTrack';
 import type { TrainsetInfo, WeatherMode } from '../types';
 import { GeoBatch, at, disposeGroup, frameAt } from './geoKit';
 import { noseZ, type MetroTrainKit } from './metroTrain';
 
-/** The signal stands this far past the nose of the waiting train, on the driver's left. */
-const SIGNAL_AHEAD_M = 9;
 /** Staff stand between the two tracks, just ahead of the failed train. */
 const STAFF = [{ ahead: 2.6, side: -2.0, turn: 0.5 }, { ahead: -3.4, side: -2.05, turn: 0.1 }];
 
@@ -18,7 +16,8 @@ export interface RescueFrame {
   trip: RescueTrack['out'];
   /** Nose of the rescue train on that trip. */
   s: number;
-  signalClear: boolean;
+  /** Whether the signal with this id shows green. */
+  clear: (id: string) => boolean;
   elapsedSec: number;
 }
 
@@ -94,7 +93,7 @@ export function buildRescueScene(kit: MetroTrainKit, info: TrainsetInfo, track: 
   // ---- staff and signal, one mesh for each material
   const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 });
   const staff = new GeoBatch();
-  for (const p of STAFF) staffFigure(staff, frameAt(path, FAILED_NOSE_S + p.ahead, p.side, 0.02, p.turn));
+  for (const p of STAFF) staffFigure(staff, frameAt(path, track.failedS + p.ahead, p.side, 0.02, p.turn));
   const crew = new THREE.Group();
   for (const g of staff.geometries(true).values()) {
     const m = new THREE.Mesh(g, paint);
@@ -104,21 +103,25 @@ export function buildRescueScene(kit: MetroTrainKit, info: TrainsetInfo, track: 
   group.add(crew);
 
   const post = new GeoBatch();
-  const signalM = frameAt(path, track.mirror(track.startS + SIGNAL_AHEAD_M), 2.45, 0);
-  const on = (x: number, y: number, z: number): THREE.Matrix4 => signalM.clone().multiply(at(x, y, z));
-  post.box('paint', 0.1, 3.2, 0.1, on(0, 1.1, 0), 0x8d9599);
-  post.box('paint', 0.34, 0.86, 0.18, on(0, 2.95, 0), 0x14181b);
-  post.box('paint', 0.46, 0.26, 0.03, on(0, 2.32, 0.08), 0xf4f6f7);
-  for (const g of post.geometries(true).values()) group.add(new THREE.Mesh(g, paint));
-  const lens = new THREE.CircleGeometry(0.095, 18);
-  const lights = [3.15, 2.75].map((y) => {
-    const mat = new THREE.MeshBasicMaterial();
-    const m = new THREE.Mesh(lens, mat);
-    m.matrixAutoUpdate = false;
-    m.matrix.copy(on(0, y, 0.1));
-    group.add(m);
-    return mat;
+  const lens = new THREE.CircleGeometry(0.13, 20);
+  // On the driver's left, facing the way out
+  const signals = track.signals.out.map(({ id, s }) => {
+    const signalM = frameAt(path, track.mirror(s), 2.45, 0, Math.PI);
+    const on = (x: number, y: number, z: number): THREE.Matrix4 => signalM.clone().multiply(at(x, y, z));
+    post.box('paint', 0.1, 3.2, 0.1, on(0, 1.1, 0), 0x8d9599);
+    post.box('paint', 0.42, 1, 0.18, on(0, 2.95, 0), 0x14181b);
+    post.box('paint', 0.46, 0.26, 0.03, on(0, 2.22, 0.08), 0xf4f6f7);
+    const lights = [3.19, 2.71].map((y) => {
+      const mat = new THREE.MeshBasicMaterial();
+      const m = new THREE.Mesh(lens, mat);
+      m.matrixAutoUpdate = false;
+      m.matrix.copy(on(0, y, 0.1));
+      group.add(m);
+      return mat;
+    });
+    return { id, lights };
   });
+  for (const g of post.geometries(true).values()) group.add(new THREE.Mesh(g, paint));
 
   let halo = 0.9;
   let towing = false;
@@ -126,17 +129,20 @@ export function buildRescueScene(kit: MetroTrainKit, info: TrainsetInfo, track: 
     group.visible = !!f;
     if (!f) return;
     towing = !!f.trip.tow;
-    failed.place(path, failedNoseS(f.trip, f.s), 1);
+    failed.place(path, failedNoseS(track, f.trip, f.s), 1);
     const lit = f.elapsedSec % 1.1 < 0.6;
     lampMat.color.setHex(lit ? 0xffa826 : 0x3a2204);
     haloMat.opacity = lit ? halo : 0;
     crew.visible = !towing;
-    lights[0].color.setHex(f.signalClear ? 0x2bff88 : 0x0b2015);
-    lights[1].color.setHex(f.signalClear ? 0x2a0b08 : 0xff2a1c);
+    for (const { id, lights } of signals) {
+      const clear = f.clear(id);
+      lights[0].color.setHex(clear ? 0x2bff88 : 0x0b2015);
+      lights[1].color.setHex(clear ? 0x2a0b08 : 0xff2a1c);
+    }
   }
 
   function couplerView(from: THREE.Vector3, look: THREE.Vector3): void {
-    const mid = FAILED_NOSE_S + COUPLED_GAP_M / 2;
+    const mid = track.failedS + COUPLED_GAP_M / 2;
     const p = path.sampleAt(mid + 2.2);
     const q = path.sampleAt(mid + 0.5);
     from.set(p.x + p.rx * 2.3, p.y + 1.9, p.z + p.rz * 2.3);
@@ -152,7 +158,7 @@ export function buildRescueScene(kit: MetroTrainKit, info: TrainsetInfo, track: 
       failed.dispose();
       disposeGroup(crew);
       for (const x of [lampGeo, lens]) x.dispose();
-      for (const x of [lampMat, haloMat, paint, ...lights]) x.dispose();
+      for (const x of [lampMat, haloMat, paint, ...signals.flatMap((s) => s.lights)]) x.dispose();
       haloTex.dispose();
     },
   };

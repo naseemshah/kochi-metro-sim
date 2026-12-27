@@ -185,6 +185,11 @@ export class ChallengeController {
     return (this.playing ? this.run!.rules.atpTargetS?.(ctx, stationS) : undefined) ?? stationS;
   }
 
+  /** Also between parts, so a signal does not change behind a scene or a card. */
+  signalClear(id: string): boolean {
+    return this.run?.rules.signalClear?.(id) ?? true;
+  }
+
   hint(ctx: RulesContext): string | undefined {
     return this.playing ? this.run!.rules.hint?.(ctx) : undefined;
   }
@@ -219,7 +224,7 @@ export class ChallengeController {
 
     r.fails++;
     const name = (idx: number): string | undefined => (r.play.parts ? r.play.parts[idx] : ctx.stations[idx]?.name);
-    const at = name(r.checkpoint.idx)!;
+    const at = r.rules.checkpointName?.() ?? name(r.checkpoint.idx)!;
     const tip = r.fails >= 2 ? `<p class="mt-3 rounded-xl bg-white/8 px-3.5 py-2.5 text-sm font-semibold">${status.tip}</p>` : '';
     const next = name(r.checkpoint.idx + 1);
     const pass = r.fails >= 4 && r.rules.pass && next

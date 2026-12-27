@@ -213,9 +213,12 @@ export interface YardRoute {
 
 const round = (v: number, p = 1e4): number => Math.round(v * p) / p;
 
-/** Builds the drivable route. `main` is the forward Blue Line spline, `stations` its 25 stations. */
-export function buildYardRoute(main: TrackSpline, stations: StationData[]): YardRoute {
-  const klmt = stations.find((s) => s.code === 'KLMT')!;
+/**
+ * Builds the drivable route. `main` is the forward Blue Line spline, `stations` its 25 stations, and
+ * `fromCode` the station it starts from.
+ */
+export function buildYardRoute(main: TrackSpline, stations: StationData[], fromCode = 'KLMT'): YardRoute {
+  const first = stations.find((s) => s.code === fromCode)!;
   const mutt = stations.find((s) => s.code === 'MUTT')!;
 
   const labelNear = (q: PathPoint): number => {
@@ -233,9 +236,9 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
   const turnoutFwdS = labelNear(TURNOUT_XZ);
   const spurLevelFwdS = labelNear(SPUR_LEVEL_XZ);
 
-  // 1. Main line, northbound: from behind the Kalamassery Town platform to the turnout
+  // 1. Main line, northbound: from behind the first platform to the turnout
   const pts: PathPoint[] = [];
-  for (let s = klmt.s + 260; s > turnoutFwdS; s -= main.stepM) {
+  for (let s = first.s + 260; s > turnoutFwdS; s -= main.stepM) {
     const p = main.sampleOffset(s, -main.getTrackCentreAt(s));
     pts.push({ x: p.x, z: p.z });
   }
@@ -274,7 +277,7 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
     let best = Infinity;
     let label = 0;
     const from = onMain ? turnoutFwdS - 20 : turnoutFwdS - 860;
-    const to = onMain ? klmt.s + 300 : turnoutFwdS + 40;
+    const to = onMain ? first.s + 300 : turnoutFwdS + 40;
     for (let k = Math.floor(from / main.stepM); k <= Math.ceil(to / main.stepM); k++) {
       const m = main.samples[Math.min(main.lastIndex, k)];
       const d2 = (m.x - p.x) ** 2 + (m.z - p.z) ** 2;
@@ -373,7 +376,7 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
   };
 
   const routeStations: StationData[] = [
-    { ...klmt, index: 0, s: platformStop(klmt), schedSec: 0, isDemoEnd: false, isTerminal: true },
+    { ...first, index: 0, s: platformStop(first), schedSec: 0, isDemoEnd: false, isTerminal: true },
     { ...mutt, index: 1, s: platformStop(mutt), schedSec: 125, isDemoEnd: false, isTerminal: false },
     {
       ...mutt,
@@ -398,7 +401,7 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
 
   const track: TrackData = {
     meta: {
-      name: 'Kalamassery Town → Muttom → Muttom Yard',
+      name: `${first.name} → Muttom → Muttom Yard`,
       osmRelation: 0,
       attribution: '© OpenStreetMap contributors (ODbL)',
       stepM: STEP_M,

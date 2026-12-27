@@ -15,7 +15,8 @@ export interface LineSigns {
     targetStationIdx: number,
     holdRedSignal: boolean,
     scoredIndices: ReadonlySet<number>,
-    reversed: boolean
+    reversed: boolean,
+    held?: ReadonlySet<string>
   ) => void;
   dispose: () => void;
 }
@@ -164,7 +165,9 @@ export function buildLineSigns(
     targetStationIdx: number,
     holdRedSignal: boolean,
     scoredIndices: ReadonlySet<number>,
-    reversed: boolean
+    reversed: boolean,
+    /** For a train on neither line's timetable: the stations whose signal in its direction is red. */
+    held?: ReadonlySet<string>
   ): void {
     const n = stations.length;
     for (const sig of signals) {
@@ -173,8 +176,10 @@ export function buildLineSigns(
       if (!near) continue;
       // The yard run has its own signal at Muttom, drawn with the depot
       if (targetStationIdx < 0 && sig.reversed && stations[sig.stationIdx].name === 'Muttom') sig.group.visible = false;
-      let showRed = false;
-      if (sig.reversed === reversed) {
+      // Those for the other direction would only mislead a driver who has the line to themself
+      if (held && sig.reversed !== reversed) sig.group.visible = false;
+      let showRed = !!held?.has(stations[sig.stationIdx].code);
+      if (!held && sig.reversed === reversed) {
         // Red on the approach to a booked stop, while berthed, and until the route is set again
         const idx = reversed ? n - 1 - sig.stationIdx : sig.stationIdx;
         const ahead = reversed ? worldS - sig.s : sig.s - worldS;

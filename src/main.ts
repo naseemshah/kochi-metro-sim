@@ -33,7 +33,7 @@ import { buildStations } from './world/stations';
 import { buildMuttomDepot } from './world/depot';
 import { buildCorridorLandmarks } from './world/landmarks';
 import { buildRescueScene, type RescueScene } from './world/rescueScene';
-import { buildRescueTrack } from './sim/rescueTrack';
+import { FAILED_AT, buildRescueTrack } from './sim/rescueTrack';
 import { buildStreetscape } from './world/streetscape';
 import { createMetroTrainKit } from './world/metroTrain';
 import { buildTrain } from './world/train';
@@ -133,12 +133,13 @@ async function bootstrap(): Promise<void> {
   // Runs into and out of Muttom Yard, each on its own spline
   const yardRoute = buildYardRoute(forwardSpline, allStations);
   const yardExit = buildYardExit(forwardSpline, allStations, yardRoute);
-  const yardSignals = { yard: new YardInterlocking(yardRoute), yardOut: new YardInterlocking(yardExit.signals), clear: new YardInterlocking(yardRoute) };
-  yardSignals.clear.signals.forEach((sig) => (sig.clear = true));
+  const yardSignals = { yard: new YardInterlocking(yardRoute), yardOut: new YardInterlocking(yardExit.signals) };
   // Phase 2, from JLN Stadium to Infopark
   const pinkLine = buildPinkLine(forwardSpline, allStations);
   const pinkStations = pinkLine.out.stations.slice(1);
-  const rescueTrack = buildRescueTrack(yardRoute);
+  const rescueTrack = buildRescueTrack(buildYardRoute(forwardSpline, allStations, FAILED_AT), allStations);
+  /** Its route starts further back than the ordinary one, so the yard is at higher chainages. */
+  const rescueToYard = yardRoute.stopS - rescueTrack.stopS;
   const trips = createTrips(forwardSpline, reverseSpline, allStations, reversedStations, yardRoute, pinkLine, yardExit);
 
   let trip: Trip = trips.standard('demo');
@@ -203,6 +204,7 @@ async function bootstrap(): Promise<void> {
   let dwellElapsed = 0;
   let signalClearTimer = 0; // Realistic 1.4s RED -> GREEN starter signal release delay after doors close!
   let awaitingSignalGreen = false;
+  let protecting = false;
   let doorClosingAnnouncing = false;
   let finishDoorClosing: (() => void) | null = null;
   /** Seconds until the points have moved and locked; the starter signal stays at red until then. */
@@ -646,7 +648,7 @@ async function bootstrap(): Promise<void> {
   function rulesContext(): RulesContext {
     return {
       sim, stations: activeStations, targetIdx: targetStationIdx,
-      called: scoredStationIndices.has(targetStationIdx), waiting: awaitingSignalGreen,
+      called: scoredStationIndices.has(targetStationIdx), waiting: awaitingSignalGreen, protecting,
     };
   }
 
@@ -1442,6 +1444,7 @@ async function bootstrap(): Promise<void> {
 
         if (signalHold && commandDemand !== undefined) commandDemand = Math.min(0, commandDemand);
 
+        protecting = latestCbtc.interventionActive;
         prevSimS = sim.s;
         stepPhysics(
           sim,
@@ -1499,7 +1502,8 @@ async function bootstrap(): Promise<void> {
       toYard || onRescue ? -1 : blueIdx,
       holdRedSignal && !toYard && !onRescue && pinkC < 150,
       called ? new Set([blueIdx]) : new Set(),
-      trip.north
+      trip.north,
+      onRescue ? new Set(['KLMT'].filter((code) => !challenges.signalClear(code))) : undefined
     );
     pinkViaduct.signs.update(pinkS, pinkIdx, holdRedSignal && !!trip.pinkC, called ? new Set([pinkIdx]) : new Set(), !pinkUp);
     viaduct.update(worldS);
@@ -1569,7 +1573,7 @@ async function bootstrap(): Promise<void> {
       runElapsedSec: sim.elapsedSec,
       camera: onRescue && !trip.tow && distToStopM < 62 ? couplerCamera : undefined,
     };
-    if (onRescue) rescueWorld().update({ trip, s: renderS, signalClear: !awaitingSignalGreen, elapsedSec: elapsedRenderSec });
+    if (onRescue) rescueWorld().update({ trip, s: renderS, clear: (id) => (id !== 'RS1' || !awaitingSignalGreen) && challenges.signalClear(id), elapsedSec: elapsedRenderSec });
     else rescueScene?.update(null);
     if (trainUpdatePayload.camera) rescueWorld().couplerView(couplerCamera.from, couplerCamera.look);
 
@@ -1604,10 +1608,12 @@ async function bootstrap(): Promise<void> {
     depot3d.update({
       camera: rig.camera.position,
       elapsedSec: elapsedRenderSec,
-      yardS: onRescue ? (trip.tow ? renderS : rescueTrack.mirror(renderS)) : toYard && !inLaunch ? renderS : null,
-      washerOff: onRescue,
-      starterRed: toYard && !inLaunch && (!muttomDone || holdRedSignal),
-      interlocking: onRescue && trip.tow ? yardSignals.clear : yardSignals.yard,
+      yardS: onRescue ? (trip.tow ? renderS : rescueTrack.mirror(renderS)) + rescueToYard : toYard && !inLaunch ? renderS : null,
+      rescue: onRescue,
+      starterRed: onRescue ? !challenges.signalClear('MUTT') : toYard && !inLaunch && (!muttomDone || holdRedSignal),
+      interlocking: onRescue
+        ? { signals: yardSignals.yard.signals.map((sig) => ({ ...sig, clear: challenges.signalClear(sig.id) })) }
+        : yardSignals.yard,
       exit: trip.scope === 'yardOut' && !inLaunch ? { s: renderS, interlocking: yardSignals.yardOut } : null,
     });
     rig.updateEnvironment(frameDt, rig.camera.position, elapsedRenderSec);

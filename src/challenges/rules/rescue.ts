@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Rescue from Muttom: out of the yard, find the failed train, touch it softly, tow it home.
-import type { RescueTrack } from '../../sim/rescueTrack';
+// Rescue from Muttom: out of the yard, find the failed train, touch it softly, tow it home. Some
+// of the signals on the way are red.
+import type { RescueSignal, RescueTrack } from '../../sim/rescueTrack';
 import {
   clock, type ChallengeHudState, type ChallengeResult, type ChallengeRules, type PartStart, type RulesContext, type RulesStatus,
 } from '../types';
@@ -20,9 +21,14 @@ export const RESCUE = {
   /** This near the board costs nothing; after that a point for each metre. */
   boardM: 2,
   secureM: 25,
+  /** A red signal clears once the train has stood this near to it for its time. */
+  waitM: 60,
+  waitSec: [10, 20] as const,
+  /** From here on the driver is told of a red signal. */
+  seenM: 500,
   silver: 75,
   gold: 90,
-  goldSec: 15 * 60,
+  goldSec: 25 * 60,
 };
 const PART = { out: 0, find: 1, touch: 2, tow: 3 };
 const NAMES = ['Out of the yard', 'Find the train', 'Touch', 'Tow it home'];
@@ -32,6 +38,9 @@ export function bandPoints(gapM: number): number {
   const off = gapM < near ? near - gapM : Math.max(0, gapM - far);
   return Math.max(0, Math.round(RESCUE.full - off));
 }
+
+/** In each pair one signal, never known beforehand, is red when the train comes. */
+const PAIRS = [['RS2', 'RS3'], ['KLMT', 'MUTT'], ['MY1', 'MY2']] as const;
 
 /** Points for a touch at this speed, or null when it was too hard. */
 export const touchPoints = (kmh: number): number | null => RESCUE.touch.find(([v]) => kmh <= v)?.[1] ?? null;
@@ -48,25 +57,91 @@ interface State {
   stoodS: number;
   touchKmh: number | null;
   boardM: number | null;
+  /** Signals that are red, with the seconds the train still has to stand at each. */
+  red: Record<string, number>;
+  /** The protection had to brake for the red signal ahead. */
+  caught: boolean;
+  /** The last signal passed in this part, where a new try begins. */
+  from: { s: number; name: string } | null;
 }
 
 export class RescueRules implements ChallengeRules {
   private st: State = {
     part: 0, t: 0, points: [null, null, null, null], over: 0, isOver: false, stoodS: 0, touchKmh: null, boardM: null,
+    red: {}, caught: false, from: null,
   };
   /** The driver called control since the last step. */
   private newPart = false;
+  /** Place at the last step; null when the train has just been put somewhere. */
+  private lastS: number | null = null;
 
-  constructor(private readonly track: RescueTrack) {}
+  constructor(private readonly track: RescueTrack, random: () => number = Math.random) {
+    const [least, most] = RESCUE.waitSec;
+    for (const pair of PAIRS) this.st.red[pair[random() < 0.5 ? 0 : 1]] = Math.round(least + (most - least) * random());
+  }
 
   start(part: number): PartStart {
     const { out, tow, startS, findS, towS } = this.track;
-    if (part === PART.tow) return { trip: tow, s: towS, targetIdx: 1 };
+    const { from } = this.st;
+    if (part === PART.tow) return { trip: tow, s: from?.s ?? towS, targetIdx: 1 };
+    if (from) return { trip: out, s: from.s, targetIdx: 1 };
     return { trip: out, s: part === PART.out ? startS : part === PART.find ? findS : this.st.stoodS, targetIdx: 1, waits: part === PART.out };
   }
 
   private gap(ctx: RulesContext): number {
     return this.track.contactS - ctx.sim.s;
+  }
+
+  /** The signals still ahead of the train, nearest first. */
+  private ahead(s: number): RescueSignal[] {
+    const { out, tow } = this.track.signals;
+    const { part } = this.st;
+    return (part === PART.out ? out : part === PART.tow ? tow : []).filter((sig) => sig.s > s);
+  }
+
+  private nextRed(s: number): RescueSignal | null {
+    return this.ahead(s).find((sig) => !this.signalClear(sig.id)) ?? null;
+  }
+
+  signalClear(id: string): boolean {
+    return !(id in this.st.red);
+  }
+
+  checkpointName(): string | null {
+    return this.st.from && `the signal at ${this.st.from.name}`;
+  }
+
+  /** Standing at a red signal, where time does not count. */
+  private held(ctx: RulesContext): boolean {
+    const red = this.nextRed(ctx.sim.s);
+    return !!red && ctx.sim.speedMs < 0.05 && red.s - ctx.sim.s <= RESCUE.waitM;
+  }
+
+  /** Clears the signal the train stands at, and says what became of the one just passed. */
+  private watchSignals(ctx: RulesContext, dt: number): RulesStatus {
+    const st = this.st;
+    const { s, speedMs } = ctx.sim;
+    const was = this.lastS;
+    this.lastS = s;
+    const passed = was === null ? undefined : this.ahead(was).find((sig) => sig.s <= s);
+    if (passed && !this.signalClear(passed.id)) {
+      return { failed: 'You passed a red signal.', tip: 'Brake as soon as you see red. Stop before the signal and wait there for green.' };
+    }
+    // The one at the start is where this part begins anyway
+    if (passed && passed !== this.track.signals.out[0]) {
+      st.from = { s: passed.s - 10, name: passed.name };
+      return { checkpoint: st.part };
+    }
+    const red = this.nextRed(s);
+    if (red && this.held(ctx) && (st.red[red.id] -= dt) <= 0) delete st.red[red.id];
+    const caught = !!red && !!ctx.protecting && red.s - s < RESCUE.seenM && speedMs * 3.6 <= this.limitHere(s) + RESCUE.slackKmh;
+    if (caught && !st.caught) st.over++;
+    st.caught = !!red && (st.caught || caught);
+    return 'running';
+  }
+
+  private limitHere(s: number): number {
+    return (this.st.part === PART.tow ? this.track.tow : this.track.out).spline.limitAt(s);
   }
 
   private watchLimit(ctx: RulesContext, limitKmh: number): void {
@@ -88,19 +163,24 @@ export class RescueRules implements ChallengeRules {
     st.part++;
     st.over = 0;
     st.isOver = false;
+    st.caught = false;
+    st.from = null;
+    this.lastS = null;
   }
 
   step(ctx: RulesContext, dt: number): RulesStatus {
     const st = this.st;
-    if (!ctx.waiting) st.t += dt;
+    if (!ctx.waiting && !this.held(ctx)) st.t += dt;
     if (this.newPart) {
       this.newPart = false;
       return { checkpoint: st.part };
     }
     const { sim } = ctx;
+    if (st.part === PART.out || st.part === PART.tow) this.watchLimit(ctx, this.limitHere(sim.s));
+    const signal = this.watchSignals(ctx, dt);
+    if (signal !== 'running') return signal;
     switch (st.part) {
       case PART.out:
-        this.watchLimit(ctx, this.track.out.spline.limitAt(sim.s));
         if (sim.s < this.track.findS) return 'running';
         this.next(this.limitPoints());
         return { checkpoint: PART.find };
@@ -121,7 +201,6 @@ export class RescueRules implements ChallengeRules {
         return { scene: 'coupled', then: PART.tow };
       }
       default:
-        this.watchLimit(ctx, this.track.tow.spline.limitAt(sim.s));
         if (st.boardM !== null) return 'done';
         return sim.s < this.track.tow.spline.totalLengthM - 0.05 ? 'running' : {
           failed: 'The train ran into the buffers.', tip: 'Half the brakes, twice the distance. Be at 5 km/h with 30 m to go.',
@@ -153,6 +232,8 @@ export class RescueRules implements ChallengeRules {
 
   /** Short of the failed train until control has cleared the touch; then the driver is on their own. */
   atpTargetS(ctx: RulesContext, stationS: number): number {
+    const red = this.nextRed(ctx.sim.s);
+    if (red) return Math.max(red.s - 17, ctx.sim.s - 13.9999);
     if (this.st.part === PART.tow) return stationS;
     if (this.st.part === PART.touch) return this.track.contactS + 500;
     // Past its target by 14 m the protection would let go
@@ -169,6 +250,9 @@ export class RescueRules implements ChallengeRules {
   }
 
   hint(ctx: RulesContext): string | undefined {
+    const red = this.nextRed(ctx.sim.s);
+    const toRed = red ? red.s - ctx.sim.s : Infinity;
+    if (toRed < RESCUE.seenM) return this.held(ctx) ? 'Wait for green' : `Red signal in ${Math.round(toRed / 5) * 5} m`;
     const gap = this.gap(ctx);
     switch (this.st.part) {
       case PART.find:
@@ -194,9 +278,14 @@ export class RescueRules implements ChallengeRules {
       { label: 'Points so far', value: String(this.total()) },
     ];
     let note: string | undefined;
+    const red = this.nextRed(ctx.sim.s);
+    const toRed = red ? red.s - ctx.sim.s : Infinity;
+    const redNote = toRed > RESCUE.seenM ? undefined
+      : this.held(ctx) ? 'Red signal. Wait for green. The clock stands still.'
+        : ctx.sim.speedMs < 0.05 ? `Move up to within ${RESCUE.waitM} m of the red signal.` : 'Red signal ahead. Stop before it.';
     if (st.part === PART.out) {
       if (st.over) rows.push({ label: 'Over the limit', value: `${st.over} ×`, tone: 'bad' });
-      note = ctx.waiting ? 'Control is setting your route. You go against the usual direction.' : undefined;
+      note = ctx.waiting ? 'Control is setting your route. You go against the usual direction.' : redNote;
     } else if (st.part === PART.find) {
       const inBand = gap >= RESCUE.band[0] && gap <= RESCUE.band[1];
       rows.push({ label: 'To the train', value: `${Math.max(0, gap).toFixed(gap < 60 ? 1 : 0)} m`, tone: inBand ? 'good' : gap < RESCUE.band[0] ? 'bad' : undefined });
@@ -209,7 +298,7 @@ export class RescueRules implements ChallengeRules {
       note = 'The right screen shows the couplers. Touch at 2 km/h or less.';
     } else {
       if (st.over) rows.push({ label: 'Over the limit', value: `${st.over} ×`, tone: 'bad' });
-      note = 'Half power, half brakes, two trains. On the ramp B1 will not hold you.';
+      note = redNote ?? 'Half power, half brakes, two trains. On the ramp B1 will not hold you.';
     }
     return { rows, note };
   }
@@ -238,12 +327,13 @@ export class RescueRules implements ChallengeRules {
   }
 
   save(): unknown {
-    return { ...this.st, points: [...this.st.points] };
+    return { ...this.st, points: [...this.st.points], red: { ...this.st.red } };
   }
 
   load(state: unknown): void {
     const s = state as State;
-    this.st = { ...s, points: [...s.points] };
+    this.st = { ...s, points: [...s.points], red: { ...s.red } };
     this.newPart = false;
+    this.lastS = null;
   }
 }

@@ -46,11 +46,11 @@ export interface DepotFrame {
   elapsedSec: number;
   /** Train position on the yard route, or null on the other routes. */
   yardS: number | null;
-  /** The washer is switched off. */
-  washerOff?: boolean;
+  /** The yard is kept for a rescue: the washer and the signals of the other way out are off. */
+  rescue?: boolean;
   /** Muttom northbound starter signal is held at red. */
   starterRed: boolean;
-  interlocking: YardInterlocking;
+  interlocking: Pick<YardInterlocking, 'signals'>;
   /** Train position and signals on the way out of the yard, or null on the other routes. */
   exit: { s: number; interlocking: YardInterlocking } | null;
 }
@@ -923,10 +923,10 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     concreteMat.roughness = opts.track.concrete.roughness;
     // Only on the yard run: on other routes the line's own starter signal stands here
     setStarter(!f.starterRed, f.yardS !== null);
-    wash.update(f.washerOff ? null : f.yardS, f.elapsedSec);
+    wash.update(f.rescue ? null : f.yardS, f.elapsedSec);
     f.interlocking.signals.forEach((sig, i) => setYardSignals[i](sig.clear));
 
-    setExitSignals.forEach((set, i) => set(f.exit?.interlocking.signals[i].clear ?? false));
+    setExitSignals.forEach((set, i) => set(f.exit?.interlocking.signals[i].clear ?? false, !f.rescue));
 
     const beneath = f.exit ? f.exit.s < opts.exit.canopyClearS + 260 : f.yardS !== null && f.yardS > route.throatS - 60;
     const under = beneath && f.camera.y > 7.5;

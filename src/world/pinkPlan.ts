@@ -10,7 +10,7 @@ import { TrackSpline } from '../sim/spline';
 import type { TrackSample } from '../types';
 import { createFootprintIndex, type FootprintIndex } from './footprints';
 import type { InfillProfile, InfillSource } from './infillPlan';
-import { BLUE_LAND_M, PINK_FLYOVER_C, PINK_ROAD, isPinkLand } from './pinkRoad';
+import { BLUE_LAND_M, PINK_FLYOVER_C, PINK_ROAD, isPinkLand, roadClearance } from './pinkRoad';
 import { valueNoise } from './vegRandom';
 import { PINK_SITES, type PinkSite } from './pinkSites';
 
@@ -174,15 +174,52 @@ const crosses = (a: readonly number[], b: readonly number[]): boolean => {
 /** Whether two outlines share any ground. */
 export const overlap = (a: readonly number[], b: readonly number[]): boolean => inside(a, b[0], b[1]) || inside(b, a[0], a[1]) || crosses(a, b);
 
+/** Room in front of a landmark for its canopy and signs, beyond the footpath or station. */
+const SIGNS_M = 2.8;
+
+/** Takes the front of a rectangle back until it and its signs stand clear of the road and stations. */
+function pullBack(b: SiteBox): SiteBox {
+  const clear = (): boolean => {
+    const p = boxCorners(b);
+    for (let i = 0; i < 8; i += 2) {
+      const n = Math.ceil(Math.hypot(p[(i + 2) % 8] - p[i], p[(i + 3) % 8] - p[i + 1]) / 2);
+      for (let k = 0; k < n; k++) {
+        const x = p[i] + ((p[(i + 2) % 8] - p[i]) * k) / n;
+        const z = p[i + 1] + ((p[(i + 3) % 8] - p[i + 1]) * k) / n;
+        let [best, d] = [0, Infinity];
+        const from = Math.max(0, 150 + Math.round(b.c) - 160);
+        for (let j = from; j < Math.min(PINK_CENTRE.length, from + 320); j += 2) {
+          const q = (PINK_CENTRE[j].x - x) ** 2 + (PINK_CENTRE[j].z - z) ** 2;
+          if (q < d) [best, d] = [j, q];
+        }
+        const q = PINK_CENTRE[best];
+        const side = Math.sign((x - q.x) * q.rx + (z - q.z) * q.rz) || 1;
+        if (Math.sqrt(d) < roadClearance(best - 150, side) + SIGNS_M) return false;
+      }
+    }
+    return true;
+  };
+  for (let i = 0; i < 60 && b.d > 6 && !clear(); i++) {
+    b.d -= 0.5;
+    b.x -= Math.sin(b.yaw) * 0.25;
+    b.z -= Math.cos(b.yaw) * 0.25;
+  }
+  return b;
+}
+
 function planSites(data: PinkCorridorData): SiteBox[] {
   const outline = new Map(data.buildings.map((b) => [b[4], b[3]]));
   return PINK_SITES.map((site) => {
     const p = PINK_CENTRE[150 + Math.round(site.c)];
     const flat = site.way ? outline.get(site.way) : undefined;
-    if (flat && !site.size) return { site, c: site.c, ...boxOf(flat, p.x, p.z), mapped: true };
+    if (flat && !site.size) {
+      const b = boxOf(flat, p.x, p.z);
+      const k = site.trim ?? 1;
+      return pullBack({ site, c: site.c, ...b, w: b.w * k, d: b.d * k, mapped: true });
+    }
     const [w, d] = site.size!;
     const yaw = Math.atan2(-Math.sign(site.right) * p.rx, -Math.sign(site.right) * p.rz) + (site.turn ?? 0);
-    return { site, c: site.c, x: p.x + p.rx * site.right, z: p.z + p.rz * site.right, w, d, yaw, mapped: false };
+    return pullBack({ site, c: site.c, x: p.x + p.rx * site.right, z: p.z + p.rz * site.right, w, d, yaw, mapped: false });
   });
 }
 
@@ -210,12 +247,12 @@ function planFlyover(line: readonly number[], heightAt: (x: number, z: number) =
     if (q < best) [best, crossing] = [q, s];
   }
   const level = heightAt(mid.x, mid.z) + 7.3;
-  const ramp = Math.min(crossing, length - crossing) - 112;
+  const ramp = Math.min(crossing, length - crossing) - 84;
   const sampleAt = (s: number): FlyoverPose => {
     const p = flat(Math.max(0, Math.min(length, s)));
     const [a, b] = [flat(Math.max(0, s - 6)), flat(Math.min(length, s + 6))];
     const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-    const t = Math.max(0, Math.min(1, (Math.abs(s - crossing) - 112) / ramp));
+    const t = Math.max(0, Math.min(1, (Math.abs(s - crossing) - 84) / ramp));
     const ground = heightAt(p.x, p.z) + 0.16;
     return { ...p, y: level + (ground - level) * t * t * (3 - 2 * t), rx: -(b.z - a.z) / l, rz: (b.x - a.x) / l };
   };

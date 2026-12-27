@@ -7,9 +7,11 @@ export interface TripPick {
   /** Station codes. */
   from: string;
   to: string;
+  /** Skip intermediate stations and drive straight from origin to destination. */
+  nonStop?: boolean;
 }
 
-export type PickSide = keyof TripPick;
+export type PickSide = 'from' | 'to';
 
 /** A pick, and the station to bring back once the yard or the pink line is left again. */
 export interface PickState extends TripPick {

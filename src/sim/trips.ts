@@ -51,6 +51,23 @@ export type JlnLine = 'blue' | 'pink';
 
 const reindex = (list: StationData[]): StationData[] => list.map((st, index) => ({ ...st, index }));
 
+/**
+ * Reduces a station list from `startIdx` onward to `[origin, destination]` for Non-stop
+ * (free drive) mode, subtracting skipped intermediate station dwells from the destination time.
+ */
+export function toNonStopStations(stations: StationData[], startIdx = 0): StationData[] {
+  const from = Math.max(0, Math.min(stations.length - 2, startIdx));
+  const origin = stations[from];
+  const dest = stations[stations.length - 1];
+  const skipped = Math.max(0, stations.length - 1 - from - 1);
+  const t0 = from > 0 ? origin.schedSec + DWELL_SEC : origin.schedSec;
+  const destSched = Math.max(30, dest.schedSec - t0 - skipped * DWELL_SEC);
+  return [
+    { ...origin, index: 0, schedSec: 0, isDemoEnd: false, isTerminal: true },
+    { ...dest, index: 1, schedSec: destSched, isTerminal: true },
+  ];
+}
+
 export function createTrips(
   forward: TrackSpline,
   reverse: TrackSpline,
@@ -111,15 +128,21 @@ export function createTrips(
   }
 
   /** The trip between two stations, given by code, or null if no train runs between them. */
-  function between(from: string, to: string): Trip | null {
-    if (from === YARD_STATION_CODE) return part(standard('yardOut'), from, to);
-    if (to === YARD_STATION_CODE) return from === 'MUTT' ? part(standard('yard'), from, to) : null;
+  function between(from: string, to: string, nonStop = false): Trip | null {
+    const finish = (trip: Trip | null): Trip | null =>
+      trip && nonStop && trip.stations.length > 2
+        ? { ...trip, stations: toNonStopStations(trip.stations, 0) }
+        : trip;
+    if (from === YARD_STATION_CODE) return finish(part(standard('yardOut'), from, to));
+    if (to === YARD_STATION_CODE) return from === 'MUTT' ? finish(part(standard('yard'), from, to)) : null;
     for (const scope of ['full', 'return', 'pink', 'pinkReturn'] as const) {
       const trip = part(standard(scope), from, to);
-      if (trip) return trip;
+      if (trip) return finish(trip);
     }
     return null;
   }
+
+  const jr = north.findIndex((st) => st.code === 'JLSD');
 
   /** Index of JLN Stadium if this trip can still choose its line there, else -1. */
   function jlnIndex(trip: Trip): number {
@@ -129,6 +152,34 @@ export function createTrips(
   }
 
   const lineAtJln = (trip: Trip): JlnLine => (trip.pinkC ? 'pink' : 'blue');
+
+  /**
+   * Switches between Blue Line and Pink Line on a non-stop run while approaching or crossing
+   * JLN Stadium, keeping the train at the exact same physical position on the shared track.
+   */
+  function switchLineNonStop(trip: Trip, line: JlnLine, s: number): StartedTrip {
+    const jlnBlueS = north[jr].s;
+    const jlnPinkS = pink.out.stations[0].s;
+    const shift = line === 'pink' ? jlnPinkS - jlnBlueS : jlnBlueS - jlnPinkS;
+    const all = line === 'pink' ? pink.out.stations : north;
+    const endIdx = all.findIndex((st) => st.code === trip.ends?.[line]);
+    const dest = endIdx >= 0 ? all[endIdx] : all[all.length - 1];
+    const base = standard(line === 'pink' ? 'pink' : 'return');
+    const origin = trip.stations[0];
+    const destSched = Math.max(60, Math.round((dest.s - (s + shift)) / 12));
+    return {
+      trip: {
+        ...base,
+        ends: trip.ends,
+        stations: [
+          { ...origin, index: 0, schedSec: 0, isDemoEnd: false, isTerminal: true },
+          { ...dest, index: 1, schedSec: destSched, isTerminal: true },
+        ],
+      },
+      s: s + shift,
+      targetIdx: 1,
+    };
+  }
 
   /**
    * The same trip with the other line set at JLN Stadium. Stops already made are kept, with their
@@ -212,7 +263,7 @@ export function createTrips(
     return { trip: { ...standard('pinkReturn'), positioning: true }, s: pink.back.sAt(c - L), targetIdx: 0 };
   }
 
-  return { standard, between, jlnIndex, lineAtJln, changeLine, trackChangeAt, fromTurnback, crossovers: { fromAluva, fromTripunithura, fromYard } };
+  return { standard, between, jlnIndex, lineAtJln, changeLine, switchLineNonStop, trackChangeAt, fromTurnback, crossovers: { fromAluva, fromTripunithura, fromYard } };
 }
 
 export type Trips = ReturnType<typeof createTrips>;

@@ -3,6 +3,8 @@
 // What a challenge is made of. The rules are plain functions of the train's state, so they can be
 // tested without any 3D.
 import type { PhysicsState } from '../sim/physics';
+import type { RescueTrack } from '../sim/rescueTrack';
+import type { StartedTrip } from '../sim/trips';
 import type { StationData, WeatherMode } from '../types';
 
 export type ChallengeId =
@@ -30,6 +32,19 @@ export interface StoryShot {
   cab?: boolean;
   /** Something in the world to set going. */
   cue?: 'ferry-leaves';
+  /** The train stands on one of the rescue's two tracks instead; `trainS` is then a place on it. */
+  on?: 'rescueOut' | 'rescueTow';
+}
+
+/** Tracks made for the challenges alone. */
+export interface ChallengeWorld {
+  rescue: RescueTrack;
+}
+
+/** Where a part of a run begins, when it is not at a stop of an ordinary trip. */
+export interface PartStart extends StartedTrip {
+  /** Control sets the route first, with the signal at red. */
+  waits?: boolean;
 }
 
 export interface ChallengeInfo {
@@ -56,8 +71,13 @@ export interface ChallengeInfo {
 export interface ChallengePlay {
   story: StoryShot[];
   briefing: { goal: string; rules: string[]; keys?: Array<[key: string, does: string]> };
-  setup: RunSetup;
-  createRules: () => ChallengeRules;
+  /** Left out when the rules bring their own trips; the run is then by day. */
+  setup?: RunSetup;
+  createRules: (world: ChallengeWorld) => ChallengeRules;
+  /** For a run in parts: where each one starts again, as in "from the yard". */
+  parts?: string[];
+  /** Scenes between parts, by name. */
+  scenes?: Record<string, StoryShot[]>;
   /** The scene after the run, before the result. */
   outro?: (r: ChallengeResult) => StoryShot[];
 }
@@ -94,9 +114,18 @@ export interface RulesContext {
   targetIdx: number;
   /** The train has been stopped and recorded at the station it stands at. */
   called: boolean;
+  /** Standing at a red signal while the route is set. */
+  waiting?: boolean;
 }
 
-export type RulesStatus = 'running' | 'done' | { failed: string; tip: string };
+export type RulesStatus =
+  | 'running'
+  | 'done'
+  | { failed: string; tip: string }
+  /** A part has begun, with the train still moving. */
+  | { checkpoint: number }
+  /** A scene, and then a part that begins elsewhere. */
+  | { scene: string; then: number };
 
 /** The rules of one run. All state lives in what `save` returns, so a checkpoint is a plain copy. */
 export interface ChallengeRules {
@@ -111,6 +140,14 @@ export interface ChallengeRules {
   boardingPct?(ctx: RulesContext): number | null;
   /** The station was run through without a stop. Nothing to fail when absent. */
   missed?(st: StationData): RulesStatus;
+  /** For a run in parts: the trip and place a part begins with. */
+  start?(part: number): PartStart;
+  /** H or E was pressed. A text to show, '' for nothing to say, or null to let the key do its usual work. */
+  key?(which: 'horn' | 'doors', ctx: RulesContext): string | null;
+  /** Where the automatic protection wants the train to stop. */
+  atpTargetS?(ctx: RulesContext, stationS: number): number;
+  /** What to do next, for the line at the top; undefined leaves the usual warnings there. */
+  hint?(ctx: RulesContext): string | undefined;
   /** Leaves out the leg from the last checkpoint, at a price. */
   pass?(): void;
   hud(ctx: RulesContext): ChallengeHudState;

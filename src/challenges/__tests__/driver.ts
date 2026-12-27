@@ -6,6 +6,7 @@ import path from 'node:path';
 import { CbtcController } from '../../sim/cbtc';
 import { FIXED_DT, TRAIN_CONSTANTS, createInitialPhysicsState, setDoorCommand, stepPhysics } from '../../sim/physics';
 import { buildPinkLine } from '../../sim/pinkLine';
+import { buildRescueTrack } from '../../sim/rescueTrack';
 import { TrackSpline, buildReversedStations, buildReversedTrackData } from '../../sim/spline';
 import { createTrips, type Trip } from '../../sim/trips';
 import { buildYardExit } from '../../sim/yardExit';
@@ -18,6 +19,7 @@ const track = read<TrackData>('track_blue_line.json');
 const south = read<StationData[]>('stations.json');
 const blue = new TrackSpline(track);
 const yard = buildYardRoute(blue, south);
+export const rescue = buildRescueTrack(yard);
 export const trips = createTrips(
   blue, new TrackSpline(buildReversedTrackData(track)), south, buildReversedStations(south, blue.totalLengthM),
   yard, buildPinkLine(blue, south), buildYardExit(blue, south, yard)

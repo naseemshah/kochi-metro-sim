@@ -36,6 +36,8 @@ export interface Trip {
   keepOut?: { from: number; to: number };
   /** What the driver is told about a track change at the start of the trip. */
   crossing?: { text: string; clearS: number };
+  /** A dead train is coupled on behind: length of the two together, and what is left of each notch. */
+  tow?: { lengthM: number; share: number };
   /** Where the driver asked to end on each line, to go back to after a change of line at JLN Stadium. */
   ends?: Partial<Record<JlnLine, string>>;
 }

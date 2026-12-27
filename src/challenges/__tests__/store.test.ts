@@ -49,8 +49,8 @@ describe('the list of challenges', () => {
       for (const n of c.sources ?? []) expect(SOURCES.some((s) => s.n === n)).toBe(true);
       if (!c.play) continue;
       const { setup, story, briefing } = c.play;
-      const trip = trips.between(setup.from, setup.to);
-      expect(trip?.north, c.id).toBe(setup.north);
+      if (setup) expect(trips.between(setup.from, setup.to)?.north, c.id).toBe(setup.north);
+      else expect(c.play.parts, c.id).toBeTruthy();
       expect(story.length).toBeLessThanOrEqual(4);
       expect(briefing.rules.length).toBeLessThanOrEqual(3);
     }

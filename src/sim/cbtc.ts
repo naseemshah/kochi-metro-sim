@@ -35,7 +35,9 @@ export class CbtcController {
     speedMs: number,
     targetStationS: number,
     spline: TrackSpline,
-    monsoon: boolean
+    monsoon: boolean,
+    /** The part of the braking that is left while a train without brakes is towed. */
+    brakeShare = 1
   ): CbtcStatus {
     const speedKmh = speedMs * 3.6;
     const maxOp = TRAIN_CONSTANTS.maxOperatingSpeedKmh;
@@ -43,7 +45,7 @@ export class CbtcController {
 
     // Conservative ATP service braking deceleration for curve calculations
     const curveBrakeMs2 =
-      TRAIN_CONSTANTS.maxServiceBrakeMs2 * (monsoon ? TRAIN_CONSTANTS.monsoonBrakeFactor : 1.0) * 0.85;
+      TRAIN_CONSTANTS.maxServiceBrakeMs2 * (monsoon ? TRAIN_CONSTANTS.monsoonBrakeFactor : 1.0) * 0.85 * brakeShare;
 
     const here = this.permittedAt(s, targetStationS, spline, curveBrakeMs2);
     const { nextRestriction, targetLimitKmh } = here;
@@ -67,7 +69,7 @@ export class CbtcController {
     const brakingDistToTargetM =
       speedMs > 0.1
         ? (speedMs * speedMs) /
-          (2 * TRAIN_CONSTANTS.maxServiceBrakeMs2 * (monsoon ? TRAIN_CONSTANTS.monsoonBrakeFactor : 1.0))
+          (2 * TRAIN_CONSTANTS.maxServiceBrakeMs2 * (monsoon ? TRAIN_CONSTANTS.monsoonBrakeFactor : 1.0) * brakeShare)
         : 0;
 
     return {

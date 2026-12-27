@@ -9,9 +9,10 @@ import { ResultCard } from '../ui/resultCard';
 import { StoryPlayer } from '../ui/storyPlayer';
 import { challenge, nextChallenge } from './registry';
 import { ChallengeStore } from './store';
-import type { ChallengeId, ChallengeInfo, ChallengePlay, ChallengeRules, RulesContext, RulesStatus, RunSetup, StoryShot } from './types';
+import type { ChallengeId, ChallengeInfo, ChallengePlay, ChallengeRules, ChallengeWorld, PartStart, RulesContext, RulesStatus, RunSetup, StoryShot } from './types';
 
 export interface ChallengeHost {
+  world: ChallengeWorld;
   /** Leaves the home screen or a run, for the live scene with nothing on it. */
   openStage: () => void;
   /** Sets the scene for one story shot. */
@@ -20,6 +21,8 @@ export interface ChallengeHost {
   stageIdle: () => void;
   /** Puts the train at a stop of the challenge, ready to drive. */
   startRun: (setup: RunSetup, startIdx: number, doorsOpen: boolean) => void;
+  /** Puts the train where a part of a run begins. */
+  startPart: (at: PartStart) => void;
   /** Stops the clock and the train. */
   freeze: () => void;
   showWeather: (w: WeatherMode) => void;
@@ -124,12 +127,12 @@ export class ChallengeController {
     const info = challenge(id);
     const play = info.play;
     if (!play) return;
-    const rules = play.createRules();
+    const rules = play.createRules(this.host.world);
     this.run = {
       info, play, rules, fails: 0, over: false,
-      checkpoint: { idx: 0, doorsOpen: play.setup.doorsOpen, state: rules.save() },
+      checkpoint: { idx: 0, doorsOpen: play.setup?.doorsOpen ?? false, state: rules.save() },
     };
-    this.host.showWeather(play.setup.weather);
+    this.host.showWeather(play.setup?.weather ?? 'day');
     this.fromCheckpoint();
   }
 
@@ -140,7 +143,8 @@ export class ChallengeController {
     // The rules may go on changing what they were given
     r.checkpoint.state = r.rules.save();
     r.over = false;
-    this.host.startRun(r.play.setup, r.checkpoint.idx, r.checkpoint.doorsOpen);
+    if (r.rules.start) this.host.startPart(r.rules.start(r.checkpoint.idx));
+    else this.host.startRun(r.play.setup!, r.checkpoint.idx, r.checkpoint.doorsOpen);
   }
 
   // ---- called by the game while a run is on -------------------------------------------------
@@ -152,7 +156,7 @@ export class ChallengeController {
   /** The doors have shut and the signal is clear. */
   doorsShut(ctx: RulesContext): void {
     const r = this.run;
-    if (!r || r.over) return;
+    if (!r || r.over || r.play.parts) return;
     r.rules.doorsShut?.(ctx);
     if (ctx.targetIdx < 1) return;
     r.checkpoint = { idx: ctx.targetIdx - 1, doorsOpen: false, state: r.rules.save() };
@@ -170,6 +174,21 @@ export class ChallengeController {
     return !!why;
   }
 
+  /** Whether the challenge takes a press of H or E for itself. */
+  takesKey(which: 'horn' | 'doors', ctx: RulesContext): boolean {
+    const text = this.playing ? this.run!.rules.key?.(which, ctx) ?? null : null;
+    if (text) this.hud.say(text);
+    return text !== null;
+  }
+
+  atpTargetS(ctx: RulesContext, stationS: number): number {
+    return (this.playing ? this.run!.rules.atpTargetS?.(ctx, stationS) : undefined) ?? stationS;
+  }
+
+  hint(ctx: RulesContext): string | undefined {
+    return this.playing ? this.run!.rules.hint?.(ctx) : undefined;
+  }
+
   say(text: string): void {
     this.hud.say(text);
   }
@@ -181,19 +200,32 @@ export class ChallengeController {
   private settle(status: RulesStatus, ctx: RulesContext): void {
     if (status === 'running') return;
     const r = this.run!;
+    if (typeof status === 'object' && 'checkpoint' in status) {
+      r.checkpoint = { idx: status.checkpoint, doorsOpen: false, state: r.rules.save() };
+      r.fails = 0;
+      return;
+    }
     r.over = true;
     this.host.freeze();
     this.hud.update('', null);
     if (status === 'done') return this.finish(r);
+    if ('scene' in status) {
+      r.checkpoint = { idx: status.then, doorsOpen: false, state: r.rules.save() };
+      r.fails = 0;
+      this.host.openStage();
+      this.story.play(r.play.scenes![status.scene], 'Go on', () => this.fromCheckpoint());
+      return;
+    }
 
     r.fails++;
-    const at = ctx.stations[r.checkpoint.idx].name;
+    const name = (idx: number): string | undefined => (r.play.parts ? r.play.parts[idx] : ctx.stations[idx]?.name);
+    const at = name(r.checkpoint.idx)!;
     const tip = r.fails >= 2 ? `<p class="mt-3 rounded-xl bg-white/8 px-3.5 py-2.5 text-sm font-semibold">${status.tip}</p>` : '';
-    const next = ctx.stations[r.checkpoint.idx + 1];
+    const next = name(r.checkpoint.idx + 1);
     const pass = r.fails >= 4 && r.rules.pass && next
-      ? [{ label: `Go on from ${next.name}`, run: () => this.pass(r) }]
+      ? [{ label: `Go on from ${next}`, run: () => this.pass(r) }]
       : [];
-    this.hud.card(status.failed, `<p class="text-sm text-slate-100">You start again from ${at}. The time you lost is not counted.</p>${tip}${pass.length ? '<p class="mt-3 text-sm text-slate-100">You can also leave this part out. It then counts as a slow one.</p>' : ''}`, [
+    this.hud.card(status.failed, `<p class="text-sm text-slate-100">You start again from ${at}. The time you lost is not counted.</p>${tip}${pass.length ? `<p class="mt-3 text-sm text-slate-100">You can also leave this part out. It then ${r.play.parts ? 'brings no points' : 'counts as a slow one'}.</p>` : ''}`, [
       { label: `Try again from ${at}`, run: () => this.fromCheckpoint() },
       ...pass,
       { label: 'Back to challenges', run: () => this.quit() },

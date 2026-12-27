@@ -35,7 +35,7 @@ export class ChallengesPage {
           <div class="min-w-0">
             <button data-back class="mb-1 -ml-2 cursor-pointer rounded-lg px-2 py-1 text-xs font-bold text-teal-200 hover:bg-white/10 ${FOCUS}">← Home</button>
             <h1 class="text-3xl font-black leading-none tracking-tight">Challenges</h1>
-            <p class="mt-1.5 text-sm text-slate-200">Ten runs from the real line. Pick one, read its story, then drive.</p>
+            <p class="mt-1.5 text-sm text-slate-200">Short runs from the real line. Pick one, read its story, then drive. ${CHALLENGES.some((c) => !c.play) ? '<b class="text-teal-200">More challenges are coming soon.</b>' : ''}</p>
           </div>
           <div class="flex items-center gap-2">
             <button data-sources class="${BTN_QUIET} !py-1.5 !text-xs">Sources</button>

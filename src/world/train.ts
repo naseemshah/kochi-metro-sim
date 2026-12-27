@@ -30,6 +30,8 @@ export interface TrainUpdateInput {
   weather: WeatherMode;
   elapsedSec: number;
   runElapsedSec: number;
+  /** A picture for the right screen in place of the platform cameras. */
+  camera?: { from: THREE.Vector3; look: THREE.Vector3; title: string };
 }
 
 /** Switches on the desk that belong to the train itself. */
@@ -455,7 +457,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillStyle = '#f8fafc';
     ctx.font = '700 17px Inter, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`${input.nextStation.name}, right side`, 14, 24);
+    ctx.fillText(input.camera?.title ?? `${input.nextStation.name}, right side`, 14, 24);
     ctx.textAlign = 'right';
     ctx.fillStyle = input.doorsOpen ? '#fbbf24' : '#34d399';
     ctx.fillText(input.doorsOpen && input.inService ? '● BOARDING' : '● LIVE', 498, 24);
@@ -474,7 +476,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   ): void {
     const inCab = input.cameraMode === 'cab';
     const atStation = Math.abs(input.distToNextM) <= 55 || input.doorsOpen;
-    if (!inCab || !atStation) {
+    if (!inCab || !(atStation || input.camera)) {
       if (cctvScreenMat.map !== cctvTex) {
         cctvScreenMat.map = cctvTex;
         cctvScreenMat.needsUpdate = true;
@@ -501,6 +503,10 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
       lookPose.y + 1.85,
       lookPose.z + lookPose.rz * 1.9
     );
+    if (input.camera) {
+      cctvCam.position.copy(input.camera.from);
+      cctvCam.lookAt(input.camera.look);
+    }
 
     // Temporarily reveal lead coach exterior & hide cab overlay during CCTV render pass!
     const prevCabVis = cab.group.visible;
@@ -596,7 +602,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
       lastDrawTime = input.elapsedSec;
       drawTcmsScreen(input);
       drawSpeedoScreen(input);
-      if (Math.abs(input.distToNextM) > 55 && !input.doorsOpen) {
+      if (Math.abs(input.distToNextM) > 55 && !input.doorsOpen && !input.camera) {
         drawCctvStandby();
       }
     }

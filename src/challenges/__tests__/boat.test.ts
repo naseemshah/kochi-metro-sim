@@ -4,7 +4,7 @@ import { challenge } from '../registry';
 import { BOAT, BoatRules, boatCatchers } from '../rules/boat';
 import { DRIVERS, driveChallenge, trips, type Driver } from './driver';
 
-const { setup } = challenge('boat').play!;
+const setup = challenge('boat').play!.setup!;
 
 function run(d: Driver, hold: boolean) {
   const rules = new BoatRules();

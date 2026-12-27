@@ -46,6 +46,8 @@ export interface DepotFrame {
   elapsedSec: number;
   /** Train position on the yard route, or null on the other routes. */
   yardS: number | null;
+  /** The washer is switched off. */
+  washerOff?: boolean;
   /** Muttom northbound starter signal is held at red. */
   starterRed: boolean;
   interlocking: YardInterlocking;
@@ -781,10 +783,12 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
   poleGeo.translate(0, 0.5, 0);
   const headGeo = geo(new THREE.BoxGeometry(0.44, 1.02, 0.26));
   const boardMat = (t: THREE.Texture): THREE.MeshBasicMaterial => {
-    const m = new THREE.MeshBasicMaterial({ map: tex(t), side: DS });
+    const m = new THREE.MeshBasicMaterial({ map: tex(t) });
     materials.push(m);
     return m;
   };
+  const boardBack = new THREE.MeshBasicMaterial({ color: 0x7b8387, side: THREE.BackSide });
+  materials.push(boardBack);
   /** Group standing beside the route at `s`, its +z side facing the approaching driver. */
   const post = (s: number, lateral: number, path = spline): THREE.Group => {
     const p = path.sampleAt(s);
@@ -801,9 +805,12 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     g.add(m);
   };
   const board = (g: THREE.Group, w: number, h: number, y: number, t: THREE.Texture): void => {
-    const m = new THREE.Mesh(geo(new THREE.PlaneGeometry(w, h)), boardMat(t));
-    m.position.set(0, y, 0.09);
-    g.add(m);
+    const shape = geo(new THREE.PlaneGeometry(w, h));
+    for (const mat of [boardMat(t), boardBack]) {
+      const m = new THREE.Mesh(shape, mat);
+      m.position.set(0, y, 0.09);
+      g.add(m);
+    }
   };
   const plate = (text: string, sub: string, bg: string, fg: string, w = 256, h = 160): THREE.CanvasTexture =>
     canvasTexture(w, h, (ctx) => {
@@ -916,7 +923,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     concreteMat.roughness = opts.track.concrete.roughness;
     // Only on the yard run: on other routes the line's own starter signal stands here
     setStarter(!f.starterRed, f.yardS !== null);
-    wash.update(f.yardS, f.elapsedSec);
+    wash.update(f.washerOff ? null : f.yardS, f.elapsedSec);
     f.interlocking.signals.forEach((sig, i) => setYardSignals[i](sig.clear));
 
     setExitSignals.forEach((set, i) => set(f.exit?.interlocking.signals[i].clear ?? false));

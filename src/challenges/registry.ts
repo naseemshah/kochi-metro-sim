@@ -2,6 +2,7 @@
 //
 // The ten challenges, as data, from the simplest to the most complex.
 import { BOAT, BoatRules } from './rules/boat';
+import { RESCUE, RescueRules } from './rules/rescue';
 import { clock, type ChallengeGroup, type ChallengeId, type ChallengeInfo } from './types';
 
 export const GROUPS: Array<{ id: ChallengeGroup; name: string }> = [
@@ -138,7 +139,58 @@ export const CHALLENGES: ChallengeInfo[] = [
     hard: ['Two trains, one set of brakes', 'A ramp where B1 will not hold', 'A touch at 2 km/h'],
     tale: 'A train has lost its brakes and cannot move. Yours is the only one that can reach it. Touch it softly.',
     stretch: ['MUTT', 'KLMT'],
-    medals: { bronze: 'Bring it home', silver: '75 points', gold: '90 points in 15:00' }, sources: [7],
+    medals: { bronze: 'Bring it home', silver: `${RESCUE.silver} points`, gold: `${RESCUE.gold} points in ${clock(RESCUE.goldSec)}` }, sources: [7],
+    play: {
+      story: [
+        {
+          lines: ['7.40 am. A train has lost its brakes south of Muttom.', 'Everyone is off. It cannot move.'],
+          weather: 'day', on: 'rescueOut', trainS: 1450, sec: 14, // behind the camera, so the track here is built in full
+          from: [4986, -13, 14.5], to: [5003, -9.5, 11.9], look: [5021, -3.7, 10.9],
+        },
+        {
+          lines: ['Behind it, the whole line is waiting.', 'In Muttom yard, one train has a driver.'],
+          weather: 'day', on: 'rescueOut', trainS: 397, sec: 14,
+          from: [3930, -284, 7], to: [3912, -290, 3.4], look: [3882, -299, 2.2],
+        },
+        {
+          lines: ['Yours is the only train that can reach it.', 'Touch it softly.'],
+          weather: 'day', on: 'rescueOut', trainS: 397, sec: 12,
+          from: [3891, -291.5, 2.5], to: [3888, -294.5, 1.9], look: [3882.3, -298.8, 1.5],
+        },
+      ],
+      briefing: {
+        goal: 'Drive out of the yard, couple up to the failed train, and tow it home. Four parts, 25 points each.',
+        rules: [
+          'Keep to the limits. Each time you go over by more than 3 km/h costs 5 points.',
+          'Stop 20 to 35 m short of the train and sound the horn (H) to call control. Then touch it at 2 km/h or less.',
+          'Towing, you have half the power and half the brakes. On the ramp, B1 will not hold you. Stop at the 3C board and press E.',
+        ],
+        keys: [['W / S', 'Power and brake'], ['H', 'Horn: call control'], ['E', 'Secure the trains']],
+      },
+      createRules: ({ rescue }) => new RescueRules(rescue),
+      parts: ['the yard', 'the last 250 m', 'where you called control', 'the start of the tow'],
+      scenes: {
+        coupled: [
+          {
+            lines: ['Coupled. The staff test the brakes.', 'Only yours work.'],
+            weather: 'day', on: 'rescueTow', trainS: 2167.91, sec: 10,
+            from: [5013, -9.5, 11.8], to: [5015, -8.2, 11.2], look: [5019.8, -3.7, 10.2],
+          },
+          {
+            lines: ['You walk through to the other cab.', 'Now it is two trains, and home is up over Muttom and down the ramp.'],
+            weather: 'day', on: 'rescueTow', trainS: 2167.91, sec: 12,
+            from: [4938, -11, 14], to: [4932, -9, 13], look: [4985, -3.7, 11],
+          },
+        ],
+      },
+      outro: () => [
+        {
+          lines: ['Both trains are home.', 'On the line, the first train in half an hour pulls away.'],
+          weather: 'day', on: 'rescueTow', trainS: 3778, sec: 14,
+          from: [3724, -419.2, 6], to: [3707.5, -427.3, 3.4], look: [3662, -446.9, 2.4],
+        },
+      ],
+    },
   },
 ];
 

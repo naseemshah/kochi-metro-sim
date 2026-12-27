@@ -31,7 +31,9 @@ export interface StoryShot {
   /** Seen from the driver's seat; the places above are then not used. */
   cab?: boolean;
   /** Something in the world to set going. */
-  cue?: 'ferry-leaves' | 'tea-stall' | 'tea-glass';
+  cue?: 'ferry-leaves' | 'tea-stall' | 'tea-glass' | 'lamp-balcony';
+  /** The train runs past at this speed, m/s, in place of standing there. */
+  trainMs?: number;
   /** The train stands on one of the rescue's two tracks instead; `trainS` is then a place on it. */
   on?: 'rescueOut' | 'rescueTow';
   /** Optional dawn sight distance in metres for pre-dawn story shots. */
@@ -100,6 +102,8 @@ export interface RunSetup {
   alone?: boolean;
   /** Seen from the driver's seat all the way. */
   cabOnly?: boolean;
+  /** The driver has the train from the start, and keeps to this speed. The player may take over. */
+  autoKmh?: number;
   /** Scale dry service braking (e.g. damp rail); defaults to 1. */
   brakeFactor?: number;
 }
@@ -176,7 +180,8 @@ export interface ChallengeRules {
   sightM?(ctx: RulesContext): number | null;
   /** Leaves out the leg from the last checkpoint, at a price. */
   pass?(): void;
-  hud(ctx: RulesContext): ChallengeHudState;
+  /** Null for a run with nothing to show. */
+  hud(ctx: RulesContext): ChallengeHudState | null;
   result(): ChallengeResult;
   save(): unknown;
   load(state: unknown): void;

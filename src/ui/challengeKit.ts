@@ -17,8 +17,8 @@ export const pictureOf = (c: ChallengeInfo): string => `/challenges/${c.id}.webp
 export const reducedMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Three discs, filled up to the medal won, with the same in words for screen readers. */
-export function medalDiscs(c: ChallengeInfo, medal: Medal | null, size = 12, light = false): string {
-  if (!c.medals) return `<span class="text-xs ${light ? 'text-[#3b5a62]' : 'text-slate-300'}">No medals</span>`;
+export function medalDiscs(c: ChallengeInfo, medal: Medal | null, size = 12, light = false, seen = false): string {
+  if (!c.medals) return `<span class="text-xs ${light ? 'text-[#3b5a62]' : 'text-slate-300'}">${seen ? 'Seen' : 'No medals'}</span>`;
   const won = medalRank(medal);
   const ring = light ? 'rgba(8,33,43,.32)' : 'rgba(255,255,255,.45)';
   const discs = MEDALS.map((m, i) => {

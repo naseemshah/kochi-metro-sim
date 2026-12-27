@@ -43,6 +43,8 @@ export interface MetroTrainKit {
   /** Seats people in every train, those already made and those still to come. */
   setRiders: (make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry, material: THREE.Material) => void;
   setWeather: (mode: WeatherMode) => void;
+  /** The lights in the coaches: 1 as usual, less so that people can see out. */
+  setCabinLight: (k: number) => void;
   dispose: () => void;
 }
 
@@ -567,7 +569,10 @@ function buildCoach(index: 0 | 1 | 2): CoachGeos {
       addSeatRow(d, w.z0 - pad, w.z1 + pad, side, i === 0);
       const n = Math.round((w.z1 - w.z0 + pad * 2) / 0.46);
       for (let k = 0; k < n; k++) {
-        if (rand() < 0.62) riders.push({ matrix: at(side * 1.03, FLOOR, w.z0 - pad + (k + 0.5) * 0.46, 0, (-side * Math.PI) / 2), seated: true });
+        const z = w.z0 - pad + (k + 0.5) * 0.46;
+        // The seats at one window are kept free: Diwali Sky is watched from there
+        const kept = index === 1 && side === -1 && Math.abs(z) < 1.3;
+        if (rand() < 0.62 && !kept) riders.push({ matrix: at(side * 1.03, FLOOR, z, 0, (-side * Math.PI) / 2), seated: true });
       }
       const rail = new THREE.CylinderGeometry(0.017, 0.017, w.z1 - w.z0 + pad * 2, 8);
       d.add('steel', rail, at(side * 0.78, FLOOR + 1.86, (w.z0 + w.z1) / 2, Math.PI / 2));
@@ -922,11 +927,19 @@ export function createMetroTrainKit(): MetroTrainKit {
     return { group, update };
   }
 
+  let cabinLight = 1;
+  let weatherNow: WeatherMode = 'day';
+  function setCabinLight(k: number): void {
+    cabinLight = k;
+    setWeather(weatherNow);
+  }
+
   function setWeather(mode: WeatherMode): void {
+    weatherNow = mode;
     const night = isNight(mode);
     const wet = isRain(mode);
-    inside.emissiveIntensity = night ? 0.78 : wet ? 0.5 : 0.26;
-    strip.emissiveIntensity = night ? 2.4 : wet ? 1.7 : 1;
+    inside.emissiveIntensity = (night ? 0.78 : wet ? 0.5 : 0.26) * cabinLight;
+    strip.emissiveIntensity = (night ? 2.4 : wet ? 1.7 : 1) * cabinLight;
     glass.opacity = night ? 0.3 : wet ? 0.5 : 0.62;
     headHalo.opacity = night ? 0.85 : wet ? 0.6 : 0.14;
     tailHalo.opacity = night ? 0.8 : wet ? 0.5 : 0.06;
@@ -946,5 +959,5 @@ export function createMetroTrainKit(): MetroTrainKit {
     for (const t of [maskTex, steelTex, haloTex]) t.dispose();
   }
 
-  return { createTrain, createParked, setRiders, setWeather, dispose };
+  return { createTrain, createParked, setRiders, setWeather, setCabinLight, dispose };
 }

@@ -10,6 +10,7 @@ import type { WeatherMode } from '../types';
 
 export interface JettySystem {
   group: THREE.Group;
+  water: THREE.MeshStandardMaterial;
   /** The last people walk aboard, then the ferry sails. */
   depart: () => void;
   /** Both boats lie at the jetty again. */
@@ -267,6 +268,7 @@ export function buildVyttilaJetty(sign: THREE.Material): JettySystem {
 
   return {
     group,
+    water,
     depart: () => { start = true; },
     reset: () => {
       start = false;

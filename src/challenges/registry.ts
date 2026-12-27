@@ -4,6 +4,7 @@
 import { BOAT, BoatRules } from './rules/boat';
 import { FIRST_TRAIN, FirstTrainRules } from './rules/firsttrain';
 import { RESCUE, RescueRules } from './rules/rescue';
+import { DIWALI, DiwaliRules } from './rules/diwali';
 import { TEA, TeaRules } from './rules/tea';
 import { clock, type ChallengeGroup, type ChallengeId, type ChallengeInfo } from './types';
 
@@ -122,6 +123,26 @@ export const CHALLENGES: ChallengeInfo[] = [
     hard: ['Nothing is hard here', 'Sit back and look out', 'Or take the photographs'],
     tale: 'Diwali, 8 pm. The driver has the train. You have the window.',
     stretch: ['ERNS', 'TRPT'], medals: null, sources: [12, 13, 14],
+    play: {
+      story: [
+        {
+          lines: ['Diwali, 8 pm.', 'The driver has the train. You have the window.'],
+          weather: 'night', trainS: 21765, trainMs: 8, sec: 13, cue: 'lamp-balcony',
+          from: [21803.9, -16.7, 12.15], to: [21803.3, -16.3, 11.95], look: [21798.2, -12.6, 12], lookTo: [21798.2, -12.2, 12.05],
+        },
+      ],
+      briefing: {
+        goal: 'Eight kilometres to Ernakulam South, with no stops. There is nothing to win. Look out.',
+        rules: [
+          'Drag to look around. Click or tap the sky to send up a firework of your own.',
+          'Press P for a picture. The album at the end holds six.',
+          `The driver keeps to ${DIWALI.autoKmh} km/h. You can take the lever at any time, and give it back.`,
+        ],
+        keys: [['C', 'Another view'], ['P', 'Picture'], ['A', 'Take or give back the lever']],
+      },
+      setup: { from: 'TRPT', to: 'ERNS', north: true, weather: 'night', doorsOpen: false, nonStop: true, autoKmh: DIWALI.autoKmh },
+      createRules: () => new DiwaliRules(),
+    },
   },
   {
     id: 'nopower', name: 'No Power', group: 'medium',

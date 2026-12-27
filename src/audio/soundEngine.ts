@@ -211,6 +211,11 @@ export class SoundEngine {
     }
   }
 
+  /** For sounds that others make, such as fireworks; null until the player has pressed something. */
+  get mixer(): { ctx: AudioContext; out: AudioNode } | null {
+    return this.ctx && this.masterGain ? { ctx: this.ctx, out: this.masterGain } : null;
+  }
+
   setPaused(paused: boolean): void {
     if (paused) this.cutHorn();
     if (this.ctx) {

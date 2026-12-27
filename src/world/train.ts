@@ -53,6 +53,8 @@ export type CabSwitch = 'headlight' | 'cabLight' | 'wiper';
 
 export interface TrainSystem {
   group: THREE.Group;
+  /** Front to back, each with +Z towards the front and +X to the left. */
+  coaches: readonly THREE.Group[];
   cab: CabCockpit;
   toggleSwitch: (name: CabSwitch) => void;
   setTrainset: (info: TrainsetInfo) => void;
@@ -639,6 +641,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
 
   return {
     group,
+    coaches: train.coaches,
     cab,
     toggleSwitch,
     setTrainset,

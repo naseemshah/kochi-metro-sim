@@ -110,7 +110,7 @@ export class ChallengesPage {
   private card(c: ChallengeInfo): string {
     const rec = this.store.get(c.id);
     const state = c.play
-      ? medalDiscs(c, rec.medal, 12, true)
+      ? medalDiscs(c, rec.medal, 12, true, rec.seen)
       : '<span class="shrink-0 rounded-full bg-[#d5e4e4] px-2 py-0.5 text-[11px] font-bold text-[#3b5a62]">Coming soon</span>';
     return /* html */ `
       <button data-card="${c.id}" class="group block w-full cursor-pointer overflow-hidden rounded-[10px] border-2 border-[#a3bfbf] bg-white text-left text-[#08212b] shadow-sm transition hover:border-[#00696e] aria-pressed:border-[#00696e] aria-pressed:bg-[#eef5f5] aria-pressed:shadow-md ${LIGHT_FOCUS}">
@@ -147,9 +147,9 @@ export class ChallengesPage {
       ? `<div><h3 class="mb-1 text-xs font-bold text-[#00696e]">Medals</h3><ul class="space-y-0.5 text-sm">${MEDALS.map(
           (m) => `<li class="flex items-center gap-2"><span class="h-2.5 w-2.5 shrink-0 rounded-full border border-[#08212b]/30" style="background:${MEDAL_FILL[m]}"></span><span class="w-14 font-bold text-[#08212b]">${MEDAL_NAME[m]}</span><span class="text-[#3b5a62]">${c.medals![m]}</span></li>`
         ).join('')}</ul></div>`
-      : '<p class="text-sm text-[#3b5a62]">No medals and no score.</p>';
-    const main = !c.play ? 'Coming soon' : rec.storySeen ? 'Drive' : 'Read the story';
-    const second = !c.play ? '' : rec.storySeen ? 'Read the story again' : 'Skip the story and drive';
+      : `<p class="text-sm text-[#3b5a62]">No medals and no score.${rec.seen ? ' <strong class="text-[#08212b]">Seen.</strong>' : ''}</p>`;
+    const main = !c.play ? 'Coming soon' : rec.storySeen ? (c.medals ? 'Drive' : 'Ride') : 'Read the story';
+    const second = !c.play ? '' : rec.storySeen ? 'Read the story again' : `Skip the story and ${c.medals ? 'drive' : 'ride'}`;
     this.panel.innerHTML = /* html */ `
       <div class="relative h-28 shrink-0 overflow-hidden bg-[#d5e4e4]">
         <img src="${pictureOf(c)}" alt="" onerror="this.remove()" class="h-full w-full object-cover ${c.play ? '' : 'opacity-70 grayscale'}" />
@@ -162,7 +162,7 @@ export class ChallengesPage {
           <p class="mt-1 text-sm leading-snug text-[#08212b]">${c.tale}</p>
         </div>
         ${this.lineMap(c)}
-        <div><h3 class="mb-1 text-xs font-bold text-[#00696e]">What makes it hard</h3><ul class="list-disc space-y-0.5 pl-4 text-sm text-[#08212b]">${c.hard.map((h) => `<li>${h}</li>`).join('')}</ul></div>
+        <div><h3 class="mb-1 text-xs font-bold text-[#00696e]">${c.medals ? 'What makes it hard' : 'What to do'}</h3><ul class="list-disc space-y-0.5 pl-4 text-sm text-[#08212b]">${c.hard.map((h) => `<li>${h}</li>`).join('')}</ul></div>
         ${medals}${best}
       </div>
       <div class="flex shrink-0 flex-col gap-2 border-t border-[#d5e4e4] bg-[#eef5f5] p-3">

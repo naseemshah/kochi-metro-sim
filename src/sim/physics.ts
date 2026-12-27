@@ -96,6 +96,10 @@ export interface PhysicsInput {
   towShare?: number;
   /** Scales dry service braking (e.g. damp rail); defaults to monsoon factor when wet, else 1. */
   brakeFactor?: number;
+  /** The part of the motors' power a worn train has left. */
+  tractionShare?: number;
+  /** Extra resistance of worn or flat wheels, m/s². */
+  dragMs2?: number;
 }
 
 export function createInitialPhysicsState(startS: number): PhysicsState {
@@ -240,10 +244,10 @@ export function stepPhysics(state: PhysicsState, input: PhysicsInput, dt: number
   if (input.towShare) hold = 0;
 
   const wetTraction = input.monsoon ? 0.88 : 1;
-  const effort = Math.min(state.demandMs2 + hold, (tractionLimitMs2(state.speedMs) + 0.05) * wetTraction);
+  const effort = Math.min(state.demandMs2 + hold, (tractionLimitMs2(state.speedMs) * (input.tractionShare ?? 1) + 0.05) * wetTraction);
 
   // ---- 3. Forces -------------------------------------------------------------------------
-  const resistance = runningResistanceMs2(state.speedMs) + (state.speedMs > 0.01 ? curveResistanceMs2(input.radiusM) : 0);
+  const resistance = runningResistanceMs2(state.speedMs) + (state.speedMs > 0.01 ? curveResistanceMs2(input.radiusM) + (input.dragMs2 ?? 0) : 0);
   const accel = effort * share - gradeDecel - resistance;
 
   const inertiaKg = state.massKg + c.tareMassKg * c.rotaryInertiaFactor;

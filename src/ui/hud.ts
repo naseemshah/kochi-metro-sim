@@ -587,7 +587,7 @@ export class HudController {
         action = `Boarding ${Math.round(d.boardingPct)}%`;
         tone = 'text-white font-bold tabular-nums';
       } else {
-        action = d.atoEnabled ? 'Closing doors' : 'Shut the doors (E)';
+        action = d.atoEnabled ? 'Closing doors' : d.hint ?? 'Shut the doors (E)';
         tone = 'text-amber-300 font-bold';
       }
     } else if (d.signalState === 'red') {

@@ -18,6 +18,8 @@ export interface TrainUpdateInput {
   doorClosingAnnouncing?: boolean;
   doorProgress: number;
   atpWarning: boolean;
+  /** The protection is switched off: the screen shows the board and says so. */
+  unprotected?: boolean;
   atoActive: boolean;
   cameraMode: CameraMode;
   nextStation: StationData;
@@ -414,7 +416,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillText(currentTrainset.name, 16, 26);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#f8fafc';
-    ctx.fillText(`ATP ${Math.round(input.permittedKmh)}`, 494, 26);
+    ctx.fillText(input.unprotected ? 'ATP off' : `ATP ${Math.round(input.permittedKmh)}`, 494, 26);
 
     // Bottom status bar: target distance + run clock
     ctx.textAlign = 'left';

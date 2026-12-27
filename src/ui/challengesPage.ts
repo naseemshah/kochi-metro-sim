@@ -5,7 +5,12 @@ import { CHALLENGES, GROUPS, MEDAL_TOTAL, SOURCES } from '../challenges/registry
 import type { ChallengeStore } from '../challenges/store';
 import { MEDALS, type ChallengeId, type ChallengeInfo } from '../challenges/types';
 import type { StationData } from '../types';
-import { BTN_MAIN, BTN_QUIET, FOCUS, GROUP_DOT, GROUP_NAME, KeyTrap, MEDAL_FILL, MEDAL_NAME, medalDiscs, pictureOf } from './challengeKit';
+import { GROUP_DOT, GROUP_NAME, KeyTrap, MEDAL_FILL, MEDAL_NAME, medalDiscs, pictureOf } from './challengeKit';
+
+const LIGHT_FOCUS = 'focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#08212b]';
+const TRIP_BTN_MAIN = `cursor-pointer rounded-[10px] bg-[#00696e] hover:bg-[#00585c] px-4 py-2.5 text-[17px] font-bold text-white transition disabled:cursor-not-allowed disabled:bg-[#e3eceb] disabled:text-[#3b5a62] ${LIGHT_FOCUS}`;
+const TRIP_BTN_SUB = `cursor-pointer rounded-[10px] bg-[#eef5f5] hover:bg-[#d5e4e4] px-4 py-2 text-[15px] font-bold text-[#08212b] transition ${LIGHT_FOCUS}`;
+const TRIP_PILL = `cursor-pointer rounded-[10px] border-2 border-[#a3bfbf] bg-white hover:border-[#00696e] px-3.5 py-1.5 text-sm font-bold text-[#08212b] transition ${LIGHT_FOCUS}`;
 
 export interface ChallengesPageCallbacks {
   onStory: (id: ChallengeId) => void;
@@ -28,32 +33,33 @@ export class ChallengesPage {
     private readonly cb: ChallengesPageCallbacks
   ) {
     this.root.id = 'challenges-page';
-    this.root.className = 'pointer-events-auto fixed inset-0 z-30 hidden overflow-y-auto slim-scroll bg-slate-950/72 text-white';
+    this.root.style.fontFamily = "'Manjari', 'Noto Sans Malayalam', system-ui, sans-serif";
+    this.root.className = 'pointer-events-auto fixed inset-0 z-30 hidden overflow-y-auto slim-scroll bg-gradient-to-b from-[#eef5f5]/92 via-white/88 to-[#eef5f5]/94 text-[#08212b] backdrop-blur-md';
     this.root.innerHTML = /* html */ `
-      <div class="mx-auto flex min-h-full max-w-[1380px] flex-col gap-3 px-4 pb-24 pt-4 lg:px-6 lg:pb-5">
+      <div class="mx-auto flex min-h-full max-w-[1380px] flex-col gap-4 px-4 pb-24 pt-5 lg:px-8 lg:pb-6">
         <header class="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
           <div class="min-w-0">
-            <button data-back class="mb-1 -ml-2 cursor-pointer rounded-lg px-2 py-1 text-xs font-bold text-teal-200 hover:bg-white/10 ${FOCUS}">← Home</button>
-            <h1 class="text-3xl font-black leading-none tracking-tight">Challenges</h1>
-            <p class="mt-1.5 text-sm text-slate-200">Short runs from the real line. Pick one, read its story, then drive. ${CHALLENGES.some((c) => !c.play) ? '<b class="text-teal-200">More challenges are coming soon.</b>' : ''}</p>
+            <button data-back class="mb-1 -ml-2 cursor-pointer rounded-lg px-2 py-1 text-sm font-bold text-[#00696e] hover:bg-[#d5e4e4]/60 hover:underline ${LIGHT_FOCUS}">← Home</button>
+            <h1 class="text-4xl font-bold leading-tight tracking-tight text-[#08212b]">Challenges</h1>
+            <p class="mt-1 text-[16px] text-[#3b5a62]">Short runs from the real line. Pick one, read its story, then drive. ${CHALLENGES.some((c) => !c.play) ? '<b class="text-[#00696e]">More challenges are coming soon.</b>' : ''}</p>
           </div>
-          <div class="flex items-center gap-2">
-            <button data-sources class="${BTN_QUIET} !py-1.5 !text-xs">Sources</button>
-            <div data-count class="glass-pill rounded-full px-3.5 py-1.5 text-sm font-bold tabular-nums"></div>
+          <div class="flex items-center gap-2.5">
+            <button data-sources class="${TRIP_PILL}">Sources</button>
+            <div data-count class="rounded-[10px] border-2 border-[#a3bfbf] bg-[#eef5f5] px-3.5 py-1.5 text-sm font-bold tabular-nums text-[#08212b]"></div>
           </div>
         </header>
-        <div class="grid flex-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_21.5rem]">
-          <div data-groups class="grid gap-4 lg:grid-cols-3 lg:gap-3"></div>
-          <aside data-panel aria-live="polite" class="glass-pill-light flex flex-col overflow-hidden rounded-2xl max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-10 max-lg:max-h-[88dvh] max-lg:rounded-b-none max-lg:transition-transform lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]"></aside>
+        <div class="grid flex-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+          <div data-groups class="grid gap-4 lg:grid-cols-3 lg:gap-3.5"></div>
+          <aside data-panel aria-live="polite" class="flex flex-col overflow-hidden rounded-[12px] border-2 border-[#a3bfbf] bg-white text-[#08212b] shadow-lg max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-10 max-lg:max-h-[88dvh] max-lg:rounded-b-none max-lg:transition-transform lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)]"></aside>
         </div>
       </div>
-      <dialog data-dialog class="m-auto w-[min(34rem,92vw)] rounded-2xl border border-white/20 bg-slate-900 p-5 text-white backdrop:bg-black/60">
-        <h2 class="text-lg font-extrabold">Sources</h2>
-        <p class="mt-1 text-sm text-slate-200">The stories lean on these reports. Ferry times, passengers and scores are made up for the game.</p>
-        <ol class="mt-3 max-h-[52vh] space-y-1.5 overflow-y-auto pr-2 text-sm slim-scroll">${SOURCES.map(
-          (s) => `<li><span class="tabular-nums text-slate-300">${s.n}.</span> <a class="text-teal-200 underline underline-offset-2 hover:text-white" href="${s.url}" target="_blank" rel="noopener noreferrer">${s.title}</a></li>`
+      <dialog data-dialog class="m-auto w-[min(34rem,92vw)] rounded-[12px] border-2 border-[#a3bfbf] bg-white p-6 text-[#08212b] shadow-xl backdrop:bg-[#08212b]/55">
+        <h2 class="text-2xl font-bold leading-tight text-[#08212b]">Sources</h2>
+        <p class="mt-1 text-[15px] text-[#3b5a62]">The stories lean on these reports. Ferry times, passengers and scores are made up for the game.</p>
+        <ol class="mt-3 max-h-[52vh] space-y-2 overflow-y-auto pr-2 text-sm text-[#08212b] slim-scroll">${SOURCES.map(
+          (s) => `<li class="border-b border-[#d5e4e4] pb-1.5 last:border-0"><span class="tabular-nums text-[#3b5a62]">${s.n}.</span> <a class="font-bold text-[#00696e] underline underline-offset-2 hover:text-[#08212b]" href="${s.url}" target="_blank" rel="noopener noreferrer">${s.title}</a></li>`
         ).join('')}</ol>
-        <form method="dialog" class="mt-4 text-right"><button class="${BTN_QUIET}">Close</button></form>
+        <form method="dialog" class="mt-4"><button class="w-full ${TRIP_BTN_MAIN}">Close</button></form>
       </dialog>`;
     this.panel = this.root.querySelector('[data-panel]')!;
     this.root.querySelector('[data-back]')!.addEventListener('click', () => this.cb.onBack());
@@ -73,7 +79,7 @@ export class ChallengesPage {
     this.root.querySelector('[data-groups]')!.innerHTML = GROUPS.map(
       (g) => /* html */ `
       <section aria-labelledby="ch-${g.id}">
-        <h2 id="ch-${g.id}" class="mb-2 flex items-center gap-2 text-base font-extrabold"><span class="h-2.5 w-2.5 rounded-full ${GROUP_DOT[g.id]}"></span>${g.name}</h2>
+        <h2 id="ch-${g.id}" class="mb-2.5 flex items-center gap-2 text-[17px] font-bold text-[#08212b]"><span class="h-3 w-3 rounded-full border border-[#08212b]/45 ${GROUP_DOT[g.id]}"></span>${g.name}</h2>
         <div class="grid gap-2.5">${CHALLENGES.filter((c) => c.group === g.id).map((c) => this.card(c)).join('')}</div>
       </section>`
     ).join('');
@@ -103,15 +109,17 @@ export class ChallengesPage {
 
   private card(c: ChallengeInfo): string {
     const rec = this.store.get(c.id);
-    const state = c.play ? medalDiscs(c, rec.medal) : '<span class="text-xs font-bold text-slate-200">Coming soon</span>';
+    const state = c.play
+      ? medalDiscs(c, rec.medal, 12, true)
+      : '<span class="shrink-0 rounded-full bg-[#d5e4e4] px-2 py-0.5 text-[11px] font-bold text-[#3b5a62]">Coming soon</span>';
     return /* html */ `
-      <button data-card="${c.id}" class="group block w-full cursor-pointer overflow-hidden rounded-xl border border-white/14 bg-slate-950/70 text-left transition hover:border-teal-200/70 aria-pressed:border-teal-300 aria-pressed:bg-teal-950/80 ${FOCUS}">
-        <span class="block h-14 overflow-hidden bg-slate-800"><img src="${pictureOf(c)}" alt="" loading="lazy" onerror="this.remove()" class="h-full w-full object-cover ${c.play ? '' : 'opacity-55 grayscale'}" /></span>
-        <span class="block px-3 pb-2 pt-1.5">
-          <span class="flex items-center justify-between gap-2"><span class="truncate text-[15px] font-extrabold">${c.name}</span>${state}</span>
-          <span class="block truncate text-[13px] text-slate-100">${c.line}</span>
-          <span class="mt-0.5 block truncate text-xs text-slate-300">${c.place}</span>
-          <span class="block truncate text-xs text-slate-300">${c.minutes} · <span class="font-bold text-teal-200">${c.skill}</span></span>
+      <button data-card="${c.id}" class="group block w-full cursor-pointer overflow-hidden rounded-[10px] border-2 border-[#a3bfbf] bg-white text-left text-[#08212b] shadow-sm transition hover:border-[#00696e] aria-pressed:border-[#00696e] aria-pressed:bg-[#eef5f5] aria-pressed:shadow-md ${LIGHT_FOCUS}">
+        <span class="block h-14 overflow-hidden bg-[#d5e4e4]"><img src="${pictureOf(c)}" alt="" loading="lazy" onerror="this.remove()" class="h-full w-full object-cover ${c.play ? '' : 'opacity-65 grayscale'}" /></span>
+        <span class="block px-3.5 pb-2.5 pt-2">
+          <span class="flex items-center justify-between gap-2"><span class="truncate text-[16px] font-bold leading-snug text-[#08212b]">${c.name}</span>${state}</span>
+          <span class="block truncate text-[13px] text-[#08212b]">${c.line}</span>
+          <span class="mt-0.5 block truncate text-xs text-[#3b5a62]">${c.place}</span>
+          <span class="block truncate text-xs text-[#3b5a62]">${c.minutes} · <span class="font-bold text-[#00696e]">${c.skill}</span></span>
         </span>
       </button>`;
   }
@@ -134,32 +142,32 @@ export class ChallengesPage {
     this.shown = id;
     const c = CHALLENGES.find((x) => x.id === id)!;
     const rec = this.store.get(id);
-    const best = rec.best ? `<p class="text-sm"><span class="text-slate-300">Your best:</span> <strong>${rec.best.figure}</strong> ${rec.best.caption}</p>` : '';
+    const best = rec.best ? `<p class="text-sm text-[#08212b]"><span class="text-[#3b5a62]">Your best:</span> <strong>${rec.best.figure}</strong> ${rec.best.caption}</p>` : '';
     const medals = c.medals
-      ? `<div><h3 class="mb-1 text-xs font-bold text-teal-200">Medals</h3><ul class="space-y-0.5 text-sm">${MEDALS.map(
-          (m) => `<li class="flex items-center gap-2"><span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:${MEDAL_FILL[m]}"></span><span class="w-14 font-bold">${MEDAL_NAME[m]}</span><span class="text-slate-100">${c.medals![m]}</span></li>`
+      ? `<div><h3 class="mb-1 text-xs font-bold text-[#00696e]">Medals</h3><ul class="space-y-0.5 text-sm">${MEDALS.map(
+          (m) => `<li class="flex items-center gap-2"><span class="h-2.5 w-2.5 shrink-0 rounded-full border border-[#08212b]/30" style="background:${MEDAL_FILL[m]}"></span><span class="w-14 font-bold text-[#08212b]">${MEDAL_NAME[m]}</span><span class="text-[#3b5a62]">${c.medals![m]}</span></li>`
         ).join('')}</ul></div>`
-      : '<p class="text-sm text-slate-200">No medals and no score.</p>';
+      : '<p class="text-sm text-[#3b5a62]">No medals and no score.</p>';
     const main = !c.play ? 'Coming soon' : rec.storySeen ? 'Drive' : 'Read the story';
     const second = !c.play ? '' : rec.storySeen ? 'Read the story again' : 'Skip the story and drive';
     this.panel.innerHTML = /* html */ `
-      <div class="relative h-24 shrink-0 overflow-hidden bg-slate-800 min-[1280px]:h-28">
-        <img src="${pictureOf(c)}" alt="" onerror="this.remove()" class="h-full w-full object-cover" />
-        <button data-close aria-label="Close" class="absolute right-2 top-2 h-9 w-9 cursor-pointer rounded-full bg-slate-950/80 text-lg leading-none lg:hidden ${FOCUS}">×</button>
+      <div class="relative h-28 shrink-0 overflow-hidden bg-[#d5e4e4]">
+        <img src="${pictureOf(c)}" alt="" onerror="this.remove()" class="h-full w-full object-cover ${c.play ? '' : 'opacity-70 grayscale'}" />
+        <button data-close aria-label="Close" class="absolute right-2 top-2 h-9 w-9 cursor-pointer rounded-full border-2 border-[#a3bfbf] bg-white/90 text-lg font-bold leading-none text-[#08212b] lg:hidden ${LIGHT_FOCUS}">×</button>
       </div>
-      <div class="flex min-h-0 flex-col gap-2.5 overflow-y-auto p-4 slim-scroll">
+      <div class="flex min-h-0 flex-col gap-3 overflow-y-auto p-4 slim-scroll">
         <div>
-          <div class="flex items-center gap-2 text-xs font-bold text-slate-200"><span class="h-2 w-2 rounded-full ${GROUP_DOT[c.group]}"></span>${GROUP_NAME[c.group]} · ${c.minutes} · ${c.skill}</div>
-          <h2 class="text-xl font-black leading-tight">${c.name}</h2>
-          <p class="mt-1 text-sm leading-snug text-slate-100">${c.tale}</p>
+          <div class="flex items-center gap-2 text-xs font-bold text-[#3b5a62]"><span class="h-2.5 w-2.5 rounded-full border border-[#08212b]/40 ${GROUP_DOT[c.group]}"></span>${GROUP_NAME[c.group]} · ${c.minutes} · ${c.skill}</div>
+          <h2 class="mt-0.5 text-[22px] font-bold leading-tight text-[#08212b]">${c.name}</h2>
+          <p class="mt-1 text-sm leading-snug text-[#08212b]">${c.tale}</p>
         </div>
         ${this.lineMap(c)}
-        <div><h3 class="mb-1 text-xs font-bold text-teal-200">What makes it hard</h3><ul class="list-disc space-y-0.5 pl-4 text-sm text-slate-100">${c.hard.map((h) => `<li>${h}</li>`).join('')}</ul></div>
+        <div><h3 class="mb-1 text-xs font-bold text-[#00696e]">What makes it hard</h3><ul class="list-disc space-y-0.5 pl-4 text-sm text-[#08212b]">${c.hard.map((h) => `<li>${h}</li>`).join('')}</ul></div>
         ${medals}${best}
       </div>
-      <div class="flex shrink-0 flex-col gap-1.5 border-t border-white/12 p-3">
-        <button data-main class="${BTN_MAIN}" ${c.play ? '' : 'disabled'}>${main}</button>
-        ${second ? `<button data-second class="cursor-pointer rounded-lg py-1.5 text-sm font-bold text-teal-100 hover:bg-white/10 ${FOCUS}">${second}</button>` : ''}
+      <div class="flex shrink-0 flex-col gap-2 border-t border-[#d5e4e4] bg-[#eef5f5] p-3">
+        <button data-main class="${TRIP_BTN_MAIN}" ${c.play ? '' : 'disabled'}>${main}</button>
+        ${second ? `<button data-second class="${TRIP_BTN_SUB}">${second}</button>` : ''}
       </div>`;
     const story = (): void => this.cb.onStory(id);
     const drive = (): void => this.cb.onDrive(id);
@@ -177,12 +185,12 @@ export class ChallengesPage {
     const x = (i: number): number => 6 + i * 12;
     const dots = this.stations.map((_, i) => {
       const on = i >= a && i <= b;
-      return `<circle cx="${x(i)}" cy="8" r="${on ? 4 : 2.6}" class="${on ? 'fill-teal-300' : 'fill-white/40'}"/>`;
+      return `<circle cx="${x(i)}" cy="8" r="${on ? 4 : 2.6}" class="${on ? 'fill-[#00696e]' : 'fill-[#a3bfbf]'}"/>`;
     });
     return /* html */ `
-      <figure class="m-0"><svg viewBox="0 0 300 16" class="block w-full" role="img" aria-label="${c.place}">
-        <path d="M6 8H294" class="stroke-white/25" stroke-width="1.5"/><path d="M${x(a)} 8H${x(b)}" class="stroke-teal-300" stroke-width="3"/>${dots.join('')}
-      </svg><figcaption class="flex justify-between text-xs text-slate-300"><span>Aluva</span><span class="font-bold text-teal-100">${c.place}</span><span>Thrippunithura</span></figcaption></figure>`;
+      <figure class="m-0 rounded-[8px] bg-[#eef5f5] px-2.5 py-2"><svg viewBox="0 0 300 16" class="block w-full" role="img" aria-label="${c.place}">
+        <path d="M6 8H294" class="stroke-[#a3bfbf]" stroke-width="1.5"/><path d="M${x(a)} 8H${x(b)}" class="stroke-[#00696e]" stroke-width="3"/>${dots.join('')}
+      </svg><figcaption class="mt-1 flex justify-between text-xs text-[#3b5a62]"><span>Aluva</span><span class="font-bold text-[#00696e]">${c.place}</span><span>Thrippunithura</span></figcaption></figure>`;
   }
 
   private onKey(e: KeyboardEvent): void {

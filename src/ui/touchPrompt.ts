@@ -86,7 +86,7 @@ export function touchPrompt(d: TouchData, tip = ''): TouchPrompt {
   if (d.atoEnabled) return { action: { do: 'drive', label: 'Drive it yourself' } };
   if (d.brakeSoon && d.notch >= 0) return { text: 'Brake now', need: 'brake' };
   if (m < -TOO_FAR_M && m > -45) return { text: 'Past the stop', need: d.notch >= 0 ? 'brake' : undefined };
-  if (m <= 180 && m > -45) {
+  if (m <= 180 && m > -45 && !d.boardHidden) {
     return { text: d.nextStation.isTurnback ? 'Stop past the crossover' : 'Stop at the 3C board', barM: m <= 60 ? m : undefined };
   }
   if (d.nextRestriction && d.nextRestriction.limitKmh < 80) {

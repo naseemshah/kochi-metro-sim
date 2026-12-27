@@ -74,7 +74,7 @@ import { DIWALI } from './challenges/rules/diwali';
 import { FirstTrainRules } from './challenges/rules/firsttrain';
 import { NoPowerRules } from './challenges/rules/nopower';
 import { TeaRules } from './challenges/rules/tea';
-import type { RulesContext, StoryShot } from './challenges/types';
+import type { RulesContext, SkyState, StoryShot, TrainTrouble } from './challenges/types';
 import { reducedMotion } from './ui/challengeKit';
 import { DiwaliBar } from './ui/diwaliBar';
 import { challengesTab, medalNote } from './ui/challengesTab';
@@ -1019,9 +1019,17 @@ async function bootstrap(): Promise<void> {
     return new THREE.Vector3(p.x + p.rx * right, up, p.z + p.rz * right);
   }
 
+  /** The grip of the rail, where a challenge sets it. */
+  function gripNow(): TrainTrouble | null {
+    const t = challenges.trouble(rulesContext());
+    return t?.grip ? t : null;
+  }
+
   function stageShot(shot: StoryShot): void {
     if (shot.weather !== currentWeather) showWeather(shot.weather);
     shotSightM = shot.sightM ?? null;
+    shotSky = shot.sky ?? null;
+    skyAtOnce = true;
     const on = shot.on === 'rescueOut' ? rescueTrack.out : shot.on === 'rescueTow' ? rescueTrack.tow : null;
     if (Math.abs(sim.s - shot.trainS) > 1 || !inLaunch || (on ? trip !== on : trip.scope !== 'full')) stageTrain(shot.trainS, on ?? trips.standard('full'));
     endCloseUp();
@@ -1289,6 +1297,9 @@ async function bootstrap(): Promise<void> {
   let challengeEmpty = false;
   let challengeBrakeFactor: number | undefined;
   let shotSightM: number | null = null;
+  let shotSky: SkyState | null = null;
+  /** The next sky is there at once, as a new scene or run begins. */
+  let skyAtOnce = false;
   function firstTrainWorld(): FirstTrainScene {
     if (!firstTrainScene) {
       firstTrainScene = buildFirstTrainScene(forwardSpline);
@@ -1312,6 +1323,7 @@ async function bootstrap(): Promise<void> {
       });
     },
     startRun: (setup, startIdx, doorsOpen) => {
+      skyAtOnce = true;
       const next = trips.between(setup.from, setup.to, Boolean(setup.nonStop))!;
       challengeEmpty = Boolean(setup.empty);
       challengeBrakeFactor = setup.brakeFactor;
@@ -1690,10 +1702,12 @@ async function bootstrap(): Promise<void> {
     }
 
     const targetSt = activeStations[targetStationIdx] ?? activeStations[activeStations.length - 1];
+    // A challenge that sets the grip of the rail replaces the ordinary wet rail
+    let railGrip = gripNow();
     const isFinalSt = targetStationIdx >= activeStations.length - 1;
     const atpTargetS = (stationS: number): number =>
       yardLocking()?.atpTargetS(sim.s, stationS) ?? challenges.atpTargetS(rulesContext(), stationS);
-    let latestCbtc = cbtc.update(sim.s, sim.speedMs, atpTargetS(targetSt.s), activeSpline, isRain(currentWeather), trip.tow?.share ?? challengeBrakeFactor);
+    let latestCbtc = cbtc.update(sim.s, sim.speedMs, atpTargetS(targetSt.s), activeSpline, !railGrip && isRain(currentWeather), trip.tow?.share ?? railGrip?.atpShare ?? challengeBrakeFactor);
 
     if (!inLaunch && !runFinished && !isPaused) {
       accumulator += simDt;
@@ -1701,7 +1715,8 @@ async function bootstrap(): Promise<void> {
         const st = activeStations[targetStationIdx];
         const under = activeSpline.profileUnderTrain(sim.s, trip.tow?.lengthM ?? TRAIN_CONSTANTS.lengthM);
         yardLocking()?.update(FIXED_DT, sim.s);
-        latestCbtc = cbtc.update(sim.s, sim.speedMs, atpTargetS(st.s), activeSpline, isRain(currentWeather), trip.tow?.share ?? challengeBrakeFactor);
+        railGrip = gripNow();
+        latestCbtc = cbtc.update(sim.s, sim.speedMs, atpTargetS(st.s), activeSpline, !railGrip && isRain(currentWeather), trip.tow?.share ?? railGrip?.atpShare ?? challengeBrakeFactor);
 
         let commandNotch: Notch = manualNotch;
         let commandDemand: number | undefined;
@@ -1847,7 +1862,8 @@ async function bootstrap(): Promise<void> {
             grade: under.grade,
             radiusM: under.radius,
             atpIntervention: latestCbtc.interventionActive,
-            monsoon: isRain(currentWeather),
+            monsoon: !railGrip && isRain(currentWeather),
+            grip: railGrip?.grip,
             maxS: activeSpline.totalLengthM,
             towShare: trip.tow?.share,
             brakeFactor: challengeBrakeFactor,
@@ -1874,6 +1890,8 @@ async function bootstrap(): Promise<void> {
     const worldS = toWorldS(renderS);
     const curTarget = activeStations[targetStationIdx] ?? activeStations[activeStations.length - 1];
     const distToStopM = curTarget.s - sim.s;
+    const sky = inLaunch ? shotSky : challenges.sky(rulesContext());
+    const boardHidden = !inLaunch && !!sky?.sightM && distToStopM > sky.sightM;
 
     const holdRedSignal = sim.doorsOpen || awaitingSignalGreen;
     // The run to the yard has its own northbound starter signal, drawn with the depot
@@ -1960,6 +1978,7 @@ async function bootstrap(): Promise<void> {
       nextStation: inLaunch ? allStations[0] : curTarget,
       upcomingStations: activeStations.slice(targetStationIdx, targetStationIdx + 6),
       distToNextM: Math.max(0, distToStopM),
+      boardHidden,
       boardingPct,
       inService: service.riders,
       dwellRemainingSec: Number.isFinite(dwellCountdown) ? dwellCountdown : null,
@@ -1979,6 +1998,10 @@ async function bootstrap(): Promise<void> {
       firstTrainScene?.update(null, elapsedRenderSec);
       rig.setDawnSight(inLaunch ? shotSightM : null);
     }
+    if (!inLaunch && sky && sky.rain > 0 !== isRain(currentWeather)) showWeather(sky.rain > 0 ? 'day-rain' : 'day');
+    const rainK = rig.setStorm(sky, simDt, skyAtOnce);
+    skyAtOnce = false;
+    train3d.cab.setRain(rainK);
     if (trainUpdatePayload.camera) rescueWorld().couplerView(couplerCamera.from, couplerCamera.look);
 
     cabControls.setMode(
@@ -2060,8 +2083,9 @@ async function bootstrap(): Promise<void> {
         regenMs2: (sim.regenKn * 1000) / sim.massKg,
         brakeBar: sim.brakeCylinderBar,
       },
-      isRain(currentWeather),
-      !inLaunch && (latestCbtc.overspeedWarning || latestCbtc.interventionActive)
+      rainK,
+      !inLaunch && (latestCbtc.overspeedWarning || latestCbtc.interventionActive),
+      !inLaunch && !isPaused && !runFinished && sim.sliding
     );
 
     // Update HUD at ~20 Hz to keep DOM ultra-light
@@ -2094,6 +2118,7 @@ async function bootstrap(): Promise<void> {
         nextStation: curTarget,
         stations: activeStations,
         distToStopM,
+        boardHidden,
         routeProgress,
         stationIdx: targetStationIdx,
         totalStations: activeStations.length,

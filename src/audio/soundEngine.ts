@@ -57,6 +57,7 @@ export class SoundEngine {
   private rumbleGain: GainNode | null = null;
   private rumbleFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
+  private slideGain: GainNode | null = null;
   private lastAtpBeepTime = 0;
   private hornHeld = false;
   private hornAudioBuf: Promise<{ buffer: AudioBuffer; horn: StitchedHorn } | null> | null = null;
@@ -189,6 +190,29 @@ export class SoundEngine {
       this.rainGain.connect(this.masterGain);
       rainSrc.start();
 
+      // Wheels that slide: steel scraping on wet steel, in short bites as they let go and catch
+      const slideSrc = this.ctx.createBufferSource();
+      slideSrc.buffer = noiseBuf;
+      slideSrc.loop = true;
+      slideSrc.playbackRate.value = 1.6;
+      const slideFilter = this.ctx.createBiquadFilter();
+      slideFilter.type = 'bandpass';
+      slideFilter.frequency.value = 3100;
+      slideFilter.Q.value = 5;
+      const bites = this.ctx.createGain();
+      bites.gain.value = 0.6;
+      const bite = this.ctx.createOscillator();
+      bite.type = 'square';
+      bite.frequency.value = 9;
+      const biteDepth = this.ctx.createGain();
+      biteDepth.gain.value = 0.4;
+      bite.connect(biteDepth).connect(bites.gain);
+      this.slideGain = this.ctx.createGain();
+      this.slideGain.gain.value = 0;
+      slideSrc.connect(slideFilter).connect(bites).connect(this.slideGain).connect(this.masterGain);
+      slideSrc.start();
+      bite.start();
+
       // The horn rings off the buildings beside the line, the whistle off the station roof
       this.hornBus = this.ctx.createGain();
       this.hornBus.connect(this.masterGain);
@@ -254,7 +278,8 @@ export class SoundEngine {
     this.onCaption?.(null);
   }
 
-  update(speedMs: number, drive: DriveState, monsoon: boolean, atpWarning: boolean): void {
+  /** `rain` is how hard it falls, 0 to 1. */
+  update(speedMs: number, drive: DriveState, rain: number, atpWarning: boolean, sliding = false): void {
     if (
       !this.unlocked ||
       !this.ctx ||
@@ -284,7 +309,8 @@ export class SoundEngine {
     this.rumbleGain.gain.setTargetAtTime(speedMs > 0.2 ? rumbleVol : 0, t, 0.12);
     this.rumbleFilter.frequency.setTargetAtTime(110 + speedKmh * 3.6, t, 0.12);
 
-    this.rainGain.gain.setTargetAtTime(monsoon ? 0.2 : 0, t, 0.35);
+    this.rainGain.gain.setTargetAtTime(rain * 0.2, t, 0.35);
+    this.slideGain?.gain.setTargetAtTime(sliding && speedMs > 0.3 ? 1.1 : 0, t, 0.05);
 
     if (atpWarning && !this.muted && t - this.lastAtpBeepTime > 0.7) {
       this.lastAtpBeepTime = t;

@@ -36,6 +36,8 @@ export interface Driver {
   brake: number;
   power: number;
   brakes: number;
+  /** Never asks the rail for more than it holds, and brakes earlier for it. */
+  feelsGrip?: boolean;
 }
 export const DRIVERS = {
   careful: { delay: 0.6, margin: 5, brake: 0.45, power: 2, brakes: 2 },
@@ -60,6 +62,7 @@ export function driveChallenge(rules: ChallengeRules, setup: RunSetup, d: Driver
   let ready = 0;
   let green = 0;
   const stops: Array<{ code: string; err: number; t: number }> = [];
+  let slideSec = 0;
   setDoorCommand(sim, true);
   sim.doorsOpen = true;
   sim.doorProgress = 1;
@@ -67,7 +70,9 @@ export function driveChallenge(rules: ChallengeRules, setup: RunSetup, d: Driver
 
   for (let tick = 0; tick < 60 * 60 * 30; tick++) {
     const st = trip.stations[idx];
-    const cb = cbtc.update(sim.s, sim.speedMs, st.s, trip.spline, false);
+    const trouble = rules.trouble?.(ctx()) ?? null;
+    const grip = trouble?.grip ?? Infinity;
+    const cb = cbtc.update(sim.s, sim.speedMs, st.s, trip.spline, false, trouble?.atpShare);
     const dist = st.s - sim.s;
     const shut = !sim.doorsOpen && sim.doorTarget === 0;
     if (sim.doorTarget === 1 && called && idx < trip.stations.length - 1) {
@@ -91,28 +96,31 @@ export function driveChallenge(rules: ChallengeRules, setup: RunSetup, d: Driver
     else if (since >= d.delay) {
       since = 0;
       const v = sim.speedMs;
+      const brake = d.feelsGrip ? Math.min(d.brake, grip * 0.58) : d.brake;
       const ahead = v * (d.delay + 0.4);
       const m = d.margin / 3.6;
       let aim = cb.permittedSpeedKmh / 3.6 - Math.min(d.margin, 1.5) / 3.6;
       for (let q = 0; q < 900; q += 10) {
         const limit = Math.min(80, trip.spline.limitAt(sim.s + ahead + q)) / 3.6 - m;
-        aim = Math.min(aim, Math.sqrt(limit * limit + 2 * d.brake * q));
+        aim = Math.min(aim, Math.sqrt(limit * limit + 2 * brake * q));
       }
-      const stop = Math.sqrt(2 * d.brake * Math.max(0, dist - ahead * 0.7));
+      const stop = Math.sqrt(2 * brake * Math.max(0, dist - ahead * 0.7));
       const target = Math.max(Math.min(aim, stop), dist > 0.3 ? 0.25 : 0);
-      const braking = stop < aim && v > target - 0.2 ? -d.brake : 0;
+      const braking = stop < aim && v > target - 0.2 ? -brake : 0;
       const want = dist < 0.25 ? -1.1 : braking + 0.6 * (target - v);
-      let best = -d.brakes;
-      for (let n = -d.brakes; n <= d.power; n++) if (Math.abs(RATE[n + 3] - want) < Math.abs(RATE[best + 3] - want)) best = n;
+      const holds = (n: number): boolean => !d.feelsGrip || Math.abs(RATE[n + 3]) < grip + 0.001;
+      let best = NaN;
+      for (let n = -d.brakes; n <= d.power; n++) if (holds(n) && !(Math.abs(RATE[n + 3] - want) >= Math.abs(RATE[best + 3] - want))) best = n;
       notch += Math.sign(best - notch);
     }
     const under = trip.spline.profileUnderTrain(sim.s, TRAIN_CONSTANTS.lengthM);
     stepPhysics(sim, {
       notch: notch as Notch, grade: under.grade, radiusM: under.radius,
-      atpIntervention: cb.interventionActive, monsoon: false, maxS: trip.spline.totalLengthM,
+      atpIntervention: cb.interventionActive, monsoon: false, grip: trouble?.grip, maxS: trip.spline.totalLengthM,
     }, FIXED_DT);
+    if (sim.sliding) slideSec += FIXED_DT;
     const status = rules.step(ctx(), FIXED_DT);
-    if (status !== 'running') return { status, stops, atp: cbtc.interventionCount };
+    if (status !== 'running') return { status, stops, atp: cbtc.interventionCount, slideSec };
   }
-  return { status: 'running' as const, stops, atp: cbtc.interventionCount };
+  return { status: 'running' as const, stops, atp: cbtc.interventionCount, slideSec };
 }

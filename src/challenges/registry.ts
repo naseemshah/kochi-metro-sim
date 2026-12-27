@@ -4,6 +4,7 @@
 import { BOAT, BoatRules } from './rules/boat';
 import { FIRST_TRAIN, FirstTrainRules } from './rules/firsttrain';
 import { RESCUE, RescueRules } from './rules/rescue';
+import { EDAVAPATHI, EdavapathiRules, MAX_POINTS } from './rules/edavapathi';
 import { NO_POWER, NoPowerRules } from './rules/nopower';
 import { DIWALI, DiwaliRules } from './rules/diwali';
 import { TEA, TeaRules } from './rules/tea';
@@ -228,7 +229,48 @@ export const CHALLENGES: ChallengeInfo[] = [
     hard: ['The first drizzle is the slipperiest', 'Full brake makes the wheels slide', 'The stop board hides in the rain'],
     tale: 'First week of June. Everyone is looking up. The first drizzle turns the dust on the rail to paste.',
     stretch: ['EDAP', 'LSSE'],
-    medals: { bronze: '60% of the points', silver: '75%', gold: '90%' }, sources: [1, 2],
+    medals: { bronze: `${Math.ceil(EDAVAPATHI.medals.bronze * MAX_POINTS)} of ${MAX_POINTS} points`, silver: `${Math.ceil(EDAVAPATHI.medals.silver * MAX_POINTS)} points`, gold: `${Math.ceil(EDAVAPATHI.medals.gold * MAX_POINTS)} points` }, sources: [1, 2],
+    play: {
+      story: [
+        {
+          lines: ['Edappally. First week of June.', 'Everyone is looking up.'],
+          weather: 'day', trainS: 10866.87, sec: 13, sky: { rain: 0, sightM: null },
+          from: [10985, 13, 22], to: [10950, 10, 18], look: [10890, 0, 17], lookTo: [10890, -1, 29],
+        },
+        {
+          lines: ['The first drizzle is the worst.', 'It turns the dust on the rail to paste.'],
+          weather: 'day', trainS: 12330, trainMs: 9, sec: 13, cab: true, sky: { rain: 0.3, sightM: 500 },
+          from: [12330, 10, 14], to: [12340, 7, 13], look: [12440, 0, 12],
+        },
+        {
+          lines: ['Heavy rain washes the rail.', 'It also hides the platform.'],
+          weather: 'day-rain', trainS: 15672, trainMs: 9, sec: 13, sky: { rain: 1, sightM: 78 },
+          from: [15655, 11, 17.5], to: [15672, 8.5, 16], look: [15740, 0, 13],
+        },
+      ],
+      briefing: {
+        goal: 'Five stops, five kinds of rain. Stop at the board each time. The last stop counts five times as much as the first.',
+        rules: [
+          'The grip bar shows what the rail will hold. Ask for more, power or brake, and the wheels slide.',
+          'A sliding train brakes worse, not better. Ease the lever until the wheels hold.',
+          'You will not see the platform. Stay under the ATP speed on the dial: it knows the grip, and brings you in.',
+        ],
+        keys: [['W / S', 'Power and brake'], ['X', 'Lever to 0'], ['E', 'Doors']],
+      },
+      setup: { from: 'EDAP', to: 'LSSE', north: false, weather: 'day', doorsOpen: true },
+      createRules: () => new EdavapathiRules(),
+      outro: (r) => [
+        {
+          lines: [
+            'Town Hall. Everyone runs for the stairs.',
+            r.medal === 'gold' ? '“Was it raining?” asks the last one off.'
+              : r.medal ? 'It will rain until September. You will get better at this.' : 'It will rain again tomorrow.',
+          ],
+          weather: 'day-rain', trainS: 15844.03, sec: 11, sky: { rain: 0.8, sightM: 160 },
+          from: [15872, 5.8, 15.3], to: [15854, 5, 14.9], look: [15838, 2.6, 13.9],
+        },
+      ],
+    },
   },
   {
     id: 'firsttrain', name: 'First Train Out', group: 'medium',

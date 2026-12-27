@@ -30,9 +30,9 @@ export interface StoryShot {
   sec: number;
   /** Seen from the driver's seat; the places above are then not used. */
   cab?: boolean;
-  /** Something in the world to set going. */
   /** The camera is inside a coach, near its riders. */
   aboard?: boolean;
+  /** Something in the world to set going. */
   cue?: 'lights-out' | 'dark-station' | 'ferry-leaves' | 'tea-stall' | 'tea-glass' | 'lamp-balcony';
   /** The train runs past at this speed, m/s, in place of standing there. */
   trainMs?: number;
@@ -40,6 +40,8 @@ export interface StoryShot {
   on?: 'rescueOut' | 'rescueTow';
   /** Optional dawn sight distance in metres for pre-dawn story shots. */
   sightM?: number;
+  /** A sky in place of the one that goes with the weather. */
+  sky?: SkyState;
 }
 
 /** Tracks made for the challenges alone, and the ordinary ones. */
@@ -47,6 +49,14 @@ export interface ChallengeWorld {
   rescue: RescueTrack;
   /** The trip between two stations of the Blue Line, by code. */
   trip: (from: string, to: string, nonStop?: boolean) => Trip;
+}
+
+/** The sky over a run that brings its own weather: monsoon cloud, with or without rain. */
+export interface SkyState {
+  /** 0 dry, 1 a cloudburst. */
+  rain: number;
+  /** How far one can see, metres; null for as far as ever. */
+  sightM: number | null;
 }
 
 /** What is wrong with the train or the rail. */
@@ -193,6 +203,8 @@ export interface ChallengeRules {
   atpTargetS?(ctx: RulesContext, stationS: number): number;
   /** What is wrong with the train or the rail just now. */
   trouble?(ctx: RulesContext): TrainTrouble | null;
+  /** The weather just now. The game moves towards it over some seconds. */
+  sky?(ctx: RulesContext): SkyState;
   /** A second mark on the speedometer, km/h. */
   markKmh?(ctx: RulesContext): number | null;
   /** What to do next, for the line at the top; undefined leaves the usual warnings there. */

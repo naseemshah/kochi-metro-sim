@@ -786,6 +786,9 @@
   95% { opacity: 1; }
   100% { opacity: 0; }
 }
+.phone #challenge-panel {
+  width: 440px;
+}
 .phone #challenge-panel > div {
   display: none;
 }
@@ -798,6 +801,12 @@
 .phone #challenge-panel dl > div {
   margin: 0;
   gap: 7px;
+}
+/* A bar stands beside its figure, not under it */
+.phone #challenge-panel dl > [aria-hidden] {
+  align-self: center;
+  width: 40px;
+  margin: 0 0 0 -10px;
 }
 .phone #challenge-panel dt {
   font-size: 14px;

@@ -33,6 +33,8 @@ export interface SceneRig {
   applyLiveWeather: (info: LiveWeatherInfo) => void;
   /** Dawn visibility override for First Train Out (120..300 m), or null to restore weather. */
   setDawnSight: (sightM: number | null) => void;
+  /** The sky of a challenge that brings its own rain and sight. Returns how hard it rains, 0 to 1. */
+  setStorm: (to: { rain: number; sightM: number | null } | null, dt: number, atOnce?: boolean) => number;
   /** The darkest night of the month: no moon, and the two main lights are free for fireworks. */
   setNewMoon: (on: boolean) => void;
   /** Points those two lights at the brightest bursts. Only while there is no moon. */
@@ -132,6 +134,9 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     uMoon: { value: 1.0 },
     uBurstDir: { value: new THREE.Vector3(0, 1, 0) },
     uBurst: { value: new THREE.Color(0, 0, 0) },
+    /** The fog of the world, where it also hides the sky. */
+    uFogCol: { value: fog.color },
+    uFogDensity: { value: 0 },
   };
   const skyGeo = new THREE.SphereGeometry(5200, 40, 24);
   const skyMat = new THREE.ShaderMaterial({
@@ -165,6 +170,8 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       uniform float uMoon;
       uniform vec3 uBurstDir;
       uniform vec3 uBurst;
+      uniform vec3 uFogCol;
+      uniform float uFogDensity;
       varying vec3 vDir;
 
       // Compact hash & 4-octave smooth fBM for realistic tropical cumulus / monsoon stratus!
@@ -267,6 +274,14 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
           skyCol = mix(skyCol, skirt, gBlend);
         }
 
+        if (uFogDensity > 0.0) {
+          // The cloud base is 130 m up, and the way to it is longer the lower one looks
+          float hidden = dir.y > 0.001 ? 130.0 / dir.y * uFogDensity : 9.0;
+          // three.js lays its fog on after the tone mapping, so none is due here
+          vec3 fogShown = linearToOutputTexel(vec4(uFogCol, 1.0)).rgb;
+          skyCol = mix(skyCol, fogShown, 1.0 - exp(-hidden * hidden));
+        }
+
         gl_FragColor = vec4(skyCol, 1.0);
         #include <logdepthbuf_fragment>
       }
@@ -346,7 +361,9 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   scene.add(stars);
 
   // Rain streaks for Monsoon / Live rain mode
-  const rainDrops = 1300;
+  // An ordinary rainy day draws the first 1300; a cloudburst draws them all
+  const rainDrops = 3000;
+  const RAINY_DAY_DROPS = 1300;
   const rainBaseOffsets = new Float32Array(rainDrops * 3);
   const rainSpeeds = new Float32Array(rainDrops);
   const rainPositions = new Float32Array(rainDrops * 6);
@@ -358,6 +375,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   }
   const rainGeo = new THREE.BufferGeometry();
   rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+  rainGeo.setDrawRange(0, RAINY_DAY_DROPS * 2);
   const rainMat = new THREE.LineBasicMaterial({
     color: 0xc2e2ea,
     transparent: true,
@@ -373,6 +391,8 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   let newMoon = false;
   let currentCamMode: CameraMode = 'chase';
   let lightningTimer = 9;
+  /** The weather a challenge brings; it moves towards `stormTo`. */
+  let storm: { rain: number; sightM: number } | null = null;
   let windVec = new THREE.Vector2(4.2, -2.2);
 
   // Smooth camera tracking state
@@ -527,6 +547,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       rebuildEnvMap('#334750', '#6d858c', '#24332c', '#d0e2e6', sDir);
     }
     if (newMoon) dimForNewMoon();
+    if (storm) applyStorm(storm.rain, storm.sightM);
   }
 
   let currentDetailScale = 1.0;
@@ -620,6 +641,65 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   const DAWN_HORIZON_LIGHT = new THREE.Color('#8ba0ad');
   const DAWN_SUN_DARK = new THREE.Color('#8ca8c7');
   const DAWN_SUN_LIGHT = new THREE.Color('#ffd3ae');
+
+  const STORM = {
+    zenith: [new THREE.Color('#2b3a43'), new THREE.Color('#56656a')],
+    horizon: [new THREE.Color('#6f7e82'), new THREE.Color('#87969a')],
+    hemi: [new THREE.Color('#a3bcc6'), new THREE.Color('#a9bcc1')],
+    sun: [new THREE.Color('#e6dcc2'), new THREE.Color('#bdd0d6')],
+  };
+  /** Metres one sees when nothing hides the view, for a sky that closes in. */
+  const FAR_M = 2200;
+
+  function applyStorm(rain: number, sightM: number): void {
+    const wet = Math.min(1, rain * 2.2);
+    const mix = (to: THREE.Color, pair: THREE.Color[]) => to.lerpColors(pair[0], pair[1], rain);
+    skyUniforms.uSunDir.value.set(0.32, 0.56, -0.25).normalize();
+    mix(skyUniforms.uZenithTint.value as THREE.Color, STORM.zenith);
+    mix(skyUniforms.uHorizonTint.value as THREE.Color, STORM.horizon);
+    skyUniforms.uCloudCover.value = 0.9;
+    // In a cloudburst there are no clouds to see, only grey
+    skyUniforms.uCloudDark.value = 0.86 - 0.3 * rain;
+    skyUniforms.uTurbidity.value = 2.6;
+    skyUniforms.uRainAmt.value = Math.max(0.7, wet);
+    skyUniforms.uWindVec.value.set(0.04 + 0.03 * rain, 0.016);
+    mix(fog.color, STORM.horizon);
+    fog.density = 1.732 / sightM;
+    skyUniforms.uFogDensity.value = fog.density;
+    mix(hemiLight.color, STORM.hemi);
+    hemiLight.intensity = 0.9 + 0.1 * rain;
+    mix(sunLight.color, STORM.sun);
+    sunLight.intensity = 0.95 - 0.55 * rain;
+    fillLight.intensity = 0.42;
+    renderer.toneMappingExposure = 1.02;
+    windVec.set(4.2 + 9 * rain, -2.2 - 3 * rain);
+    rainGeo.setDrawRange(0, Math.round(rainDrops * Math.min(1, 0.12 + rain * 0.88)) * 2);
+    rainMat.color.set('#d3e2e6');
+    rainMat.opacity = 0.3 + 0.2 * rain;
+    rainMesh.visible = rain > 0.02;
+  }
+
+  /** Brings the sky of a challenge, over some seconds unless it is `atOnce`; null gives the ordinary one back. */
+  function setStorm(to: { rain: number; sightM: number | null } | null, dt: number, atOnce = false): number {
+    if (!to) {
+      if (storm) {
+        storm = null;
+        skyUniforms.uFogDensity.value = 0;
+        windVec.set(4.2, -2.2);
+        rainGeo.setDrawRange(0, RAINY_DAY_DROPS * 2);
+        applyWeather(weather);
+      }
+      return isRain(weather) ? 1 : 0;
+    }
+    const far = to.sightM ?? FAR_M;
+    if (!storm || atOnce) storm = { rain: to.rain, sightM: far };
+    const k = 1 - Math.exp(-dt / 3.5);
+    storm.rain += (to.rain - storm.rain) * k;
+    // By share, so that the last hundred metres take as long to close as the first thousand
+    storm.sightM *= (far / storm.sightM) ** k;
+    applyStorm(storm.rain, storm.sightM);
+    return storm.rain;
+  }
 
   function setDawnSight(sightM: number | null): void {
     if (sightM === null) {
@@ -740,6 +820,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   applyWeather('day');
 
   const UP = new THREE.Vector3(0, 1, 0);
+  const WHITE = new THREE.Color(1, 1, 1);
   const sunBack = new THREE.Vector3();
   const sunRight = new THREE.Vector3();
   const sunUp = new THREE.Vector3();
@@ -765,9 +846,10 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       .addScaledVector(sunUp, Math.round(b / texel) * texel - b);
     sunLight.position.set(target.x + sunOffsetX, target.y + sunOffsetY, target.z + sunOffsetZ);
 
-    if (isRain(weather)) {
+    if (storm ? storm.rain > 0.02 : isRain(weather)) {
       const posArr = rainGeo.attributes.position.array as Float32Array;
-      for (let i = 0; i < rainDrops; i++) {
+      const falling = rainGeo.drawRange.count / 2;
+      for (let i = 0; i < falling; i++) {
         let oy = rainBaseOffsets[i * 3 + 1] - rainSpeeds[i] * dt;
         if (oy < -14) oy += 62;
         rainBaseOffsets[i * 3 + 1] = oy;
@@ -792,6 +874,13 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       }
       const flash = lightningTimer < 0.16 ? 1.0 - lightningTimer / 0.16 : 0;
       const night = isNight(weather);
+      if (storm) {
+        // Lightning belongs to the worst of it
+        const lit = storm.rain > 0.6 ? flash : 0;
+        hemiLight.intensity += lit * 0.85;
+        fog.color.lerp(WHITE, lit * 0.3);
+        return;
+      }
       hemiLight.intensity = (night ? 0.68 : 0.92) + flash * 0.85;
       fog.color.setHex(flash > 0.2 ? (night ? 0x3d5563 : 0x8ea9b2) : night ? 0x11242f : 0x5e757c);
     }
@@ -913,6 +1002,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     applyWeather,
     applyLiveWeather,
     setDawnSight,
+    setStorm,
     setNewMoon,
     lightFromBursts,
     applyGraphics,

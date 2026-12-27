@@ -10,7 +10,7 @@ import { ResultCard } from '../ui/resultCard';
 import { StoryPlayer } from '../ui/storyPlayer';
 import { challenge, nextChallenge } from './registry';
 import { ChallengeStore } from './store';
-import type { ChallengeId, ChallengeInfo, ChallengePlay, ChallengeRules, ChallengeWorld, PartStart, RulesContext, RulesStatus, RunSetup, StoryShot, TrainTrouble } from './types';
+import type { ChallengeId, ChallengeInfo, ChallengePlay, ChallengeRules, ChallengeWorld, PartStart, RulesContext, RulesStatus, RunSetup, SkyState, StoryShot, TrainTrouble } from './types';
 
 export interface ChallengeHost {
   world: ChallengeWorld;
@@ -241,6 +241,11 @@ export class ChallengeController {
 
   trouble(ctx: RulesContext): TrainTrouble | null {
     return this.playing ? this.run!.rules.trouble?.(ctx) ?? null : null;
+  }
+
+  /** The sky of the run; it stays while the result is shown. */
+  sky(ctx: RulesContext): SkyState | null {
+    return this.run?.rules.sky?.(ctx) ?? null;
   }
 
   markKmh(ctx: RulesContext): number | null {

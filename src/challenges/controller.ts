@@ -32,7 +32,7 @@ export interface ChallengeHost {
   /** Back to the player's own weather. */
   restoreWeather: () => void;
   backToLaunch: () => void;
-  /** Opens the way into a race against a friend. */
+  /** Leaves for the way into a race against a friend, on the first screen. */
   raceFriend: () => void;
   /** Pictures taken on this run, as addresses of images. */
   pictures: () => readonly string[];
@@ -147,6 +147,7 @@ export class ChallengeController {
 
   /** From the menu during a run, back to the page. */
   quit(): void {
+    if (this.match) return this.host.raceFriend();
     const r = this.run;
     if (r && !r.info.medals && !r.over) {
       // Leaving early is fine, and the pictures are kept

@@ -5,11 +5,8 @@ import { CHALLENGES, GROUPS, MEDAL_TOTAL, SOURCES } from '../challenges/registry
 import type { ChallengeStore } from '../challenges/store';
 import { MEDALS, type ChallengeId, type ChallengeInfo } from '../challenges/types';
 import type { StationData } from '../types';
-import { GROUP_DOT, GROUP_NAME, KeyTrap, MEDAL_FILL, MEDAL_NAME, medalDiscs, pictureOf } from './challengeKit';
+import { GROUP_DOT, GROUP_NAME, KeyTrap, LIGHT_FOCUS, MEDAL_FILL, MEDAL_NAME, TRIP_BTN_MAIN, TRIP_BTN_SUB, medalDiscs, pictureOf } from './challengeKit';
 
-const LIGHT_FOCUS = 'focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#08212b]';
-const TRIP_BTN_MAIN = `cursor-pointer rounded-[10px] bg-[#00696e] hover:bg-[#00585c] px-4 py-2.5 text-[17px] font-bold text-white transition disabled:cursor-not-allowed disabled:bg-[#e3eceb] disabled:text-[#3b5a62] ${LIGHT_FOCUS}`;
-const TRIP_BTN_SUB = `cursor-pointer rounded-[10px] bg-[#eef5f5] hover:bg-[#d5e4e4] px-4 py-2 text-[15px] font-bold text-[#08212b] transition ${LIGHT_FOCUS}`;
 const TRIP_PILL = `cursor-pointer rounded-[10px] border-2 border-[#a3bfbf] bg-white hover:border-[#00696e] px-3.5 py-1.5 text-sm font-bold text-[#08212b] transition ${LIGHT_FOCUS}`;
 
 export interface ChallengesPageCallbacks {

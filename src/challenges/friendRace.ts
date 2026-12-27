@@ -25,10 +25,12 @@ export interface FriendRaceHost {
   myTrain: () => number;
   rules: string[];
   startS: number;
+  /** Says on the first screen that a code cannot be right. */
+  wrongCode: (text: string) => void;
   /** The quiet view behind the cards. */
   openLobby: () => void;
   start: (rival: LiveRival, myTrain: number, friendTrain: number) => RaceRules;
-  /** Back to the challenges, with the race ended if one is on. */
+  /** Back to the first screen, with the race ended if one is on. */
   leave: () => void;
 }
 
@@ -50,8 +52,6 @@ export class FriendRace {
 
   constructor(container: HTMLElement, private readonly host: FriendRaceHost) {
     this.lobby = new RaceLobby(container, {
-      make: () => this.make(),
-      join: (typed) => this.join(typed),
       ready: (on) => this.link?.send({ k: 'ready', on }),
       leave: () => {
         this.close();
@@ -70,16 +70,17 @@ export class FriendRace {
     return this.link && this.green !== null ? (this.link.now() - this.green) / 1000 : 0;
   }
 
-  open(): void {
-    this.close();
+  /** Opens a room for a friend to come into. */
+  make(): void {
     this.host.openLobby();
-    this.lobby.show({ at: 'choose' });
+    this.hosting = 0;
+    this.connect(makeCode(), 'host');
   }
 
-  /** From a link. */
+  /** Goes into a friend's room, from a code or a link. */
   join(typed: string): void {
     const code = readCode(typed);
-    if (!code) return this.lobby.show({ at: 'choose', wrong: 'A code has five letters.' });
+    if (!code) return this.host.wrongCode('That link is not right. Ask for a new one');
     this.host.openLobby();
     this.connect(code, 'guest');
   }
@@ -91,11 +92,6 @@ export class FriendRace {
     this.lost = false;
     this.lobby.hide();
     if (location.hash.startsWith('#race=')) history.replaceState(null, '', location.pathname + location.search);
-  }
-
-  private make(): void {
-    this.hosting = 0;
-    this.connect(makeCode(), 'host');
   }
 
   private connect(code: string, as: 'host' | 'guest'): void {

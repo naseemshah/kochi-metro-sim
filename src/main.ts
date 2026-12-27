@@ -56,7 +56,7 @@ import { PHONE, PhoneStage, viewPoint, viewSize } from './phone';
 import { buildNorthRoad, loadNorthData } from './world/northRoad';
 import { buildPeriyar } from './world/periyar';
 import { kaniyampuzha } from './world/kaniyampuzha';
-import { LaunchOverlay } from './ui/launchOverlay';
+import { LaunchOverlay, properCase } from './ui/launchOverlay';
 import { SettingsDrawer } from './ui/settingsDrawer';
 import { MapModal } from './ui/mapModal';
 import { RouteCard, type RouteCardState } from './ui/routeCard';
@@ -80,6 +80,7 @@ import type { RulesContext, StoryShot } from './challenges/types';
 import { challenge } from './challenges/registry';
 import { reducedMotion } from './ui/challengeKit';
 import { DiwaliBar } from './ui/diwaliBar';
+import { multiplayerTab } from './ui/multiplayerTab';
 import { challengesTab, medalNote } from './ui/challengesTab';
 import { YardInterlocking, buildYardRoute, smooth01 } from './sim/yardRoute';
 import { buildYardExit, muttomCrossover } from './sim/yardExit';
@@ -1280,12 +1281,16 @@ async function bootstrap(): Promise<void> {
   const ghosts = new GhostBook();
   const raceStations = trips.between('MACE', 'VYTL')!.stations;
   const friendRace: FriendRace = new FriendRace(uiRoot, {
-    trains: trainsets.map((t) => t.name),
+    trains: trainsets.map((t) => properCase(t.name)),
     myTrain: () => trainsets.findIndex((t) => t.id === currentTrainset.id),
     rules: challenge('race').play!.briefing.rules,
     startS: raceStations[0].s,
     openLobby: () => challenges.openLobby('race'),
-    leave: () => challenges.openPage('race'),
+    leave: () => toMultiplayer(),
+    wrongCode: (text) => {
+      launch.showTab('multiplayer');
+      multiplayer.wrong(text);
+    },
     start: (rival, mine, friendTrain) => {
       const rules = new RaceRules(bendsOf(forwardSpline), null, ghosts, rival);
       raceWorld().setRival(trainsets[friendTrain] ?? currentTrainset);
@@ -1297,7 +1302,7 @@ async function bootstrap(): Promise<void> {
   });
   const challenges: ChallengeController = new ChallengeController(uiRoot, allStations, {
     world: { rescue: rescueTrack, blue: forwardSpline, stations: raceStations, ghosts },
-    raceFriend: () => friendRace.open(),
+    raceFriend: () => toMultiplayer(),
     openStage,
     stageShot,
     stageIdle: () => {
@@ -1365,6 +1370,13 @@ async function bootstrap(): Promise<void> {
     pictures: () => pictures,
   });
   launch.addTab(challengesTab(challenges.store.medalCount(), () => challenges.openPage()));
+  const multiplayer = multiplayerTab({ make: () => friendRace.make(), join: (code) => friendRace.join(code) });
+  launch.addTab(multiplayer.tab);
+  /** The first screen, open at the way into a race between friends. */
+  function toMultiplayer(): void {
+    challenges.leave();
+    launch.showTab('multiplayer', true);
+  }
 
   applyWeatherAll(currentWeather);
   sound.onCaption = (payload) => hud.showPaCaption(payload);

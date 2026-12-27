@@ -22,7 +22,8 @@ export interface SceneRig {
     leadPose: SplinePose,
     midPose: SplinePose,
     speedMs: number,
-    elapsedSec: number
+    /** Puts the camera at the driver's eye; used in cab mode. */
+    placeInCab: (camera: THREE.PerspectiveCamera) => void
   ) => void;
   resize: () => void;
   dispose: () => void;
@@ -536,35 +537,16 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     leadPose: SplinePose,
     midPose: SplinePose,
     speedMs: number,
-    elapsedSec: number
+    placeInCab: (camera: THREE.PerspectiveCamera) => void
   ): void {
     const modeChanged = mode !== currentCamMode;
     currentCamMode = mode;
     const smooth = Math.min(1, dt * 6.5);
 
     if (mode === 'cab') {
-      const eyeOffsetForward = -1.65;
-      const eyeOffsetUp = 2.68;
-      const sway = Math.sin(elapsedSec * 7.2) * Math.min(0.012, speedMs * 0.0005);
-      const targetPos = new THREE.Vector3(
-        leadPose.x + leadPose.tx * eyeOffsetForward + leadPose.rx * sway,
-        leadPose.y + eyeOffsetUp + Math.sin(elapsedSec * 5.4) * Math.min(0.008, speedMs * 0.0003),
-        leadPose.z + leadPose.tz * eyeOffsetForward
-      );
-      const lookDist = 52;
-      const targetLook = new THREE.Vector3(
-        leadPose.x + leadPose.tx * lookDist,
-        leadPose.y + 1.55 + leadPose.ty * lookDist,
-        leadPose.z + leadPose.tz * lookDist
-      );
-      camera.position.copy(targetPos);
-      camera.lookAt(targetLook);
-      if (Math.abs(camera.fov - 62) > 0.1) {
-        camera.fov = 62;
-        camera.updateProjectionMatrix();
-      }
-      camPos.copy(targetPos);
-      camLook.copy(targetLook);
+      placeInCab(camera);
+      camPos.copy(camera.position);
+      camera.getWorldDirection(camLook).multiplyScalar(52).add(camera.position);
       camInitialized = true;
       return;
     }

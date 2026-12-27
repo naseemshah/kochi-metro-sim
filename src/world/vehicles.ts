@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
+import { GeoBatch } from './geoKit';
 
 export type VehicleKind = 'hatchback' | 'sedan' | 'suv' | 'auto' | 'bus';
 
@@ -240,11 +241,42 @@ function makeCarChassis(profilePts: Array<[number, number]>, width: number): THR
   return geo;
 }
 
+const paintMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.18 });
+const lampsMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+
+/**
+ * A vehicle drawn as one painted mesh plus its lamps, shadow and headlight pool: four draw calls
+ * instead of about twenty-five. The wheels are part of the body, as nobody sees them turn from here.
+ */
+export function createProceduralVehicle(kind: VehicleKind, colorIndex: number): VehicleRig {
+  const parts = assembleVehicle(kind, colorIndex);
+  const shared = getVehicleAssets();
+  parts.group.updateMatrixWorld(true);
+  const paint = new GeoBatch();
+  const keep: THREE.Mesh[] = [];
+  parts.group.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (mesh.material === shared.shadowMat || mesh.material === shared.beamMat) {
+      keep.push(mesh);
+      return;
+    }
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    const lamp = mat.type === 'MeshBasicMaterial';
+    paint.add(lamp ? 'lamps' : 'paint', mesh.geometry, mesh.matrixWorld, mat.color.getHex());
+    if (![shared.wheelGeo, shared.rimGeo].includes(mesh.geometry as THREE.CylinderGeometry)) mesh.geometry.dispose();
+  });
+  const group = paint.build({ paint: paintMat, lamps: lampsMat }, ['lamps', 'paint']);
+  group.matrixAutoUpdate = true;
+  group.add(...keep);
+  return { group, wheels: [], wheelRadius: parts.wheelRadius, headlightBeam: parts.headlightBeam };
+}
+
 /**
  * Generates a realistic multi-part procedural vehicle suited for Kochi roads:
  * Hatchback, Sedan, SUV, iconic Kerala Auto-Rickshaw (3-wheeler), or KSRTC/Low-Floor City Bus!
  */
-export function createProceduralVehicle(kind: VehicleKind, colorIndex: number): VehicleRig {
+function assembleVehicle(kind: VehicleKind, colorIndex: number): VehicleRig {
   const assets = getVehicleAssets();
   const g = new THREE.Group();
   const wheels: THREE.Mesh[] = [];

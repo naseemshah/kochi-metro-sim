@@ -35,6 +35,8 @@ export interface LoadedGeoLayers {
   msBuildings: MsBuildingRecord[];
   sampleElevM: (x: number, z: number) => number;
   sampleLandCover: (x: number, z: number) => number;
+  /** Height of the drawn ground at a point `dist` metres from the metro line. */
+  groundHeight: (x: number, z: number, dist: number) => number;
   buildTerrainMesh: (spline: TrackSpline) => {
     mesh: THREE.Mesh;
     material: THREE.MeshStandardMaterial;
@@ -97,6 +99,14 @@ export async function loadGeoLayers(): Promise<LoadedGeoLayers | null> {
       const cx = Math.max(0, Math.min(meta.worldcover.cols - 1, Math.round(u)));
       const cy = Math.max(0, Math.min(meta.worldcover.rows - 1, Math.round(v)));
       return wc[cy * meta.worldcover.cols + cx];
+    };
+
+    const groundHeight = (x: number, z: number, dist: number): number => {
+      // Flat within 240 m of the line, so mapped roads and buildings sit flush; real hills beyond
+      const blend = Math.max(0, Math.min(1, (dist - 240) / 1150));
+      const smooth = blend * blend * (3 - 2 * blend);
+      const rawH = Math.max(0, sampleElevM(x, z) - 6.0);
+      return sampleLandCover(x, z) === 80 ? -0.18 : Math.min(140, rawH * 1.15) * smooth - 0.04;
     };
 
     const buildTerrainMesh = (spline: TrackSpline) => {
@@ -240,15 +250,7 @@ export async function loadGeoLayers(): Promise<LoadedGeoLayers | null> {
           if (d2 < minD2) minD2 = d2;
         }
         const dist = Math.sqrt(minD2);
-        // Smooth blend: 0m flat within ±240m of tracks (keeps OSM+MS buildings & roads seated flush!),
-        // rising organically to real Copernicus GLO-30 hills beyond ±240m..±1400m!
-        const blend = Math.max(0, Math.min(1, (dist - 240) / 1150));
-        const smooth = blend * blend * (3 - 2 * blend);
-        const rawH = Math.max(0, sampleElevM(vx, vz) - 6.0);
-        // Keep water flat at y = -0.18
-        const cls = sampleLandCover(vx, vz);
-        const y = cls === 80 ? -0.18 : Math.min(140, rawH * 1.15) * smooth - 0.04;
-        posAttr.setY(i, y);
+        posAttr.setY(i, groundHeight(vx, vz, dist));
       }
       geo.computeVertexNormals();
 
@@ -283,6 +285,7 @@ export async function loadGeoLayers(): Promise<LoadedGeoLayers | null> {
       msBuildings,
       sampleElevM,
       sampleLandCover,
+      groundHeight,
       buildTerrainMesh,
     };
   } catch {

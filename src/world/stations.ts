@@ -1,124 +1,309 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
+import type { ServiceState } from '../sim/service';
 import type { StationData, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
+import { TRAIN_CONSTANTS } from '../sim/physics';
+import { DOOR_OFFSETS_M, PLATFORM_TOP_M, PLATFORM_WIDTH_M, platformEdgeAt, platformZone } from './corridor';
+import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, ribbonSteps, seededRandom, type Profile } from './geoKit';
+import { buildPassengers, type PassengerSystem } from './passengers';
+import { EXIT_LANE_HALF_M, QUEUE_M, YELLOW_LINE_M } from './platformRules';
 
 export interface StationsSystem {
   group: THREE.Group;
   setWeather: (mode: WeatherMode) => void;
-  updateLights: (trainS: number, weather: WeatherMode) => void;
-  updatePassengers: (elapsedSec: number, doorsOpen: boolean, trainS: number) => void;
+  updateLights: (worldS: number, weather: WeatherMode) => void;
+  loadPassengers: () => Promise<void>;
+  /** People for the inside of the trains, once loaded. */
+  riders: PassengerSystem['riders'];
+  updatePassengers: (
+    dt: number,
+    elapsedSec: number,
+    doorProgress: number,
+    worldS: number,
+    reversed: boolean,
+    eye: THREE.Vector3,
+    service: ServiceState
+  ) => void;
   dispose: () => void;
 }
 
-/** Deterministic PRNG per station so passenger layouts & outfits look naturally varied. */
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+/** Polished pale blue-grey granite in large slabs with hairline joints. */
+function makeGraniteTexture(): THREE.CanvasTexture {
+  return canvasTexture(512, 512, (ctx) => {
+    const r = seededRandom(11);
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 2; x++) {
+        const v = 146 + Math.floor(r() * 18);
+        ctx.fillStyle = `rgb(${v - 8},${v + 2},${v + 10})`;
+        ctx.fillRect(x * 256, y * 128, 256, 128);
+      }
+    }
+    for (let i = 0; i < 6000; i++) {
+      const v = r() < 0.5 ? 105 + r() * 40 : 175 + r() * 50;
+      ctx.fillStyle = `rgba(${v - 6},${v},${v + 6},0.22)`;
+      ctx.fillRect(r() * 512, r() * 512, 1 + r() * 2, 1 + r() * 2);
+    }
+    ctx.fillStyle = 'rgba(58,68,78,0.65)';
+    for (let i = 0; i < 4; i++) ctx.fillRect(0, i * 128, 512, 1.5);
+    for (let i = 0; i < 2; i++) ctx.fillRect(i * 256, 0, 1.5, 512);
+  }, true);
 }
 
-/** Vitrified tile grid texture for Kochi Metro elevated platforms + subtle wear. */
-function makePlatformTileTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#d3d7d9';
-  ctx.fillRect(0, 0, size, size);
+/** The yellow line with its request painted along it, repeating every 3.2 m. */
+function makeLineTexture(): THREE.CanvasTexture {
+  return canvasTexture(64, 1280, (ctx) => {
+    ctx.fillStyle = '#efc42f';
+    ctx.fillRect(0, 0, 64, 1280);
+    ctx.fillStyle = '#3a3420';
+    ctx.font = '600 40px Inter, Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.translate(32, 640);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText('Please stand behind the yellow line', 0, 2, 900);
+  }, true);
+}
 
-  const step = 64;
-  for (let y = 0; y < size; y += step) {
-    for (let x = 0; x < size; x += step) {
-      const shade = 205 + (((x * 7 + y * 13) >> 4) % 14);
-      ctx.fillStyle = `rgb(${shade},${shade + 2},${shade + 4})`;
-      ctx.fillRect(x + 1, y + 1, step - 2, step - 2);
+/** Floor marking at a door, in metres: width along the platform and depth behind the yellow line. */
+const MARK = { w: 4.0, d: 1.04 };
+
+/** Queue here at the sides, come out through the middle. The top of the image is away from the train. */
+function makeDoorMarkTexture(): THREE.CanvasTexture {
+  const k = 256;
+  return canvasTexture(MARK.w * k, Math.round(MARK.d * k), (ctx) => {
+    ctx.scale(k, k);
+    ctx.lineCap = 'butt';
+    for (const side of [-1, 1]) {
+      const x = (v: number) => MARK.w / 2 + side * v;
+      // Out from the yellow line beside the door, then bending away along the platform
+      ctx.strokeStyle = side === 1 ? '#f39a1e' : '#efc42f';
+      ctx.lineWidth = 0.085;
+      ctx.beginPath();
+      ctx.moveTo(x(EXIT_LANE_HALF_M), MARK.d);
+      ctx.lineTo(x(EXIT_LANE_HALF_M), 0.36);
+      ctx.quadraticCurveTo(x(EXIT_LANE_HALF_M), 0.06, x(EXIT_LANE_HALF_M + 0.42), 0.06);
+      ctx.lineTo(x(MARK.w / 2), 0.06);
+      ctx.stroke();
+      // Two people waiting, heads towards the door
+      ctx.strokeStyle = '#4b3f6b';
+      ctx.lineWidth = 0.05;
+      for (const y of [0.34, 0.78]) {
+        ctx.beginPath();
+        ctx.arc(x(QUEUE_M - 0.12), y, 0.095, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        const mid = side === 1 ? Math.PI : 0;
+        ctx.arc(x(QUEUE_M + 0.2), y, 0.185, mid - 1.45, mid + 1.45);
+        ctx.stroke();
+      }
+    }
+    // Double arrow out of the train
+    ctx.strokeStyle = '#4b3f6b';
+    ctx.lineWidth = 0.1;
+    ctx.lineJoin = 'miter';
+    for (const y of [0.3, 0.52]) {
+      ctx.beginPath();
+      ctx.moveTo(MARK.w / 2 - 0.3, y + 0.24);
+      ctx.lineTo(MARK.w / 2, y);
+      ctx.lineTo(MARK.w / 2 + 0.3, y + 0.24);
+      ctx.stroke();
+    }
+  });
+}
+
+/** Flamed grey granite along the edge, outside the yellow line. */
+function makeCopingTexture(): THREE.CanvasTexture {
+  return canvasTexture(256, 256, (ctx) => {
+    const r = seededRandom(12);
+    ctx.fillStyle = '#9aa5ad';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 6000; i++) {
+      const v = 100 + r() * 110;
+      ctx.fillStyle = `rgba(${v},${v + 4},${v + 8},0.3)`;
+      ctx.fillRect(r() * 256, r() * 256, 1.6, 1.6);
+    }
+    ctx.fillStyle = 'rgba(60,68,74,0.6)';
+    ctx.fillRect(0, 0, 256, 2);
+  }, true);
+}
+
+/** A potted areca palm: arching fronds with paired leaflets, base at the origin. */
+function makePottedPalm(): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const idx: number[] = [];
+  const r = seededRandom(77);
+  const quad = (a: THREE.Vector3, b: THREE.Vector3, tip: THREE.Vector3, w: THREE.Vector3) => {
+    const n = b.clone().sub(a).cross(w).normalize();
+    if (n.y < 0) n.negate();
+    const i = pos.length / 3;
+    for (const v of [a, b.clone().add(w), tip, b.clone().sub(w)]) {
+      pos.push(v.x, v.y, v.z);
+      nor.push(n.x * 0.6, n.y * 0.6 + 0.5, n.z * 0.6);
+    }
+    idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+  };
+  for (let f = 0; f < 13; f++) {
+    const yaw = f * 2.4 + r() * 0.5;
+    const out = new THREE.Vector3(Math.cos(yaw), 0, Math.sin(yaw));
+    const across = new THREE.Vector3(-out.z, 0, out.x);
+    const reach = 0.45 + r() * 0.5;
+    const high = 0.75 + r() * 0.75;
+    const at0 = (t: number) => out.clone().multiplyScalar(reach * t * t + 0.04).setY(high * (1.25 * t - 0.42 * t * t * t));
+    for (let k = 1; k < 7; k++) {
+      quad(at0((k - 1) / 6), at0((k - 0.5) / 6), at0(k / 6), across.clone().multiplyScalar(0.006));
+    }
+    for (let k = 3; k <= 16; k++) {
+      const t = k / 16;
+      const a = at0(t);
+      const len = 0.3 * Math.sin(Math.PI * (0.18 + t * 0.72));
+      for (const e of [1, -1]) {
+        const d = across.clone().multiplyScalar(e).addScaledVector(out, 0.75).setY(0.12).normalize();
+        const tip = a.clone().addScaledVector(d, len).add(new THREE.Vector3(0, -len * 0.35, 0));
+        quad(a, a.clone().addScaledVector(d, len * 0.45), tip, out.clone().multiplyScalar(0.012));
+      }
     }
   }
-  ctx.strokeStyle = 'rgba(110,120,126,0.35)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i <= size; i += step) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, size);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(size, i);
-    ctx.stroke();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1.8, 22);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
 }
 
-/** White corrugated standing-seam interior soffit with structural purlins for the arched canopy. */
-function makeCanopySoffitTexture(): THREE.CanvasTexture {
-  const w = 256;
-  const h = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#f2f6f8';
-  ctx.fillRect(0, 0, w, h);
-
-  // Fine longitudinal roof ribs
-  for (let x = 0; x < w; x += 8) {
-    ctx.fillStyle = x % 16 === 0 ? 'rgba(148,163,184,0.32)' : 'rgba(255,255,255,0.6)';
-    ctx.fillRect(x, 0, 2, h);
-  }
-  // Cross panel joints
-  ctx.fillStyle = 'rgba(100,116,139,0.22)';
-  for (let y = 0; y < h; y += 64) {
-    ctx.fillRect(0, y, w, 3);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(8, 12);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+/** Cream guiding-path tiles with raised bars. One tile is 0.3 m. */
+function makeTactileTexture(): THREE.CanvasTexture {
+  return canvasTexture(128, 128, (ctx) => {
+    ctx.fillStyle = '#d9c48e';
+    ctx.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = 'rgba(110,88,40,0.45)';
+      ctx.fillRect(12 + i * 30, 8, 16, 112);
+      ctx.fillStyle = '#ead9a8';
+      ctx.fillRect(12 + i * 30, 8, 12, 110);
+    }
+    ctx.strokeStyle = 'rgba(100,84,46,0.5)';
+    ctx.strokeRect(0, 0, 128, 128);
+  }, true);
 }
 
-/** Solar PV panel grid texture for Kochi Metro's famous solar-powered roofs! */
-function makeSolarPanelTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#0f2547';
-  ctx.fillRect(0, 0, 256, 128);
-  ctx.strokeStyle = '#93c5fd';
-  ctx.lineWidth = 2;
-  for (let x = 0; x <= 256; x += 32) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, 128);
-    ctx.stroke();
-  }
-  for (let y = 0; y <= 128; y += 32) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(256, y);
-    ctx.stroke();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 14);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+/** Parapet: grey stone panels in black frames. One tile is 1.5 m of wall, floor to capping. */
+function makeCladdingTexture(): THREE.CanvasTexture {
+  return canvasTexture(256, 256, (ctx) => {
+    const r = seededRandom(23);
+    ctx.fillStyle = '#17191c';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#a3adb5';
+    ctx.fillRect(12, 22, 232, 206);
+    for (let i = 0; i < 2600; i++) {
+      ctx.fillStyle = r() < 0.5 ? 'rgba(70,80,90,0.16)' : 'rgba(225,232,238,0.2)';
+      ctx.fillRect(12 + r() * 230, 22 + r() * 204, 2, 2);
+    }
+    ctx.fillStyle = 'rgba(40,46,52,0.7)';
+    ctx.fillRect(127, 22, 2, 206);
+  }, true);
+}
+
+/** White aluminium louvres above the parapet. */
+function makeLouvreTexture(): THREE.CanvasTexture {
+  return canvasTexture(64, 128, (ctx) => {
+    ctx.fillStyle = '#e6ebec';
+    ctx.fillRect(0, 0, 64, 128);
+    for (let y = 0; y < 128; y += 16) {
+      const g = ctx.createLinearGradient(0, y, 0, y + 16);
+      g.addColorStop(0, 'rgba(96,112,120,0.75)');
+      g.addColorStop(0.3, 'rgba(160,174,180,0.35)');
+      g.addColorStop(0.9, 'rgba(255,255,255,0.5)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, y, 64, 16);
+    }
+  }, true);
+}
+
+/** Painted profiled sheeting: roller shutters and the upper walls. */
+function makeSheetTexture(): THREE.CanvasTexture {
+  return canvasTexture(64, 128, (ctx) => {
+    ctx.fillStyle = '#c3c8c6';
+    ctx.fillRect(0, 0, 64, 128);
+    for (let y = 0; y < 128; y += 16) {
+      ctx.fillStyle = 'rgba(70,80,80,0.42)';
+      ctx.fillRect(0, y, 64, 3);
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.fillRect(0, y + 4, 64, 3);
+    }
+  }, true);
+}
+
+/** One roof bay from eave to eave: corrugated grey sheet with translucent skylight sheets. */
+function makeRoofTextures(): { map: THREE.CanvasTexture; glow: THREE.CanvasTexture } {
+  const lights: Array<[number, number, number, number]> = [
+    [70, 84, 250, 88], [390, 84, 250, 88], [710, 84, 250, 88],
+  ];
+  const map = canvasTexture(1024, 256, (ctx) => {
+    ctx.fillStyle = '#8f9894';
+    ctx.fillRect(0, 0, 1024, 256);
+    for (let y = 0; y < 256; y += 8) {
+      ctx.fillStyle = 'rgba(52,62,60,0.45)';
+      ctx.fillRect(0, y, 1024, 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(0, y + 4, 1024, 2);
+    }
+    for (const [x, y, w, h] of lights) {
+      ctx.fillStyle = '#eef6f6';
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = 'rgba(120,140,140,0.35)';
+      for (let k = 0; k < h; k += 8) ctx.fillRect(x, y + k, w, 1.5);
+    }
+  }, true);
+  const glow = canvasTexture(1024, 256, (ctx) => {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, 1024, 256);
+    ctx.fillStyle = '#fff';
+    for (const [x, y, w, h] of lights) ctx.fillRect(x, y, w, h);
+  }, true);
+  return { map, glow };
+}
+
+function makeSolarTexture(): THREE.CanvasTexture {
+  return canvasTexture(128, 128, (ctx) => {
+    ctx.fillStyle = '#c4ccd0';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = '#10233f';
+    ctx.fillRect(4, 4, 120, 120);
+    ctx.strokeStyle = 'rgba(140,170,205,0.45)';
+    for (let i = 24; i < 124; i += 20) {
+      ctx.beginPath();
+      ctx.moveTo(i, 4);
+      ctx.lineTo(i, 124);
+      ctx.moveTo(4, i);
+      ctx.lineTo(124, i);
+      ctx.stroke();
+    }
+  }, true);
+}
+
+/** White aluminium composite panels on the concourse. One tile is 1.5 m. */
+function makePanelTexture(): THREE.CanvasTexture {
+  return canvasTexture(128, 128, (ctx) => {
+    ctx.fillStyle = '#dfe3e3';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = 'rgba(90,100,104,0.65)';
+    ctx.fillRect(0, 0, 2, 128);
+    ctx.fillRect(0, 0, 128, 2);
+  }, true);
+}
+
+function makeStairTexture(): THREE.CanvasTexture {
+  return canvasTexture(64, 256, (ctx) => {
+    for (let i = 0; i < 16; i++) {
+      const v = 70 - i * 3.4;
+      ctx.fillStyle = `rgb(${v},${v + 2},${v + 3})`;
+      ctx.fillRect(0, i * 16, 64, 16);
+      ctx.fillStyle = i < 9 ? 'rgba(236,200,60,0.75)' : 'rgba(150,130,60,0.4)';
+      ctx.fillRect(0, i * 16, 64, 2);
+    }
+  });
 }
 
 /** Lush vertical garden foliage texture wrapping Kochi Metro concrete station piers! */
@@ -129,7 +314,7 @@ function makeVerticalGardenTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = '#1f4d2e';
   ctx.fillRect(0, 0, 128, 256);
-  const rand = mulberry32(321);
+  const rand = seededRandom(321);
   const greens = ['#266639', '#388e3c', '#4caf50', '#1b5e20', '#66bb6a', '#2e7d32'];
   for (let i = 0; i < 420; i++) {
     ctx.fillStyle = greens[Math.floor(rand() * greens.length)];
@@ -149,1006 +334,673 @@ function makeVerticalGardenTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Crisp original bilingual fascia & hanging platform nameboard (English + Malayalam, turquoise + lemon accent). */
-function makeStationSignTexture(station: StationData): THREE.CanvasTexture {
-  const w = 512;
-  const h = 152;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#082f36';
-  ctx.fillRect(0, 0, w, h);
+/** Regions of the per-station sign sheet, in pixels. */
+const SHEET = { w: 1024, h: 768 };
+const REGION = {
+  wall: [0, 0, 1024, 200],
+  pid1: [0, 200, 640, 130],
+  pid2: [0, 330, 640, 130],
+  board: [640, 200, 330, 200],
+  noEntry: [640, 400, 250, 100],
+  clock: [640, 500, 230, 80],
+  stop: [890, 400, 110, 130],
+  plat1: [0, 460, 150, 270],
+  plat2: [150, 460, 150, 270],
+  hood: [300, 460, 340, 60],
+  flag1: [300, 520, 60, 110],
+  flag2: [360, 520, 60, 110],
+} as const;
 
-  // Kochi Metro signature turquoise + lemon-yellow accent bars (original styling, no KMRL logo)
-  ctx.fillStyle = '#00a8a8';
-  ctx.fillRect(0, 0, w, 12);
-  ctx.fillStyle = '#facc15';
-  ctx.fillRect(0, h - 10, w, 10);
+const NAVY = '#171f52';
+const LIME = '#a5c728';
 
-  // Code badge
-  ctx.fillStyle = '#00a8a8';
-  ctx.beginPath();
-  ctx.roundRect(16, 36, 88, 76, 12);
-  ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '800 27px Inter, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(station.code, 60, 74);
+function makeSignSheet(st: StationData, ends: { up: StationData; down: StationData }): THREE.CanvasTexture {
+  return canvasTexture(SHEET.w, SHEET.h, (ctx) => {
+    const font = (px: number, w = 700) =>
+      `${w} ${px}px Inter, "Noto Sans Malayalam", "Malayalam Sangam MN", "Noto Sans Devanagari", sans-serif`;
+    const text = (t: string, x: number, y: number, px: number, max: number, w = 700) => {
+      ctx.font = font(px, w);
+      const k = Math.min(1, max / ctx.measureText(t).width);
+      ctx.font = font(px * k, w);
+      ctx.fillText(t, x, y);
+    };
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    // Name on the outside of the building
+    ctx.fillStyle = '#f4f6f4';
+    ctx.fillRect(0, 0, 1024, 200);
+    ctx.fillStyle = '#0b8c8c';
+    ctx.fillRect(0, 0, 1024, 16);
+    ctx.fillStyle = '#12343a';
+    text(st.name, 512, 72, 84, 960, 800);
+    text(`${st.nameMl}   ${st.nameHi}`, 512, 154, 50, 960);
 
-  // English + Malayalam names
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#ffffff';
-  const enSize = station.name.length > 18 ? 30 : station.name.length > 13 ? 35 : 41;
-  ctx.font = `800 ${enSize}px Inter, sans-serif`;
-  ctx.fillText(station.name, 122, 62, w - 138);
+    // LED train describers: amber dots on black, one per direction
+    const led = (y: number, dest: StationData, mins: string) => {
+      ctx.fillStyle = '#0b0c0e';
+      ctx.fillRect(0, y, 640, 130);
+      ctx.fillStyle = '#ffa526';
+      ctx.shadowColor = '#ff8a00';
+      ctx.shadowBlur = 5;
+      const ends0 = dest.index === st.index;
+      ctx.textAlign = 'left';
+      text(ends0 ? 'Train terminates here' : dest.name, 22, y + 42, 42, ends0 ? 590 : 450, 600);
+      text(ends0 ? 'ട്രെയിൻ ഇവിടെ അവസാനിപ്പിക്കുന്നു' : dest.nameMl, 22, y + 94, 38, ends0 ? 590 : 450, 600);
+      if (!ends0) {
+        ctx.textAlign = 'right';
+        text(mins, 618, y + 42, 42, 150, 600);
+        text(String(Number(mins) + 7), 618, y + 94, 42, 150, 600);
+      }
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(8,8,10,0.55)';
+      for (let x = 0; x < 640; x += 4) ctx.fillRect(x, y, 1.3, 130);
+      for (let k = 0; k < 130; k += 4) ctx.fillRect(0, y + k, 640, 1.3);
+      ctx.textAlign = 'center';
+    };
+    led(200, ends.up, '2');
+    led(330, ends.down, '5');
 
-  ctx.fillStyle = '#99f6e4';
-  ctx.font = '700 27px "Noto Sans Malayalam", Inter, sans-serif';
-  ctx.fillText(station.nameMl, 122, 108, w - 138);
+    // Navy name board on posts
+    ctx.fillStyle = NAVY;
+    ctx.fillRect(640, 200, 330, 200);
+    ctx.fillStyle = '#3f7fd0';
+    ctx.fillRect(640, 382, 330, 18);
+    ctx.fillStyle = '#fff';
+    text(st.nameMl, 805, 238, 44, 300);
+    text(st.name, 805, 292, 44, 300, 800);
+    text(st.nameHi, 805, 346, 40, 300);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
+    // Red plate at the platform ends
+    ctx.fillStyle = '#d3242b';
+    ctx.fillRect(640, 400, 250, 100);
+    ctx.fillStyle = '#fff';
+    text('പ്രവേശനം ഇല്ല', 765, 419, 24, 230);
+    text('No entry beyond this point', 765, 450, 24, 230, 800);
+    text('प्रवेश निषेध', 765, 480, 24, 230);
 
-/** Platform hanging PID (Passenger Information Display) showing next train ETA. */
-function makePidTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 80;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#0b1220';
-  ctx.fillRect(0, 0, 256, 80);
-  ctx.strokeStyle = '#00a8a8';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(2, 2, 252, 76);
-  ctx.fillStyle = '#fde047';
-  ctx.font = '700 20px Inter, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('NEXT TRAIN  01 MIN', 14, 34);
-  ctx.fillStyle = '#7dd3fc';
-  ctx.font = '600 17px Inter, sans-serif';
-  ctx.fillText('ALVA ⇄ TRPT · 3C', 14, 62);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
+    // Digital clock
+    ctx.fillStyle = '#0b0c0e';
+    ctx.fillRect(640, 500, 230, 80);
+    ctx.fillStyle = '#ff2b20';
+    ctx.shadowColor = '#ff2b20';
+    ctx.shadowBlur = 8;
+    ctx.font = '800 62px ui-monospace, Menlo, monospace';
+    ctx.fillText('10:24', 755, 543);
+    ctx.shadowBlur = 0;
 
-function makeStopMarkerTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 180;
-  canvas.height = 216;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#f5c518';
-  ctx.fillRect(0, 0, 180, 216);
-  ctx.lineWidth = 10;
-  ctx.strokeStyle = '#111827';
-  ctx.strokeRect(5, 5, 170, 206);
-  ctx.fillStyle = '#0f172a';
-  ctx.font = '900 108px Inter, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('3C', 90, 90);
-  ctx.font = '900 44px Inter, sans-serif';
-  ctx.fillText('STOP', 90, 166);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
+    // Stop board for three-car trains
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(890, 400, 110, 130);
+    ctx.fillStyle = '#f5c518';
+    ctx.fillRect(896, 406, 98, 118);
+    ctx.fillStyle = '#111827';
+    text('3C', 945, 446, 52, 90, 900);
+    text('STOP', 945, 494, 26, 90, 900);
 
-interface PassengerGeos {
-  head: THREE.BufferGeometry;
-  hairShort: THREE.BufferGeometry;
-  hairLong: THREE.BufferGeometry;
-  bun: THREE.BufferGeometry;
-  neck: THREE.BufferGeometry;
-  torsoUpper: THREE.BufferGeometry;
-  waist: THREE.BufferGeometry;
-  shoulder: THREE.BufferGeometry;
-  thigh: THREE.BufferGeometry;
-  calf: THREE.BufferGeometry;
-  shoe: THREE.BufferGeometry;
-  upperArm: THREE.BufferGeometry;
-  foreArm: THREE.BufferGeometry;
-  hand: THREE.BufferGeometry;
-  sareeSkirt: THREE.BufferGeometry;
-  pallu: THREE.BufferGeometry;
-  bag: THREE.BufferGeometry;
-  phone: THREE.BufferGeometry;
-  shadow: THREE.BufferGeometry;
-}
-
-interface AnimatedPassenger {
-  root: THREE.Group;
-  stationS: number;
-  baseX: number;
-  side: -1 | 1;
-  phase: number;
-  strideSpeed: number;
-  leftLegPivot: THREE.Group;
-  rightLegPivot: THREE.Group;
-  rightArmPivot: THREE.Group;
-  stepRange: number;
-}
-
-/**
- * Builds a lifelike, naturally proportioned commuter figure with:
- * - Tapered organic limbs (shoulders, elbows, thighs, calves, shoes, neck, head, varied hairstyles)
- * - Authentic Kerala commuter attire (saree + draped pallu, kurta/churidar, shirts + jeans, tees + backpack)
- * - Soft grounded contact shadow disc so every commuter feels physically anchored on the platform
- * - Varied natural poses (walking stride, looking down the track, holding phone/bag) + live sway/boarding animation
- */
-const faceMatCache = new Map<string, THREE.MeshStandardMaterial>();
-
-function getFaceMat(skinHex: number, isFemale: boolean): THREE.MeshStandardMaterial {
-  const faceKey = `face_${skinHex.toString(16)}_${isFemale ? 'f' : 'm'}`;
-  let faceMat = faceMatCache.get(faceKey);
-  if (faceMat) return faceMat;
-
-  const fc = document.createElement('canvas');
-  fc.width = 128;
-  fc.height = 128;
-  const fctx = fc.getContext('2d')!;
-  fctx.fillStyle = '#' + skinHex.toString(16).padStart(6, '0');
-  fctx.fillRect(0, 0, 128, 128);
-
-  const fGrad = fctx.createRadialGradient(64, 58, 10, 64, 64, 58);
-  fGrad.addColorStop(0, 'rgba(255, 224, 198, 0.28)');
-  fGrad.addColorStop(0.65, 'rgba(0, 0, 0, 0)');
-  fGrad.addColorStop(1, 'rgba(42, 22, 12, 0.24)');
-  fctx.fillStyle = fGrad;
-  fctx.fillRect(0, 0, 128, 128);
-
-  fctx.fillStyle = isFemale ? 'rgba(185, 72, 72, 0.18)' : 'rgba(165, 78, 62, 0.12)';
-  fctx.beginPath();
-  fctx.ellipse(46, 70, 9, 5, 0, 0, Math.PI * 2);
-  fctx.ellipse(82, 70, 9, 5, 0, 0, Math.PI * 2);
-  fctx.fill();
-
-  fctx.strokeStyle = '#1d1612';
-  fctx.lineWidth = isFemale ? 2.4 : 3.2;
-  fctx.lineCap = 'round';
-  fctx.beginPath();
-  fctx.moveTo(42, 50);
-  fctx.quadraticCurveTo(50, 46, 58, 49);
-  fctx.moveTo(70, 49);
-  fctx.quadraticCurveTo(78, 46, 86, 50);
-  fctx.stroke();
-
-  for (const ex of [50, 78]) {
-    fctx.fillStyle = '#f8f5f0';
-    fctx.beginPath();
-    fctx.ellipse(ex, 57, 6.2, 3.8, 0, 0, Math.PI * 2);
-    fctx.fill();
-    fctx.fillStyle = '#1c120d';
-    fctx.beginPath();
-    fctx.arc(ex, 57, 3.2, 0, Math.PI * 2);
-    fctx.fill();
-    fctx.fillStyle = '#ffffff';
-    fctx.beginPath();
-    fctx.arc(ex + 1.1, 55.9, 1.0, 0, Math.PI * 2);
-    fctx.fill();
-  }
-
-  fctx.strokeStyle = 'rgba(255, 232, 210, 0.34)';
-  fctx.lineWidth = 2.0;
-  fctx.beginPath();
-  fctx.moveTo(64, 54);
-  fctx.lineTo(64, 68);
-  fctx.stroke();
-  fctx.fillStyle = 'rgba(48, 24, 14, 0.42)';
-  fctx.beginPath();
-  fctx.ellipse(61, 70.5, 2.1, 1.4, 0, 0, Math.PI * 2);
-  fctx.ellipse(67, 70.5, 2.1, 1.4, 0, 0, Math.PI * 2);
-  fctx.fill();
-
-  fctx.strokeStyle = isFemale ? '#9b3c46' : '#7b3a34';
-  fctx.lineWidth = isFemale ? 3.2 : 2.6;
-  fctx.beginPath();
-  fctx.moveTo(55, 79);
-  fctx.quadraticCurveTo(64, 84.5, 73, 79);
-  fctx.stroke();
-
-  if (isFemale) {
-    fctx.fillStyle = '#b91c1c';
-    fctx.beginPath();
-    fctx.arc(64, 46, 1.6, 0, Math.PI * 2);
-    fctx.fill();
-  }
-
-  const fTex = new THREE.CanvasTexture(fc);
-  fTex.colorSpace = THREE.SRGBColorSpace;
-  faceMat = new THREE.MeshStandardMaterial({ map: fTex, roughness: 0.65, metalness: 0.02 });
-  faceMatCache.set(faceKey, faceMat);
-  return faceMat;
-}
-
-function buildPassenger(
-  rand: () => number,
-  g: PassengerGeos,
-  getMat: (hex: number, rough?: number) => THREE.MeshStandardMaterial,
-  shadowMat: THREE.MeshBasicMaterial,
-  baseX: number,
-  side: -1 | 1,
-  stationS: number
-): AnimatedPassenger {
-  const p = new THREE.Group();
-
-  const skinTones = [0x9c6238, 0xb27345, 0x87512b, 0xc78959, 0x734422];
-  const topPalette = [
-    0xf4f6f8, // crisp white shirt
-    0x1d4ed8, // royal blue shirt
-    0x0f766e, // deep teal kurta
-    0xbe123c, // crimson saree/top
-    0xd97706, // mustard/ochre
-    0x1f2937, // charcoal polo
-    0x6d28d9, // plum churidar
-    0x15803d, // emerald green
-    0xbe185d, // magenta
-    0x334155, // slate jacket
-    0xe0f2fe, // sky cotton
-  ];
-  const palluPalette = [0xfde68a, 0xf59e0b, 0xfbcfe8, 0x99f6e4, 0xfed7aa, 0xfca5a5];
-  const pantPalette = [0x1e293b, 0x334155, 0x1e40af, 0x374151, 0x44403c, 0x27272a];
-  const hairPalette = [0x14110f, 0x1c1714, 0x0f0d0c];
-
-  const skinMat = getMat(skinTones[Math.floor(rand() * skinTones.length)], 0.65);
-  const hairMat = getMat(hairPalette[Math.floor(rand() * hairPalette.length)], 0.85);
-  const topColor = topPalette[Math.floor(rand() * topPalette.length)];
-  const topMat = getMat(topColor, 0.82);
-  const botMat = getMat(pantPalette[Math.floor(rand() * pantPalette.length)], 0.86);
-  const shoeMat = getMat(rand() < 0.35 ? 0x3f2e21 : 0x18181b, 0.55);
-
-  const isFemale = rand() < 0.44;
-  const wearsSaree = isFemale && rand() < 0.55;
-  const hasBackpack = !wearsSaree && rand() < 0.52;
-  const holdingPhone = rand() < 0.34;
-  const isWalking = rand() < 0.4;
-  const heightScale = (isFemale ? 0.91 : 0.98) + rand() * 0.1;
-
-  // Grounded contact shadow disc right under the shoes
-  const shadow = new THREE.Mesh(g.shadow, shadowMat);
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.015;
-  p.add(shadow);
-
-  // Articulated Left & Right Legs (hip pivot at y = 0.82)
-  const leftLegPivot = new THREE.Group();
-  leftLegPivot.position.set(-0.088, 0.82, 0);
-  const rightLegPivot = new THREE.Group();
-  rightLegPivot.position.set(0.088, 0.82, 0);
-
-  for (const pivot of [leftLegPivot, rightLegPivot]) {
-    const legMat = wearsSaree ? skinMat : botMat;
-    const thigh = new THREE.Mesh(g.thigh, legMat);
-    thigh.position.set(0, -0.2, 0);
-    const calf = new THREE.Mesh(g.calf, legMat);
-    calf.position.set(0, -0.56, 0);
-    const shoe = new THREE.Mesh(g.shoe, shoeMat);
-    shoe.position.set(0, -0.785, 0.045);
-    pivot.add(thigh, calf, shoe);
-    p.add(pivot);
-  }
-
-  // Slight natural standing or walking stride
-  if (isWalking) {
-    leftLegPivot.rotation.x = 0.18;
-    rightLegPivot.rotation.x = -0.18;
-  } else {
-    leftLegPivot.rotation.x = 0.03;
-    rightLegPivot.rotation.x = -0.02;
-    leftLegPivot.rotation.z = -0.02;
-    rightLegPivot.rotation.z = 0.02;
-  }
-
-  // Saree / long pleated skirt wrap
-  if (wearsSaree) {
-    const skirt = new THREE.Mesh(g.sareeSkirt, topMat);
-    skirt.position.set(0, 0.45, 0);
-    p.add(skirt);
-  }
-
-  // Tapered organic waist + chest/shoulders
-  const waist = new THREE.Mesh(g.waist, wearsSaree ? topMat : botMat);
-  waist.position.set(0, 0.88, 0);
-  p.add(waist);
-
-  const torso = new THREE.Mesh(g.torsoUpper, topMat);
-  torso.position.set(0, 1.15, 0);
-  p.add(torso);
-
-  // Rounded shoulder caps for organic human silhouette (zero Minecraft blockiness!)
-  for (const sx of [-0.185, 0.185]) {
-    const sh = new THREE.Mesh(g.shoulder, topMat);
-    sh.position.set(sx, 1.32, 0);
-    p.add(sh);
-  }
-
-  // Saree diagonal contrast pallu drape across shoulder
-  if (wearsSaree) {
-    const palluMat = getMat(palluPalette[Math.floor(rand() * palluPalette.length)], 0.78);
-    const pallu = new THREE.Mesh(g.pallu, palluMat);
-    pallu.position.set(-0.04, 1.18, 0.095);
-    pallu.rotation.z = 0.56;
-    p.add(pallu);
-  }
-
-  // Articulated Arms (left arm relaxed, right arm may hold phone or swing naturally)
-  const leftArmPivot = new THREE.Group();
-  leftArmPivot.position.set(-0.205, 1.31, 0);
-  const rightArmPivot = new THREE.Group();
-  rightArmPivot.position.set(0.205, 1.31, 0);
-
-  for (const [idx, armP] of [leftArmPivot, rightArmPivot].entries()) {
-    const upper = new THREE.Mesh(g.upperArm, topMat);
-    upper.position.set(0, -0.14, 0);
-    const forearm = new THREE.Mesh(g.foreArm, skinMat);
-    forearm.position.set(0, -0.37, idx === 1 && holdingPhone ? 0.11 : 0.02);
-    if (idx === 1 && holdingPhone) forearm.rotation.x = -1.15;
-    const hand = new THREE.Mesh(g.hand, skinMat);
-    hand.position.set(0, idx === 1 && holdingPhone ? -0.35 : -0.5, idx === 1 && holdingPhone ? 0.22 : 0.03);
-    armP.add(upper, forearm, hand);
-    if (idx === 1 && holdingPhone) {
-      const phone = new THREE.Mesh(g.phone, getMat(0x090d12, 0.2));
-      phone.position.set(0, -0.34, 0.26);
-      phone.rotation.x = -0.45;
-      armP.add(phone);
+    // Hanging platform numbers: navy with a lime shoulder and a blue disc
+    for (const n of [1, 2]) {
+      const x = (n - 1) * 150;
+      ctx.fillStyle = NAVY;
+      ctx.fillRect(x, 460, 150, 270);
+      ctx.fillStyle = LIME;
+      ctx.beginPath();
+      ctx.moveTo(x, 460);
+      ctx.lineTo(x + 150, 460);
+      ctx.lineTo(x + 150, 585);
+      ctx.quadraticCurveTo(x + 148, 602, x + 128, 606);
+      ctx.lineTo(x, 628);
+      ctx.fill();
+      ctx.fillStyle = '#1d6fc4';
+      ctx.beginPath();
+      ctx.arc(x + 78, 532, 50, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      text(String(n), x + 78, 536, 76, 80, 600);
+      text('പ്ലാറ്റ്ഫോം', x + 75, 664, 32, 134);
+      text('Platform', x + 75, 700, 27, 134, 600);
+      const f = 300 + (n - 1) * 60;
+      ctx.fillStyle = NAVY;
+      ctx.fillRect(f, 520, 60, 110);
+      ctx.fillStyle = LIME;
+      ctx.fillRect(f, 520, 60, 58);
+      ctx.fillStyle = '#1d6fc4';
+      ctx.beginPath();
+      ctx.arc(f + 30, 549, 21, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      text(String(n), f + 30, 551, 32, 40);
     }
-    armP.rotation.z = idx === 0 ? -0.07 : 0.07;
-    armP.rotation.x = isWalking ? (idx === 0 ? -0.15 : 0.15) : 0;
-    p.add(armP);
-  }
-
-  // Neck, sculpted oval head WITH crisp painted human portrait face, and varied hair style
-  const neck = new THREE.Mesh(g.neck, skinMat);
-  neck.position.set(0, 1.41, 0);
-  p.add(neck);
-
-  const head = new THREE.Mesh(g.head, getFaceMat(skinMat.color.getHex(), isFemale));
-  head.scale.set(0.92, 1.12, 1.0);
-  head.position.set(0, 1.545, 0.01);
-  // Rotate -PI/2 so SphereGeometry UV center (u=0.5) faces strictly +Z forward toward camera/train!
-  head.rotation.y = -Math.PI / 2 + (rand() - 0.5) * 0.42;
-  p.add(head);
-
-  const hair = new THREE.Mesh(isFemale ? g.hairLong : g.hairShort, hairMat);
-  hair.scale.set(0.95, 1.08, 1.02);
-  hair.position.set(0, isFemale ? 1.575 : 1.585, -0.015);
-  p.add(hair);
-
-  if (isFemale && rand() < 0.72) {
-    const bun = new THREE.Mesh(g.bun, hairMat);
-    bun.position.set(0, 1.52, -0.115);
-    p.add(bun);
-  }
-
-  // Optional backpack / shoulder bag
-  if (hasBackpack) {
-    const bagColors = [0x0f172a, 0x0f766e, 0x7c2d12, 0x1e3a8a, 0x374151];
-    const bag = new THREE.Mesh(g.bag, getMat(bagColors[Math.floor(rand() * bagColors.length)], 0.85));
-    bag.position.set(0, 1.14, -0.16);
-    p.add(bag);
-  }
-
-  p.scale.setScalar(heightScale);
-
-  return {
-    root: p,
-    stationS,
-    baseX,
-    side,
-    phase: rand() * Math.PI * 2,
-    strideSpeed: 0.9 + rand() * 0.5,
-    leftLegPivot,
-    rightLegPivot,
-    rightArmPivot,
-    stepRange: isWalking ? 0.25 + rand() * 0.25 : 0,
-  };
+    // Hood over the LED boards
+    ctx.fillStyle = NAVY;
+    ctx.fillRect(300, 460, 340, 60);
+    ctx.fillStyle = LIME;
+    ctx.fillRect(632, 460, 8, 60);
+    // Label on the third-rail cover
+    ctx.fillStyle = '#d3242b';
+    ctx.fillRect(420, 520, 220, 50);
+    ctx.fillStyle = '#fff';
+    text('DANGER 750V DC', 530, 546, 24, 200, 800);
+  });
 }
 
+function signQuad(w: number, h: number, region: keyof typeof REGION): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(w, h);
+  const [x, y, rw, rh] = REGION[region];
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, (x + uv.getX(i) * rw) / SHEET.w, 1 - (y + (1 - uv.getY(i)) * rh) / SHEET.h);
+  }
+  return g;
+}
+
+const BAY_M = 7.5;
+
 /**
- * Builds all 25 authentic Kochi Metro elevated stations featuring:
- * - Sweeping arched tubular steel space-frame truss canopy with white corrugated soffit
- * - Rooftop Solar PV panel arrays (iconic KMRL green energy feature)
- * - Open ventilated glass-louver side facades with turquoise & lemon-yellow accent bands
- * - Angled white steel canopy columns + waist-high glass/steel platform edge barriers
- * - Vitrified tile platforms with crisp yellow tactile warning edges
- * - Vertical garden wraps on concrete street-level portal piers
- * - Multiple bilingual (EN + ML) hanging nameboards, digital PIDs, benches, and articulated passengers
- * - High-contrast yellow `3C STOP` marker at `station.s`
+ * All 25 elevated stations. Platforms, walls, roof and concourse are swept along the track, so
+ * they follow every curve and keep a constant gap to the coaches. Everything static is merged into
+ * a handful of meshes per station.
+ *
+ * Built from photographs of the real platforms: polished blue-grey granite with a flamed edge and a
+ * thin yellow line, short lengths of guiding tile, round grey-green columns on stone plinths,
+ * tubular arches under a corrugated roof with skylight strips, grey panels in black frames with
+ * white louvres above, amber LED boards under navy hoods, navy and lime platform signs.
  */
 export function buildStations(spline: TrackSpline, stations: StationData[]): StationsSystem {
   const group = new THREE.Group();
   group.name = 'stations';
+  const people = buildPassengers(spline);
+  group.add(people.group);
 
-  const textures: THREE.Texture[] = [];
-  const geometries: THREE.BufferGeometry[] = [];
-  const materials: THREE.Material[] = [];
-  const passengerMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  const tex = {
+    granite: makeGraniteTexture(),
+    coping: makeCopingTexture(),
+    line: makeLineTexture(),
+    doorMark: makeDoorMarkTexture(),
+    louvre: makeLouvreTexture(),
+    tactile: makeTactileTexture(),
+    clad: makeCladdingTexture(),
+    sheet: makeSheetTexture(),
+    solar: makeSolarTexture(),
+    panel: makePanelTexture(),
+    stair: makeStairTexture(),
+    garden: makeVerticalGardenTexture(),
+  };
+  const roofTex = makeRoofTextures();
+  const signTextures: THREE.Texture[] = [roofTex.map, roofTex.glow];
+  const signMats: THREE.MeshStandardMaterial[] = [];
 
-  const getPassengerMat = (hex: number, rough = 0.78) => {
-    const key = `${hex}_${rough}`;
-    let m = passengerMatCache.get(key);
-    if (!m) {
-      m = new THREE.MeshStandardMaterial({ color: hex, roughness: rough, metalness: 0.04 });
-      passengerMatCache.set(key, m);
-      materials.push(m);
+  const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
+  /** Surfaces under the station lights glow faintly with their own colour at night. */
+  const lit = (p: THREE.MeshStandardMaterialParameters) =>
+    std({ ...p, emissive: p.map ? 0xffffff : p.color, emissiveMap: p.map ?? null, emissiveIntensity: 0 });
+  const mats = {
+    granite: lit({ map: tex.granite, roughness: 0.24, metalness: 0.05, envMapIntensity: 0.9 }),
+    coping: lit({ map: tex.coping, roughness: 0.7 }),
+    line: lit({ map: tex.line, roughness: 0.6 }),
+    doorMark: lit({ map: tex.doorMark, roughness: 0.4, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    tactile: lit({ map: tex.tactile, roughness: 0.75 }),
+    clad: lit({ map: tex.clad, roughness: 0.35 }),
+    black: lit({ color: 0x1b1c1f, roughness: 0.22, metalness: 0.1 }),
+    louvre: lit({ map: tex.louvre, roughness: 0.5, metalness: 0.1 }),
+    plinth: lit({ color: 0xa9b5bf, roughness: 0.5 }),
+    white: lit({ color: 0xe9edee, roughness: 0.45 }),
+    navy: lit({ color: 0x171f52, roughness: 0.4 }),
+    cable: std({ color: 0x2f5f94, roughness: 0.6 }),
+    leaf: std({ color: 0x4f8f3a, roughness: 0.6, side: THREE.DoubleSide }),
+    sheet: lit({ map: tex.sheet, roughness: 0.55, metalness: 0.2 }),
+    steel: lit({ color: 0x7d9691, envMapIntensity: 0.6, roughness: 0.5, metalness: 0.25 }),
+    stainless: lit({ color: 0xb9c0c2, roughness: 0.28, metalness: 0.8 }),
+    teal: lit({ color: 0x118c8a, roughness: 0.45, metalness: 0.15 }),
+    roofIn: std({ map: roofTex.map, emissive: 0xffffff, emissiveMap: roofTex.glow, emissiveIntensity: 0.9, roughness: 0.7 }),
+    roofOut: std({ color: 0xc9d0cf, roughness: 0.45, metalness: 0.35 }),
+    solar: std({ map: tex.solar, roughness: 0.18, metalness: 0.5 }),
+    panel: std({ map: tex.panel, roughness: 0.42, metalness: 0.2 }),
+    glass: std({ color: 0x35545c, roughness: 0.08, metalness: 0.7, emissive: 0xffe2ab, emissiveIntensity: 0 }),
+    clear: std({ color: 0xcfe4e6, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.25, depthWrite: false }),
+    stair: std({ map: tex.stair, roughness: 0.8 }),
+    garden: std({ map: tex.garden, roughness: 0.95 }),
+    concrete: std({ color: 0xb7b4ab, roughness: 0.95 }),
+    led: std({ color: 0xffffff, emissive: 0xf4fbff, emissiveIntensity: 1, roughness: 0.4 }),
+    blob: people.shadowMaterial,
+  };
+  const litMats = (['granite', 'coping', 'line', 'doorMark', 'tactile', 'clad', 'black', 'sheet', 'louvre', 'plinth', 'white', 'steel', 'stainless', 'teal'] as const).map(
+    (k) => mats[k]
+  );
+
+  const quads = {
+    ext: signQuad(9.2, 1.8, 'wall'),
+    pid1: signQuad(2.5, 0.51, 'pid1'),
+    pid2: signQuad(2.5, 0.51, 'pid2'),
+    hood: signQuad(2.3, 0.4, 'hood'),
+    board: signQuad(1.05, 0.64, 'board'),
+    noEntry: signQuad(0.8, 0.32, 'noEntry'),
+    clock: signQuad(0.8, 0.28, 'clock'),
+    stop: signQuad(0.5, 0.59, 'stop'),
+    plat1: signQuad(0.62, 1.12, 'plat1'),
+    plat2: signQuad(0.62, 1.12, 'plat2'),
+    flag1: signQuad(0.24, 0.44, 'flag1'),
+    flag2: signQuad(0.24, 0.44, 'flag2'),
+  };
+  const plane = new THREE.PlaneGeometry(1, 1);
+  const markGeo = new THREE.PlaneGeometry(MARK.w, MARK.d).rotateX(-Math.PI / 2);
+  const columnGeo = new THREE.CylinderGeometry(0.17, 0.17, 1, 14, 1, true);
+  const planterGeo = new THREE.CylinderGeometry(0.27, 0.22, 0.62, 18);
+  const domeGeo = new THREE.SphereGeometry(0.11, 12, 8);
+  const palmGeo = makePottedPalm();
+
+  const T = PLATFORM_TOP_M;
+  const W = PLATFORM_WIDTH_M;
+  const centre = (s: number) => -spline.getTrackCentreAt(s) * 0.5;
+  type Built = { shell: THREE.Group; detail: THREE.Group; from: number; to: number };
+
+  function buildStation(st: StationData, i: number): Built {
+    const { from, to } = platformZone(st, spline);
+    const mid = (from + to) / 2;
+    const steps = ribbonSteps(spline, from, to, 6);
+    const shell = new GeoBatch();
+    const detail = new GeoBatch();
+
+    const edges = new Map<number, number>();
+    const edge = (s: number) => {
+      let e = edges.get(s);
+      if (e === undefined) edges.set(s, (e = platformEdgeAt(spline, s)));
+      return e;
+    };
+    /** Lateral position `d` metres back from the edge of a platform. */
+    const lat = (side: 1 | -1, s: number, d: number) =>
+      side === 1 ? edge(s) + d : -spline.getTrackCentreAt(s) - edge(s) - d;
+    /** Local frame on a platform: +X away from the track on either side, +Z back along the line. */
+    const spot = (side: 1 | -1, s: number, d: number, up: number, yaw = 0) =>
+      frameAt(spline, s, lat(side, s, d), up, yaw);
+    const rib = (
+      b: GeoBatch,
+      key: string,
+      side: 1 | -1,
+      p: Profile,
+      o: { closed?: boolean; uv?: [number, number]; caps?: boolean; steps?: number[] } = {}
+    ) => {
+      const prof: Profile = side === 1 ? p : p.map(([r, u]) => [-r, u] as [number, number]).reverse();
+      b.ribbon(key, spline, o.steps ?? steps, prof, {
+        closed: o.closed,
+        caps: o.caps,
+        uv: o.uv,
+        v0: from,
+        offset: (s) => lat(side, s, 0),
+      });
+    };
+    const bar = (r0: number, r1: number, u0: number, u1: number): Profile => [[r0, u1], [r1, u1], [r1, u0], [r0, u0]];
+
+    const frames: number[] = [];
+    const bays = Math.max(1, Math.round((to - from) / BAY_M));
+    for (let k = 0; k <= bays; k++) frames.push(from + ((to - from) * k) / bays);
+    const bay = (to - from) / bays;
+
+    for (const side of [1, -1] as const) {
+      // Floor, flamed edge with a shadow gap underneath, yellow line
+      const no = side === 1 ? 1 : 2;
+      const doors = DOOR_OFFSETS_M.map((o) => (side === 1 ? st.s - o : st.s - TRAIN_CONSTANTS.lengthM + o));
+      rib(shell, 'granite', side, [[YELLOW_LINE_M.to, T], [W, T]], { uv: [1 / 1.8, 1 / 2.4] });
+      rib(shell, 'coping', side, [[0.3, -0.42], [0.3, T - 0.22], [0, T - 0.22], [0, T], [YELLOW_LINE_M.from, T]], { uv: [0.6, 0.6] });
+      rib(shell, 'line', side, [[YELLOW_LINE_M.from, T], [YELLOW_LINE_M.to, T]], { uv: [1 / 0.16, 1 / 3.2] });
+      rib(shell, 'concrete', side, [[W + 0.3, T - 0.35], [0.3, T - 0.35]]);
+      for (const u of [0.12, 0.2, 0.3, 0.42]) {
+        rib(detail, 'cable', side, [[0.27, u - 0.42], [0.25, u - 0.4], [0.27, u - 0.36]]);
+      }
+      // Parapet, with the outside of the building in white panels
+      rib(shell, 'clad', side, [[W, T], [W, T + 1.05]], { uv: [1 / 1.05, 1 / 1.5] });
+      rib(shell, 'black', side, [[W, T + 1.05], [W + 0.28, T + 1.05]]);
+      rib(shell, 'panel', side, [[W + 0.28, T + 1.05], [W + 0.28, -1.1]], { uv: [1 / 1.5, 1 / 1.5] });
+      // Eaves sheeting and rails across the open side
+      rib(shell, 'sheet', side, [[W + 0.05, 4.0], [W + 0.05, 5.5]], { uv: [1.6, 0.6] });
+      rib(shell, 'panel', side, [[W + 0.2, 5.5], [W + 0.2, 4.0]], { uv: [1 / 1.5, 1 / 1.5] });
+      rib(shell, 'steel', side, bar(W + 0.02, W + 0.22, 3.86, 4.02), { closed: true });
+      // Services above the platform edge
+      rib(detail, 'stainless', side, bar(0.3, 0.62, 4.42, 4.52), { closed: true });
+      rib(detail, 'steel', side, bar(0.86, 0.94, 4.4, 4.48), { closed: true });
+
+      frames.forEach((s, k) => {
+        const last = k === frames.length - 1;
+        // Round column on a stone plinth, forked to the arch
+        const c = spot(side, s, W - 0.42, 0);
+        shell.add('steel', columnGeo, c.clone().multiply(at(0, T + 2.2, 0)).scale(new THREE.Vector3(1, 4.4, 1)));
+        detail.box('plinth', 0.74, 1.1, 0.74, c.clone().multiply(at(0, T + 0.55, 0)));
+        detail.box('black', 0.76, 0.1, 0.76, c.clone().multiply(at(0, T + 0.05, 0)));
+        const top = new THREE.Vector3(0, 4.6, 0).applyMatrix4(c);
+        for (const reach of [2.1, 0.9]) {
+          detail.beam('steel', top, new THREE.Vector3(-side * reach, reach > 1 ? 6.75 : 6.2, 0).applyMatrix4(c), 0.13);
+        }
+        for (const d of [0.46, 0.9]) {
+          detail.beam(
+            'steel',
+            new THREE.Vector3(0, 4.45, 0).applyMatrix4(spot(side, s, d, 0)),
+            new THREE.Vector3(0, 6.6, 0).applyMatrix4(spot(side, s, d, 0)),
+            0.035
+          );
+        }
+        if (last) return;
+        // White louvres either side of a glazed window above the parapet
+        const s1 = frames[k + 1];
+        const facing = side === 1 ? -Math.PI / 2 : Math.PI / 2;
+        const lo = T + 1.05;
+        const wallH = 3.9 - lo;
+        const third = (bay - 0.5) / 3;
+        for (const f of [-1, 1]) {
+          const m = spot(side, (s + s1) / 2 + f * third, W + 0.1, lo + wallH / 2, facing);
+          detail.box('louvre', third - 0.06, wallH, 0.08, m);
+        }
+        const win = spot(side, (s + s1) / 2, W + 0.1, lo + wallH / 2, facing);
+        detail.box('clear', third - 0.06, wallH - 0.1, 0.02, win);
+        for (const x of [-0.5, -0.17, 0.17, 0.5]) detail.box('white', 0.06, wallH, 0.07, win.clone().multiply(at(x * (third - 0.08), 0, 0)));
+        for (const u of [-0.5, 0, 0.5]) detail.box('white', third, 0.06, 0.07, win.clone().multiply(at(0, u * wallH, 0)));
+        // One unbroken line of tube lights over the edge
+        for (const f of [0.25, 0.75]) detail.box('led', 0.11, 0.06, bay * 0.47, spot(side, s + bay * f, 0.9, 4.36));
+      });
+
+      // Hanging signs face both ways along the platform
+      const hang = (q: keyof typeof quads, w: number, h: number, s: number, d: number, up: number, deep = 0.07) => {
+        const m = spot(side, s, d, up);
+        detail.box('black', w + 0.05, h + 0.05, deep, m);
+        detail.add('sign', quads[q], m.clone().multiply(at(0, 0, deep / 2 + 0.005)));
+        detail.add('sign', quads[q], m.clone().multiply(at(0, 0, -deep / 2 - 0.005, 0, Math.PI)));
+        for (const x of w > 0.7 ? [-w * 0.36, w * 0.36] : [0]) {
+          detail.box('steel', 0.05, 4.6 - up, 0.05, m.clone().multiply(at(x, (4.6 - up + h) / 2, 0)));
+        }
+      };
+      const along = (f: number) => from + (to - from) * f;
+      for (const f of [0.1, 0.5, 0.9]) hang(no === 1 ? 'plat1' : 'plat2', 0.62, 1.12, along(f), 1.7, 3.55);
+      // LED train describers with a navy hood above
+      for (const f of [0.24, 0.76]) {
+        const s = along(f);
+        hang(no === 1 ? 'pid1' : 'pid2', 2.5, 0.51, s, 2.25, 3.35, 0.2);
+        const hood = spot(side, s, 2.25, 3.84);
+        detail.box('navy', 2.3, 0.4, 0.12, hood);
+        for (const z of [1, -1]) detail.add('sign', quads.hood, hood.clone().multiply(at(0, 0, z * 0.066, 0, z === 1 ? 0 : Math.PI)));
+      }
+      const head = side === 1 ? to : from;
+      const inward = side === 1 ? -1 : 1;
+      hang('clock', 0.8, 0.28, head + inward * 4, 1.5, 3.3);
+
+      // Navy name boards on black posts, turned to the train
+      for (const f of [0.17, 0.4, 0.62, 0.85]) {
+        const m = spot(side, along(f), W - 0.95, T, side === 1 ? -Math.PI / 2 : Math.PI / 2);
+        for (const x of [-0.56, 0.56]) detail.box('black', 0.07, 2.15, 0.07, m.clone().multiply(at(x, 1.07, 0)));
+        detail.box('navy', 1.08, 0.67, 0.06, m.clone().multiply(at(0, 1.82, 0)));
+        detail.add('sign', quads.board, m.clone().multiply(at(0, 1.82, 0.036)));
+        detail.add('sign', quads.board, m.clone().multiply(at(0, 1.82, -0.036, 0, Math.PI)));
+        detail.box('black', 1.1, 0.06, 0.06, m.clone().multiply(at(0, 0.3, 0)));
+      }
+
+      // Stairwell: glass balustrade around a flight going down to the concourse, and the guiding tiles
+      // that lead from it to the platform edge
+      const stairS = mid + side * 10;
+      const pit = spot(side, stairS, W - 1.25, T);
+      detail.add('stair', plane, pit.clone().multiply(at(0, 0.012, 0, -Math.PI / 2)).scale(new THREE.Vector3(1.6, 7.2, 1)));
+      for (const [x, z, w, d] of [[-0.85, 0, 0.07, 7.4], [0.85, 0, 0.07, 7.4], [0, -3.7, 1.7, 0.07]]) {
+        detail.box('clear', w, 0.95, d, pit.clone().multiply(at(x, 0.55, z)));
+        detail.box('stainless', w + 0.03, 0.06, d + 0.03, pit.clone().multiply(at(x, 1.06, z)));
+        detail.box('black', w + 0.03, 0.12, d + 0.03, pit.clone().multiply(at(x, 0.06, z)));
+      }
+      const tile = (s0: number, s1: number, d0: number, d1: number) =>
+        rib(detail, 'tactile', side, [[d0, T + 0.004], [d1, T + 0.004]], {
+          uv: [1 / 0.3, 1 / 0.3],
+          steps: ribbonSteps(spline, s0, s1, 6),
+        });
+      const foot = stairS - 4.4;
+      // The paths meet the edge between doors, clear of the queues
+      const gaps = doors.slice(1).map((s, k) => (s + doors[k]) / 2);
+      const gapNear = (s: number) => gaps.reduce((a, b) => (Math.abs(b - s) < Math.abs(a - s) ? b : a));
+      const ends = [gapNear(foot - 12), gapNear(foot - 6)];
+      tile(Math.min(...ends) - 0.3, foot, 1.92, 2.5);
+      for (const s of ends) {
+        tile(s - 0.3, s + 0.3, 1.5, 1.92);
+        tile(s - 0.42, s + 0.42, 0.95, 1.5);
+      }
+
+      // Queue and exit marking at every door
+      for (const s of doors) {
+        const m = spot(side, s, YELLOW_LINE_M.to + MARK.d / 2, T + 0.006, side === 1 ? -Math.PI / 2 : Math.PI / 2);
+        detail.add('doorMark', markGeo, m);
+      }
+
+      // Perforated steel seats, planters with areca palms, cameras
+      const seats: THREE.Matrix4[] = [];
+      for (const f of [0.12, 0.33, 0.7, 0.93]) {
+        const b = spot(side, along(f), W - 0.62, T);
+        detail.box('stainless', 0.46, 0.04, 1.9, b.clone().multiply(at(0, 0.45, 0)));
+        detail.box('stainless', 0.04, 0.42, 1.9, b.clone().multiply(at(side * 0.24, 0.72, 0, 0, 0, side * -0.12)));
+        for (const z of [-0.7, -0.23, 0.23, 0.7]) seats.push(b.clone().multiply(at(-side * 0.06, 0, z, 0, -side * (Math.PI / 2))));
+        for (const z of [-0.7, 0.7]) detail.box('black', 0.4, 0.44, 0.06, b.clone().multiply(at(0, 0.22, z)));
+      }
+      for (const f of [0.055, 0.29, 0.66, 0.955]) {
+        const b = spot(side, along(f), W - 0.55, T, f * 40);
+        detail.add('stainless', planterGeo, b.clone().multiply(at(0, 0.31, 0)));
+        detail.add('leaf', palmGeo, b.clone().multiply(at(0, 0.6, 0)));
+      }
+      for (let k = 1; k < frames.length - 1; k += 3) {
+        const m = spot(side, frames[k], W - 0.8, 3.35);
+        detail.add('white', domeGeo, m);
+        detail.box('white', 0.09, 0.09, 0.3, m.clone().multiply(at(0, 0.18, 0.24, 0.2)));
+      }
+
+      // Both ends: railing, a white equipment cabinet with a black-framed front, red plate, small number
+      for (const [s, dir] of [[from + 0.15, 1], [to - 0.15, -1]] as const) {
+        const e = spot(side, s, W / 2 + 0.25, T);
+        for (const u of [0.35, 0.7, 1.08]) detail.box('stainless', W - 0.6, 0.05, 0.05, e.clone().multiply(at(0, u, 0)));
+        for (const x of [-1.85, -0.9, 0, 0.9, 1.85]) detail.box('stainless', 0.05, 1.1, 0.05, e.clone().multiply(at(x, 0.55, 0)));
+        const cab = spot(side, s + dir * 1.0, W - 1.45, T, dir === 1 ? Math.PI : 0);
+        detail.box('white', 1.15, 2.0, 0.6, cab.clone().multiply(at(0, 1.0, 0)));
+        detail.box('black', 1.17, 0.95, 0.03, cab.clone().multiply(at(0, 0.55, 0.3)));
+        detail.box('plinth', 1.0, 0.8, 0.03, cab.clone().multiply(at(0, 0.55, 0.32)));
+        detail.box('glass', 0.42, 0.26, 0.03, cab.clone().multiply(at(-0.27, 1.65, 0.3)));
+        detail.box('glass', 0.42, 0.26, 0.03, cab.clone().multiply(at(0.27, 1.65, 0.3)));
+        // `hang` draws both faces
+        hang('noEntry', 0.8, 0.32, s + dir * 0.6, 2.4, 2.95);
+        hang(no === 1 ? 'flag1' : 'flag2', 0.24, 0.44, s + dir * 0.6, 1.55, 3.05);
+      }
+      // Stop board at the berthing point of trains on this track, hung clear of the coaches
+      const stopS = side === 1 ? st.s : st.s - TRAIN_CONSTANTS.lengthM;
+      const stop = spot(side, stopS, 0.34, 2.95, side === 1 ? 0 : Math.PI);
+      detail.box('black', 0.54, 0.63, 0.05, stop);
+      detail.add('sign', quads.stop, stop.clone().multiply(at(0, 0, 0.03)));
+      detail.box('steel', 0.05, 1.3, 0.05, stop.clone().multiply(at(0, 0.92, 0)));
+      detail.box('tactile', 0.62, 0.012, 0.3, spot(side, stopS, 0.32, T + 0.008));
+
+      people.addCrowd(detail, from, to, side, (i + 1) * 977 + side, seats, doors);
     }
-    return m;
-  };
-  const shadowDiscMat = new THREE.MeshBasicMaterial({
-    color: 0x000000,
-    transparent: true,
-    opacity: 0.34,
-    depthWrite: false,
-  });
-  materials.push(shadowDiscMat);
-  const animatedPassengers: AnimatedPassenger[] = [];
 
-  const tileTex = makePlatformTileTexture();
-  const soffitTex = makeCanopySoffitTexture();
-  const solarTex = makeSolarPanelTexture();
-  const gardenTex = makeVerticalGardenTexture();
-  const pidTex = makePidTexture();
-  const stopMarkerTex = makeStopMarkerTexture();
-  textures.push(tileTex, soffitTex, solarTex, gardenTex, pidTex, stopMarkerTex);
+    // --- Roof: a shallow arch on lattice trusses ---------------------------------------------------
+    const halfSpan = spline.getTrackCentreAt(mid) / 2 + edge(mid) + W + 0.9;
+    const eave = 5.35;
+    const rise = 3.1;
+    const R = (halfSpan * halfSpan + rise * rise) / (2 * rise);
+    const arc = (t: number, drop = 0): [number, number] => {
+      const a = Math.asin(halfSpan / R) * t;
+      return [(R - drop) * Math.sin(a), eave + rise - R + (R - drop) * Math.cos(a)];
+    };
+    const N = 16;
+    const curve = (drop: number): Profile => Array.from({ length: N + 1 }, (_, k) => arc((k / N) * 2 - 1, drop));
+    const arcLen = 2 * R * Math.asin(halfSpan / R);
+    const roofSteps = ribbonSteps(spline, Math.max(1, from - 1.5), Math.min(spline.totalLengthM - 1, to + 1.5), 6);
+    const over = { offset: centre };
+    shell.ribbon('roofOut', spline, roofSteps, curve(0), over);
+    shell.ribbon('roofIn', spline, roofSteps, curve(0.1).reverse(), { ...over, uv: [1 / arcLen, 1 / bay], v0: from });
+    for (const [t0, t1] of [[-0.62, -0.2], [0.2, 0.62]]) {
+      const panel: Profile = Array.from({ length: 5 }, (_, k) => arc(t0 + ((t1 - t0) * k) / 4, -0.12));
+      const inner = roofSteps.filter((s) => s > from + 6 && s < to - 6);
+      if (inner.length > 1) shell.ribbon('solar', spline, inner, panel, { ...over, uv: [0.6, 0.6] });
+    }
+    for (const t of [-0.92, -0.7, -0.47, -0.23, 0, 0.23, 0.47, 0.7, 0.92]) {
+      const [x, y] = arc(t, 0.2);
+      detail.ribbon('steel', spline, roofSteps, bar(x - 0.05, x + 0.05, y - 0.08, y + 0.08), { ...over, closed: true });
+    }
+    for (const s of frames) {
+      const m = frameAt(spline, s, centre(s), 0);
+      const pt = (t: number, drop: number) => new THREE.Vector3(...arc(t, drop), 0).applyMatrix4(m);
+      const K = 14;
+      for (let k = 0; k < K; k++) {
+        const t0 = (k / K) * 2 - 1;
+        const t1 = ((k + 1) / K) * 2 - 1;
+        shell.beam('steel', pt(t0, 0.3), pt(t1, 0.3), 0.14, 0.14);
+        detail.beam('steel', pt(t0, 0.95), pt(t1, 0.95), 0.11, 0.11);
+        detail.beam('steel', pt(t0, 0.95), pt((t0 + t1) / 2, 0.3), 0.06, 0.06);
+        detail.beam('steel', pt((t0 + t1) / 2, 0.3), pt(t1, 0.95), 0.06, 0.06);
+      }
+    }
+    for (const s of [roofSteps[0], roofSteps[roofSteps.length - 1]]) {
+      const m = frameAt(spline, s, centre(s), 0);
+      for (let k = 0; k < N; k++) {
+        const a = new THREE.Vector3(...arc((k / N) * 2 - 1, 0.2), 0).applyMatrix4(m);
+        const b = new THREE.Vector3(...arc(((k + 1) / N) * 2 - 1, 0.2), 0).applyMatrix4(m);
+        shell.beam('teal', a, b, 0.2, 0.32);
+      }
+    }
 
-  const concourseMat = new THREE.MeshStandardMaterial({ color: 0xe3e8ea, roughness: 0.74, metalness: 0.06 });
-  const platformMat = new THREE.MeshStandardMaterial({ map: tileTex, color: 0xe2e7e9, roughness: 0.36, metalness: 0.18 });
-  const tactileMat = new THREE.MeshStandardMaterial({ color: 0xf4c430, roughness: 0.56 });
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.36, metalness: 0.42 });
-  const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.65 });
-  const tealMat = new THREE.MeshStandardMaterial({ color: 0x00a8a8, roughness: 0.38, metalness: 0.16 });
-  const lemonMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42, metalness: 0.08 });
-  const gardenMat = new THREE.MeshStandardMaterial({ map: gardenTex, roughness: 0.92, metalness: 0.0 });
-  const roofSoffitMat = new THREE.MeshStandardMaterial({
-    map: soffitTex,
-    color: 0xf8fafc,
-    roughness: 0.48,
-    metalness: 0.12,
-    side: THREE.DoubleSide,
-  });
-  const solarMat = new THREE.MeshStandardMaterial({
-    map: solarTex,
-    roughness: 0.25,
-    metalness: 0.65,
-    side: THREE.DoubleSide,
-  });
-  const louverGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x164e5a,
-    roughness: 0.16,
-    metalness: 0.62,
-    transparent: true,
-    opacity: 0.66,
-    emissive: new THREE.Color(0x00333b),
-    emissiveIntensity: 0.2,
-  });
-  const railGlassMat = new THREE.MeshStandardMaterial({
-    color: 0xb6dde3,
-    roughness: 0.12,
-    metalness: 0.2,
-    transparent: true,
-    opacity: 0.35,
-  });
-  const ledStripMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    emissive: new THREE.Color(0xe6fffa),
-    emissiveIntensity: 0.85,
-    roughness: 0.2,
-  });
-  const stopPoleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.6 });
-  const stopMarkerMat = new THREE.MeshBasicMaterial({ map: stopMarkerTex, side: THREE.DoubleSide });
-  const pidMat = new THREE.MeshBasicMaterial({ map: pidTex, side: THREE.DoubleSide });
-  const targetStripMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
-  const benchMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.38, metalness: 0.72 });
-
-  materials.push(
-    concourseMat,
-    platformMat,
-    tactileMat,
-    steelMat,
-    darkSteelMat,
-    tealMat,
-    lemonMat,
-    gardenMat,
-    roofSoffitMat,
-    solarMat,
-    louverGlassMat,
-    railGlassMat,
-    ledStripMat,
-    stopPoleMat,
-    stopMarkerMat,
-    pidMat,
-    targetStripMat,
-    benchMat
-  );
-
-  // Shared station modular geometries
-  const platformLen = 88;
-  const platGeo = new THREE.BoxGeometry(3.8, 1.05, platformLen);
-  const tactileGeo = new THREE.BoxGeometry(0.36, 0.04, platformLen);
-  const waistRailBarGeo = new THREE.BoxGeometry(0.11, 0.09, platformLen - 2);
-  const waistPostGeo = new THREE.BoxGeometry(0.12, 1.15, 0.12);
-  const waistGlassGeo = new THREE.BoxGeometry(0.06, 0.86, 5.2);
-  const outerParapetGeo = new THREE.BoxGeometry(0.24, 1.25, platformLen);
-  const louverGeo = new THREE.BoxGeometry(0.14, 2.5, platformLen - 4);
-  const concourseGeo = new THREE.BoxGeometry(16.2, 4.4, 68);
-  const portalColGeo = new THREE.BoxGeometry(1.55, 11.2, 2.0);
-  const gardenWrapGeo = new THREE.BoxGeometry(1.82, 5.6, 2.25);
-  const stairGeo = new THREE.BoxGeometry(3.8, 8.5, 5.4);
-
-  // Sweeping Kochi Metro arched steel canopy shell (wide overhang over both platforms!)
-  const archR = 10.6;
-  const roofArchGeo = new THREE.CylinderGeometry(
-    archR,
-    archR,
-    platformLen + 8,
-    24,
-    1,
-    true,
-    Math.PI * 0.18,
-    Math.PI * 0.64
-  );
-  roofArchGeo.rotateX(Math.PI / 2);
-  roofArchGeo.rotateZ(Math.PI / 2);
-
-  // Exterior rooftop solar PV strip perched cleanly along both sides of the curved roof
-  const solarStripGeo = new THREE.BoxGeometry(4.0, 0.09, platformLen - 10);
-
-  // Tubular arched steel truss ribs visible from inside the cab!
-  const trussRibGeo = new THREE.TorusGeometry(archR - 0.16, 0.14, 6, 22, Math.PI * 0.64);
-  trussRibGeo.rotateZ(Math.PI * 0.18);
-
-  // Longitudinal steel purlin beams under roof
-  const purlinGeo = new THREE.BoxGeometry(0.16, 0.18, platformLen + 6);
-
-  // Angled white steel canopy support column
-  const canopyColGeo = new THREE.BoxGeometry(0.32, 6.2, 0.34);
-
-  // Linear LED ceiling lighting strips
-  const ledStripGeo = new THREE.BoxGeometry(0.22, 0.08, 7.2);
-
-  // Fascia & hanging bilingual signs + digital PIDs
-  const signBoardGeo = new THREE.PlaneGeometry(7.6, 2.26);
-  const hangSignGeo = new THREE.PlaneGeometry(3.8, 1.14);
-  const pidGeo = new THREE.PlaneGeometry(2.1, 0.66);
-
-  // Benches & bins
-  const benchSeatGeo = new THREE.BoxGeometry(0.55, 0.1, 2.6);
-  const benchLegGeo = new THREE.BoxGeometry(0.45, 0.42, 0.14);
-  const binGeo = new THREE.CylinderGeometry(0.2, 0.18, 0.72, 8);
-
-  // Stop marker
-  const stopSignGeo = new THREE.PlaneGeometry(1.05, 1.26);
-  const stopPoleGeo = new THREE.CylinderGeometry(0.055, 0.055, 3.0, 6);
-  const targetStripGeo = new THREE.BoxGeometry(0.75, 0.05, 1.15);
-
-  // Shared organic lifelike commuter geometries
-  const pGeos: PassengerGeos = {
-    head: new THREE.SphereGeometry(0.105, 12, 10),
-    hairShort: new THREE.SphereGeometry(0.11, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.56),
-    hairLong: new THREE.SphereGeometry(0.114, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.68),
-    bun: new THREE.SphereGeometry(0.056, 8, 7),
-    neck: new THREE.CylinderGeometry(0.046, 0.052, 0.1, 8),
-    torsoUpper: new THREE.CylinderGeometry(0.165, 0.14, 0.42, 10),
-    waist: new THREE.CylinderGeometry(0.138, 0.145, 0.16, 10),
-    shoulder: new THREE.SphereGeometry(0.072, 8, 7),
-    thigh: new THREE.CylinderGeometry(0.072, 0.058, 0.39, 8),
-    calf: new THREE.CylinderGeometry(0.056, 0.042, 0.39, 8),
-    shoe: new THREE.BoxGeometry(0.088, 0.072, 0.19),
-    upperArm: new THREE.CylinderGeometry(0.052, 0.044, 0.27, 8),
-    foreArm: new THREE.CylinderGeometry(0.042, 0.032, 0.26, 8),
-    hand: new THREE.SphereGeometry(0.034, 7, 6),
-    sareeSkirt: new THREE.CylinderGeometry(0.145, 0.22, 0.84, 12),
-    pallu: new THREE.BoxGeometry(0.13, 0.52, 0.035),
-    bag: new THREE.BoxGeometry(0.24, 0.32, 0.14),
-    phone: new THREE.BoxGeometry(0.055, 0.095, 0.012),
-    shadow: new THREE.CircleGeometry(0.28, 12),
-  };
-
-  geometries.push(
-    platGeo,
-    tactileGeo,
-    waistRailBarGeo,
-    waistPostGeo,
-    waistGlassGeo,
-    outerParapetGeo,
-    louverGeo,
-    concourseGeo,
-    portalColGeo,
-    gardenWrapGeo,
-    stairGeo,
-    roofArchGeo,
-    solarStripGeo,
-    trussRibGeo,
-    purlinGeo,
-    canopyColGeo,
-    ledStripGeo,
-    signBoardGeo,
-    hangSignGeo,
-    pidGeo,
-    benchSeatGeo,
-    benchLegGeo,
-    binGeo,
-    stopSignGeo,
-    stopPoleGeo,
-    targetStripGeo,
-    ...Object.values(pGeos)
-  );
-
-  for (const st of stations) {
-    const rand = mulberry32((st.index + 1) * 4999 + 13);
-    const centreS = Math.max(46, Math.min(spline.totalLengthM - 46, st.s - 31));
-    const pose = spline.sampleAt(centreS);
-    const stopPose = spline.sampleAt(st.s);
-    const trackCentre = spline.getTrackCentreAt(centreS);
-    const deckMidShift = -trackCentre * 0.5;
-
-    const stGroup = new THREE.Group();
-    stGroup.name = `station-${st.code}`;
-    stGroup.position.set(pose.x + pose.rx * deckMidShift, pose.y, pose.z + pose.rz * deckMidShift);
-    stGroup.rotation.y = pose.yaw;
-
-    const signTex = makeStationSignTexture(st);
-    textures.push(signTex);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
-    materials.push(signMat);
-
-    // Side platforms (main driving track on right, return track on left) — generous 0.37m clearance from 1.35m coach flank!
-    const platOffset = 3.62 + trackCentre * 0.5;
-    for (const side of [-1, 1]) {
-      // Vitrified tiled platform deck (top at y = 1.12m, cleanly above viaduct parapet y = 1.08m)
-      const plat = new THREE.Mesh(platGeo, platformMat);
-      plat.position.set(side * platOffset, 0.595, 0);
-      plat.receiveShadow = true;
-      stGroup.add(plat);
-
-      // Crisp yellow tactile paving edge strip
-      const tactile = new THREE.Mesh(tactileGeo, tactileMat);
-      tactile.position.set(side * (platOffset - 1.54), 1.135, 0);
-      stGroup.add(tactile);
-
-      // Waist-high stainless-steel & glass outer parapet/safety railing along platform edge back
-      const outerX = side * (platOffset + 1.82);
-      const outerWall = new THREE.Mesh(outerParapetGeo, concourseMat);
-      outerWall.position.set(outerX, 1.62, 0);
-      stGroup.add(outerWall);
-
-      const tealLip = new THREE.Mesh(waistRailBarGeo, tealMat);
-      tealLip.position.set(outerX - side * 0.04, 2.28, 0);
-      stGroup.add(tealLip);
-
-      // Signature Kochi Metro turquoise & lemon-yellow accent stripe on outer facade
-      const yellowLip = new THREE.Mesh(waistRailBarGeo, lemonMat);
-      yellowLip.position.set(outerX + side * 0.08, 1.25, 0);
-      stGroup.add(yellowLip);
-
-      // Ventilated open glass louver wall panel
-      const gWall = new THREE.Mesh(louverGeo, louverGlassMat);
-      gWall.position.set(outerX, 3.55, 0);
-      stGroup.add(gWall);
-
-      // Crisp trackside safety railing posts behind yellow tactile strip (like screenshot 2!)
-      const railX = side * (platOffset + 0.85);
-      const topBar = new THREE.Mesh(waistRailBarGeo, steelMat);
-      topBar.position.set(railX, 2.18, 0);
-      stGroup.add(topBar);
-      for (let pz = -39; pz <= 39; pz += 6.5) {
-        const post = new THREE.Mesh(waistPostGeo, steelMat);
-        post.position.set(railX, 1.62, pz);
-        stGroup.add(post);
-
-        // Sleek angled white steel canopy support column rising to the curved arch roof
-        if (Math.abs(pz) % 13 < 0.1 || Math.abs(pz - 26) < 0.1 || Math.abs(pz + 26) < 0.1) {
-          const cCol = new THREE.Mesh(canopyColGeo, steelMat);
-          cCol.position.set(side * (platOffset + 1.15), 4.15, pz);
-          cCol.rotation.z = side * -0.14;
-          stGroup.add(cCol);
+    // --- Concourse over the road -------------------------------------------------------------------
+    const cFrom = Math.max(from, mid - 44);
+    const cTo = Math.min(to, mid + 44);
+    const cSteps = ribbonSteps(spline, cFrom, cTo, 6);
+    const cw = 9.1;
+    const conc = { offset: centre, uv: [1 / 1.5, 1 / 1.5] as [number, number] };
+    shell.ribbon('panel', spline, cSteps, [[-cw, -1.0], [cw, -1.0], [cw, -6.0], [-cw, -6.0]], { ...conc, closed: true, caps: true });
+    for (const side of [1, -1]) {
+      const band: Profile = [[cw + 0.04, -2.1], [cw + 0.04, -4.1]];
+      const p = side === 1 ? band : (band.map(([r, u]) => [-r, u]) as Profile).reverse();
+      shell.ribbon('glass', spline, cSteps.slice(2, -2), p, conc);
+      const trim: Profile = [[cw + 0.06, -4.6], [cw + 0.06, -5.0]];
+      shell.ribbon('teal', spline, cSteps, side === 1 ? trim : (trim.map(([r, u]) => [-r, u]) as Profile).reverse(), conc);
+      shell.add('sign', quads.ext, frameAt(spline, mid, centre(mid) + side * (cw + 0.12), -3.1, (side * Math.PI) / 2));
+    }
+    for (const [s, yaw] of [[cFrom, 0], [cTo, Math.PI]] as const) {
+      const m = frameAt(spline, s, centre(s), 0, yaw);
+      shell.add('sign', quads.ext, m.clone().multiply(at(0, -3.2, 0.1)));
+    }
+    const y = spline.sampleAt(mid).y;
+    for (let s = cFrom + 4; s <= cTo - 3; s += 13.3) {
+      for (const x of [-7.6, 7.6]) {
+        const m = frameAt(spline, s, centre(s) + x, 0);
+        shell.box('concrete', 1.3, y - 6, 1.3, m.clone().multiply(at(0, -(y + 6) / 2, 0)));
+        if (Math.round((s - cFrom) / 13.3) % 2 === 0) {
+          shell.box('garden', 1.5, 3.6, 1.5, m.clone().multiply(at(0, -y + 2.2, 0)));
         }
       }
-
-      // Linear white glowing LED ceiling light tubes along platform soffit
-      for (let lz = -34; lz <= 34; lz += 11.3) {
-        const led = new THREE.Mesh(ledStripGeo, ledStripMat);
-        led.position.set(side * (platOffset - 0.15), 6.25, lz);
-        stGroup.add(led);
+      shell.box('concrete', 16.6, 1.1, 1.5, frameAt(spline, s, centre(s), -6.5));
+    }
+    // Open platform ends stand on hammerhead piers
+    for (const [a, b] of [[from, cFrom], [cTo, to]]) {
+      for (let s = a + 6; s < b - 2; s += 12) {
+        const m = frameAt(spline, s, centre(s), 0);
+        shell.box('concrete', 15.6, 1.3, 1.8, m.clone().multiply(at(0, -1.45, 0)));
+        shell.box('concrete', 2.2, y - 2, 1.8, m.clone().multiply(at(0, -(y + 2) / 2, 0)));
       }
-
-      // Multiple crisp bilingual hanging platform nameboards facing incoming trains
-      for (const hz of [-22, 6, 30]) {
-        const hSign = new THREE.Mesh(hangSignGeo, signMat);
-        hSign.position.set(side * (platOffset - 0.2), 4.85, hz);
-        hSign.rotation.y = Math.PI;
-        stGroup.add(hSign);
-      }
-
-      // Overhead digital PID (Next Train 01 MIN)
-      const pid = new THREE.Mesh(pidGeo, pidMat);
-      pid.position.set(side * (platOffset - 0.5), 4.35, -8);
-      pid.rotation.y = Math.PI;
-      stGroup.add(pid);
-
-      // Stainless-steel commuter benches & waste bins
-      for (const bz of [-16, 16]) {
-        const seat = new THREE.Mesh(benchSeatGeo, benchMat);
-        seat.position.set(side * (platOffset + 0.35), 1.48, bz);
-        stGroup.add(seat);
-        for (const lo of [-1.0, 1.0]) {
-          const leg = new THREE.Mesh(benchLegGeo, darkSteelMat);
-          leg.position.set(side * (platOffset + 0.35), 1.24, bz + lo);
-          stGroup.add(leg);
-        }
-        const bin = new THREE.Mesh(binGeo, tealMat);
-        bin.position.set(side * (platOffset + 0.55), 1.41, bz + 2.2);
-        stGroup.add(bin);
-      }
-
-      // Lifelike articulated Kerala commuters standing naturally behind the tactile strip!
-      const pCount = 7 + Math.floor(rand() * 4);
-      for (let pi = 0; pi < pCount; pi++) {
-        const pz = -32 + pi * (64 / pCount) + (rand() - 0.5) * 4.0;
-        const px = side * (platOffset - 0.96 + rand() * 0.92);
-        const ap = buildPassenger(rand, pGeos, getPassengerMat, shadowDiscMat, px, side as -1 | 1, st.s);
-        ap.root.position.set(px, 1.05, pz);
-        // Face mostly toward the tracks with natural conversational angles
-        ap.root.rotation.y =
-          side === 1 ? -Math.PI / 2 + (rand() - 0.5) * 0.85 : Math.PI / 2 + (rand() - 0.5) * 0.85;
-        stGroup.add(ap.root);
-        animatedPassengers.push(ap);
-      }
-
-      // Exterior bilingual station fascia signboard
-      const extSign = new THREE.Mesh(signBoardGeo, signMat);
-      extSign.position.set(side * 8.32, -2.5, 0);
-      extSign.rotation.y = side === 1 ? Math.PI / 2 : -Math.PI / 2;
-      stGroup.add(extSign);
     }
-
-    // Sweeping Kochi Metro arched canopy roof (corrugated white interior soffit)
-    const roof = new THREE.Mesh(roofArchGeo, roofSoffitMat);
-    roof.position.set(0, -1.65, 0);
-    roof.scale.set(1.06, 1.02, 1.0);
-    stGroup.add(roof);
-
-    // Rooftop Solar PV Panel Arrays perched cleanly OUTSIDE the curved arch roof (y = 8.98m -> zero ceiling bleed!)
-    for (const side of [-1, 1]) {
-      const solar = new THREE.Mesh(solarStripGeo, solarMat);
-      solar.position.set(side * 3.15, 8.98, 0);
-      solar.rotation.z = side * -0.26;
-      stGroup.add(solar);
+    // Street entrances: a glazed stair and escalator hall on each side
+    for (const side of [1, -1]) {
+      const m = frameAt(spline, mid + side * 16, centre(mid) + side * 13.4, -y);
+      const h = y - 1.6;
+      const slope = Math.atan2(h - 3.4, 15);
+      shell.box('panel', 4.6, 3.6, 6.5, m.clone().multiply(at(0, 1.8, 10)));
+      shell.box('glass', 4.2, 3.0, 16.4, m.clone().multiply(at(0, h / 2 + 1.6, 0, slope)));
+      shell.box('panel', 4.5, 0.3, 17.0, m.clone().multiply(at(0, h / 2 + 3.3, 0, slope)));
+      shell.box('concrete', 4.4, 0.5, 16.6, m.clone().multiply(at(0, h / 2 - 0.1, 0, slope)));
+      shell.box('panel', 9.2, 3.6, 5.6, m.clone().multiply(at(-side * 2.3, h - 0.6, -9.2)));
+      shell.box('teal', 4.7, 0.6, 0.1, m.clone().multiply(at(0, 3.3, 13.3)));
     }
-
-    // Exposed white arched steel truss ribs spanning overhead every ~11m (iconic silhouette!)
-    for (let tz = -42; tz <= 42; tz += 10.5) {
-      const rib = new THREE.Mesh(trussRibGeo, steelMat);
-      rib.position.set(0, -1.65, tz);
-      rib.scale.set(1.06, 1.02, 1.0);
-      stGroup.add(rib);
-    }
-
-    // Turquoise curved fascia arch rims at BOTH station entrances (instant Kochi Metro identity!)
-    for (const ez of [-(platformLen + 8) / 2, (platformLen + 8) / 2]) {
-      const entryRim = new THREE.Mesh(trussRibGeo, tealMat);
-      entryRim.position.set(0, -1.65, ez);
-      entryRim.scale.set(1.07, 1.03, 1.8);
-      stGroup.add(entryRim);
-    }
-
-    // Longitudinal steel roof purlins
-    for (const px of [-5.8, -2.9, 0, 2.9, 5.8]) {
-      const purlin = new THREE.Mesh(purlinGeo, steelMat);
-      const yLift = Math.sqrt(Math.max(0, archR * archR - (px * 0.94) ** 2)) - 1.95;
-      purlin.position.set(px, yLift, 0);
-      stGroup.add(purlin);
-    }
-
-    // Lower concourse box (y = 6m to 10.4m relative to ground)
-    const concourse = new THREE.Mesh(concourseGeo, concourseMat);
-    concourse.position.set(0, -4.3, 0);
-    concourse.receiveShadow = true;
-    stGroup.add(concourse);
-
-    // Concourse turquoise & yellow livery bands
-    const bandGeo = new THREE.BoxGeometry(16.36, 0.65, 68.2);
-    geometries.push(bandGeo);
-    const band = new THREE.Mesh(bandGeo, tealMat);
-    band.position.set(0, -2.45, 0);
-    stGroup.add(band);
-
-    const yellowBandGeo = new THREE.BoxGeometry(16.36, 0.22, 68.2);
-    geometries.push(yellowBandGeo);
-    const yBand = new THREE.Mesh(yellowBandGeo, lemonMat);
-    yBand.position.set(0, -2.95, 0);
-    stGroup.add(yBand);
-
-    // Concourse glass louver facade band
-    const cGlassGeo = new THREE.BoxGeometry(16.32, 1.55, 54);
-    geometries.push(cGlassGeo);
-    const cGlass = new THREE.Mesh(cGlassGeo, louverGlassMat);
-    cGlass.position.set(0, -4.25, 0);
-    stGroup.add(cGlass);
-
-    // Portal piers with iconic Kochi Metro VERTICAL GARDENS wrapping the lower shafts!
-    for (const side of [-1, 1]) {
-      for (const pz of [-26, 0, 26]) {
-        const col = new THREE.Mesh(portalColGeo, concourseMat);
-        col.position.set(side * 6.5, -6.9, pz);
-        stGroup.add(col);
-
-        const garden = new THREE.Mesh(gardenWrapGeo, gardenMat);
-        garden.position.set(side * 6.5, -9.2, pz);
-        stGroup.add(garden);
-      }
-      const stair = new THREE.Mesh(stairGeo, louverGlassMat);
-      stair.position.set(side * 9.8, -8.25, 0);
-      stGroup.add(stair);
-    }
-
-    // (Full Muttom / Ambattukavu train yard, ramp viaduct & shed live in src/world/depot.ts!)
-
-    group.add(stGroup);
-
-    // High-contrast yellow 3C STOP marker board placed at EXACTLY `st.s` (pole tucked BEHIND board!)
-    const stopGroup = new THREE.Group();
-    stopGroup.position.set(stopPose.x + stopPose.rx * 2.15, stopPose.y, stopPose.z + stopPose.rz * 2.15);
-    stopGroup.rotation.y = stopPose.yaw + Math.PI;
-    const pole = new THREE.Mesh(stopPoleGeo, stopPoleMat);
-    pole.position.set(0, 1.5, -0.07);
-    const board = new THREE.Mesh(stopSignGeo, stopMarkerMat);
-    board.position.set(0, 2.75, 0);
-    const strip = new THREE.Mesh(targetStripGeo, targetStripMat);
-    strip.position.set(-0.22, 1.15, 0);
-    stopGroup.add(pole, board, strip);
-    group.add(stopGroup);
-
-    // Authentic Kochi Metro platform-end safety gate + red 'WARNING 750V DC' sign
-    // + circular convex safety mirror + suspended red digital LED clock on hanger rod!
-    const endFenceGeo = new THREE.BoxGeometry(2.6, 1.15, 0.08);
-    const warnSignGeo = new THREE.PlaneGeometry(0.68, 0.44);
-    const mirrorGeo = new THREE.CircleGeometry(0.32, 18);
-    const clockBoxGeo = new THREE.BoxGeometry(1.15, 0.34, 0.14);
-    const clockHangerGeo = new THREE.CylinderGeometry(0.03, 0.03, 2.8, 6);
-    const fireBoxGeo = new THREE.BoxGeometry(0.45, 0.72, 0.24);
-    geometries.push(endFenceGeo, warnSignGeo, mirrorGeo, clockBoxGeo, clockHangerGeo, fireBoxGeo);
-
-    const wc = document.createElement('canvas');
-    wc.width = 128;
-    wc.height = 84;
-    const wctx = wc.getContext('2d')!;
-    wctx.fillStyle = '#b91c1c';
-    wctx.fillRect(0, 0, 128, 84);
-    wctx.strokeStyle = '#ffffff';
-    wctx.lineWidth = 4;
-    wctx.strokeRect(4, 4, 120, 76);
-    wctx.fillStyle = '#ffffff';
-    wctx.font = '900 18px Inter, sans-serif';
-    wctx.textAlign = 'center';
-    wctx.fillText('WARNING', 64, 28);
-    wctx.font = '800 13px Inter, sans-serif';
-    wctx.fillText('750V DC RAIL', 64, 48);
-    wctx.fillText('DANGER', 64, 68);
-    const warnTex = new THREE.CanvasTexture(wc);
-    warnTex.colorSpace = THREE.SRGBColorSpace;
-    textures.push(warnTex);
-    const warnMat = new THREE.MeshBasicMaterial({ map: warnTex, side: THREE.DoubleSide });
-    const mirrorMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.06, metalness: 0.96, side: THREE.DoubleSide });
-    const fireMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.4, metalness: 0.2 });
-
-    const cc = document.createElement('canvas');
-    cc.width = 160;
-    cc.height = 48;
-    const cctx = cc.getContext('2d')!;
-    cctx.fillStyle = '#090d12';
-    cctx.fillRect(0, 0, 160, 48);
-    cctx.fillStyle = '#ff3b30';
-    cctx.font = '800 32px monospace';
-    cctx.textAlign = 'center';
-    cctx.textBaseline = 'middle';
-    cctx.fillText('11:59', 80, 25);
-    const clkTex = new THREE.CanvasTexture(cc);
-    clkTex.colorSpace = THREE.SRGBColorSpace;
-    textures.push(clkTex);
-    const clkMat = new THREE.MeshBasicMaterial({ map: clkTex });
-    materials.push(warnMat, mirrorMat, fireMat, clkMat);
-
-    for (const side of [-1, 1]) {
-      const gate = new THREE.Mesh(endFenceGeo, darkSteelMat);
-      gate.position.set(side * (platOffset + 0.05), 1.68, platformLen / 2 - 0.1);
-      const warn = new THREE.Mesh(warnSignGeo, warnMat);
-      warn.position.set(side * (platOffset + 0.05), 1.72, platformLen / 2 - 0.16);
-      const mirror = new THREE.Mesh(mirrorGeo, mirrorMat);
-      mirror.position.set(side * (platOffset + 0.15), 3.15, platformLen / 2 - 1.2);
-      mirror.rotation.y = side * -0.45;
-      const fireBox = new THREE.Mesh(fireBoxGeo, fireMat);
-      fireBox.position.set(side * (platOffset + 1.4), 2.25, platformLen / 2 - 3.5);
-      stGroup.add(gate, warn, mirror, fireBox);
-    }
-    const clockHanger = new THREE.Mesh(clockHangerGeo, darkSteelMat);
-    clockHanger.position.set(platOffset - 0.65, 6.45, platformLen / 2 - 4.0);
-    const clock = new THREE.Mesh(clockBoxGeo, [darkSteelMat, darkSteelMat, darkSteelMat, darkSteelMat, clkMat, clkMat]);
-    clock.position.set(platOffset - 0.65, 5.05, platformLen / 2 - 4.0);
-    stGroup.add(clockHanger, clock);
+    const signTex = makeSignSheet(st, { up: stations[stations.length - 1], down: stations[0] });
+    signTextures.push(signTex);
+    const sign = std({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.25, roughness: 0.5 });
+    signMats.push(sign);
+    const all = { ...mats, sign };
+    const built = {
+      shell: shell.build(all),
+      detail: detail.build(all, ['led', 'clear', 'blob', 'stair', 'sign', 'doorMark']),
+      from,
+      to,
+    };
+    built.shell.name = `station-${st.code}`;
+    group.add(built.shell, built.detail);
+    return built;
   }
 
-  // Dynamic warm station interior light pool — illuminates the nearest station brightly at Night/Monsoon!
-  const stationLights = [
-    new THREE.PointLight(0xfff5e0, 0, 68, 1.4),
-    new THREE.PointLight(0xfff5e0, 0, 68, 1.4),
-  ];
-  stationLights.forEach((l) => group.add(l));
+  const built = stations.map(buildStation);
+  Object.values(quads).forEach((g) => g.dispose());
+  plane.dispose();
+  [markGeo, columnGeo, planterGeo, domeGeo, palmGeo].forEach((g) => g.dispose());
 
-  function updateLights(trainS: number, weather: WeatherMode): void {
-    const intensity = weather === 'night' ? 42 : weather === 'monsoon' ? 18 : 0;
-    if (intensity === 0) {
-      stationLights.forEach((l) => (l.intensity = 0));
-      return;
-    }
-    // Find nearest station to train
-    let nearest = stations[0];
-    let bestD = Infinity;
-    for (const st of stations) {
-      const d = Math.abs(st.s - trainS);
-      if (d < bestD) {
-        bestD = d;
-        nearest = st;
+  // Two real lights follow the train from station to station; the rest is emissive
+  const lamps = [new THREE.PointLight(0xfff1dc, 0, 60, 1.5), new THREE.PointLight(0xfff1dc, 0, 60, 1.5)];
+  lamps.forEach((l) => group.add(l));
+
+  function updateLights(worldS: number, weather: WeatherMode): void {
+    let near = built[0];
+    let best = Infinity;
+    for (const b of built) {
+      const mid = (b.from + b.to) / 2;
+      const d = Math.abs(mid - worldS);
+      b.shell.visible = d < 1700;
+      b.detail.visible = d < 420;
+      if (d < best) {
+        best = d;
+        near = b;
       }
     }
-    const centreS = Math.max(46, Math.min(spline.totalLengthM - 46, nearest.s - 31));
-    const p1 = spline.sampleAt(Math.max(10, centreS - 18));
-    const p2 = spline.sampleAt(Math.min(spline.totalLengthM - 10, centreS + 18));
-    stationLights[0].position.set(p1.x - p1.rx * 1.8, p1.y + 5.6, p1.z - p1.rz * 1.8);
-    stationLights[0].intensity = intensity;
-    stationLights[1].position.set(p2.x - p2.rx * 1.8, p2.y + 5.6, p2.z - p2.rz * 1.8);
-    stationLights[1].intensity = intensity;
+    const k = weather === 'night' ? 46 : weather === 'monsoon' ? 16 : 0;
+    lamps.forEach((l, i) => {
+      l.intensity = best < 260 ? k : 0;
+      const s = near.from + (near.to - near.from) * (i ? 0.73 : 0.27);
+      const p = spline.sampleOffset(s, centre(s));
+      l.position.set(p.x, p.y + 4.6, p.z);
+    });
   }
 
   function setWeather(mode: WeatherMode): void {
-    if (mode === 'night') {
-      ledStripMat.emissiveIntensity = 2.2;
-      louverGlassMat.emissiveIntensity = 0.9;
-      louverGlassMat.emissive.setHex(0x0b5b66);
-      roofSoffitMat.color.setHex(0xdce7ec);
-    } else if (mode === 'monsoon') {
-      ledStripMat.emissiveIntensity = 1.55;
-      louverGlassMat.emissiveIntensity = 0.5;
-      louverGlassMat.emissive.setHex(0x083e47);
-      roofSoffitMat.color.setHex(0xc8d5db);
-    } else {
-      ledStripMat.emissiveIntensity = 0.6;
-      louverGlassMat.emissiveIntensity = 0.14;
-      louverGlassMat.emissive.setHex(0x00333b);
-      roofSoffitMat.color.setHex(0xf8fafc);
-    }
+    const night = mode === 'night';
+    const wet = mode === 'monsoon';
+    people.setWeather(mode);
+    for (const m of litMats) m.emissiveIntensity = night ? 0.2 : wet ? 0.08 : 0.05;
+    mats.led.emissiveIntensity = night ? 2.6 : wet ? 1.9 : 1.1;
+    mats.roofIn.emissiveIntensity = night ? 0.03 : wet ? 0.4 : 0.85;
+    mats.glass.emissiveIntensity = night ? 0.75 : wet ? 0.3 : 0.02;
+    signMats.forEach((m) => (m.emissiveIntensity = night ? 0.85 : wet ? 0.5 : 0.3));
+    mats.panel.roughness = wet ? 0.2 : 0.42;
   }
 
-  function updatePassengers(elapsedSec: number, doorsOpen: boolean, trainS: number): void {
-    for (const ap of animatedPassengers) {
-      if (Math.abs(ap.stationS - trainS) > 150) continue;
-      // Subtle natural breathing/weight shift + slight step toward train doors when boarding!
-      const sway = Math.sin(elapsedSec * ap.strideSpeed + ap.phase);
-      if (ap.stepRange > 0 && doorsOpen && ap.side === 1) {
-        const walkFactor = (Math.sin(elapsedSec * 2.2 + ap.phase) + 1) * 0.5;
-        ap.root.position.x = ap.baseX - ap.side * walkFactor * ap.stepRange;
-        ap.leftLegPivot.rotation.x = Math.sin(elapsedSec * 4.2 + ap.phase) * 0.24;
-        ap.rightLegPivot.rotation.x = -Math.sin(elapsedSec * 4.2 + ap.phase) * 0.24;
-      } else {
-        ap.root.position.x = ap.baseX;
-        ap.leftLegPivot.rotation.x = 0.03 + sway * 0.015;
-        ap.rightLegPivot.rotation.x = -0.02 - sway * 0.015;
+  function updatePassengers(
+    dt: number,
+    elapsedSec: number,
+    doorProgress: number,
+    worldS: number,
+    reversed: boolean,
+    eye: THREE.Vector3,
+    service: ServiceState
+  ): void {
+    // The next platform the train will berth at, or the one it is standing in
+    let berth: { frontS: number; key: number; side: 1 | -1 } | null = null;
+    // Nobody gets on or off a train that is out of service
+    for (const st of service.boarding ? stations : []) {
+      const frontS = reversed ? st.s - TRAIN_CONSTANTS.lengthM : st.s;
+      const ahead = reversed ? worldS - frontS : frontS - worldS;
+      if (ahead > -130 && ahead < 450) {
+        // People head for the doors where the train really stopped, not where it should have
+        const stopped = doorProgress > 0 && Math.abs(ahead) < 12;
+        berth = { frontS: stopped ? worldS : frontS, key: st.index * 2 + (reversed ? 1 : 0), side: reversed ? -1 : 1 };
+        break;
       }
-      ap.rightArmPivot.rotation.z = 0.07 + sway * 0.025;
     }
+    people.update(dt, elapsedSec, berth, doorProgress, worldS, eye, service.riders);
   }
 
   function dispose(): void {
-    geometries.forEach((g) => g.dispose());
-    materials.forEach((m) => m.dispose());
-    textures.forEach((t) => t.dispose());
+    for (const b of built) {
+      disposeGroup(b.shell);
+      disposeGroup(b.detail);
+    }
+    people.dispose();
+    Object.values(mats).forEach((m) => m.dispose());
+    signMats.forEach((m) => m.dispose());
+    Object.values(tex).forEach((t) => t.dispose());
+    signTextures.forEach((t) => t.dispose());
   }
 
-  return { group, setWeather, updateLights, updatePassengers, dispose };
+  return { group, setWeather, updateLights, loadPassengers: people.load, riders: people.riders, updatePassengers, dispose };
 }

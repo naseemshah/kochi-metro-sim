@@ -18,3 +18,5 @@ For legal compliance, this repo does **not** bundle copyrighted official KMRL re
 | `doors_closing.mp3` | Doors closing (stand clear) |
 | `stations/<CODE>_next.mp3` | After leaving previous station (e.g. `stations/PNCU_next.mp3`) |
 | `stations/<CODE>_arrive.mp3` | Approaching station (e.g. `stations/EDAP_arrive.mp3`) |
+
+The train horn and the guard's whistle are synthesized in `src/audio/railSignals.ts`; `horn.mp3` is no longer played.

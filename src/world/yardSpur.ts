@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Two-track viaduct and ramp from the main line down into Muttom yard, built from the same sections
+// and materials as the main viaduct. Both tracks share one deck, so nothing stands between them.
+import * as THREE from 'three';
+import { GeoBatch, at, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
+import {
+  BRACKET_SPACING_M,
+  CABLE_UPS,
+  CLIP_SPACING_M,
+  DECK_BOTTOM,
+  DECK_TOP,
+  GIRDER_BOTTOM,
+  HALF_GAUGE,
+  HAMMERHEAD_H,
+  HAMMERHEAD_W,
+  HANDRAIL_UPS,
+  PIER_SPACING_M,
+  THIRD_RAIL_M,
+  bracketGeometry,
+  clipGeometry,
+  columnGeometry,
+  contactRail,
+  hammerheadGeometry,
+  iGirder,
+  muralGeometry,
+  parapetAt,
+  plinthAt,
+  railTop,
+  railWeb,
+  thirdCover,
+  troughAt,
+  tube,
+  type TrackMaterials,
+} from './trackShapes';
+import type { Line } from './yardGeometry';
+
+export interface SpurPlan {
+  /** The driven track, on the main line's side of the deck, and the second track to its right. */
+  drive: Line;
+  south: Line;
+  /** Distance along each track to where it reaches the yard's own ground level. */
+  driveFoot: number;
+  southFoot: number;
+  /** Stretch of the driven track on the washer's own slab. */
+  slab: [number, number];
+  /** Distance from the main deck's centre line. */
+  deckLateral: (x: number, z: number) => number;
+  /** Distance to the nearest other track: `line` 0 is the driven one, 1 the second. */
+  trackDist: (x: number, z: number, line: number) => number;
+  /** Is there room for a pier here, clear of the railway below? */
+  pierClear: (x: number, z: number) => boolean;
+}
+
+export interface YardSpur {
+  group: THREE.Group;
+  update: (eye: THREE.Vector3) => void;
+  dispose: () => void;
+}
+
+const STEP_M = 4;
+/** Track centre to the inner face of the edge wall. */
+const WALL_M = 2.24;
+const MAIN_DECK_EDGE_M = 4.35;
+const MAIN_WALL_OUTER_M = 4.62;
+/** Below this rail height the ramp stands on solid walls instead of piers. */
+const SOLID_BELOW_M = 4.5;
+const ROAD_EDGE_M = 13.5;
+const DETAIL_M = 150;
+
+export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
+  const { drive, south, driveFoot, southFoot, slab } = plan;
+  const D: PathLike = { sampleAt: (d) => drive.at(d) };
+  const S: PathLike = { sampleAt: (d) => south.at(d) };
+
+  // How far the second track lies to the right of the first; 0 until it branches off
+  const southPts = Array.from({ length: Math.ceil(south.lengthM * 2) }, (_, i) => south.at(i / 2));
+  const gapTable = Array.from({ length: Math.ceil(driveFoot) + 2 }, (_, d) => {
+    const p = drive.at(d);
+    let best = Infinity;
+    let k = 0;
+    southPts.forEach((q, i) => {
+      const d2 = (q.x - p.x) ** 2 + (q.z - p.z) ** 2;
+      if (d2 < best) {
+        best = d2;
+        k = i;
+      }
+    });
+    if (k === 0) return 0;
+    return Math.max(0, (southPts[k].x - p.x) * p.rx + (southPts[k].z - p.z) * p.rz);
+  });
+  const gap = (d: number): number => {
+    const i = Math.max(0, Math.min(gapTable.length - 2, Math.floor(d)));
+    return gapTable[i] + (gapTable[i + 1] - gapTable[i]) * Math.min(1, Math.max(0, d - i));
+  };
+  // The right-hand wall leaves the main viaduct's own wall line, then eases out to full width
+  const wallR = (d: number): number => {
+    const t = Math.min(1, d / 20);
+    return gap(d) + WALL_M - 0.44 * (1 - t * t * (3 - 2 * t));
+  };
+  const mainLat = (d: number): number => {
+    const p = drive.at(d);
+    return plan.deckLateral(p.x, p.z);
+  };
+  /** The deck starts at the main deck's edge until it is clear of it. */
+  const deckL = (d: number): number => -Math.min(WALL_M + 0.11, mainLat(d) - MAIN_DECK_EDGE_M);
+  const deckR = (d: number): number => wallR(d) + 0.11;
+  const railY = (d: number): number => drive.at(d).y;
+  const onSlab = (d: number): boolean => d > slab[0] && d < slab[1];
+
+  /** Splits a stretch into runs of sample points where `keep` holds. */
+  const runs = (from: number, to: number, keep: (d: number) => boolean, cuts: number[] = [], step = STEP_M): number[][] => {
+    const n = Math.max(1, Math.ceil((to - from) / step));
+    const all = Array.from({ length: n + 1 }, (_, i) => from + ((to - from) * i) / n);
+    all.push(...cuts.filter((c) => c > from && c < to).flatMap((c) => [c - 0.01, c + 0.01]));
+    all.sort((a, b) => a - b);
+    const out: number[][] = [];
+    let run: number[] = [];
+    for (const d of all) {
+      if (keep(d)) run.push(d);
+      else {
+        if (run.length > 1) out.push(run);
+        run = [];
+      }
+    }
+    if (run.length > 1) out.push(run);
+    return out;
+  };
+
+  const b = new GeoBatch();
+  const moved = (f: (r: number) => Profile, off: (d: number) => number) => (d: number): Profile => f(off(d));
+  const closed = { closed: true };
+  const capped = { closed: true, caps: true };
+
+  // ---------------------------------------------------------------- deck
+  const solidFrom = (() => {
+    for (let d = 0; d < driveFoot; d++) if (railY(d) < SOLID_BELOW_M) return d;
+    return driveFoot;
+  })();
+  for (const run of runs(0, driveFoot, (d) => !onSlab(d) && deckR(d) - deckL(d) > 0.1, slab)) {
+    b.ribbon('deck', D, run, (d) => [[deckL(d), DECK_TOP], [deckR(d), DECK_TOP], [deckR(d), DECK_BOTTOM], [deckL(d), DECK_BOTTOM]], capped);
+  }
+
+  // ---------------------------------------------------------------- edge walls, handrails, cables
+  const leftClear = (d: number): boolean => mainLat(d) - WALL_M > MAIN_WALL_OUTER_M;
+  for (const side of [1, -1] as const) {
+    const inner = (d: number): number => (side === 1 ? wallR(d) : WALL_M);
+    const keep = (d: number): boolean => !onSlab(d) && (side === 1 || leftClear(d));
+    const wall = (lat: (i: number) => number, f: (r: number) => Profile) => moved(f, (d) => side * lat(inner(d)));
+    for (const run of runs(0, driveFoot, keep, slab)) {
+      b.ribbon('concrete', D, run, (d) => parapetAt(inner(d), side), capped);
+      for (const u of HANDRAIL_UPS) b.ribbon('galv', D, run, wall((i) => i + 0.13, (r) => tube(r, u, 0.045)), closed);
+      for (const u of CABLE_UPS) b.ribbon('cable', D, run, wall((i) => i - 0.05, (r) => tube(r, u, 0.07)), closed);
+      const [d0, d1] = [run[0], run[run.length - 1]];
+      for (let d = Math.ceil(d0 / 2) * 2; d < d1; d += 2) b.box('galv', 0.05, 0.86, 0.05, frameAt(D, d, side * (inner(d) + 0.13), 1.45));
+      for (let d = Math.ceil(d0 / 25) * 25; d < d1; d += 25) b.box('lamp', 0.1, 0.07, 0.3, frameAt(D, d, side * (inner(d) - 0.06), 0.88));
+    }
+    // Solid sides under the lower part of the ramp
+    for (const run of runs(solidFrom, driveFoot, (d) => !onSlab(d), slab)) {
+      b.ribbon('concrete', D, run, (d) => {
+        const r = side * (inner(d) + 0.36);
+        const down: Profile = [[r, -0.8], [r, -railY(d)]];
+        return side === 1 ? down : [down[1], down[0]];
+      });
+    }
+  }
+  // Abutment where the piers end and the solid ramp begins
+  {
+    const l = -WALL_M - 0.36;
+    const r = wallR(solidFrom) + 0.36;
+    const h = railY(solidFrom) + DECK_BOTTOM;
+    b.box('concrete', r - l, h, 0.8, frameAt(D, solidFrom, (l + r) / 2, h / 2 - railY(solidFrom)));
+  }
+
+  // ---------------------------------------------------------------- girders and piers
+  const girderSpan = (d: number): [number, number] => [deckL(d) + 0.5, deckR(d) - 0.5];
+  for (const run of runs(0, solidFrom, (d) => leftClear(d) && deckR(d) - deckL(d) > 4.2)) {
+    for (let k = 0; k < 4; k++) {
+      b.ribbon('concrete', D, run, moved(iGirder, (d) => {
+        const [l, r] = girderSpan(d);
+        return l + ((r - l) * k) / 3;
+      }), closed);
+    }
+  }
+  const head = hammerheadGeometry();
+  const column = columnGeometry();
+  const mural = muralGeometry();
+  for (let d = 38; d < solidFrom - 8; ) {
+    const mid = gap(d) / 2;
+    const width = gap(d) + 4.4;
+    const p = drive.at(d);
+    const lat = plan.deckLateral(p.x + p.rx * mid, p.z + p.rz * mid);
+    // Beside the main viaduct the column stands past the road and its crosshead reaches back
+    const push = Math.max(0, ROAD_EDGE_M - lat);
+    const off = mid + push;
+    if (!plan.pierClear(p.x + p.rx * off, p.z + p.rz * off)) {
+      d += 1;
+      continue;
+    }
+    if (push > 0.5) {
+      const l = mid - width / 2;
+      const r = Math.max(mid + width / 2, off + 1.3);
+      b.box('concrete', r - l, 1.5, 2.1, frameAt(D, d, (l + r) / 2, GIRDER_BOTTOM - 0.75));
+    } else {
+      const fit = new THREE.Matrix4().makeScale(width / HAMMERHEAD_W, 1, 1);
+      b.add('concrete', head, frameAt(D, d, off, GIRDER_BOTTOM).multiply(fit));
+    }
+    const ground = frameAt(D, d, off, -p.y);
+    const h = p.y + GIRDER_BOTTOM - (push > 0.5 ? 1.4 : HAMMERHEAD_H);
+    b.add('concrete', column, ground.clone().multiply(new THREE.Matrix4().makeScale(1, h, 1)));
+    if (h > 2.6) b.add('mural', mural, ground);
+    b.box('concrete', 3.4, 0.5, 3.4, ground.clone().multiply(at(0, 0.25, 0)));
+    d += PIER_SPACING_M;
+  }
+  for (const g of [head, column, mural]) g.dispose();
+
+  // ---------------------------------------------------------------- track
+  for (const run of runs(0, driveFoot, (d) => gap(d) > 3.9 && !onSlab(d), slab)) {
+    b.ribbon('plinth', D, run, moved(troughAt, (d) => gap(d) / 2), capped);
+  }
+  const clipAt: THREE.Matrix4[] = [];
+  const bracketAt: THREE.Matrix4[] = [];
+  ([[D, driveFoot], [S, southFoot]] as const).forEach(([path, foot], line) => {
+    const steps = runs(0, foot, () => true)[0];
+    // Where the two tracks still overlap, one sits a hair lower so their faces do not flicker
+    const sink = (pr: Profile): Profile => pr.map(([r, u]) => [r, u - line * 0.004]);
+    for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+      b.ribbon('plinth', path, steps, sink(plinthAt(r)), closed);
+      b.ribbon('railWeb', path, steps, sink(railWeb(r)), closed);
+      b.ribbon('railHead', path, steps, sink(railTop(r)));
+      for (let d = 0.3; d < foot; d += CLIP_SPACING_M) clipAt.push(frameAt(path, d, r, -0.098));
+    }
+    const open = (d: number): boolean => {
+      const p = path.sampleAt(d);
+      return plan.trackDist(p.x + p.rx * THIRD_RAIL_M, p.z + p.rz * THIRD_RAIL_M, line) > 1.9;
+    };
+    for (const run of runs(0, foot, open)) {
+      b.ribbon('third', path, run, thirdCover(THIRD_RAIL_M), closed);
+      b.ribbon('railHead', path, run, contactRail(THIRD_RAIL_M), closed);
+      for (let d = run[0]; d < run[run.length - 1]; d += BRACKET_SPACING_M) bracketAt.push(frameAt(path, d, THIRD_RAIL_M + 0.12, -0.02));
+    }
+  });
+
+  const group = new THREE.Group();
+  group.name = 'yard-spur';
+  const body = b.build({ ...mats }, ['railHead', 'cable', 'lamp', 'deck']);
+  group.add(body);
+
+  // Fastenings and brackets only matter close up, so they follow the viewpoint
+  const near = ([[clipGeometry(), mats.clip, clipAt], [bracketGeometry(), mats.third, bracketAt]] as const).map(([g, m, all]) => {
+    const mesh = new THREE.InstancedMesh(g, m, all.length);
+    mesh.frustumCulled = false;
+    mesh.receiveShadow = true;
+    mesh.count = 0;
+    group.add(mesh);
+    return { mesh, all };
+  });
+  const last = new THREE.Vector3(Infinity, 0, 0);
+  const pos = new THREE.Vector3();
+  function update(eye: THREE.Vector3): void {
+    if (last.distanceTo(eye) < 20) return;
+    last.copy(eye);
+    for (const { mesh, all } of near) {
+      let n = 0;
+      for (const m of all) if (pos.setFromMatrixPosition(m).distanceTo(eye) < DETAIL_M) mesh.setMatrixAt(n++, m);
+      mesh.count = n;
+      mesh.visible = n > 0;
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  function dispose(): void {
+    disposeGroup(body);
+    for (const { mesh } of near) {
+      mesh.geometry.dispose();
+      mesh.dispose();
+    }
+  }
+
+  return { group, update, dispose };
+}

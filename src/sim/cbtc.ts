@@ -7,6 +7,8 @@ export interface CbtcStatus {
   permittedSpeedKmh: number;
   targetSpeedKmh: number;
   overspeedWarning: boolean;
+  /** True when holding this speed would break the ATP curve within ~4 s. */
+  brakeSoon: boolean;
   interventionActive: boolean;
   nextRestriction: { distM: number; limitKmh: number } | null;
   brakingDistToTargetM: number;
@@ -43,45 +45,14 @@ export class CbtcController {
     const curveBrakeMs2 =
       TRAIN_CONSTANTS.maxServiceBrakeMs2 * (monsoon ? TRAIN_CONSTANTS.monsoonBrakeFactor : 1.0) * 0.85;
 
-    // Look ahead up to 650m for upcoming curve speed restrictions
-    let permittedMs = staticLimitKmh / 3.6;
-    let targetLimitKmh = staticLimitKmh;
-    let nextRestriction: { distM: number; limitKmh: number } | null = null;
-    const step = spline.stepM;
-
-    for (let dist = step; dist <= 650; dist += step) {
-      const lookS = s + dist;
-      if (lookS >= spline.totalLengthM) {
-        // End-of-line buffer protection (right at track end beyond TRPT 3C STOP)
-        const allowMs = Math.sqrt(Math.max(0, 2 * curveBrakeMs2 * Math.max(0, spline.totalLengthM - s)));
-        if (allowMs < permittedMs) {
-          permittedMs = allowMs;
-        }
-        break;
-      }
-      const limKmh = Math.min(maxOp, spline.limitAt(lookS));
-      if (limKmh < staticLimitKmh && (!nextRestriction || limKmh < nextRestriction.limitKmh)) {
-        nextRestriction = { distM: dist, limitKmh: limKmh };
-      }
-      const limMs = limKmh / 3.6;
-      const allowMs = Math.sqrt(Math.max(0, limMs * limMs + 2 * curveBrakeMs2 * Math.max(0, dist - 20)));
-      if (allowMs < permittedMs) {
-        permittedMs = allowMs;
-        targetLimitKmh = limKmh;
-      }
-    }
-
-    // Protect against severely overshooting the target station platform (stop + 14m overshoot allowance)
+    const here = this.permittedAt(s, targetStationS, spline, curveBrakeMs2);
+    const { nextRestriction, targetLimitKmh } = here;
     const distToStop = targetStationS - s;
-    const stationSafetyDist = Math.max(0, distToStop + 14);
-    const stationCeilingMs = Math.sqrt(2 * curveBrakeMs2 * stationSafetyDist);
-    if (distToStop > -14 && stationCeilingMs < permittedMs) {
-      permittedMs = stationCeilingMs;
-      targetLimitKmh = 0;
-    }
-
-    const permittedSpeedKmh = Math.max(0, Math.min(maxOp, permittedMs * 3.6));
+    const permittedSpeedKmh = Math.max(0, Math.min(maxOp, here.permittedMs * 3.6));
     const overspeedWarning = speedKmh > permittedSpeedKmh + 1.5;
+
+    const ahead = this.permittedAt(s + speedMs * 4, targetStationS, spline, curveBrakeMs2);
+    const brakeSoon = !overspeedWarning && speedKmh > 15 && speedKmh > ahead.permittedMs * 3.6 + 1.5;
 
     // Exact spec rule: ATP triggers automatic braking when speed > permittedSpeed + 6 km/h
     let newlyTriggered = false;
@@ -104,11 +75,59 @@ export class CbtcController {
       permittedSpeedKmh,
       targetSpeedKmh: targetLimitKmh,
       overspeedWarning,
+      brakeSoon,
       interventionActive: this.interventionLatched,
       nextRestriction,
       brakingDistToTargetM,
       distanceToStopM: distToStop,
       newlyTriggeredIntervention: newlyTriggered,
     };
+  }
+
+  /** Highest speed at `s` from which every limit ahead, and the stop, can still be met. */
+  private permittedAt(
+    s: number,
+    targetStationS: number,
+    spline: TrackSpline,
+    curveBrakeMs2: number
+  ): { permittedMs: number; targetLimitKmh: number; nextRestriction: { distM: number; limitKmh: number } | null } {
+    const maxOp = TRAIN_CONSTANTS.maxOperatingSpeedKmh;
+    const staticLimitKmh = Math.min(maxOp, spline.limitAt(s));
+    let permittedMs = staticLimitKmh / 3.6;
+    let targetLimitKmh = staticLimitKmh;
+    let nextRestriction: { distM: number; limitKmh: number } | null = null;
+
+    const bufferMs = Math.sqrt(2 * curveBrakeMs2 * Math.max(0, spline.totalLengthM - s));
+    permittedMs = Math.min(permittedMs, bufferMs);
+
+    // Distances are measured to the restriction itself, not to the next multiple of the
+    // sample step from the train. Otherwise the limit steps up and down as the train moves.
+    const step = spline.stepM;
+    const first = Math.floor(s / step) + 1;
+    const last = Math.min(spline.lastIndex, Math.ceil((s + 650) / step));
+    for (let i = first; i <= last; i++) {
+      const limKmh = Math.min(maxOp, spline.samples[i].limitKmh);
+      const dist = i * step - s;
+      if (limKmh < staticLimitKmh && (!nextRestriction || limKmh < nextRestriction.limitKmh)) {
+        nextRestriction = { distM: dist, limitKmh: limKmh };
+      }
+      const limMs = limKmh / 3.6;
+      const allowMs = Math.sqrt(limMs * limMs + 2 * curveBrakeMs2 * Math.max(0, dist - 20));
+      if (allowMs < permittedMs) {
+        permittedMs = allowMs;
+        targetLimitKmh = limKmh;
+      }
+    }
+
+    // The starter signal beyond the platform is red until the stop has been made
+    const distToStop = targetStationS - s;
+    if (distToStop > -14) {
+      const ceilingMs = Math.sqrt(2 * curveBrakeMs2 * (distToStop + 14));
+      if (ceilingMs < permittedMs) {
+        permittedMs = ceilingMs;
+        targetLimitKmh = 0;
+      }
+    }
+    return { permittedMs, targetLimitKmh, nextRestriction };
   }
 }

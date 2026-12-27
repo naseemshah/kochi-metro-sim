@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import * as THREE from 'three';
 import './style.css';
 import type {
   CameraMode,
@@ -15,6 +16,7 @@ import type {
 import { TrackSpline, buildReversedStations, buildReversedTrackData } from './sim/spline';
 import {
   FIXED_DT,
+  TRAIN_CONSTANTS,
   createInitialPhysicsState,
   setDoorCommand,
   stepPhysics,
@@ -25,20 +27,27 @@ import { CbtcController } from './sim/cbtc';
 import { AtoController } from './sim/ato';
 import { buildRunSummary, scoreStationStop } from './sim/scoring';
 import { createSceneRig } from './world/scene';
+import { serviceAt } from './sim/service';
 import { buildViaduct } from './world/viaduct';
 import { buildStations } from './world/stations';
 import { buildMuttomDepot } from './world/depot';
 import { buildCorridorLandmarks } from './world/landmarks';
+import { buildStreetscape } from './world/streetscape';
+import { createMetroTrainKit } from './world/metroTrain';
 import { buildTrain } from './world/train';
 import { buildScenery, type OsmCorridorData } from './world/scenery';
+import { buildRailway, loadRailwayData } from './world/railway';
 import { loadGeoLayers } from './world/geoLayers';
 import { fetchKochiLiveWeather, type LiveWeatherInfo } from './world/weatherApi';
 import { SoundEngine } from './audio/soundEngine';
 import type { AnnouncementLangMode } from './audio/announcements';
+import { CabControls } from './ui/cabControls';
 import { HudController } from './ui/hud';
 import { LaunchOverlay, type LaunchConfig } from './ui/launchOverlay';
 import { SettingsDrawer } from './ui/settingsDrawer';
 import { MapModal } from './ui/mapModal';
+import { YardGuide } from './ui/yardGuide';
+import { YardInterlocking, buildYardRoute } from './sim/yardRoute';
 
 const STORAGE_BEST_KEY = 'kochi_metro_best_pct_v1';
 const STORAGE_PREFS_KEY = 'kochi_metro_prefs_v1';
@@ -66,12 +75,13 @@ async function bootstrap(): Promise<void> {
   const bootLabel = document.getElementById('boot-label');
   if (bootLabel) bootLabel.textContent = 'Loading track, DEM & real-world scenery…';
 
-  const [trackRes, stationsRes, trainsetsRes, osmRes, geoLayers] = await Promise.all([
+  const [trackRes, stationsRes, trainsetsRes, osmRes, geoLayers, railwayData] = await Promise.all([
     fetch('/data/track_blue_line.json'),
     fetch('/data/stations.json'),
     fetch('/data/trainsets.json'),
     fetch('/data/osm_corridor.json').catch(() => null),
     loadGeoLayers(),
+    loadRailwayData(),
   ]);
   const trackData = (await trackRes.json()) as TrackData;
   const allStations = (await stationsRes.json()) as StationData[];
@@ -83,6 +93,14 @@ async function bootstrap(): Promise<void> {
   const reversedStations = buildReversedStations(allStations, forwardSpline.totalLengthM);
   let activeSpline: TrackSpline = forwardSpline;
   let isReversed = false;
+
+  // Run into Muttom Yard: its own spline, northbound from Kalamassery Town
+  const yardRoute = buildYardRoute(forwardSpline, allStations);
+  const interlocking = new YardInterlocking(yardRoute);
+  let isYardRun = false;
+  /** Position on the forward spline that everything placed along the line is keyed by. */
+  const toWorldS = (s: number): number =>
+    isYardRun ? yardRoute.worldS(s) : isReversed ? forwardSpline.totalLengthM - s : s;
 
   // Saved prefs
   let prefs: SavedPrefs = {};
@@ -119,6 +137,7 @@ async function bootstrap(): Promise<void> {
   let segEbStartCount = 0;
   let manualNotch: Notch = 0;
   let announcedApproachIdx = -1;
+  let whistledArrivalIdx = -1;
   let dwellCountdown: number | null = null;
   let dwellElapsed = 0;
   let signalClearTimer = 0; // Realistic 1.4s RED -> GREEN starter signal release delay after doors close!
@@ -141,18 +160,51 @@ async function bootstrap(): Promise<void> {
   }
   const viaduct = buildViaduct(forwardSpline, allStations);
   const stations3d = buildStations(forwardSpline, allStations);
-  const depot3d = buildMuttomDepot(forwardSpline);
+  const passengersReady = stations3d
+    .loadPassengers()
+    .catch((err) => console.warn('Passengers could not be loaded; platforms stay empty', err));
+  const trainKit = createMetroTrainKit();
+  const depot3d = buildMuttomDepot(forwardSpline, yardRoute, { railway: !railwayData, trains: trainKit, track: viaduct.materials });
   const landmarks = buildCorridorLandmarks(forwardSpline);
-  const train3d = buildTrain(currentTrainset);
-  const scenery = buildScenery(forwardSpline, osmData, geoLayers, landmarks.exclusionZones);
-  rig.camera.add(train3d.cabObject);
+  const street = buildStreetscape(forwardSpline, allStations);
+  const railway = railwayData
+    ? buildRailway(railwayData, forwardSpline, (x, z) => {
+        if (!geoLayers) return 0;
+        let d2 = Infinity;
+        for (let s = 0; s <= forwardSpline.totalLengthM; s += 100) {
+          const p = forwardSpline.sampleAt(s);
+          d2 = Math.min(d2, (p.x - x) ** 2 + (p.z - z) ** 2);
+        }
+        return Math.max(0, geoLayers.groundHeight(x, z, Math.sqrt(d2)));
+      })
+    : null;
+  void passengersReady.then(() => {
+    const riders = stations3d.riders();
+    if (riders) trainKit.setRiders(riders.make, riders.material);
+  });
+  const train3d = buildTrain(currentTrainset, trainKit);
+  const scenery = buildScenery(
+    forwardSpline,
+    osmData,
+    geoLayers,
+    [...landmarks.exclusionZones, ...depot3d.exclusionZones],
+    allStations,
+    trainKit,
+    railway?.isNear,
+    street,
+    railwayData
+  );
+  depot3d.fitIntoWorld(rig.scene, viaduct.group);
+  viaduct.onChunkBuilt(depot3d.openViaduct);
   rig.scene.add(
     rig.camera,
     viaduct.group,
     stations3d.group,
     depot3d.group,
     landmarks.group,
+    street.group,
     scenery.group,
+    ...(railway ? [railway.group] : []),
     train3d.group
   );
 
@@ -193,14 +245,17 @@ async function bootstrap(): Promise<void> {
     stations3d.setWeather(w);
     depot3d.setWeather(w);
     landmarks.setWeather(w);
+    street.setWeather(w);
+    trainKit.setWeather(w);
     train3d.setWeather(w);
     scenery.setWeather(w);
+    railway?.setWeather(w);
     settings.syncState(currentWeather, cameraMode, currentTrainset);
     savePrefs();
   }
 
   function getDwellSec(): number {
-    return currentRouteScope === 'demo' ? 10 : 30;
+    return currentRouteScope === 'demo' || isYardRun ? 10 : 30;
   }
 
   function resetRun(
@@ -217,12 +272,16 @@ async function bootstrap(): Promise<void> {
     currentMode = mode;
     currentRouteScope = routeScope;
     isReversed = routeScope === 'return';
-    activeSpline = isReversed ? reverseSpline : forwardSpline;
-    activeStations = isReversed
-      ? reversedStations.slice()
-      : routeScope === 'demo'
-        ? allStations.slice(0, 6)
-        : allStations.slice();
+    isYardRun = routeScope === 'yard';
+    interlocking.reset();
+    activeSpline = isYardRun ? yardRoute.spline : isReversed ? reverseSpline : forwardSpline;
+    activeStations = isYardRun
+      ? yardRoute.stations.slice()
+      : isReversed
+        ? reversedStations.slice()
+        : routeScope === 'demo'
+          ? allStations.slice(0, 6)
+          : allStations.slice();
 
     let startIdx = 0;
     if (startStationCode) {
@@ -240,6 +299,7 @@ async function bootstrap(): Promise<void> {
     segEbStartCount = 0;
     manualNotch = 0;
     announcedApproachIdx = -1;
+    whistledArrivalIdx = -1;
     dwellCountdown = null;
     dwellElapsed = 0;
     signalClearTimer = 0;
@@ -250,11 +310,12 @@ async function bootstrap(): Promise<void> {
     cameraMode = mode === 'ato' ? 'chase' : 'cab';
     hud.hideRunSummary();
     settings.syncState(currentWeather, cameraMode, currentTrainset);
-    const startWorldS = isReversed ? forwardSpline.totalLengthM - sim.s : sim.s;
-    for (let i = 0; i < 6; i++) scenery.update(startWorldS, 0, 0, isReversed);
+    const startWorldS = toWorldS(sim.s);
+    for (let i = 0; i < 6; i++) scenery.update(startWorldS, 0, 0, isReversed || isYardRun);
+    viaduct.update(startWorldS, 8);
     sound.clearPaQueue();
     sound.unlock();
-    sound.triggerAnnouncement('welcome', activeStations[activeStations.length - 1], 'right');
+    if (serviceAt(activeStations, targetStationIdx).riders) sound.triggerAnnouncement('welcome', activeStations[activeStations.length - 1], 'right');
   }
 
   function cycleCamera(): void {
@@ -265,10 +326,19 @@ async function bootstrap(): Promise<void> {
 
   function openDoorsSynced(st: StationData | undefined): void {
     if (sim.speedMs > 0.25 || sim.doorTarget === 1 || pendingDoorOpenTimer > 0) return;
+    if (st?.isYard) {
+      // No platform in the yard: the doors stay shut and the train is secured
+      if (Math.abs(sim.s - st.s) <= 45 && !scoredStationIndices.has(st.index)) {
+        manualNotch = -3;
+        recordStationStop(st);
+      }
+      return;
+    }
     pendingDoorCloseTimer = 0;
     if (st && Math.abs(sim.s - st.s) <= 45 && !scoredStationIndices.has(st.index)) {
       recordStationStop(st);
-      sound.triggerAnnouncement('doors_open', st, 'right', true);
+      if (serviceAt(activeStations, targetStationIdx).riders) sound.triggerAnnouncement('doors_open', st, 'right', true);
+      else sound.playDoorBeep(true);
     } else {
       sound.playDoorBeep(true);
     }
@@ -283,7 +353,8 @@ async function bootstrap(): Promise<void> {
     if (rec && rec.departureSec === undefined) {
       rec.departureSec = Math.round(sim.elapsedSec);
     }
-    sound.triggerAnnouncement('doors_closing', undefined, 'right', true);
+    if (serviceAt(activeStations, targetStationIdx).boarding) sound.triggerAnnouncement('doors_closing', undefined, 'right', true);
+    else sound.playDoorBeep(false);
     // Start closing announcement ~1.45s BEFORE sliding doors shut (2.2s slide) so voice ends ~1.5s after closed!
     pendingDoorCloseTimer = 1.45;
     // Hold starter signal RED until doors fully shut + 1.4s route clearance!
@@ -300,7 +371,7 @@ async function bootstrap(): Promise<void> {
       dwellCountdown = null;
       dwellElapsed = 0;
       const nextSt = activeStations[targetStationIdx];
-      if (!inLaunch && !runFinished) {
+      if (!inLaunch && !runFinished && serviceAt(activeStations, targetStationIdx).riders) {
         sound.triggerAnnouncement('next', nextSt, 'right');
       }
     }
@@ -390,11 +461,12 @@ async function bootstrap(): Promise<void> {
       savePrefs();
     },
     onChangeGraphics: (g) => applyGraphicsAll(g),
-    onOpenMap: () => mapModal.open(isReversed ? forwardSpline.totalLengthM - sim.s : sim.s),
+    onOpenMap: () => mapModal.open(toWorldS(sim.s)),
     onRestart: () => resetRun(currentMode, currentRouteScope),
     onBackToLaunch: () => {
       inLaunch = true;
       isReversed = false;
+      isYardRun = false;
       activeSpline = forwardSpline;
       currentTrainset = pickRandomTrainset(currentTrainset.id);
       train3d.setTrainset(currentTrainset);
@@ -432,7 +504,7 @@ async function bootstrap(): Promise<void> {
       }
     },
     onToggleDoors: () => toggleDoorsAction(),
-    onHorn: () => sound.playHorn(),
+    onHorn: (down) => (down ? sound.hornDown() : sound.hornUp()),
     onEmergencyBrake: () => {
       sound.unlock();
       currentMode = 'drive';
@@ -444,12 +516,13 @@ async function bootstrap(): Promise<void> {
       sound.unlock();
       sound.setMuted(!sound.isMuted);
     },
-    onOpenMap: () => mapModal.open(isReversed ? forwardSpline.totalLengthM - sim.s : sim.s),
+    onOpenMap: () => mapModal.open(toWorldS(sim.s)),
     onOpenSettings: () => settings.open(),
     onRestart: () => resetRun(currentMode, currentRouteScope),
     onBackToLaunch: () => {
       inLaunch = true;
       isReversed = false;
+      isYardRun = false;
       activeSpline = forwardSpline;
       currentTrainset = pickRandomTrainset(currentTrainset.id);
       train3d.setTrainset(currentTrainset);
@@ -461,6 +534,8 @@ async function bootstrap(): Promise<void> {
       sim = createInitialPhysicsState(allStations[0].s);
     },
   });
+
+  const yardGuide = new YardGuide(uiRoot, yardRoute);
 
   const launch = new LaunchOverlay(
     uiRoot,
@@ -486,12 +561,57 @@ async function bootstrap(): Promise<void> {
         hud.setVisible(true);
         resetRun(cfg.mode, cfg.routeScope, false, stationCode);
       },
-      onOpenMap: () => mapModal.open(isReversed ? forwardSpline.totalLengthM - sim.s : sim.s),
+      onOpenMap: () => mapModal.open(toWorldS(sim.s)),
     }
   );
 
   applyWeatherAll(currentWeather);
   sound.onCaption = (payload) => hud.showPaCaption(payload);
+
+  // Looking round the cab and working its desk
+  const cabControls = new CabControls(canvas, uiRoot, rig.camera, train3d.cab, {
+    getNotch: () => (currentMode === 'ato' ? sim.notch : manualNotch),
+    onNotch: (n) => {
+      sound.unlock();
+      if (currentMode === 'ato') currentMode = 'drive';
+      manualNotch = n;
+      sound.playNotchClick();
+    },
+    onHorn: (down) => (down ? sound.hornDown() : sound.hornUp()),
+    onAction: (action) => {
+      sound.unlock();
+      switch (action) {
+        case 'doorsOpen':
+          if (sim.doorTarget === 0) toggleDoorsAction();
+          break;
+        case 'doorsClose':
+          if (sim.doorTarget === 1) toggleDoorsAction();
+          break;
+        case 'emergency':
+          // A second press releases the button to full service brake
+          manualNotch = currentMode !== 'ato' && manualNotch === -4 ? -3 : -4;
+          currentMode = 'drive';
+          break;
+        case 'ato':
+          currentMode = currentMode === 'ato' ? 'drive' : 'ato';
+          if (currentMode === 'ato') ato.reset();
+          else manualNotch = sim.notch;
+          break;
+        case 'direction':
+          if (currentMode === 'ato') currentMode = 'drive';
+          if (toggleDirection(sim)) manualNotch = 0;
+          break;
+        case 'headlight':
+        case 'cabLight':
+        case 'wiper':
+          train3d.toggleSwitch(action);
+          break;
+      }
+      sound.playNotchClick();
+    },
+  });
+  const placeInCab = (camera: THREE.PerspectiveCamera) =>
+    train3d.cab.placeCamera(camera, cabControls.look, sim.speedMs, elapsedRenderSec);
 
   // Keyboard controls
   window.addEventListener('keydown', (e) => {
@@ -549,7 +669,7 @@ async function bootstrap(): Promise<void> {
         }
         break;
       case 'KeyH':
-        sound.playHorn();
+        sound.hornDown();
         break;
       case 'KeyC':
         cycleCamera();
@@ -574,10 +694,16 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'KeyH') sound.hornUp();
+  });
+  window.addEventListener('blur', () => sound.hornUp());
+
   window.addEventListener('resize', () => rig.resize());
 
   // Pre-warm scenery chunks around Aluva (and ?s= target) so first frame is 100% populated!
   for (let i = 0; i < 6; i++) {
+    viaduct.update(sim.s, 2);
     scenery.update(sim.s, 0, 0);
   }
 
@@ -593,7 +719,7 @@ async function bootstrap(): Promise<void> {
     hud.setVisible(true);
     resetRun(
       qp.get('ato') === '1' ? 'ato' : 'drive',
-      qp.get('route') === 'return' ? 'return' : qp.get('route') === 'full' ? 'full' : 'demo'
+      (['return', 'full', 'yard'] as const).find((r) => r === qp.get('route')) ?? 'demo'
     );
     const qs = Number(qp.get('s'));
     if (Number.isFinite(qs) && qs > 0) {
@@ -601,8 +727,9 @@ async function bootstrap(): Promise<void> {
       // Match targetStationIdx to the nearest upcoming station ahead of jumped position
       const nextAhead = activeStations.findIndex((st) => st.s >= sim.s - 20);
       if (nextAhead > 0) targetStationIdx = nextAhead;
-      const wJumpS = isReversed ? forwardSpline.totalLengthM - sim.s : sim.s;
-      for (let i = 0; i < 8; i++) scenery.update(wJumpS, 0, 0, isReversed);
+      const wJumpS = toWorldS(sim.s);
+      for (let i = 0; i < 8; i++) scenery.update(wJumpS, 0, 0, isReversed || isYardRun);
+      viaduct.update(wJumpS, 8);
     }
     const qcam = qp.get('cam');
     if (qcam === 'cab' || qcam === 'chase' || qcam === 'trackside') {
@@ -622,7 +749,7 @@ async function bootstrap(): Promise<void> {
     rig.camera.position.set(bootMid.x + Math.sin(0.55) * 54, bootMid.y + 18, bootMid.z - Math.cos(0.55) * 45.9);
     rig.camera.lookAt(bootMid.x, bootMid.y + 2.5, bootMid.z + 6);
   } else {
-    rig.updateCamera(cameraMode, 0.016, bootLead, bootMid, sim.speedMs, 0);
+    rig.updateCamera(cameraMode, 0.016, bootLead, bootMid, sim.speedMs, placeInCab);
   }
   rig.updateEnvironment(0.016, rig.camera.position, 0);
   train3d.update(
@@ -631,6 +758,7 @@ async function bootstrap(): Promise<void> {
       speedMs: sim.speedMs,
       permittedKmh: 80,
       notch: sim.notch,
+      direction: sim.direction,
       doorsOpen: sim.doorsOpen,
       doorProgress: sim.doorProgress,
       atpWarning: false,
@@ -640,6 +768,7 @@ async function bootstrap(): Promise<void> {
       upcomingStations: activeStations.slice(targetStationIdx, targetStationIdx + 6),
       distToNextM: Math.max(0, (activeStations[targetStationIdx]?.s ?? sim.s) - sim.s),
       boardingPct: null,
+      inService: true,
       dwellRemainingSec: null,
       weather: currentWeather,
       elapsedSec: 0,
@@ -647,6 +776,7 @@ async function bootstrap(): Promise<void> {
     },
     activeSpline
   );
+  await passengersReady;
   rig.renderer.compile(rig.scene, rig.camera);
   rig.renderer.render(rig.scene, rig.camera);
   rig.renderer.render(rig.scene, rig.camera);
@@ -672,8 +802,11 @@ async function bootstrap(): Promise<void> {
         stations3d.setWeather(currentWeather);
         depot3d.setWeather(currentWeather);
         landmarks.setWeather(currentWeather);
+        street.setWeather(currentWeather);
+        trainKit.setWeather(currentWeather);
         train3d.setWeather(currentWeather);
         scenery.setWeather(currentWeather);
+        railway?.setWeather(currentWeather);
         settings.syncState(currentWeather, cameraMode, currentTrainset);
       }
     });
@@ -683,14 +816,18 @@ async function bootstrap(): Promise<void> {
   // Fixed-timestep 60 Hz simulation loop with user-configurable FPS cap / Power Saver
   let lastFrameMs = performance.now();
   let accumulator = 0;
+  let prevSimS = sim.s;
   let lastHudUpdate = 0;
+  let freeCam: (() => void) | null = null;
 
   function frame(nowMs: number): void {
     requestAnimationFrame(frame);
     const fpsCap = currentGraphics.powerSaver ? 30 : currentGraphics.maxFps;
     if (fpsCap > 0 && nowMs - lastFrameMs < 1000 / fpsCap - 1.5) return;
 
-    const frameDt = Math.min(0.05, (nowMs - lastFrameMs) / 1000);
+    // A slow frame must not slow the train: the simulation catches up on real elapsed time and
+    // only gives up on long stalls (tab switched away, laptop asleep).
+    const frameDt = Math.min(0.5, (nowMs - lastFrameMs) / 1000);
     lastFrameMs = nowMs;
 
     // Auto-sync pause state with open Settings / Map overlays (Esc toggles cleanly!)
@@ -705,16 +842,20 @@ async function bootstrap(): Promise<void> {
 
     const targetSt = activeStations[targetStationIdx] ?? activeStations[activeStations.length - 1];
     const isFinalSt = targetStationIdx >= activeStations.length - 1;
-    let latestCbtc = cbtc.update(sim.s, sim.speedMs, targetSt.s, activeSpline, currentWeather === 'monsoon');
+    const atpTargetS = (stationS: number): number =>
+      isYardRun ? interlocking.atpTargetS(sim.s, stationS) : stationS;
+    let latestCbtc = cbtc.update(sim.s, sim.speedMs, atpTargetS(targetSt.s), activeSpline, currentWeather === 'monsoon');
 
     if (!inLaunch && !runFinished && !isPaused) {
       accumulator += simDt;
       while (accumulator >= FIXED_DT) {
         const st = activeStations[targetStationIdx];
-        const pose = activeSpline.sampleAt(sim.s);
-        latestCbtc = cbtc.update(sim.s, sim.speedMs, st.s, activeSpline, currentWeather === 'monsoon');
+        const under = activeSpline.profileUnderTrain(sim.s, TRAIN_CONSTANTS.lengthM);
+        if (isYardRun) interlocking.update(FIXED_DT, sim.s);
+        latestCbtc = cbtc.update(sim.s, sim.speedMs, atpTargetS(st.s), activeSpline, currentWeather === 'monsoon');
 
         let commandNotch: Notch = manualNotch;
+        let commandDemand: number | undefined;
         if (currentMode === 'ato') {
           sim.direction = 1;
           const atoOut = ato.update(
@@ -727,6 +868,7 @@ async function bootstrap(): Promise<void> {
             targetStationIdx >= activeStations.length - 1
           );
           commandNotch = atoOut.notch;
+          commandDemand = atoOut.demandMs2;
           if (atoOut.requestDoorsOpen && sim.doorTarget === 0 && pendingDoorOpenTimer <= 0) {
             openDoorsSynced(st);
           }
@@ -755,7 +897,14 @@ async function bootstrap(): Promise<void> {
         const distToSt = st.s - sim.s;
         if (distToSt < 240 && distToSt > 120 && announcedApproachIdx !== st.index) {
           announcedApproachIdx = st.index;
-          sound.triggerAnnouncement('arriving', st, 'right');
+          if (serviceAt(activeStations, targetStationIdx).riders) sound.triggerAnnouncement('arriving', st, 'right');
+        }
+
+        // The guard stands at the head end, 24 m short of the platform's far end: two short blasts to
+        // clear the edge as the train runs in
+        if (distToSt < 135 && distToSt > 40 && sim.speedMs > 4 && whistledArrivalIdx !== st.index) {
+          whistledArrivalIdx = st.index;
+          sound.playGuardWhistle('arrival', distToSt * 0.6, 0.35);
         }
 
         // Track boarding % & auto-close doors cleanly once boarding reaches 100%!
@@ -778,6 +927,7 @@ async function bootstrap(): Promise<void> {
             awaitingSignalGreen = false;
             signalClearTimer = 0;
             sound.playNotchClick();
+            if (!runFinished) sound.playGuardWhistle('departure', 14, 0.75);
           }
         }
 
@@ -786,11 +936,16 @@ async function bootstrap(): Promise<void> {
           awaitingSignalGreen || sim.doorsOpen || pendingDoorOpenTimer > 0 || pendingDoorCloseTimer > 0;
         const effectiveNotch: Notch = signalHold && commandNotch > 0 ? 0 : commandNotch;
 
+        if (signalHold && commandDemand !== undefined) commandDemand = Math.min(0, commandDemand);
+
+        prevSimS = sim.s;
         stepPhysics(
           sim,
           {
             notch: effectiveNotch,
-            grade: pose.grade,
+            demandMs2: commandDemand,
+            grade: under.grade,
+            radiusM: under.radius,
             atpIntervention: latestCbtc.interventionActive,
             monsoon: currentWeather === 'monsoon',
             maxS: activeSpline.totalLengthM,
@@ -802,54 +957,79 @@ async function bootstrap(): Promise<void> {
       }
     }
 
+    // Draw between the last two physics steps, so motion is even at any display refresh rate
+    const alpha = isPaused || inLaunch || runFinished ? 1 : Math.min(1, accumulator / FIXED_DT);
+    const renderS = Math.abs(sim.s - prevSimS) < 2 ? prevSimS + (sim.s - prevSimS) * alpha : sim.s;
+
     // Update 3D world & audio
-    const leadPose = activeSpline.sampleAt(sim.s);
-    const midPose = activeSpline.sampleAt(Math.max(0, sim.s - 33));
-    const worldS = isReversed ? forwardSpline.totalLengthM - sim.s : sim.s;
+    const leadPose = activeSpline.sampleAt(renderS);
+    const midPose = activeSpline.sampleAt(Math.max(0, renderS - 33));
+    const worldS = toWorldS(renderS);
     const curTarget = activeStations[targetStationIdx] ?? activeStations[activeStations.length - 1];
     const distToStopM = curTarget.s - sim.s;
 
     const holdRedSignal = sim.doorsOpen || awaitingSignalGreen;
+    // The yard run has its own northbound starter signal, drawn with the depot
     viaduct.updateSignals(
       worldS,
-      isReversed ? allStations.length - 1 - targetStationIdx : targetStationIdx,
-      isReversed ? allStations : activeStations,
-      holdRedSignal,
-      scoredStationIndices
+      isYardRun ? -1 : targetStationIdx,
+      holdRedSignal && !isYardRun,
+      scoredStationIndices,
+      isReversed || isYardRun
     );
+    viaduct.update(worldS);
+    const muttomDone = isYardRun && targetStationIdx > 1;
+    yardGuide.update(
+      isYardRun && !inLaunch
+        ? {
+            s: sim.s,
+            muttomDone,
+            atMuttom: sim.doorsOpen || (scoredStationIndices.has(1) && !muttomDone),
+            secured: runFinished,
+            interlocking,
+          }
+        : null
+    );
+    const service = inLaunch ? { riders: true, boarding: true } : serviceAt(activeStations, targetStationIdx);
     stations3d.updateLights(worldS, currentWeather);
-    stations3d.updatePassengers(elapsedRenderSec, sim.doorsOpen, worldS);
+    stations3d.updatePassengers(simDt, elapsedRenderSec, sim.doorProgress, worldS, isReversed || isYardRun, rig.camera.position, service);
 
     const dwellSecTotal = getDwellSec();
     const boardingPct =
-      sim.doorsOpen && scoredStationIndices.has(curTarget.index)
+      service.boarding && sim.doorsOpen && scoredStationIndices.has(curTarget.index)
         ? Math.min(100, (dwellElapsed / Math.max(1, dwellSecTotal - 2)) * 100)
         : null;
 
     const trainUpdatePayload = {
-      s: sim.s,
+      s: renderS,
       speedMs: sim.speedMs,
       permittedKmh: latestCbtc.permittedSpeedKmh,
       notch: sim.notch,
+      direction: sim.direction,
       doorsOpen: sim.doorsOpen,
       doorProgress: sim.doorProgress,
       atpWarning: latestCbtc.overspeedWarning || latestCbtc.interventionActive,
       atoActive: (currentMode as GameMode) === 'ato',
-      cameraMode: inLaunch ? ('chase' as CameraMode) : cameraMode,
+      cameraMode: inLaunch || freeCam ? ('chase' as CameraMode) : cameraMode,
       nextStation: inLaunch ? allStations[0] : curTarget,
       upcomingStations: activeStations.slice(targetStationIdx, targetStationIdx + 6),
       distToNextM: Math.max(0, distToStopM),
       boardingPct,
+      inService: service.riders,
       dwellRemainingSec: dwellCountdown,
       weather: currentWeather,
       elapsedSec: elapsedRenderSec,
       runElapsedSec: sim.elapsedSec,
     };
 
+    cabControls.setMode(trainUpdatePayload.cameraMode !== 'cab' ? 'off' : isPaused ? 'paused' : 'on');
+    cabControls.update(frameDt);
     train3d.update(trainUpdatePayload, activeSpline);
 
-    scenery.update(worldS, simDt, elapsedRenderSec, isReversed);
-    landmarks.update(elapsedRenderSec);
+    scenery.update(worldS, simDt, elapsedRenderSec, isReversed || isYardRun);
+    railway?.update(worldS);
+    landmarks.update(elapsedRenderSec, rig.camera.position);
+    street.update(worldS);
 
     if (inLaunch) {
       // Gentle scenic orbit over the Aluva station & parked Alstom Metropolis
@@ -862,9 +1042,18 @@ async function bootstrap(): Promise<void> {
       );
       rig.camera.lookAt(midPose.x, midPose.y + 2.5, midPose.z + 6);
     } else {
-      rig.updateCamera(cameraMode, frameDt, leadPose, midPose, sim.speedMs, elapsedRenderSec);
+      rig.updateCamera(cameraMode, frameDt, leadPose, midPose, sim.speedMs, placeInCab);
     }
+    freeCam?.();
+    train3d.cab.syncLight(rig.camera);
 
+    depot3d.update({
+      camera: rig.camera.position,
+      elapsedSec: elapsedRenderSec,
+      yardS: isYardRun && !inLaunch ? renderS : null,
+      starterRed: isYardRun && !inLaunch && (!muttomDone || holdRedSignal),
+      interlocking,
+    });
     rig.updateEnvironment(frameDt, rig.camera.position, elapsedRenderSec);
     // Render real live 3D platform CCTV feed into the right cab screen when at a station!
     if (!inLaunch) {
@@ -874,7 +1063,7 @@ async function bootstrap(): Promise<void> {
 
     sound.update(
       sim.speedMs,
-      sim.accelMs2,
+      (sim.tractiveEffortKn * 1000) / sim.massKg,
       currentWeather === 'monsoon',
       !inLaunch && (latestCbtc.overspeedWarning || latestCbtc.interventionActive)
     );
@@ -896,6 +1085,7 @@ async function bootstrap(): Promise<void> {
         permittedKmh: sim.direction === -1 ? 25 : latestCbtc.permittedSpeedKmh,
         staticLimitKmh: latestCbtc.staticLimitKmh,
         overspeedWarning: latestCbtc.overspeedWarning,
+        brakeSoon: latestCbtc.brakeSoon,
         interventionActive: latestCbtc.interventionActive,
         direction: sim.direction,
         nextRestriction: latestCbtc.nextRestriction,
@@ -915,6 +1105,7 @@ async function bootstrap(): Promise<void> {
         runElapsedSec: sim.elapsedSec,
         signalState: holdRedSignal ? 'red' : 'green',
         cameraMode,
+        facingDesk: cabControls.facingDesk,
         muted: sound.isMuted,
         gradePct: leadPose.grade * 100,
         weather: currentWeather,
@@ -928,6 +1119,16 @@ async function bootstrap(): Promise<void> {
       });
     }
     void isFinalSt;
+  }
+
+  if (import.meta.env.DEV) {
+    // Dev-only inspection handle (stripped from production builds)
+    (window as unknown as Record<string, unknown>).__km = {
+      rig, scenery, train3d, cabControls, stations3d, viaduct, sound, hud, THREE, forwardSpline, allStations,
+      get sim() { return sim; },
+      setNotch: (n: Notch) => { currentMode = 'drive'; manualNotch = n; },
+      setFreeCam: (fn: (() => void) | null) => { freeCam = fn; },
+    };
   }
 
   requestAnimationFrame(frame);

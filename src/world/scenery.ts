@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
-import type { WeatherMode } from '../types';
+import type { StationData, TrainsetInfo, WeatherMode } from '../types';
+import { TRAIN_CONSTANTS } from '../sim/physics';
 import type { TrackSpline } from '../sim/spline';
 import type { LoadedGeoLayers } from './geoLayers';
 import {
@@ -17,7 +18,15 @@ import {
   type VehicleKind,
   type VehicleRig,
 } from './vehicles';
-import { buildSculptedCoachGeos, makeRealKochiCoachSideTex } from './metroCoachGeometry';
+import type { MetroTrain, MetroTrainKit } from './metroTrain';
+import { platformZone } from './corridor';
+import type { RailwayData } from './railway';
+import { clearOfPier } from './trackShapes';
+import { GroundIndex, distanceToPolygon } from './buildingIndex';
+import type { Streetscape } from './streetscape';
+import { buildCorridorFootprints } from './footprints';
+import { buildInfillBuildings } from './infillBuildings';
+import { buildVegetation } from './vegetation';
 
 export interface OsmCorridorData {
   meta: {
@@ -40,6 +49,7 @@ export interface ScenerySystem {
   setWeather: (mode: WeatherMode) => void;
   setChunkRadius: (r: number) => void;
   dispose: () => void;
+  aiTrains: AiTrain[];
 }
 
 const CHUNK_SIZE_M = 500;
@@ -48,6 +58,8 @@ interface ChunkHandle {
   index: number;
   group: THREE.Group;
   disposables: THREE.BufferGeometry[];
+  /** Set once the chunk's plants are queued. */
+  vegChunk: THREE.Group | null;
 }
 
 interface TrafficCar {
@@ -58,69 +70,23 @@ interface TrafficCar {
   dir: 1 | -1;
 }
 
-interface AiTrain {
-  coaches: THREE.Group[];
-  gangways: THREE.Mesh[];
+export interface AiTrain {
+  train: MetroTrain;
+  /** Chainage of the leading end. */
   s: number;
   speedMs: number;
+  doors: number;
+  /** Seconds left at the platform, or 0 while running. */
+  dwell: number;
+  /** Station last served, so the train does not stop at it twice. */
+  served: number;
 }
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function makeAiTrainSideTexture(): THREE.CanvasTexture {
-  return makeRealKochiCoachSideTex('B104', 'B004 · NARMADA', false);
-}
-
-function makeAiTrainFrontTexture(isRear: boolean): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#008c8a');
-  grad.addColorStop(0.55, '#00aba8');
-  grad.addColorStop(1, '#0b5257');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
-  ctx.fillStyle = '#0a141a';
-  ctx.beginPath();
-  ctx.roundRect(22, 34, 212, 102, 22);
-  ctx.fill();
-  ctx.fillStyle = '#05080b';
-  ctx.fillRect(58, 12, 140, 20);
-  ctx.fillStyle = '#fbbf24';
-  ctx.font = '800 13px Inter, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(isRear ? 'TRPT' : 'ALVA · ആലുവാ', 128, 27);
-  ctx.strokeStyle = isRear ? '#ff3b30' : '#fffdf0';
-  ctx.lineWidth = 13;
-  ctx.lineCap = 'round';
-  ctx.shadowColor = isRear ? '#ef4444' : '#fff3b0';
-  ctx.shadowBlur = 18;
-  ctx.beginPath();
-  ctx.moveTo(54, 198);
-  ctx.quadraticCurveTo(34, 174, 28, 138);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(202, 198);
-  ctx.quadraticCurveTo(222, 174, 228, 138);
-  ctx.stroke();
-  ctx.shadowBlur = 0;
-  ctx.fillStyle = '#facc15';
-  ctx.fillRect(62, 222, 132, 8);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
+/** River names in the style of the real fleet, for the trains on the other track. */
+const AI_SETS: TrainsetInfo[] = [
+  ['KM04', 'Narmada', 'നർമ്മദ'], ['KM07', 'Pampa', 'പമ്പ'], ['KM11', 'Kabani', 'കബനി'],
+  ['KM15', 'Kaveri', 'കാവേരി'], ['KM18', 'Yamuna', 'യമുന'], ['KM21', 'Ganga', 'ഗംഗ'],
+].map(([id, name, nameMl]) => ({ id, name, nameMl, accent: '#14a5a6' }));
 
 interface UnifiedBuilding {
   sApprox: number;
@@ -322,70 +288,6 @@ function buildOsmRoads(items: Array<[number, number, number, number[]]>, y: numb
 }
 
 /**
- * Creates a natural irregular multi-lobe tropical rain-tree / gulmohar canopy by merging
- * 5 overlapping displaced sub-crowns into one draw-call-friendly BufferGeometry!
- */
-function makeClusteredCanopyGeo(): THREE.BufferGeometry {
-  const lobes: Array<[number, number, number, number, number, number]> = [
-    [0.0, 0.45, 0.0, 2.35, 1.45, 2.15],
-    [-1.75, 0.05, 0.65, 1.85, 1.15, 1.65],
-    [1.82, 0.12, -0.55, 1.78, 1.18, 1.72],
-    [0.55, 0.2, 1.65, 1.65, 1.05, 1.55],
-    [-0.65, -0.05, -1.58, 1.72, 1.08, 1.6],
-  ];
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-  const rand = mulberry32(7331);
-  let vOffset = 0;
-
-  for (const [ox, oy, oz, sx, sy, sz] of lobes) {
-    const g = new THREE.IcosahedronGeometry(1, 1);
-    const pos = g.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      let x = pos.getX(i);
-      let y = pos.getY(i);
-      let z = pos.getZ(i);
-      // Organic foliage clump irregularity
-      const jitter = 0.86 + Math.sin(x * 3.1 + ox) * 0.09 + Math.cos(z * 2.7 + oz) * 0.09 + (rand() - 0.5) * 0.08;
-      // Flatten underside naturally like tropical rain trees
-      if (y < 0) y *= 0.62;
-      pos.setXYZ(i, x * sx * jitter + ox, y * sy * jitter + oy, z * sz * jitter + oz);
-    }
-    g.computeVertexNormals();
-    const nonIdx = g.index ? g.toNonIndexed() : g;
-    const pArr = (nonIdx.attributes.position as THREE.BufferAttribute).array as Float32Array;
-    const nArr = (nonIdx.attributes.normal as THREE.BufferAttribute).array as Float32Array;
-    for (let i = 0; i < pArr.length; i++) {
-      positions.push(pArr[i]);
-      normals.push(nArr[i]);
-    }
-    const vertCount = pArr.length / 3;
-    for (let i = 0; i < vertCount; i++) indices.push(vOffset + i);
-    vOffset += vertCount;
-    g.dispose();
-    if (nonIdx !== g) nonIdx.dispose();
-  }
-
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  out.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  out.setIndex(indices);
-  return out;
-}
-
-/** Creates a slightly arched curved palm trunk geometry (unit height 1m, scaled per tree). */
-function makeCurvedPalmTrunkGeo(): THREE.BufferGeometry {
-  const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0.05, 0.34, 0.02),
-    new THREE.Vector3(0.14, 0.68, 0.06),
-    new THREE.Vector3(0.22, 1.0, 0.09),
-  ]);
-  return new THREE.TubeGeometry(curve, 6, 0.19, 6, false);
-}
-
-/**
  * Chunked 500m scenery streaming fusing:
  * - REAL OpenStreetMap buildings, roads, waterways & parks
  * - REAL Microsoft Global ML Building Footprints (deduplicated)
@@ -399,7 +301,12 @@ export function buildScenery(
   spline: TrackSpline,
   osmData: OsmCorridorData | null,
   geoLayers: LoadedGeoLayers | null = null,
-  exclusionZones: Array<{ x: number; z: number; r: number }> = []
+  exclusionZones: Array<{ x: number; z: number; r: number }>,
+  stations: StationData[],
+  trainKit: MetroTrainKit,
+  nearRailway: (x: number, z: number, margin: number) => boolean = () => false,
+  street: Streetscape | null = null,
+  railwayData: RailwayData | null = null
 ): ScenerySystem {
   const group = new THREE.Group();
   group.name = 'scenery-stream';
@@ -434,46 +341,77 @@ export function buildScenery(
     list.push(item);
   };
 
-  if (osmData) {
-    for (const [sApprox, h, cidx, flat] of osmData.buildings) {
-      const n = flat.length >> 1;
-      let minX = 1e9;
-      let maxX = -1e9;
-      let minZ = 1e9;
-      let maxZ = -1e9;
-      for (let i = 0; i < n; i++) {
-        const x = flat[i * 2];
-        const z = flat[i * 2 + 1];
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (z < minZ) minZ = z;
-        if (z > maxZ) maxZ = z;
-      }
-      const areaApprox = (maxX - minX) * (maxZ - minZ);
-      const cxApprox = (minX + maxX) * 0.5;
-      const czApprox = (minZ + maxZ) * 0.5;
-      if (isExcluded(cxApprox, czApprox)) continue;
-      const roofStyle = h <= 8.0 && areaApprox >= 30 && areaApprox <= 210 && cidx !== 3 && cidx !== 1 ? 1 : 0;
-      pushChunk(bldgByChunk, sApprox, { sApprox, h, cidx, roofStyle, flat });
-    }
-    for (const r of osmData.roads) pushChunk(roadByChunk, r[0], r);
-    for (const w of osmData.waters) pushChunk(waterByChunk, w[0], w);
-    for (const pk of osmData.parks) pushChunk(parkByChunk, pk[0], pk);
+  /** Buildings, water and side roads: what breaks a footpath. */
+  const barriers = new GroundIndex();
+  const line: { x: number; z: number; s: number; clear: number }[] = [];
+  const platforms = stations.map((st) => platformZone(st, spline));
+  for (let s = 0; s <= spline.totalLengthM; s += 8) {
+    const p = spline.sampleAt(s);
+    // Middle of the deck, and how much room it needs; stations are three times as wide
+    const mid = -spline.getTrackCentreAt(s) / 2;
+    const inStation = platforms.some((z) => s > z.from - 6 && s < z.to + 6);
+    line.push({ x: p.x + p.rx * mid, z: p.z + p.rz * mid, s, clear: inStation ? 15 : 8.5 });
   }
 
-  if (geoLayers?.msBuildings?.length) {
-    for (const [sApprox, h, cidx, roofStyle, flat] of geoLayers.msBuildings) {
-      let cxApprox = 0;
-      let czApprox = 0;
-      const n = flat.length >> 1;
-      for (let i = 0; i < n; i++) {
-        cxApprox += flat[i * 2];
-        czApprox += flat[i * 2 + 1];
-      }
-      if (n > 0 && isExcluded(cxApprox / n, czApprox / n)) continue;
-      pushChunk(bldgByChunk, sApprox, { sApprox, h, cidx, roofStyle, flat });
+  /** Files a footprint under the stretch of line it stands beside, unless it stands in the way. */
+  const addBuilding = (h: number, cidx: number, roof: number | null, flat: number[]): void => {
+    const n = flat.length >> 1;
+    if (n < 3) return;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < n; i++) {
+      minX = Math.min(minX, flat[i * 2]);
+      maxX = Math.max(maxX, flat[i * 2]);
+      minZ = Math.min(minZ, flat[i * 2 + 1]);
+      maxZ = Math.max(maxZ, flat[i * 2 + 1]);
+      if (nearRailway(flat[i * 2], flat[i * 2 + 1], 0.8)) return;
     }
+    const cx = (minX + maxX) / 2;
+    const cz = (minZ + maxZ) / 2;
+    if (isExcluded(cx, cz)) return;
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < line.length; i += 6) {
+      const d = Math.hypot(line[i].x - cx, line[i].z - cz);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    const reach = Math.hypot(maxX - minX, maxZ - minZ) / 2;
+    if (bestD < reach + 45) {
+      const w = Math.ceil((reach + 45) / 8);
+      for (let i = Math.max(0, best - w); i <= Math.min(line.length - 1, best + w); i++) {
+        if (distanceToPolygon(flat, line[i].x, line[i].z) < line[i].clear) return;
+      }
+    }
+    const area = (maxX - minX) * (maxZ - minZ);
+    const roofStyle = roof ?? (h <= 8.0 && area >= 30 && area <= 210 && cidx !== 3 && cidx !== 1 ? 1 : 0);
+    barriers.addPolygon(flat);
+    pushChunk(bldgByChunk, line[best].s, { sApprox: line[best].s, h, cidx, roofStyle, flat });
+  };
+
+  if (osmData) {
+    for (const [, h, cidx, flat] of osmData.buildings) addBuilding(h, cidx, null, flat);
+    for (const r of osmData.roads) {
+      pushChunk(roadByChunk, r[0], r);
+      const p = spline.sampleAt(r[0]);
+      for (let i = 0; i + 3 < r[3].length; i += 2) {
+        const dx = r[3][i + 2] - r[3][i];
+        const dz = r[3][i + 3] - r[3][i + 1];
+        const across = Math.abs(dx * p.rx + dz * p.rz) / (Math.hypot(dx, dz) || 1);
+        if (across > 0.6) barriers.addRoad(r[3].slice(i, i + 4), r[1]);
+      }
+    }
+    for (const w of osmData.waters) {
+      pushChunk(waterByChunk, w[0], w);
+      barriers.addPolygon(w[1]);
+    }
+    for (const pk of osmData.parks) pushChunk(parkByChunk, pk[0], pk);
   }
+  for (const [, h, cidx, roofStyle, flat] of geoLayers?.msBuildings ?? []) addBuilding(h, cidx, roofStyle, flat);
 
   // Paired PBR Material Library
   const asphaltPbr = makeAsphaltPbrSet(256);
@@ -584,11 +522,6 @@ export function buildScenery(
     side: THREE.DoubleSide,
   });
 
-  // Detailed vegetation geometries & materials
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6f5137, roughness: 0.94 });
-  const frondMat = new THREE.MeshStandardMaterial({ color: 0x2c783c, roughness: 0.68, side: THREE.DoubleSide });
-  const canopyMat = new THREE.MeshStandardMaterial({ color: 0x246233, roughness: 0.82 });
-  const bushMat = new THREE.MeshStandardMaterial({ color: 0x225630, roughness: 0.88 });
   const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.52, metalness: 0.62 });
   const lampBulbMat = new THREE.MeshStandardMaterial({
     color: 0xfff5d6,
@@ -596,16 +529,34 @@ export function buildScenery(
     emissiveIntensity: 0.3,
   });
 
-  const trunkGeo = makeCurvedPalmTrunkGeo();
-  const frondGeo = new THREE.ConeGeometry(1.05, 5.2, 4, 2);
-  frondGeo.scale(1.0, 1.0, 0.19);
-  frondGeo.rotateX(Math.PI * 0.43);
-  frondGeo.translate(0, -0.42, 2.45);
-  const broadTrunkGeo = new THREE.CylinderGeometry(0.24, 0.42, 4.6, 6);
-  broadTrunkGeo.translate(0, 2.3, 0);
-  const canopyGeo = makeClusteredCanopyGeo();
-  const bushGeo = new THREE.DodecahedronGeometry(2.0, 0);
-  bushGeo.scale(1.25, 0.62, 1.25);
+  const footprints = buildCorridorFootprints({
+    osm: osmData,
+    msBuildings: geoLayers?.msBuildings,
+    spline,
+    circles: exclusionZones,
+    stations: platforms.map((z) => ({ s: (z.from + z.to) / 2 })),
+    stationHalfLengthM: Math.max(...platforms.map((z) => (z.to - z.from) / 2)) + 5,
+    // Ballast, masts and a little margin on each side of every railway track
+    strips: railwayData?.lines.map((l) => [5.5, l.p] as const),
+  });
+  for (const a of [...(railwayData?.platforms ?? []), ...(railwayData?.buildings ?? [])]) footprints.addPolygon(a.p, 2);
+  // Adds its own footprints to the index, so it has to come before the vegetation.
+  const infill = buildInfillBuildings({
+    spline,
+    sampleLandCover: geoLayers?.sampleLandCover,
+    footprints,
+    osm: osmData,
+    msBuildings: geoLayers?.msBuildings,
+  });
+  group.add(infill.group);
+  const vegetation = buildVegetation({
+    spline,
+    sampleLandCover: geoLayers?.sampleLandCover,
+    isBlocked: footprints.isBlocked,
+    median: { centreOffset: -1.85, halfWidth: 1.5, topY: 0.32, isClear: clearOfPier },
+  });
+  group.add(vegetation.group);
+
   const poleGeo = new THREE.CylinderGeometry(0.08, 0.11, 7.2, 5);
   poleGeo.translate(0, 3.6, 0);
   const bulbGeo = new THREE.SphereGeometry(0.32, 6, 5);
@@ -648,92 +599,77 @@ export function buildScenery(
     });
   }
 
-  // Animated oncoming AI Alstom Metropolis Kochi Metro trains (sculpted rounded stainless coaches!)
-  const aiSideTex = makeAiTrainSideTexture();
-  const aiFrontTex = makeAiTrainFrontTexture(false);
-  const aiRearTex = makeAiTrainFrontTexture(true);
-  const aiSideMat = new THREE.MeshPhysicalMaterial({
-    map: aiSideTex,
-    roughness: 0.24,
-    metalness: 0.56,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.2,
-  });
-  const aiShellMat = new THREE.MeshPhysicalMaterial({
-    color: 0xd8dfe2,
-    roughness: 0.26,
-    metalness: 0.55,
-    clearcoat: 0.45,
-  });
-  const aiRoofMat = new THREE.MeshStandardMaterial({ color: 0xd0d8dc, roughness: 0.46, metalness: 0.34 });
-  const aiFrontMat = new THREE.MeshBasicMaterial({ map: aiFrontTex, side: THREE.DoubleSide });
-  const aiRearMat = new THREE.MeshBasicMaterial({ map: aiRearTex, side: THREE.DoubleSide });
-  const aiTurqMat = new THREE.MeshPhysicalMaterial({
-    color: 0x00a4ad,
-    roughness: 0.2,
-    metalness: 0.16,
-    clearcoat: 0.85,
-  });
-  const aiGangwayMat = new THREE.MeshStandardMaterial({ color: 0x2c343a, roughness: 0.78, metalness: 0.22 });
-  const aiBogieMat = new THREE.MeshStandardMaterial({ color: 0x1d252b, roughness: 0.82, metalness: 0.48 });
-  const aiSculpted = buildSculptedCoachGeos(20.6);
-  const aiBogieGeo = new THREE.BoxGeometry(2.2, 0.65, 2.6);
+  // Trains on the other track, calling at every station
   const aiTrains: AiTrain[] = [];
+  AI_SETS.forEach((info, i) => {
+    const train = trainKit.createTrain(info, 'ALVA');
+    train.group.visible = false;
+    group.add(train.group);
+    aiTrains.push({ train, s: 1150 + i * 4550, speedMs: 14, doors: 0, dwell: 0, served: -1 });
+  });
 
-  for (let ti = 0; ti < 3; ti++) {
-    const coaches: THREE.Group[] = [];
-    for (let ci = 0; ci < 3; ci++) {
-      const c = new THREE.Group();
-      const shell = new THREE.Mesh(aiSculpted.shellGeo, aiShellMat);
-      const flank = new THREE.Mesh(aiSculpted.sidePanelGeo, aiSideMat);
-      const skirt = new THREE.Mesh(aiSculpted.skirtGeo, aiBogieMat);
-      skirt.position.set(0, 0.86, 0);
-      c.add(shell, flank, skirt);
-      for (const rz of [-5.2, 5.2]) {
-        const pod = new THREE.Mesh(aiSculpted.roofPodGeo, aiRoofMat);
-        pod.position.set(0, 3.88, rz);
-        c.add(pod);
-      }
-      for (const bz of [-6.5, 6.5]) {
-        const bg = new THREE.Mesh(aiBogieGeo, aiBogieMat);
-        bg.position.set(0, 0.52, bz);
-        c.add(bg);
-      }
-      if (ci === 0 || ci === 2) {
-        const cab = new THREE.Group();
-        cab.position.set(0, 0, ci === 0 ? 10.1 : -10.1);
-        if (ci === 2) cab.rotation.y = Math.PI;
-        cab.add(
-          new THREE.Mesh(aiSculpted.noseGeo, aiTurqMat),
-          new THREE.Mesh(aiSculpted.noseFaceGeo, ci === 0 ? aiFrontMat : aiRearMat)
-        );
-        c.add(cab);
-      }
-      group.add(c);
-      coaches.push(c);
+  const oppositeTrack = (s: number) => -spline.getTrackCentreAt(s);
+
+  function updateAiTrain(ai: AiTrain, trainS: number, dt: number, oppIsMainTrack: boolean): void {
+    const dir: 1 | -1 = oppIsMainTrack ? 1 : -1;
+    const L = TRAIN_CONSTANTS.lengthM;
+    // Highest speed from which every limit and stop ahead can still be met at a service brake rate
+    const brake = 0.75;
+    let target = Infinity;
+    for (let d = 0; d <= 320; d += 20) {
+      const s = ai.s + dir * d;
+      if (s < 0 || s > spline.totalLengthM) break;
+      const v = spline.sampleAt(s).limitKmh / 3.6 - 0.6;
+      target = Math.min(target, Math.sqrt(v * v + 2 * brake * d));
     }
-    // Detached spline-anchored rounded accordion gangways stay flush on sharp curves!
-    const gangways: THREE.Mesh[] = [];
-    for (let gi = 0; gi < 2; gi++) {
-      const gw = new THREE.Mesh(aiSculpted.bellowsGeo, aiGangwayMat);
-      group.add(gw);
-      gangways.push(gw);
+    let stop: StationData | null = null;
+    let left = Infinity;
+    for (const st of stations) {
+      if (st.index === ai.served) continue;
+      const d = ((dir === 1 ? st.s : st.s - L) - ai.s) * dir;
+      if (d > -3 && d < left) {
+        left = d;
+        stop = st;
+      }
     }
-    aiTrains.push({
-      coaches,
-      gangways,
-      s: ti === 0 ? 1150 : ti === 1 ? 8400 : 17200,
-      speedMs: 14.5,
-    });
+    if (ai.dwell > 0) {
+      ai.dwell -= dt;
+      ai.doors = ai.dwell > 3 ? Math.min(1, ai.doors + dt / 2.6) : Math.max(0, ai.doors - dt / 2.8);
+      return;
+    }
+    ai.doors = 0;
+    if (stop) {
+      target = Math.min(target, Math.sqrt(2 * brake * Math.max(0, left)));
+      if (left < 0.4 && ai.speedMs < 1.2) {
+        ai.speedMs = 0;
+        ai.dwell = 24;
+        ai.served = stop.index;
+        return;
+      }
+      target = Math.max(target, 0.5);
+    } else if ((dir === 1 && ai.s > spline.totalLengthM - 40) || (dir === -1 && ai.s < 40)) {
+      // End of the line: rejoin at the far end unless the player could see it happen
+      if (Math.abs(ai.s - trainS) > 1200) {
+        ai.s = dir === 1 ? L + 10 : spline.totalLengthM - L - 10;
+        ai.served = -1;
+      }
+      ai.speedMs = 0;
+      return;
+    }
+    ai.speedMs = target > ai.speedMs ? Math.min(target, ai.speedMs + 0.9 * dt) : Math.max(target, ai.speedMs - 1.1 * dt);
+    ai.s += dir * ai.speedMs * dt;
   }
 
-  function createChunk(chunkIdx: number): ChunkHandle {
+  /** Yields between pieces of work, so a chunk can be spread over many frames. */
+  function* createChunk(chunkIdx: number): Generator<void, void> {
     const cg = new THREE.Group();
     cg.name = `scenery-chunk-${chunkIdx}`;
     const disposables: THREE.BufferGeometry[] = [];
+    const handle: ChunkHandle = { index: chunkIdx, group: cg, disposables, vegChunk: null };
+    loadedChunks.set(chunkIdx, handle);
+    group.add(cg);
     const sStart = chunkIdx * CHUNK_SIZE_M;
     const sEnd = Math.min(spline.totalLengthM, sStart + CHUNK_SIZE_M);
-    const rand = mulberry32(chunkIdx * 9973 + 17);
 
     // 1. Corridor arterial road right underneath the viaduct (normal-mapped wet/dry asphalt PBR!)
     const segStep = 25;
@@ -766,6 +702,7 @@ export function buildScenery(
     cg.add(roadMesh);
     disposables.push(roadGeo);
 
+    yield;
     // 2. REAL OpenStreetMap Parks & Greenery
     const cParks = parkByChunk.get(chunkIdx);
     if (cParks?.length) {
@@ -786,6 +723,7 @@ export function buildScenery(
       }
     }
 
+    yield;
     // 4. REAL OpenStreetMap Roads & Cross-Streets
     const cRoads = roadByChunk.get(chunkIdx);
     if (cRoads?.length) {
@@ -803,6 +741,7 @@ export function buildScenery(
       }
     }
 
+    yield;
     // 5. Unified REAL OSM + Microsoft ML Extruded Buildings + Parapets + Mangalore Tile Roofs + Rooftop Props!
     const cBldgs = bldgByChunk.get(chunkIdx);
     if (cBldgs && cBldgs.length > 0) {
@@ -812,7 +751,17 @@ export function buildScenery(
       const parapetBucket: GeomBucket = { pos: [], uv: [], idx: [] };
       const rooftopProps: Array<{ x: number; y: number; z: number; span: number; kind: 'tank' | 'penthouse' | 'ac' }> = [];
 
-      buildProceduralBuildings(cBldgs, wallBuckets, terraceRoofBucket, tileRoofBucket, parapetBucket, rooftopProps);
+      for (let i = 0; i < cBldgs.length; i += 30) {
+        buildProceduralBuildings(
+          cBldgs.slice(i, i + 30),
+          wallBuckets,
+          terraceRoofBucket,
+          tileRoofBucket,
+          parapetBucket,
+          rooftopProps
+        );
+        yield;
+      }
 
       const commitBucket = (b: GeomBucket, mat: THREE.Material, cast = false) => {
         if (b.idx.length === 0) return;
@@ -828,10 +777,14 @@ export function buildScenery(
         disposables.push(g);
       };
 
-      wallBuckets.forEach((wb, mi) => commitBucket(wb, bldgWallMats[mi]));
+      for (const [mi, wb] of wallBuckets.entries()) {
+        commitBucket(wb, bldgWallMats[mi]);
+        yield;
+      }
       commitBucket(terraceRoofBucket, roofMat);
       commitBucket(tileRoofBucket, tileRoofMat);
       commitBucket(parapetBucket, parapetMat);
+      yield;
 
       const tanks = rooftopProps.filter((p) => p.kind === 'tank');
       const penthouses = rooftopProps.filter((p) => p.kind === 'penthouse');
@@ -876,102 +829,23 @@ export function buildScenery(
       }
     }
 
-    // 6. ESA WorldCover-guided Lush Kerala Vegetation (Curved Coconut Palms + Broadleaf Rain Trees!)
-    const isUrbanCore = sStart > 6500 && sStart < 24000;
-    const maxPalms = isUrbanCore ? 30 : 50;
-    const palmPlacements: Array<{ x: number; z: number; h: number; yaw: number; lean: number }> = [];
-    const broadPlacements: Array<{ x: number; z: number; scale: number }> = [];
-
-    for (let attempt = 0; attempt < maxPalms * 3 && palmPlacements.length < maxPalms; attempt++) {
-      const s = sStart + rand() * (sEnd - sStart);
-      const pose = spline.sampleAt(s);
-      const side = rand() > 0.5 ? 1 : -1;
-      const dist = 16.5 + rand() * 88;
-      const tx = pose.x + pose.rx * (side * dist - 1.85);
-      const tz = pose.z + pose.rz * (side * dist - 1.85);
-      if (isExcluded(tx, tz)) continue;
-
-      if (geoLayers) {
-        const lc = geoLayers.sampleLandCover(tx, tz);
-        // Never plant trees inside permanent water!
-        if (lc === 80) continue;
-        // Thin out trees inside dense concrete built-up core (keep occasional avenue greenery)
-        if (lc === 50 && rand() > 0.32) continue;
-        // Cluster lush tropical broadleaf trees where ESA WorldCover detects canopy/mangroves/grass
-        if ((lc === 10 || lc === 95 || lc === 30) && broadPlacements.length < 18 && rand() > 0.65) {
-          broadPlacements.push({ x: tx, z: tz, scale: 0.85 + rand() * 0.72 });
-          continue;
-        }
-      }
-      palmPlacements.push({
-        x: tx,
-        z: tz,
-        h: 8.5 + rand() * 8.5,
-        yaw: rand() * Math.PI * 2,
-        lean: 0.6 + rand() * 0.65,
+    if (street) {
+      yield;
+      const sg = street.dress(sStart, sEnd, cBldgs ?? [], barriers.isBlocked.bind(barriers));
+      sg.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) disposables.push((o as THREE.Mesh).geometry);
       });
+      cg.add(sg);
+      yield;
     }
 
+    // 6. Houses and shops the map data lacks, then grass, bushes and trees
+    infill.buildChunk(sStart, sEnd);
+    handle.vegChunk = vegetation.buildChunk(sStart, sEnd);
+    cg.add(handle.vegChunk);
     const dummy = new THREE.Object3D();
-    const frondObj = new THREE.Object3D();
-    if (palmPlacements.length > 0) {
-      const frondsPerPalm = 8;
-      const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, palmPlacements.length);
-      const crownInst = new THREE.InstancedMesh(frondGeo, frondMat, palmPlacements.length * frondsPerPalm);
-      const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, palmPlacements.length);
-      let fIdx = 0;
 
-      palmPlacements.forEach((p, i) => {
-        dummy.position.set(p.x, 0, p.z);
-        dummy.rotation.set(0, p.yaw, 0);
-        dummy.scale.set(p.lean, p.h, p.lean);
-        dummy.updateMatrix();
-        trunkInst.setMatrixAt(i, dummy.matrix);
-
-        dummy.position.set(p.x + Math.cos(p.yaw) * 1.4, 0.75, p.z + Math.sin(p.yaw) * 1.4);
-        const bs = 0.75 + rand() * 0.85;
-        dummy.scale.set(bs, bs, bs);
-        dummy.updateMatrix();
-        bushInst.setMatrixAt(i, dummy.matrix);
-
-        // Compute top offset matching curved TubeGeometry endpoint (0.22, 1.0, 0.09) rotated by p.yaw
-        const lx = 0.22 * p.lean;
-        const lz = 0.09 * p.lean;
-        const topX = p.x + Math.cos(p.yaw) * lx + Math.sin(p.yaw) * lz;
-        const topZ = p.z - Math.sin(p.yaw) * lx + Math.cos(p.yaw) * lz;
-        const crownScale = 0.9 + rand() * 0.4;
-        for (let f = 0; f < frondsPerPalm; f++) {
-          frondObj.position.set(topX, p.h - 0.14, topZ);
-          frondObj.rotation.set(0.18 + (f % 2) * 0.18, p.yaw + (f / frondsPerPalm) * Math.PI * 2, 0);
-          frondObj.scale.set(crownScale, crownScale, crownScale);
-          frondObj.updateMatrix();
-          crownInst.setMatrixAt(fIdx++, frondObj.matrix);
-        }
-      });
-      trunkInst.instanceMatrix.needsUpdate = true;
-      crownInst.instanceMatrix.needsUpdate = true;
-      bushInst.instanceMatrix.needsUpdate = true;
-      cg.add(trunkInst, crownInst, bushInst);
-    }
-
-    if (broadPlacements.length > 0) {
-      const bTrunks = new THREE.InstancedMesh(broadTrunkGeo, trunkMat, broadPlacements.length);
-      const bCrowns = new THREE.InstancedMesh(canopyGeo, canopyMat, broadPlacements.length);
-      broadPlacements.forEach((b, i) => {
-        dummy.position.set(b.x, 0, b.z);
-        dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-        dummy.scale.set(b.scale, b.scale, b.scale);
-        dummy.updateMatrix();
-        bTrunks.setMatrixAt(i, dummy.matrix);
-        dummy.position.set(b.x, 5.2 * b.scale, b.z);
-        dummy.updateMatrix();
-        bCrowns.setMatrixAt(i, dummy.matrix);
-      });
-      bTrunks.instanceMatrix.needsUpdate = true;
-      bCrowns.instanceMatrix.needsUpdate = true;
-      cg.add(bTrunks, bCrowns);
-    }
-
+    yield;
     // 7. Arterial Streetlights along both curbs
     const lampCount = 20;
     const poleInst = new THREE.InstancedMesh(poleGeo, lampPoleMat, lampCount);
@@ -995,10 +869,9 @@ export function buildScenery(
     poleInst.instanceMatrix.needsUpdate = true;
     bulbInst.instanceMatrix.needsUpdate = true;
     cg.add(poleInst, bulbInst);
-
-    group.add(cg);
-    return { index: chunkIdx, group: cg, disposables };
   }
+
+  let building: { index: number; work: Generator<void, void> } | null = null;
 
   function update(trainS: number, dt: number, elapsedSec: number, oppIsMainTrack = false): void {
     // Animate Periyar River / Backwater surface ripples seamlessly
@@ -1013,16 +886,46 @@ export function buildScenery(
       if (idx < minC || idx > maxC) {
         group.remove(handle.group);
         handle.disposables.forEach((g) => g.dispose());
+        infill.disposeChunk(idx * CHUNK_SIZE_M);
+        if (handle.vegChunk) vegetation.disposeChunk(handle.vegChunk);
         loadedChunks.delete(idx);
+        if (building?.index === idx) building = null;
       }
     }
 
-    let built = 0;
-    for (let c = minC; c <= maxC && built < 2; c++) {
-      if (!loadedChunks.has(c)) {
-        loadedChunks.set(c, createChunk(c));
-        built++;
+    // While driving, spend a few milliseconds a frame on the next chunk, nearest ahead first. A jump
+    // or the first load (dt = 0) finishes two chunks per call.
+    const budgetEnd = performance.now() + (dt === 0 ? Infinity : 3);
+    let finished = 0;
+    do {
+      if (!building) {
+        let next = -1;
+        for (let k = 0; k <= activeRadiusChunks && next < 0; k++) {
+          for (const c of oppIsMainTrack ? [curChunk - k, curChunk + k] : [curChunk + k, curChunk - k]) {
+            if (c >= minC && c <= maxC && !loadedChunks.has(c)) {
+              next = c;
+              break;
+            }
+          }
+        }
+        if (next < 0) break;
+        building = { index: next, work: createChunk(next) };
       }
+      if (building.work.next().done) {
+        building = null;
+        finished++;
+      }
+    } while (performance.now() < budgetEnd && (dt !== 0 || finished < 2));
+
+    const camera = group.parent?.children.find((o) => (o as THREE.Camera).isCamera) as THREE.Camera | undefined;
+    if (dt === 0) {
+      // Prewarming behind the loader, or paused.
+      infill.flush();
+      vegetation.flush(camera);
+    }
+    if (camera) {
+      infill.update(camera);
+      vegetation.update(camera, elapsedSec);
     }
 
     // Update multi-part procedural Kerala road traffic + spinning wheels!
@@ -1045,46 +948,25 @@ export function buildScenery(
     }
 
     for (const ai of aiTrains) {
-      ai.s += (oppIsMainTrack ? 1 : -1) * ai.speedMs * dt;
-      if (ai.s < 120) ai.s = spline.totalLengthM - 120;
-      else if (ai.s > spline.totalLengthM - 120) ai.s = 120;
-      const pitch = 21.55;
-      ai.coaches.forEach((c, ci) => {
-        const cs = Math.max(
-          20,
-          Math.min(spline.totalLengthM - 20, ai.s + (oppIsMainTrack ? -1 : 1) * ci * pitch)
-        );
-        const pose = spline.sampleAt(cs);
-        const oppShift = oppIsMainTrack ? 0 : -spline.getTrackCentreAt(cs);
-        c.position.set(pose.x + pose.rx * oppShift, pose.y, pose.z + pose.rz * oppShift);
-        c.rotation.order = 'YXZ';
-        c.rotation.y = oppIsMainTrack ? pose.yaw : pose.yaw + Math.PI;
-        c.rotation.x = oppIsMainTrack ? -pose.pitch : pose.pitch;
-      });
-      ai.gangways.forEach((gw, gi) => {
-        const gs = Math.max(
-          20,
-          Math.min(spline.totalLengthM - 20, ai.s + (oppIsMainTrack ? -1 : 1) * (gi + 0.5) * pitch)
-        );
-        const pose = spline.sampleAt(gs);
-        const oppShift = oppIsMainTrack ? 0 : -spline.getTrackCentreAt(gs);
-        gw.position.set(pose.x + pose.rx * oppShift, pose.y, pose.z + pose.rz * oppShift);
-        gw.rotation.order = 'YXZ';
-        gw.rotation.y = oppIsMainTrack ? pose.yaw : pose.yaw + Math.PI;
-        gw.rotation.x = oppIsMainTrack ? -pose.pitch : pose.pitch;
-      });
+      updateAiTrain(ai, trainS, dt, oppIsMainTrack);
+      const away = Math.abs(ai.s - trainS);
+      ai.train.group.visible = away < 1500;
+      if (!ai.train.group.visible) continue;
+      ai.train.setNear(away < 320);
+      ai.train.setDoors(ai.doors);
+      ai.train.place(spline, ai.s, oppIsMainTrack ? 1 : -1, oppIsMainTrack ? undefined : oppositeTrack);
     }
   }
 
   function setWeather(mode: WeatherMode): void {
+    infill.setWeather(mode);
+    vegetation.setWeather(mode);
     if (mode === 'night') {
       lampBulbMat.emissiveIntensity = 3.8;
       bldgWallMats.forEach((m) => {
         m.emissive.setHex(0xffffff);
         m.emissiveIntensity = 0.72;
       });
-      aiSideMat.emissive.setHex(0xffe2a8);
-      aiSideMat.emissiveIntensity = 0.16;
       mainRoadMat.roughness = 0.56;
       mainRoadMat.metalness = 0.12;
       waterMat.color.setHex(0x0b2a36);
@@ -1095,7 +977,6 @@ export function buildScenery(
         m.emissive.setHex(0xffffff);
         m.emissiveIntensity = 0.3;
       });
-      aiSideMat.emissiveIntensity = 0.08;
       mainRoadMat.roughness = 0.24;
       mainRoadMat.metalness = 0.26;
       waterMat.color.setHex(0x234c58);
@@ -1105,7 +986,6 @@ export function buildScenery(
       bldgWallMats.forEach((m) => {
         m.emissiveIntensity = 0;
       });
-      aiSideMat.emissiveIntensity = 0;
       mainRoadMat.roughness = 1.0;
       mainRoadMat.metalness = 0.05;
       waterMat.color.setHex(0x156572);
@@ -1118,6 +998,8 @@ export function buildScenery(
       handle.disposables.forEach((g) => g.dispose());
     }
     loadedChunks.clear();
+    infill.dispose();
+    vegetation.dispose();
     asphaltPbr.dispose();
     mainRoadMat.dispose();
     osmMajorRoadMat.dispose();
@@ -1138,44 +1020,17 @@ export function buildScenery(
     acGeo.dispose();
     waterNormal.dispose();
     waterMat.dispose();
-    trunkMat.dispose();
-    frondMat.dispose();
-    canopyMat.dispose();
-    bushMat.dispose();
     lampPoleMat.dispose();
     lampBulbMat.dispose();
-    trunkGeo.dispose();
-    frondGeo.dispose();
-    broadTrunkGeo.dispose();
-    canopyGeo.dispose();
-    bushGeo.dispose();
     poleGeo.dispose();
     bulbGeo.dispose();
     disposeSharedVehicleAssets();
-    aiSideTex.dispose();
-    aiFrontTex.dispose();
-    aiRearTex.dispose();
-    aiSideMat.dispose();
-    aiShellMat.dispose();
-    aiRoofMat.dispose();
-    aiFrontMat.dispose();
-    aiRearMat.dispose();
-    aiTurqMat.dispose();
-    aiGangwayMat.dispose();
-    aiBogieMat.dispose();
-    aiSculpted.shellGeo.dispose();
-    aiSculpted.sidePanelGeo.dispose();
-    aiSculpted.skirtGeo.dispose();
-    aiSculpted.noseGeo.dispose();
-    aiSculpted.noseFaceGeo.dispose();
-    aiSculpted.roofPodGeo.dispose();
-    aiSculpted.bellowsGeo.dispose();
-    aiBogieGeo.dispose();
+    aiTrains.forEach((ai) => ai.train.dispose());
   }
 
   function setChunkRadius(r: number): void {
     activeRadiusChunks = Math.max(2, Math.min(5, Math.round(r)));
   }
 
-  return { group, update, setWeather, setChunkRadius, dispose };
+  return { group, update, setWeather, setChunkRadius, dispose, aiTrains };
 }

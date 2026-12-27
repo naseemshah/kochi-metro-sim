@@ -1,10 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Longitudinal train dynamics.
+//
+// The model is force based and split the way a real metro drive is:
+//
+//   master controller -> jerk-limited demand -> traction / brake effort -> F = m·a -> v -> s
+//
+//  1. DEMAND   Each notch asks for an acceleration. The demand ramps at a limited jerk, so
+//              the train never lurches between notches.
+//  2. EFFORT   Traction follows a constant-force / constant-power curve. Braking blends
+//              regenerative (motors) with friction (cylinders), friction taking over near 0.
+//              The drive also corrects for load and for most of the gradient, which is what
+//              makes a notch feel the same uphill, downhill and on the level.
+//  3. FORCES   Davis running resistance + curve resistance + gradient. The gradient is
+//              averaged over the whole 66 m train, not read at the nose.
+//  4. STATE    Semi-implicit Euler at a fixed 60 Hz.
 import type { Notch } from '../types';
 
 /** Fixed simulation timestep (60 Hz) */
 export const FIXED_DT = 1 / 60;
 
-/** As-built & DPR engineering constants */
 export const TRAIN_CONSTANTS = {
   lengthM: 66.55,
   widthM: 2.7,
@@ -14,6 +29,8 @@ export const TRAIN_CONSTANTS = {
   tareMassKg: 106_000,
   crushMassKg: 142_000,
   defaultMassKg: 124_000,
+  /** Wheelsets, gears and rotors add this fraction of tare to the inertia. */
+  rotaryInertiaFactor: 0.08,
   maxOperatingSpeedKmh: 80,
   maxOperatingSpeedMs: 80 / 3.6,
   designSpeedKmh: 90,
@@ -21,17 +38,36 @@ export const TRAIN_CONSTANTS = {
   maxServiceBrakeMs2: 1.1,
   emergencyBrakeMs2: 1.3,
   monsoonBrakeFactor: 0.78,
-  comfortJerkLimitMs3: 1.85,
-  emergencyJerkLimitMs3: 3.2,
+  /** Above this speed the motors are power limited and effort falls as 1/v. */
+  baseSpeedMs: 38 / 3.6,
+  /** Share of the gradient force the drive cancels out. 1 = hills are not felt at all. */
+  gradeCompensation: 0.85,
+  /** Most effort the drive may add on its own while coasting, m/s². */
+  coastHoldMaxMs2: 0.35,
   gravityMs2: 9.81,
+};
+
+/** Jerk limits (m/s³) for each kind of demand change. */
+const JERK = {
+  powerUp: 0.8,
+  powerOff: 1.2,
+  brakeOn: 1.1,
+  brakeOff: 1.2,
+  atp: 1.3,
+  emergency: 3.0,
 };
 
 export interface PhysicsState {
   s: number; // Train front cab arc length (m) along Blue Line
   speedMs: number; // Speed magnitude (m/s), >= 0
   direction: 1 | -1; // 1 = Forward (F), -1 = Reverse / Set back (R)
-  accelMs2: number; // Current longitudinal acceleration (m/s²)
-  jerkMs3: number; // Current longitudinal jerk (m/s³)
+  accelMs2: number; // Net longitudinal acceleration (m/s²)
+  jerkMs3: number; // Rate of change of the demand (m/s³)
+  feltAccelMs2: number; // Acceleration a standing passenger has already leaned into
+  demandMs2: number; // Jerk-limited drive/brake demand (m/s²), + = traction
+  tractiveEffortKn: number; // + = motoring, - = braking (regen + friction)
+  regenKn: number; // Electric brake effort, >= 0
+  brakeCylinderBar: number; // Friction brake pressure, 0..3.8 bar
   notch: Notch;
   doorsOpen: boolean;
   doorProgress: number; // 0 = fully closed, 1 = fully open
@@ -49,7 +85,10 @@ export interface PhysicsState {
 
 export interface PhysicsInput {
   notch: Notch;
-  grade: number; // Rise/run fraction (e.g., +0.0195 = 1.95% uphill)
+  /** Continuous demand (m/s²) from the ATO. Overrides the notch when given. */
+  demandMs2?: number;
+  grade: number; // Rise/run averaged over the train (+0.0195 = 1.95% uphill)
+  radiusM?: number; // Curve radius under the train; omitted = straight
   atpIntervention: boolean;
   monsoon: boolean;
   maxS: number;
@@ -62,6 +101,11 @@ export function createInitialPhysicsState(startS: number): PhysicsState {
     direction: 1,
     accelMs2: 0,
     jerkMs3: 0,
+    feltAccelMs2: 0,
+    demandMs2: 0,
+    tractiveEffortKn: 0,
+    regenKn: 0,
+    brakeCylinderBar: 2.4,
     notch: 0,
     doorsOpen: false,
     doorProgress: 0,
@@ -78,153 +122,151 @@ export function createInitialPhysicsState(startS: number): PhysicsState {
   };
 }
 
-/** Maps master controller notch to traction/brake demand acceleration (m/s²). */
-export function targetCommandAccel(notch: Notch, monsoon: boolean, speedMs: number): number {
+/** Acceleration (m/s²) each master controller notch asks for, before any physical limit. */
+export function notchDemand(notch: Notch, monsoon: boolean): number {
   const c = TRAIN_CONSTANTS;
-  const brakeFactor = monsoon ? c.monsoonBrakeFactor : 1.0;
-
-  if (notch > 0) {
-    // Realistic traction notch split with gentle power taper above ~45 km/h
-    const frac = notch === 1 ? 0.36 : notch === 2 ? 0.68 : 1.0;
-    const speedKmh = speedMs * 3.6;
-    const powerTaper = speedKmh > 48 ? Math.max(0.45, 1 - ((speedKmh - 48) / 48) * 0.52) : 1.0;
-    return c.maxAccelMs2 * frac * powerTaper;
-  }
-  if (notch === 0) {
-    return 0;
-  }
-  if (notch === -4) {
-    return -c.emergencyBrakeMs2 * (monsoon ? 0.88 : 1.0);
-  }
-  const brakeFrac = notch === -1 ? 0.34 : notch === -2 ? 0.67 : 1.0;
-  return -c.maxServiceBrakeMs2 * brakeFrac * brakeFactor;
+  if (notch > 0) return c.maxAccelMs2 * (notch === 1 ? 0.36 : notch === 2 ? 0.68 : 1.0);
+  if (notch === 0) return 0;
+  if (notch === -4) return -c.emergencyBrakeMs2 * (monsoon ? 0.88 : 1.0);
+  const frac = notch === -1 ? 0.34 : notch === -2 ? 0.67 : 1.0;
+  return -c.maxServiceBrakeMs2 * frac * (monsoon ? c.monsoonBrakeFactor : 1.0);
 }
 
-/** Computes passive rolling + aerodynamic drag deceleration (m/s²) — realistic low-friction metro steel wheels. */
-function passiveResistance(speedMs: number): number {
+/** Most acceleration the motors can give at this speed: constant force, then constant power. */
+export function tractionLimitMs2(speedMs: number): number {
+  const c = TRAIN_CONSTANTS;
+  return speedMs <= c.baseSpeedMs ? c.maxAccelMs2 : (c.maxAccelMs2 * c.baseSpeedMs) / speedMs;
+}
+
+/** Davis running resistance as a deceleration (m/s²): bearings + flange + aerodynamic drag. */
+export function runningResistanceMs2(speedMs: number): number {
   if (speedMs <= 0.01) return 0;
-  // Authentic low-drag electric EMU rolling resistance (~0.031 m/s² at 80 km/h -> smooth long glides!)
-  return 0.004 + 0.00022 * speedMs + 0.000045 * speedMs * speedMs;
+  return 0.012 + 0.0003 * speedMs + 0.00004 * speedMs * speedMs;
 }
 
-/**
- * Advances 1D longitudinal train kinematics by one fixed timestep (`dt`).
- * Enforces door traction interlock, jerk limits, DPR gradients, monsoon adhesion,
- * and ATP brake intervention.
- */
+/** Curve resistance as a deceleration (m/s²), Röckl-style k/R; nothing on gentle curves. */
+export function curveResistanceMs2(radiusM: number | undefined): number {
+  if (!radiusM || radiusM > 2500) return 0;
+  return (TRAIN_CONSTANTS.gravityMs2 * 0.6) / Math.max(120, radiusM);
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+/** Advances the train by one fixed timestep. */
 export function stepPhysics(state: PhysicsState, input: PhysicsInput, dt: number = FIXED_DT): void {
   const c = TRAIN_CONSTANTS;
   state.monsoon = input.monsoon;
   state.elapsedSec += dt;
 
-  // Animate doors smoothly (~2.2s open/close matching real Alstom sliding doors)
-  const doorRate = 1 / 2.2;
-  if (state.doorProgress < state.doorTarget) {
-    state.doorProgress = Math.min(state.doorTarget, state.doorProgress + doorRate * dt);
-  } else if (state.doorProgress > state.doorTarget) {
-    state.doorProgress = Math.max(state.doorTarget, state.doorProgress - doorRate * dt);
-  }
+  // Doors: ~2.2 s for a full open or close
+  const doorStep = dt / 2.2;
+  state.doorProgress += clamp(state.doorTarget - state.doorProgress, -doorStep, doorStep);
   state.doorsOpen = state.doorProgress > 0.01;
 
-  // Determine effective notch
-  const prevNotch = state.notch;
-  let effectiveNotch: Notch = input.notch;
-
-  if (effectiveNotch === -4 && prevNotch !== -4) {
-    state.ebCount += 1;
-  }
+  if (input.notch === -4 && state.notch !== -4) state.ebCount += 1;
   state.notch = input.notch;
-
-  // Door traction interlock: no traction allowed when doors are open or moving
-  if (state.doorsOpen && effectiveNotch > 0) {
-    effectiveNotch = 0;
-  }
-
-  // ATP intervention forces strong service braking (or EB if severely overspeed)
   state.atpBrakeActive = input.atpIntervention;
-  if (input.atpIntervention && effectiveNotch > -3) {
-    effectiveNotch = -3;
-  }
 
-  // Calculate commanded acceleration + environmental forces
-  let targetAccel = targetCommandAccel(effectiveNotch, input.monsoon, state.speedMs);
+  // ---- 1. Demand -------------------------------------------------------------------------
+  const emergency = input.notch === -4;
+  let target = emergency ? notchDemand(-4, input.monsoon) : (input.demandMs2 ?? notchDemand(input.notch, input.monsoon));
+  if (state.doorsOpen && target > 0) target = 0; // door / traction interlock
+  if (input.atpIntervention) target = Math.min(target, notchDemand(-3, input.monsoon));
 
-  // When stopped with doors open or neutral/braking, engage holding brake to prevent rollback on grades
-  const wantHold =
-    state.speedMs <= 0.04 && (state.doorsOpen || effectiveNotch <= 0);
-  state.holdingBrakeActive = wantHold;
-
-  if (wantHold) {
+  // Holding brake: keeps a stopped train still on any gradient until traction is asked for.
+  if (state.speedMs <= 0.03 && target <= 0) {
     state.speedMs = 0;
     state.accelMs2 = 0;
     state.jerkMs3 = 0;
+    state.demandMs2 = 0;
+    state.tractiveEffortKn = 0;
+    state.regenKn = 0;
+    state.brakeCylinderBar += clamp(2.4 - state.brakeCylinderBar, -4 * dt, 4 * dt);
+    state.holdingBrakeActive = true;
     return;
   }
+  state.holdingBrakeActive = false;
 
-  // Mass slight factor (heavier crush load reduces max accel subtly)
-  if (targetAccel > 0) {
-    const massScale = c.defaultMassKg / Math.max(90_000, state.massKg);
-    targetAccel *= Math.max(0.85, Math.min(1.1, massScale));
+  // Soft stop: service braking eases off over the last walking pace, so the train settles
+  // instead of snapping to a halt.
+  if (target < 0 && !emergency && state.speedMs < 0.8) {
+    target = Math.max(target, -(0.3 + state.speedMs));
   }
 
-  // Grade component oriented to current travel direction (+grade uphill resists forward, assists reverse)
-  const effectiveGrade = input.grade * state.direction;
-  const gradeAccel = -c.gravityMs2 * Math.sin(Math.atan(effectiveGrade));
-  const dragAccel = -passiveResistance(state.speedMs);
+  const rising = target > state.demandMs2;
+  const jerkLimit = emergency
+    ? JERK.emergency
+    : input.atpIntervention && !rising
+      ? JERK.atp
+      : rising
+        ? state.demandMs2 < 0
+          ? JERK.brakeOff
+          : JERK.powerUp
+        : state.demandMs2 > 0
+          ? JERK.powerOff
+          : JERK.brakeOn;
+  const dDemand = clamp(target - state.demandMs2, -jerkLimit * dt, jerkLimit * dt);
+  state.demandMs2 += dDemand;
+  state.jerkMs3 = dDemand / dt;
 
-  const desiredTotalAccel = targetAccel + gradeAccel + dragAccel;
-
-  // Crisp real-metro response: cutting power to Coast releases traction immediately (no lingering push),
-  // while B1/B2/B3 brake firmly and EB engages sharply.
-  const isEmergency = effectiveNotch === -4;
-  const maxJerk = isEmergency
-    ? c.emergencyJerkLimitMs3
-    : input.atpIntervention
-      ? 2.2
-      : effectiveNotch === 0 && state.accelMs2 > 0
-        ? 2.8
-        : c.comfortJerkLimitMs3;
-
-  const dAccel = desiredTotalAccel - state.accelMs2;
-  const maxDelta = maxJerk * dt;
-  const appliedDelta = Math.max(-maxDelta, Math.min(maxDelta, dAccel));
-  const nextAccel = state.accelMs2 + appliedDelta;
-  state.jerkMs3 = appliedDelta / dt;
-  state.accelMs2 = nextAccel;
-
-  // Track peak jerk (ignore tiny stop-snap or resting)
-  if (state.speedMs > 0.3 && !isEmergency) {
-    const absJ = Math.abs(state.jerkMs3);
-    if (absJ > state.peakAbsJerkMs3) state.peakAbsJerkMs3 = absJ;
-    if (absJ > state.totalPeakJerkMs3) state.totalPeakJerkMs3 = absJ;
+  // Comfort is judged on sustained jerk (~0.7 s), the kind that makes people grab a pole. One
+  // notch at a time scores well; slamming from full power to full brake does not.
+  const FELT_TAU = 0.7;
+  const felt = (state.demandMs2 - state.feltAccelMs2) / FELT_TAU;
+  state.feltAccelMs2 += felt * dt;
+  if (state.speedMs > 0.3 && !emergency) {
+    const j = Math.abs(felt);
+    state.peakAbsJerkMs3 = Math.max(state.peakAbsJerkMs3, j);
+    state.totalPeakJerkMs3 = Math.max(state.totalPeakJerkMs3, j);
   }
 
-  // Semi-implicit Euler integration
-  let nextSpeed = state.speedMs + state.accelMs2 * dt;
+  // ---- 2. Effort -------------------------------------------------------------------------
+  const grade = input.grade * state.direction;
+  const gradeDecel = (c.gravityMs2 * grade) / Math.sqrt(1 + grade * grade);
+  let hold = gradeDecel * c.gradeCompensation;
+  const coasting = state.demandMs2 === 0 && target === 0;
+  if (coasting) hold = clamp(hold, -c.coastHoldMaxMs2, c.coastHoldMaxMs2);
+
+  const wetTraction = input.monsoon ? 0.88 : 1;
+  const effort = Math.min(state.demandMs2 + hold, (tractionLimitMs2(state.speedMs) + 0.05) * wetTraction);
+
+  // ---- 3. Forces -------------------------------------------------------------------------
+  const resistance = runningResistanceMs2(state.speedMs) + (state.speedMs > 0.01 ? curveResistanceMs2(input.radiusM) : 0);
+  const accel = effort - gradeDecel - resistance;
+
+  const inertiaKg = state.massKg + c.tareMassKg * c.rotaryInertiaFactor;
+  state.tractiveEffortKn = (effort * inertiaKg) / 1000;
+  const brakeKn = Math.max(0, -state.tractiveEffortKn);
+  // Motors brake down to ~8 km/h, then hand over to the friction brake
+  const regenShare = emergency ? 0 : clamp((state.speedMs - 1.0) / 1.6, 0, 1);
+  state.regenKn = Math.min(brakeKn * regenShare, 120);
+  const barTarget = ((brakeKn - state.regenKn) / 170) * 3.8;
+  state.brakeCylinderBar += clamp(barTarget - state.brakeCylinderBar, -5 * dt, 5 * dt);
+
+  // ---- 4. State --------------------------------------------------------------------------
+  state.accelMs2 = accel;
+  let nextSpeed = state.speedMs + accel * dt;
   if (nextSpeed < 0) {
     nextSpeed = 0;
     state.accelMs2 = 0;
-    state.jerkMs3 = 0;
+  }
+  const maxSpeed = state.direction === -1 ? 25 / 3.6 : c.designSpeedKmh / 3.6;
+  if (nextSpeed > maxSpeed) {
+    nextSpeed = maxSpeed;
+    state.accelMs2 = Math.min(0, state.accelMs2);
   }
 
-  // Physical design speed ceiling (90 km/h forward; safe 25 km/h set-back limit in reverse)
-  const absMaxSpeedMs = state.direction === -1 ? 25 / 3.6 : c.designSpeedKmh / 3.6;
-  if (nextSpeed > absMaxSpeedMs) {
-    nextSpeed = absMaxSpeedMs;
-    if (state.accelMs2 > 0) state.accelMs2 = 0;
-  }
-
-  const ds = ((state.speedMs + nextSpeed) * 0.5) * dt * state.direction;
-  const nextS = Math.max(0, Math.min(input.maxS, state.s + ds));
+  const ds = (state.speedMs + nextSpeed) * 0.5 * dt * state.direction;
+  const nextS = clamp(state.s + ds, 0, input.maxS);
   state.distanceM += Math.abs(nextS - state.s);
   state.s = nextS;
   state.speedMs = nextSpeed;
 
-  // Hard buffer stop clamp at either end of the line
-  if ((state.s >= input.maxS || state.s <= 0) && state.speedMs > 0) {
+  // Buffer stops at either end of the line
+  if ((state.s >= input.maxS && state.direction === 1) || (state.s <= 0 && state.direction === -1)) {
     state.speedMs = 0;
     state.accelMs2 = 0;
-    state.jerkMs3 = 0;
+    state.demandMs2 = Math.min(0, state.demandMs2);
   }
 }
 
@@ -234,21 +276,15 @@ export function toggleDirection(state: PhysicsState): boolean {
   state.direction = state.direction === 1 ? -1 : 1;
   state.accelMs2 = 0;
   state.jerkMs3 = 0;
+  state.demandMs2 = 0;
   return true;
 }
 
-/**
- * Helper to request opening or closing doors safely (only allowed near zero speed).
- */
+/** Requests the doors to open or close. Opening is refused unless the train is stopped. */
 export function setDoorCommand(state: PhysicsState, open: boolean): boolean {
-  if (open) {
-    if (state.speedMs > 0.25) return false;
-    state.doorTarget = 1;
-    return true;
-  } else {
-    state.doorTarget = 0;
-    return true;
-  }
+  if (open && state.speedMs > 0.25) return false;
+  state.doorTarget = open ? 1 : 0;
+  return true;
 }
 
 /** Theoretical stopping distance from v0 (m/s) at constant decel (m/s²). */

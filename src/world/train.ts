@@ -2,16 +2,17 @@
 import * as THREE from 'three';
 import type { CameraMode, Notch, StationData, TrainsetInfo, WeatherMode } from '../types';
 import { NOTCH_LABELS } from '../types';
-import { TRAIN_CONSTANTS } from '../sim/physics';
 import type { TrackSpline } from '../sim/spline';
-import { buildCabCockpit, type CabCockpitRig } from './cabCockpit';
-import { buildSculptedCoachGeos, makeRealKochiCoachSideTex } from './metroCoachGeometry';
+import { buildCabCockpit, type CabCockpit } from './cabCockpit';
+import type { MetroTrainKit } from './metroTrain';
 
 export interface TrainUpdateInput {
   s: number;
   speedMs: number;
   permittedKmh: number;
   notch: Notch;
+  /** Reverser: +1 forward, -1 reverse. */
+  direction: 1 | -1;
   doorsOpen: boolean;
   doorProgress: number;
   atpWarning: boolean;
@@ -21,15 +22,21 @@ export interface TrainUpdateInput {
   upcomingStations: StationData[];
   distToNextM: number;
   boardingPct: number | null;
+  /** False on runs to or from the yard, which carry nobody. */
+  inService: boolean;
   dwellRemainingSec: number | null;
   weather: WeatherMode;
   elapsedSec: number;
   runElapsedSec: number;
 }
 
+/** Switches on the desk that belong to the train itself. */
+export type CabSwitch = 'headlight' | 'cabLight' | 'wiper';
+
 export interface TrainSystem {
   group: THREE.Group;
-  cabObject: THREE.Group;
+  cab: CabCockpit;
+  toggleSwitch: (name: CabSwitch) => void;
   setTrainset: (info: TrainsetInfo) => void;
   setWeather: (mode: WeatherMode) => void;
   update: (input: TrainUpdateInput, spline: TrackSpline) => void;
@@ -42,18 +49,6 @@ export interface TrainSystem {
   dispose: () => void;
 }
 
-interface DoorLeaf {
-  mesh: THREE.Mesh;
-  baseZ: number;
-  dir: 1 | -1;
-}
-
-interface CoachRig {
-  group: THREE.Group;
-  doors: DoorLeaf[];
-  offsetFromFrontM: number;
-}
-
 function fmtClock(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const m = Math.floor(s / 60);
@@ -61,254 +56,20 @@ function fmtClock(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
-function trainsetNum(info: TrainsetInfo): string {
-  const digits = info.id.replace(/\D+/g, '') || '13';
-  return digits.padStart(4, '0');
-}
-
-function makeBodyLiveryTexture(coachLetter: 'A' | 'B' | 'C', info: TrainsetInfo): THREE.CanvasTexture {
-  const num2 = (info.id.replace(/\D+/g, '') || '13').padStart(2, '0');
-  const lowerCode = `${coachLetter}0${num2}`;
-  const cantrailCode = `${coachLetter}1${num2}`;
-  return makeRealKochiCoachSideTex(cantrailCode, `${lowerCode} · ${info.name}`, false);
-}
-
-/**
- * Photo-accurate Kochi Metro turquoise nose mask (matching kmrl_hero.webp & kmrl_shutter.jpg):
- * - Amber dot-matrix train number + destination LED INSIDE top windshield band (`0013  TRPT`)
- * - Centered Malayalam + English river name on the glossy black V-bezel BELOW windshield
- * - Teardrop dark headlight pods with segmented chevron LED dots (white front / red rear)
- * - Ribbed dark lower bumper intake vents
- */
-function makeKochiFrontMaskTexture(
-  isRear: boolean,
-  trainset: TrainsetInfo,
-  destCode: string
-): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const num4 = trainsetNum(trainset);
-
-  // Sleek metallic turquoise shell
-  const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0, '#00b6c6');
-  grad.addColorStop(0.55, '#009fa8');
-  grad.addColorStop(1, '#085963');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 512);
-
-  // Signature glossy black curved U/V windshield bezel wrapping glass + name area!
-  ctx.fillStyle = '#080e12';
-  ctx.beginPath();
-  ctx.moveTo(84, 34);
-  ctx.quadraticCurveTo(256, 12, 428, 34);
-  ctx.quadraticCurveTo(458, 120, 412, 240);
-  ctx.quadraticCurveTo(340, 355, 256, 372);
-  ctx.quadraticCurveTo(172, 355, 100, 240);
-  ctx.quadraticCurveTo(54, 120, 84, 34);
-  ctx.closePath();
-  ctx.fill();
-
-  // Inner laminated front glass pane reflection
-  const glassGrad = ctx.createLinearGradient(110, 68, 400, 232);
-  glassGrad.addColorStop(0, '#18323e');
-  glassGrad.addColorStop(0.5, '#0d1d26');
-  glassGrad.addColorStop(1, '#091318');
-  ctx.fillStyle = glassGrad;
-  ctx.beginPath();
-  ctx.roundRect(102, 100, 308, 138, 20);
-  ctx.fill();
-
-  // Top amber dot-matrix LED display INSIDE windshield (exact kmrl_hero.webp look: `0013  TRPT`!)
-  ctx.fillStyle = '#040608';
-  ctx.beginPath();
-  ctx.roundRect(114, 48, 284, 46, 8);
-  ctx.fill();
-  ctx.fillStyle = '#ff9f1c';
-  ctx.shadowColor = '#f59e0b';
-  ctx.shadowBlur = 10;
-  ctx.font = '800 30px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(`${num4}  ${destCode}`, 256, 72);
-  ctx.shadowBlur = 0;
-
-  // Wiper silhouette resting cleanly across bottom of front glass
-  ctx.strokeStyle = '#1f2933';
-  ctx.lineWidth = 8;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(256, 246);
-  ctx.lineTo(132, 224);
-  ctx.stroke();
-
-  // Centered Trainset River Name RIGHT below windshield on glossy black V-bezel (kmrl_shutter.jpg!)
-  ctx.fillStyle = '#e5f2f3';
-  ctx.font = '700 28px "Noto Sans Malayalam", Inter, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(trainset.nameMl, 256, 286);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '800 30px Inter, sans-serif';
-  ctx.fillText(trainset.name, 256, 324);
-
-  // Subtle decorative chevron bar (original geometric accent — no official KMRL logo copied)
-  ctx.strokeStyle = '#2dd4bf';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(222, 349);
-  ctx.lineTo(290, 349);
-  ctx.stroke();
-
-  // Teardrop dark headlight pods with segmented chevron LED dots (kmrl_hero.webp!)
-  const drawPod = (leftSide: boolean) => {
-    ctx.save();
-    if (!leftSide) {
-      ctx.translate(512, 0);
-      ctx.scale(-1, 1);
-    }
-    ctx.fillStyle = '#090e12';
-    ctx.beginPath();
-    ctx.moveTo(46, 336);
-    ctx.quadraticCurveTo(106, 356, 134, 412);
-    ctx.quadraticCurveTo(138, 434, 114, 434);
-    ctx.quadraticCurveTo(72, 412, 44, 354);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(203, 213, 225, 0.35)';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-
-    // Segmented LED dots curving like elephant tusks
-    ctx.fillStyle = isRear ? '#ff3b30' : '#f8fbff';
-    ctx.shadowColor = isRear ? '#ef4444' : '#e0f2fe';
-    ctx.shadowBlur = 12;
-    for (let i = 0; i < 8; i++) {
-      const t = i / 7;
-      const dx = 62 + t * 56;
-      const dy = 356 + Math.pow(t, 1.35) * 66;
-      ctx.beginPath();
-      ctx.arc(dx, dy, 6.2 - t * 0.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  };
-  drawPod(true);
-  drawPod(false);
-
-  // Dark ribbed lower bumper apron vents flanking the central Scharfenberg coupler!
-  ctx.fillStyle = '#11161b';
-  ctx.fillRect(0, 446, 512, 66);
-  ctx.fillStyle = '#2c353d';
-  for (let y = 456; y < 504; y += 10) {
-    ctx.fillRect(18, y, 108, 4);
-    ctx.fillRect(386, y, 108, 4);
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-function makeBrakeGaugeTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#11161a';
-  ctx.beginPath();
-  ctx.arc(64, 64, 62, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#e5e7eb';
-  ctx.beginPath();
-  ctx.arc(64, 64, 52, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#111827';
-  ctx.lineWidth = 3;
-  for (let i = 0; i <= 10; i++) {
-    const a = Math.PI * 0.75 + (i / 10) * Math.PI * 1.5;
-    ctx.beginPath();
-    ctx.moveTo(64 + Math.cos(a) * 38, 64 + Math.sin(a) * 38);
-    ctx.lineTo(64 + Math.cos(a) * 48, 64 + Math.sin(a) * 48);
-    ctx.stroke();
-  }
-  ctx.fillStyle = '#111827';
-  ctx.beginPath();
-  ctx.arc(64, 64, 6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.font = '700 12px Inter, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('BAR', 64, 96);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 /**
  * Articulated 3-coach Alstom Metropolis (DMC + TC + DMC, 66.55m).
- * Includes a reference-grade sculpted 3-screen cab cockpit visible in Cab view:
+ * Carries the driving cab, shown in Cab view, and draws its three displays:
  *  - Left TCMS screen (route line, timetable, power/brake bar, 3-coach doors)
  *  - Center ATP Speedometer screen (radial analog dial, digital km/h, limit arc, clock)
  *  - Right Platform CCTV monitor (live animated door/platform schematic)
  */
-export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
+export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): TrainSystem {
   const group = new THREE.Group();
   group.name = 'train-alstom-metropolis';
 
-  const coachLetters: Array<'A' | 'B' | 'C'> = ['A', 'B', 'C'];
-  let bodyTexes = coachLetters.map((ch) => makeBodyLiveryTexture(ch, initialTrainset));
-  const bodyMats = bodyTexes.map(
-    (t) =>
-      new THREE.MeshPhysicalMaterial({
-        map: t,
-        roughness: 0.24,
-        metalness: 0.58,
-        clearcoat: 0.55,
-        clearcoatRoughness: 0.2,
-      })
-  );
-  let frontMaskTex = makeKochiFrontMaskTexture(false, initialTrainset, 'TRPT');
-  let rearMaskTex = makeKochiFrontMaskTexture(true, initialTrainset, 'TRPT');
-  const frontMaskMat = new THREE.MeshBasicMaterial({ map: frontMaskTex, side: THREE.DoubleSide });
-  const rearMaskMat = new THREE.MeshBasicMaterial({ map: rearMaskTex, side: THREE.DoubleSide });
-  const whiteShellMat = new THREE.MeshPhysicalMaterial({
-    color: 0xd9e0e3,
-    roughness: 0.26,
-    metalness: 0.56,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.22,
-  });
-  const tealMat = new THREE.MeshPhysicalMaterial({
-    color: 0x00a4ad,
-    roughness: 0.2,
-    metalness: 0.16,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.12,
-  });
-  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x10161b, roughness: 0.52, metalness: 0.48 });
-  const consoleMat = new THREE.MeshStandardMaterial({ color: 0x11171c, roughness: 0.72, metalness: 0.25 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0xd1d8dc, roughness: 0.46, metalness: 0.35 });
-  const windowGlassMat = new THREE.MeshStandardMaterial({
-    color: 0x0b1c24,
-    roughness: 0.1,
-    metalness: 0.8,
-    emissive: new THREE.Color(0x000000),
-    emissiveIntensity: 0,
-  });
-  const doorMat = new THREE.MeshPhysicalMaterial({
-    color: 0xd7dde1,
-    roughness: 0.24,
-    metalness: 0.58,
-    clearcoat: 0.45,
-  });
-  const bogieMat = new THREE.MeshStandardMaterial({ color: 0x1d252b, roughness: 0.78, metalness: 0.52 });
-  const gangwayMat = new THREE.MeshStandardMaterial({ color: 0x2c343a, roughness: 0.78, metalness: 0.22 });
-  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfff8dc });
-  const taillightMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+  const train = kit.createTrain(initialTrainset, 'TRPT');
+  group.add(train.group);
+  const lead = train.coaches[0];
   const coneMat = new THREE.MeshBasicMaterial({
     color: 0xfff3c4,
     transparent: true,
@@ -349,183 +110,43 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
     format: THREE.RGBAFormat,
   });
   const cctvCam = new THREE.PerspectiveCamera(58, 512 / 360, 0.2, 160);
-  const cctvScreenMat = new THREE.MeshBasicMaterial({
-    map: cctvTex,
-    transparent: true,
-    depthTest: false,
-    depthWrite: false,
-  });
+  const cctvScreenMat = new THREE.MeshBasicMaterial({ map: cctvTex });
   const cctvOverlayCanvas = document.createElement('canvas');
   cctvOverlayCanvas.width = 512;
   cctvOverlayCanvas.height = 36;
   const cctvOverlayCtx = cctvOverlayCanvas.getContext('2d')!;
   const cctvOverlayTex = new THREE.CanvasTexture(cctvOverlayCanvas);
   cctvOverlayTex.colorSpace = THREE.SRGBColorSpace;
-  let cctvOverlayMesh: THREE.Mesh | null = null;
   let lastCctvRender = -999;
 
-  const brakeGaugeTex = makeBrakeGaugeTexture();
+  const cab = buildCabCockpit(tcmsTex, speedoTex, cctvScreenMat, cctvOverlayTex);
+  const { cctvOverlayMesh } = cab;
+  // On the group rather than the lead coach, whose shell is hidden while the cab is shown
+  cab.group.rotation.order = 'YXZ';
+  cab.group.visible = false;
+  group.add(cab.group);
 
-  const coachLen = TRAIN_CONSTANTS.coachLengthM;
-  const coachW = TRAIN_CONSTANTS.widthM;
-
-  const coaches: CoachRig[] = [];
-  const offsets = [11.2, 33.2, 55.2];
-
-  const sculpted = buildSculptedCoachGeos(20.6);
-  const bogieGeo = new THREE.BoxGeometry(2.3, 0.72, 2.8);
-  const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.14, 12);
-  wheelGeo.rotateZ(Math.PI / 2);
-  const doorGeo = new THREE.BoxGeometry(0.05, 2.15, 1.12);
-  const doorGlassGeo = new THREE.BoxGeometry(0.06, 0.96, 0.36);
-  const gangwayGeo = sculpted.bellowsGeo;
-  const camDomeGeo = new THREE.CylinderGeometry(0.24, 0.28, 0.34, 12);
-  camDomeGeo.rotateX(Math.PI / 2);
-  const sideCowlGeo = new THREE.BoxGeometry(0.18, 1.9, 0.88);
-  const bumperGeo = new THREE.BoxGeometry(2.44, 0.5, 1.25);
-  const couplerGeo = new THREE.BoxGeometry(0.44, 0.34, 0.58);
-
-  let headlightSpot: THREE.SpotLight | null = null;
-  const cabRig: CabCockpitRig & { cctvOverlayMesh: THREE.Mesh } = buildCabCockpit(
-    tcmsTex,
-    speedoTex,
-    cctvScreenMat,
-    cctvOverlayTex,
-    brakeGaugeTex
-  );
-  cctvOverlayMesh = cabRig.cctvOverlayMesh;
-  const leadExteriorMeshes: THREE.Object3D[] = [];
-
-  offsets.forEach((offsetM, idx) => {
-    const cg = new THREE.Group();
-    cg.name = `coach-${idx}`;
-    const isLead = idx === 0;
-    const isRear = idx === 2;
-
-    // Rounded brushed-stainless Alstom Metropolis coach shell + distortion-free livery panels
-    const shell = new THREE.Mesh(sculpted.shellGeo, whiteShellMat);
-    shell.castShadow = true;
-    shell.receiveShadow = true;
-    const sidePanels = new THREE.Mesh(sculpted.sidePanelGeo, bodyMats[idx]);
-    sidePanels.castShadow = true;
-    sidePanels.receiveShadow = true;
-    const skirt = new THREE.Mesh(sculpted.skirtGeo, darkMetalMat);
-    skirt.position.set(0, 0.86, 0);
-    cg.add(shell, sidePanels, skirt);
-    if (isLead) leadExteriorMeshes.push(shell, sidePanels, skirt);
-
-    // Sleek chamfered aerodynamic HVAC roof pods
-    for (const rz of [-5.2, 5.2]) {
-      const pod = new THREE.Mesh(sculpted.roofPodGeo, roofMat);
-      pod.position.set(0, 3.88, rz);
-      cg.add(pod);
-      if (isLead) leadExteriorMeshes.push(pod);
-    }
-
-    // Detailed bogies + steel wheels underneath the dark skirt
-    for (const bz of [-6.6, 6.6]) {
-      const bg = new THREE.Mesh(bogieGeo, bogieMat);
-      bg.position.set(0, 0.52, bz);
-      cg.add(bg);
-      for (const wz of [-0.95, 0.95]) {
-        for (const wx of [-0.74, 0.74]) {
-          const wh = new THREE.Mesh(wheelGeo, darkMetalMat);
-          wh.position.set(wx, 0.42, bz + wz);
-          cg.add(wh);
-        }
-      }
-    }
-
-    // Flush sliding double-door leaves aligned exactly to the 3 painted door bays (-6.44, 0, +6.44)
-    const doors: DoorLeaf[] = [];
-    for (const side of [-1, 1]) {
-      for (const dz of [-6.44, 0, 6.44]) {
-        const leftLeaf = new THREE.Mesh(doorGeo, doorMat);
-        leftLeaf.position.set(side * (coachW / 2 + 0.02), 2.1, dz - 0.58);
-        const lg = new THREE.Mesh(doorGlassGeo, windowGlassMat);
-        lg.position.set(side * 0.015, 0.34, 0);
-        leftLeaf.add(lg);
-        leftLeaf.visible = false; // Crisp livery shows door seams when shut; revealed during slide!
-        cg.add(leftLeaf);
-        doors.push({ mesh: leftLeaf, baseZ: dz - 0.58, dir: -1 });
-        if (isLead) leadExteriorMeshes.push(leftLeaf);
-
-        const rightLeaf = new THREE.Mesh(doorGeo, doorMat);
-        rightLeaf.position.set(side * (coachW / 2 + 0.02), 2.1, dz + 0.58);
-        const rg = new THREE.Mesh(doorGlassGeo, windowGlassMat);
-        rg.position.set(side * 0.015, 0.34, 0);
-        rightLeaf.add(rg);
-        rightLeaf.visible = false;
-        cg.add(rightLeaf);
-        doors.push({ mesh: rightLeaf, baseZ: dz + 0.58, dir: 1 });
-        if (isLead) leadExteriorMeshes.push(rightLeaf);
-      }
-    }
-
-    if (isLead || isRear) {
-      const dir = isLead ? 1 : -1;
-      const cabGroup = new THREE.Group();
-      cabGroup.position.set(0, 0, dir * 10.1);
-      if (isRear) cabGroup.rotation.y = Math.PI;
-
-      // Smooth multi-station lofted curved fiberglass nose shell (zero sharp box edges!)
-      const noseShell = new THREE.Mesh(sculpted.noseGeo, tealMat);
-      noseShell.castShadow = true;
-      noseShell.receiveShadow = true;
-      const noseFace = new THREE.Mesh(sculpted.noseFaceGeo, isLead ? frontMaskMat : rearMaskMat);
-      // Iconic top-center marker/CCTV camera dome (`kmrl_hero.webp`!)
-      const camDome = new THREE.Mesh(camDomeGeo, darkMetalMat);
-      camDome.position.set(0, 3.66, 1.05);
-      // Glossy black side cab mirror/door cowls bridging curved nose cheeks to cantrail band
-      for (const sx of [-1.26, 1.26]) {
-        const cowl = new THREE.Mesh(sideCowlGeo, darkMetalMat);
-        cowl.position.set(sx, 2.52, 0.14);
-        cowl.rotation.y = sx > 0 ? 0.12 : -0.12;
-        cabGroup.add(cowl);
-      }
-      // Sculpted lower dark anti-climber apron + recessed Scharfenberg coupler
-      const bumper = new THREE.Mesh(bumperGeo, darkMetalMat);
-      bumper.position.set(0, 0.96, 1.08);
-      const coupler = new THREE.Mesh(couplerGeo, bogieMat);
-      coupler.position.set(0, 0.9, 1.92);
-
-      cabGroup.add(noseShell, noseFace, camDome, bumper, coupler);
-      cg.add(cabGroup);
-      if (isLead) leadExteriorMeshes.push(cabGroup);
-
-      if (isLead) {
-        // Volumetric headlight beam cones
-        const coneGeo = new THREE.ConeGeometry(4.4, 38, 18, 1, true);
-        coneGeo.rotateX(-Math.PI / 2);
-        coneGeo.translate(0, 0, 19);
-        for (const lx of [-0.85, 0.85]) {
-          const cone = new THREE.Mesh(coneGeo, coneMat);
-          cone.position.set(lx, 1.48, coachLen / 2 + 0.6);
-          cone.rotation.x = 0.08;
-          cg.add(cone);
-        }
-
-        headlightSpot = new THREE.SpotLight(0xfff3d1, 0, 95, Math.PI / 6.2, 0.52, 1.15);
-        headlightSpot.position.set(0, 1.8, coachLen / 2 + 0.8);
-        headlightSpot.target.position.set(0, 0.4, coachLen / 2 + 44);
-        cg.add(headlightSpot, headlightSpot.target);
-      }
-    }
-
-    group.add(cg);
-    coaches.push({ group: cg, doors, offsetFromFrontM: offsetM });
-  });
-
-  const gangways: THREE.Mesh[] = [];
-  for (let gi = 0; gi < 2; gi++) {
-    const gw = new THREE.Mesh(gangwayGeo, gangwayMat);
-    gw.name = `gangway-${gi}`;
-    group.add(gw);
-    gangways.push(gw);
+  // Headlights ride on the group, not the lead coach, because the coach is hidden in cab view
+  const lampRig = new THREE.Group();
+  lampRig.rotation.order = 'YXZ';
+  const coneGeo = new THREE.ConeGeometry(4.4, 38, 18, 1, true);
+  coneGeo.rotateX(-Math.PI / 2);
+  coneGeo.translate(0, 0, 19);
+  for (const lx of [-0.95, 0.95]) {
+    const cone = new THREE.Mesh(coneGeo, coneMat);
+    cone.position.set(lx, 1.5, 11.2);
+    cone.rotation.x = 0.08;
+    lampRig.add(cone);
   }
+  const headlightSpot = new THREE.SpotLight(0xfff3d1, 0, 95, Math.PI / 6.2, 0.52, 1.15);
+  headlightSpot.position.set(0, 1.8, 11.4);
+  headlightSpot.target.position.set(0, 0.4, 55);
+  lampRig.add(headlightSpot, headlightSpot.target);
+  group.add(lampRig);
 
   let currentTrainset = initialTrainset;
   let lastDrawTime = -999;
+  let lastCabSec = 0;
   let lastDestCode = 'TRPT';
 
   function drawTcmsScreen(input: TrainUpdateInput): void {
@@ -798,7 +419,7 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
     ctx.fillText(`${input.nextStation.name}, right side`, 14, 24);
     ctx.textAlign = 'right';
     ctx.fillStyle = input.doorsOpen ? '#fbbf24' : '#34d399';
-    ctx.fillText(input.doorsOpen ? '● BOARDING' : '● LIVE', 498, 24);
+    ctx.fillText(input.doorsOpen && input.inService ? '● BOARDING' : '● LIVE', 498, 24);
     cctvOverlayTex.needsUpdate = true;
   }
 
@@ -819,7 +440,7 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
         cctvScreenMat.map = cctvTex;
         cctvScreenMat.needsUpdate = true;
       }
-      if (cctvOverlayMesh) cctvOverlayMesh.visible = false;
+      cctvOverlayMesh.visible = false;
       return;
     }
 
@@ -843,9 +464,9 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
     );
 
     // Temporarily reveal lead coach exterior & hide cab overlay during CCTV render pass!
-    const prevCabVis = cabRig?.group.visible ?? false;
-    if (cabRig) cabRig.group.visible = false;
-    for (const obj of leadExteriorMeshes) obj.visible = true;
+    const prevCabVis = cab.group.visible;
+    cab.group.visible = false;
+    lead.visible = true;
 
     const prevTarget = renderer.getRenderTarget();
     const prevShadow = renderer.shadowMap.autoUpdate;
@@ -857,109 +478,76 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
     renderer.shadowMap.autoUpdate = prevShadow;
 
     // Restore cab view visibility
-    if (cabRig) cabRig.group.visible = prevCabVis;
-    for (const obj of leadExteriorMeshes) obj.visible = !prevCabVis;
+    cab.group.visible = prevCabVis;
+    lead.visible = !prevCabVis;
 
     if (cctvScreenMat.map !== cctvRT.texture) {
       cctvScreenMat.map = cctvRT.texture;
       cctvScreenMat.needsUpdate = true;
     }
-    if (cctvOverlayMesh) cctvOverlayMesh.visible = true;
-  }
-
-  function refreshIdentityTextures(info: TrainsetInfo, destCode: string): void {
-    const oldFront = frontMaskTex;
-    const oldRear = rearMaskTex;
-    frontMaskTex = makeKochiFrontMaskTexture(false, info, destCode);
-    rearMaskTex = makeKochiFrontMaskTexture(true, info, destCode);
-    frontMaskMat.map = frontMaskTex;
-    rearMaskMat.map = rearMaskTex;
-    frontMaskMat.needsUpdate = true;
-    rearMaskMat.needsUpdate = true;
-    oldFront.dispose();
-    oldRear.dispose();
-
-    const oldBodies = bodyTexes;
-    bodyTexes = coachLetters.map((ch) => makeBodyLiveryTexture(ch, info));
-    bodyTexes.forEach((t, i) => {
-      bodyMats[i].map = t;
-      bodyMats[i].needsUpdate = true;
-    });
-    oldBodies.forEach((t) => t.dispose());
+    cctvOverlayMesh.visible = true;
   }
 
   function setTrainset(info: TrainsetInfo): void {
     currentTrainset = info;
-    refreshIdentityTextures(info, lastDestCode);
+    train.setIdentity(info, lastDestCode);
   }
 
+  let weather: WeatherMode = 'day';
+  const switches: Record<CabSwitch, boolean> = { headlight: false, cabLight: true, wiper: false };
+
+  function applyHeadlights(): void {
+    const on = switches.headlight;
+    coneMat.opacity = !on ? 0 : weather === 'night' ? 0.08 : weather === 'monsoon' ? 0.055 : 0.02;
+    headlightSpot.intensity = !on ? 0 : weather === 'night' ? 24 : 14;
+  }
+
+  function toggleSwitch(name: CabSwitch): void {
+    switches[name] = !switches[name];
+    applyHeadlights();
+  }
+
+  /** A change of weather resets headlights and wiper; the cab light stays as the driver left it. */
   function setWeather(mode: WeatherMode): void {
-    cabRig?.setWeather(mode);
-    if (mode === 'night') {
-      windowGlassMat.emissive.setHex(0xffdf9e);
-      windowGlassMat.emissiveIntensity = 0.72;
-      coneMat.opacity = 0.08;
-      if (headlightSpot) headlightSpot.intensity = 24;
-    } else if (mode === 'monsoon') {
-      windowGlassMat.emissive.setHex(0xffe7b3);
-      windowGlassMat.emissiveIntensity = 0.4;
-      coneMat.opacity = 0.055;
-      if (headlightSpot) headlightSpot.intensity = 14;
-    } else {
-      windowGlassMat.emissive.setHex(0x000000);
-      windowGlassMat.emissiveIntensity = 0;
-      coneMat.opacity = 0;
-      if (headlightSpot) headlightSpot.intensity = 0;
-    }
+    weather = mode;
+    switches.headlight = mode !== 'day';
+    switches.wiper = mode === 'monsoon';
+    cab.setWeather(mode);
+    applyHeadlights();
   }
 
   function update(input: TrainUpdateInput, spline: TrackSpline): void {
-    for (const rig of coaches) {
-      const cs = Math.max(0, input.s - rig.offsetFromFrontM);
-      const pose = spline.sampleAt(cs);
-      rig.group.position.set(pose.x, pose.y, pose.z);
-      rig.group.rotation.order = 'YXZ';
-      rig.group.rotation.y = pose.yaw;
-      rig.group.rotation.x = -pose.pitch;
+    train.place(spline, input.s, 1);
+    train.setDoors(input.doorProgress);
+    train.setOccupied(input.inService);
+    lampRig.position.copy(lead.position);
+    lampRig.rotation.copy(lead.rotation);
 
-      const slide = input.doorProgress * 0.56;
-      for (const d of rig.doors) {
-        d.mesh.visible = input.doorProgress > 0.01;
-        d.mesh.position.z = d.baseZ + d.dir * slide;
-      }
-    }
-
-    const gOffsets = [
-      (offsets[0] + offsets[1]) * 0.5,
-      (offsets[1] + offsets[2]) * 0.5,
-    ];
-    gangways.forEach((gw, i) => {
-      const pose = spline.sampleAt(Math.max(0, input.s - gOffsets[i]));
-      gw.position.set(pose.x, pose.y, pose.z);
-      gw.rotation.order = 'YXZ';
-      gw.rotation.y = pose.yaw;
-      gw.rotation.x = -pose.pitch;
-    });
-
-    // Show sculpted interior console & hide opaque exterior lead shell in Cab view
+    // The modelled cab stands in for the lead coach's shell in Cab view
     const inCab = input.cameraMode === 'cab';
-    if (cabRig) {
-      cabRig.group.visible = inCab;
-      cabRig.updateControls(
-        input.notch,
-        input.speedMs,
-        input.doorsOpen,
-        input.weather === 'monsoon',
-        input.elapsedSec
+    cab.group.visible = inCab;
+    if (inCab) {
+      cab.group.position.copy(lead.position);
+      cab.group.rotation.copy(lead.rotation);
+      cab.update(
+        {
+          notch: input.notch,
+          doorsOpen: input.doorsOpen,
+          atoActive: input.atoActive,
+          direction: input.direction,
+          ...switches,
+          elapsedSec: input.elapsedSec,
+        },
+        Math.min(0.1, Math.max(0, input.elapsedSec - lastCabSec))
       );
     }
-    for (const obj of leadExteriorMeshes) {
-      obj.visible = !inCab;
-    }
+    lastCabSec = input.elapsedSec;
+    lead.visible = !inCab;
 
-    if (input.nextStation.code !== lastDestCode) {
-      lastDestCode = input.nextStation.code;
-      refreshIdentityTextures(currentTrainset, lastDestCode);
+    const dest = input.inService ? input.nextStation.code : 'DEPOT';
+    if (dest !== lastDestCode) {
+      lastDestCode = dest;
+      train.setIdentity(currentTrainset, lastDestCode);
     }
 
     // Refresh cockpit displays cleanly at ~8 Hz when in Cab view
@@ -974,52 +562,22 @@ export function buildTrain(initialTrainset: TrainsetInfo): TrainSystem {
   }
 
   function dispose(): void {
-    cabRig?.dispose();
-    bodyTexes.forEach((t) => t.dispose());
-    frontMaskTex.dispose();
-    rearMaskTex.dispose();
+    cab.dispose();
+    train.dispose();
     tcmsTex.dispose();
     speedoTex.dispose();
     cctvTex.dispose();
     cctvOverlayTex.dispose();
     cctvRT.dispose();
     cctvScreenMat.dispose();
-    brakeGaugeTex.dispose();
-    bodyMats.forEach((m) => m.dispose());
-    frontMaskMat.dispose();
-    rearMaskMat.dispose();
-    whiteShellMat.dispose();
-    tealMat.dispose();
-    darkMetalMat.dispose();
-    consoleMat.dispose();
-    roofMat.dispose();
-    windowGlassMat.dispose();
-    doorMat.dispose();
-    bogieMat.dispose();
-    gangwayMat.dispose();
-    headlightMat.dispose();
-    taillightMat.dispose();
     coneMat.dispose();
-    sculpted.shellGeo.dispose();
-    sculpted.sidePanelGeo.dispose();
-    sculpted.skirtGeo.dispose();
-    sculpted.noseGeo.dispose();
-    sculpted.noseFaceGeo.dispose();
-    sculpted.roofPodGeo.dispose();
-    sculpted.bellowsGeo.dispose();
-    bogieGeo.dispose();
-    wheelGeo.dispose();
-    doorGeo.dispose();
-    doorGlassGeo.dispose();
-    camDomeGeo.dispose();
-    sideCowlGeo.dispose();
-    bumperGeo.dispose();
-    couplerGeo.dispose();
+    coneGeo.dispose();
   }
 
   return {
     group,
-    cabObject: cabRig?.group ?? new THREE.Group(),
+    cab,
+    toggleSwitch,
     setTrainset,
     setWeather,
     update,

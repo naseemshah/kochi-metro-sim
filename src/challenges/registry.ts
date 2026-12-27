@@ -4,6 +4,8 @@
 import { BOAT, BoatRules } from './rules/boat';
 import { FIRST_TRAIN, FirstTrainRules } from './rules/firsttrain';
 import { RESCUE, RescueRules } from './rules/rescue';
+import { EDAVAPATHI, EdavapathiRules, MAX_POINTS } from './rules/edavapathi';
+import { NO_POWER, NoPowerRules } from './rules/nopower';
 import { DIWALI, DiwaliRules } from './rules/diwali';
 import { paceGhost } from './rules/paceTrain';
 import { RACE, RaceRules, bendsOf, raceClock } from './rules/race';
@@ -153,7 +155,74 @@ export const CHALLENGES: ChallengeInfo[] = [
     hard: ['No motors at all', 'Every touch of the brake costs you', 'The last climb decides it'],
     tale: 'The supply is gone and the fans stop. You are still moving. That is all you have.',
     stretch: ['MUTT', 'MGRD'],
-    medals: { bronze: '30 points', silver: '60 points', gold: '95 points' }, sources: [15],
+    medals: { bronze: `${NO_POWER.medals.bronze} points`, silver: `${NO_POWER.medals.silver} points`, gold: `${NO_POWER.medals.gold} points` }, sources: [15],
+    play: {
+      story: [
+        {
+          lines: ['The supply is gone. The fans stop.', 'Everyone looks up.'],
+          weather: 'night', trainS: 5702, sec: 13, aboard: true, cue: 'lights-out',
+          from: [5674.5, 0.45, 11.44], to: [5673.75, 0.22, 11.36], look: [5672.5, -0.75, 11.2], lookTo: [5672.75, -1.03, 11.24],
+        },
+        {
+          lines: ['You are still moving.', 'That is all you have.'],
+          weather: 'night', trainS: 5702, trainMs: 12, sec: 12, cab: true, cue: 'lights-out',
+          from: [5690, 10, 14], to: [5700, 7, 13], look: [5800, 0, 12],
+        },
+        {
+          lines: ['Every station here is at the top of a climb.', 'Reach the platform, and nobody has to walk.'],
+          weather: 'night', trainS: 5702, sec: 13,
+          from: [6560, 17, 13], to: [6610, 14, 16.5], look: [6800, 0, 13.5],
+        },
+      ],
+      briefing: {
+        goal: 'The supply dies three times between stations. Each time, roll to the next platform and stop at the board.',
+        rules: [
+          'No motors. You cannot speed up again, and every platform is at the top of a climb.',
+          'The brakes use stored air, and harder braking uses it faster. When it is gone they come on by themselves.',
+          `Within 3 m of the board is 30 points, within 10 m is 20. Never below ${NO_POWER.airGold} air is ${NO_POWER.airPoints} more. Over a limit by more than ${NO_POWER.slackKmh} km/h costs ${NO_POWER.overCost}.`,
+        ],
+        keys: [['S', 'Brake'], ['X', 'Let go of the brake'], ['E', 'Doors']],
+      },
+      setup: { from: 'MUTT', to: 'KLMT', north: false, weather: 'night', doorsOpen: false, alone: true },
+      createRules: ({ trip }) => new NoPowerRules(trip),
+      parts: ['the power cut after Muttom', 'the power cut after Town Hall', 'the power cut after Kaloor'],
+      scenes: {
+        part2: [
+          {
+            lines: ['Kalamassery Town.', 'The supply comes back. For a while.'],
+            weather: 'night', trainS: 6863.06, sec: 10,
+            from: [6872, 5.6, 15.1], to: [6852, 4.8, 14.9], look: [6862, 2.6, 14],
+          },
+          {
+            lines: ['Past Town Hall it goes again.', 'A 40 km/h turn, and the climb starts right behind it.'],
+            weather: 'night', trainS: 16361, sec: 13,
+            from: [16790, -15, 27], to: [16760, -13, 22], look: [16660, 0, 9.5],
+          },
+        ],
+        part3: [
+          {
+            lines: ['Once more, and sooner. Town Hall has no lights.', 'It is closed. You cannot stop there.'],
+            weather: 'night', trainS: 15555, sec: 13, cue: 'dark-station',
+            from: [15690, 17, 23], to: [15720, 14, 19.5], look: [15830, 0, 13.5],
+          },
+          {
+            lines: ['Through the dark, over the top, round the turn and up again.', 'You know the speed by now.'],
+            weather: 'night', trainS: 15555, trainMs: 8, sec: 12, cab: true, cue: 'dark-station',
+            from: [15540, 10, 14], to: [15550, 7, 13], look: [15650, 0, 12],
+          },
+        ],
+      },
+      outro: (r) => [
+        {
+          lines: [
+            'M. G. Road. The doors open.',
+            r.medal === 'gold' ? 'Nobody had to walk. Most of them never knew.' : 'People step out, look back at the dark train, and go home.',
+          ],
+          weather: 'night', trainS: 17048.58, sec: 14,
+          from: [17058, 5.6, 15.1], to: [17036, 4.8, 14.9], look: [17046, 2.6, 14],
+        },
+      ],
+    },
   },
   {
     id: 'edavapathi', name: 'Edavapathi', group: 'medium',
@@ -162,7 +231,48 @@ export const CHALLENGES: ChallengeInfo[] = [
     hard: ['The first drizzle is the slipperiest', 'Full brake makes the wheels slide', 'The stop board hides in the rain'],
     tale: 'First week of June. Everyone is looking up. The first drizzle turns the dust on the rail to paste.',
     stretch: ['EDAP', 'LSSE'],
-    medals: { bronze: '60% of the points', silver: '75%', gold: '90%' }, sources: [1, 2],
+    medals: { bronze: `${Math.ceil(EDAVAPATHI.medals.bronze * MAX_POINTS)} of ${MAX_POINTS} points`, silver: `${Math.ceil(EDAVAPATHI.medals.silver * MAX_POINTS)} points`, gold: `${Math.ceil(EDAVAPATHI.medals.gold * MAX_POINTS)} points` }, sources: [1, 2],
+    play: {
+      story: [
+        {
+          lines: ['Edappally. First week of June.', 'Everyone is looking up.'],
+          weather: 'day', trainS: 10866.87, sec: 13, sky: { rain: 0, sightM: null },
+          from: [10985, 13, 22], to: [10950, 10, 18], look: [10890, 0, 17], lookTo: [10890, -1, 29],
+        },
+        {
+          lines: ['The first drizzle is the worst.', 'It turns the dust on the rail to paste.'],
+          weather: 'day', trainS: 12330, trainMs: 9, sec: 13, cab: true, sky: { rain: 0.3, sightM: 500 },
+          from: [12330, 10, 14], to: [12340, 7, 13], look: [12440, 0, 12],
+        },
+        {
+          lines: ['Heavy rain washes the rail.', 'It also hides the platform.'],
+          weather: 'day-rain', trainS: 15672, trainMs: 9, sec: 13, sky: { rain: 1, sightM: 78 },
+          from: [15655, 11, 17.5], to: [15672, 8.5, 16], look: [15740, 0, 13],
+        },
+      ],
+      briefing: {
+        goal: 'Five stops, five kinds of rain. Stop at the board each time. The last stop counts five times as much as the first.',
+        rules: [
+          'The grip bar shows what the rail will hold. Ask for more, power or brake, and the wheels slide.',
+          'A sliding train brakes worse, not better. Ease the lever until the wheels hold.',
+          'You will not see the platform. Stay under the ATP speed on the dial: it knows the grip, and brings you in.',
+        ],
+        keys: [['W / S', 'Power and brake'], ['X', 'Lever to 0'], ['E', 'Doors']],
+      },
+      setup: { from: 'EDAP', to: 'LSSE', north: false, weather: 'day', doorsOpen: true },
+      createRules: () => new EdavapathiRules(),
+      outro: (r) => [
+        {
+          lines: [
+            'Town Hall. Everyone runs for the stairs.',
+            r.medal === 'gold' ? '“Was it raining?” asks the last one off.'
+              : r.medal ? 'It will rain until September. You will get better at this.' : 'It will rain again tomorrow.',
+          ],
+          weather: 'day-rain', trainS: 15844.03, sec: 11, sky: { rain: 0.8, sightM: 160 },
+          from: [15872, 5.8, 15.3], to: [15854, 5, 14.9], look: [15838, 2.6, 13.9],
+        },
+      ],
+    },
   },
   {
     id: 'firsttrain', name: 'First Train Out', group: 'medium',

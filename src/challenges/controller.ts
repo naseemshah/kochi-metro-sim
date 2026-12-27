@@ -10,12 +10,14 @@ import { ResultCard } from '../ui/resultCard';
 import { StoryPlayer } from '../ui/storyPlayer';
 import { challenge, nextChallenge } from './registry';
 import { ChallengeStore } from './store';
-import type { ChallengeId, ChallengeInfo, ChallengePlay, ChallengeRules, ChallengeWorld, PartStart, RulesContext, RulesStatus, RunSetup, StoryShot } from './types';
+import type { ChallengeId, ChallengeInfo, ChallengePlay, ChallengeRules, ChallengeWorld, PartStart, RulesContext, RulesStatus, RunSetup, SkyState, StoryShot, TrainTrouble } from './types';
 
 export interface ChallengeHost {
   world: ChallengeWorld;
   /** Leaves the home screen or a run, for the live scene with nothing on it. */
   openStage: () => void;
+  /** A close-up of riders is coming. */
+  fetchFaces: () => void;
   /** Sets the scene for one story shot. */
   stageShot: (shot: StoryShot) => void;
   /** The slow view behind the challenges page. */
@@ -67,6 +69,9 @@ export class ChallengeController {
     this.store = store;
     this.page = new ChallengesPage(container, stations, store, {
       onStory: (id) => this.tell(id),
+      onPick: (id) => {
+        if (this.engaged && challenge(id).play?.story.some((s) => s.aboard)) host.fetchFaces();
+      },
       onDrive: (id) => this.brief(id),
       onBack: () => this.leave(),
       onFriend: () => host.raceFriend(),
@@ -277,6 +282,19 @@ export class ChallengeController {
   /** Also between parts, so a signal does not change behind a scene or a card. */
   signalClear(id: string): boolean {
     return this.run?.rules.signalClear?.(id) ?? true;
+  }
+
+  trouble(ctx: RulesContext): TrainTrouble | null {
+    return this.playing ? this.run!.rules.trouble?.(ctx) ?? null : null;
+  }
+
+  /** The sky of the run; it stays while the result is shown. */
+  sky(ctx: RulesContext): SkyState | null {
+    return this.run?.rules.sky?.(ctx) ?? null;
+  }
+
+  markKmh(ctx: RulesContext): number | null {
+    return this.playing ? this.run!.rules.markKmh?.(ctx) ?? null : null;
   }
 
   hint(ctx: RulesContext): string | undefined {

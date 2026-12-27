@@ -12,6 +12,8 @@ const TRIP_PILL = `cursor-pointer rounded-[10px] border-2 border-[#a3bfbf] bg-wh
 export interface ChallengesPageCallbacks {
   onStory: (id: ChallengeId) => void;
   onDrive: (id: ChallengeId) => void;
+  /** A card was opened, so its story may be next. */
+  onPick: (id: ChallengeId) => void;
   onBack: () => void;
   onFriend: () => void;
 }
@@ -123,6 +125,7 @@ export class ChallengesPage {
   }
 
   private select(id: ChallengeId, openSheet: boolean): void {
+    this.cb.onPick(id);
     this.selected = id;
     this.cards().forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.card === id)));
     this.detail(id);

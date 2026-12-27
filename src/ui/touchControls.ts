@@ -332,8 +332,8 @@ export class TouchControls {
     this.data = d;
     const m = d.distToStopM;
     const far = m >= 1000;
-    this.text('[data-dist]', far ? (m / 1000).toFixed(2) : m >= 200 ? String(Math.round(m / 10) * 10) : m > 10 ? String(Math.round(m)) : Math.abs(m).toFixed(1));
-    this.text('[data-unit]', far ? 'km' : m < -0.05 ? 'm over' : 'm');
+    this.text('[data-dist]', d.boardHidden ? '' : far ? (m / 1000).toFixed(2) : m >= 200 ? String(Math.round(m / 10) * 10) : m > 10 ? String(Math.round(m)) : Math.abs(m).toFixed(1));
+    this.text('[data-unit]', d.boardHidden ? 'Out of sight' : far ? 'km' : m < -0.05 ? 'm over' : 'm');
     this.text('[data-station]', d.nextStation.name);
     this.text('[data-station-ml]', d.nextStation.nameMl);
 

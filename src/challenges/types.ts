@@ -5,8 +5,8 @@
 import type { PhysicsState } from '../sim/physics';
 import type { RescueTrack } from '../sim/rescueTrack';
 import type { TrackSpline } from '../sim/spline';
-import type { StartedTrip } from '../sim/trips';
-import type { StationData, WeatherMode } from '../types';
+import type { StartedTrip, Trip } from '../sim/trips';
+import type { Notch, StationData, WeatherMode } from '../types';
 import type { GhostBook } from './ghost';
 
 export type ChallengeId =
@@ -32,20 +32,26 @@ export interface StoryShot {
   sec: number;
   /** Seen from the driver's seat; the places above are then not used. */
   cab?: boolean;
+  /** The camera is inside a coach, near its riders. */
+  aboard?: boolean;
   /** Something in the world to set going. */
-  cue?: 'ferry-leaves' | 'tea-stall' | 'tea-glass' | 'lamp-balcony';
+  cue?: 'lights-out' | 'dark-station' | 'ferry-leaves' | 'tea-stall' | 'tea-glass' | 'lamp-balcony';
   /** The train runs past at this speed, m/s, in place of standing there. */
   trainMs?: number;
   /** The train stands on one of the rescue's two tracks instead; `trainS` is then a place on it. */
   on?: 'rescueOut' | 'rescueTow';
   /** Optional dawn sight distance in metres for pre-dawn story shots. */
   sightM?: number;
+  /** A sky in place of the one that goes with the weather. */
+  sky?: SkyState;
 }
 
 /** What the rules of a challenge may need of the world. */
 export interface ChallengeWorld {
   /** Tracks made for the challenge alone. */
   rescue: RescueTrack;
+  /** The trip between two stations of the Blue Line, by code. */
+  trip: (from: string, to: string, nonStop?: boolean) => Trip;
   /** The Blue Line towards Thrippunithura, and the stations of the race on it. */
   blue: TrackSpline;
   stations: StationData[];
@@ -53,10 +59,32 @@ export interface ChallengeWorld {
   ghosts: GhostBook;
 }
 
+/** The sky over a run that brings its own weather: monsoon cloud, with or without rain. */
+export interface SkyState {
+  /** 0 dry, 1 a cloudburst. */
+  rain: number;
+  /** How far one can see, metres; null for as far as ever. */
+  sightM: number | null;
+}
+
+/** What is wrong with the train or the rail. */
+export interface TrainTrouble {
+  /** The supply is gone: no motors, and hills are felt in full. */
+  dead?: boolean;
+  /** The most the rail will take, m/s². The weather's own effect on the brakes is then left out. */
+  grip?: number;
+  /** The part of its usual braking that the automatic protection counts on. */
+  atpShare?: number;
+  /** A lever position the driver cannot change. */
+  notch?: Notch;
+}
+
 /** Where a part of a run begins, when it is not at a stop of an ordinary trip. */
 export interface PartStart extends StartedTrip {
   /** Control sets the route first, with the signal at red. */
   waits?: boolean;
+  /** The train is already running. */
+  speedMs?: number;
 }
 
 export interface ChallengeInfo {
@@ -145,8 +173,11 @@ export interface ChallengeResult {
 }
 
 export interface ChallengeHudState {
-  /** `bar`, from 0 to 1, draws the row as a gauge as well. */
-  rows: Array<{ label: string; value: string; tone?: 'good' | 'warn' | 'bad'; bar?: number }>;
+  /**
+   * A `bar` from 0 to 1 draws the row as a gauge. One with a `fill` is drawn under the figure instead,
+   * with a mark on it if there is one.
+   */
+  rows: Array<{ label: string; value: string; tone?: 'good' | 'warn' | 'bad'; bar?: number | { fill: number; mark?: number } }>;
   note?: string;
 }
 
@@ -162,6 +193,8 @@ export interface RulesContext {
   protecting?: boolean;
   /** Radius of the curve at the cab in metres, negative where it turns left. */
   bendM?: number;
+  /** The speed limit where the train is, km/h. */
+  limitKmh?: number;
   /** What the cursor is on, for rules that ask the player to point at things. */
   pointedAt?: number | null;
 }
@@ -200,6 +233,12 @@ export interface ChallengeRules {
   key?(which: 'horn' | 'doors', ctx: RulesContext): string | null;
   /** Where the automatic protection wants the train to stop. */
   atpTargetS?(ctx: RulesContext, stationS: number): number;
+  /** What is wrong with the train or the rail just now. */
+  trouble?(ctx: RulesContext): TrainTrouble | null;
+  /** The weather just now. The game moves towards it over some seconds. */
+  sky?(ctx: RulesContext): SkyState;
+  /** A second mark on the speedometer, km/h. */
+  markKmh?(ctx: RulesContext): number | null;
   /** What to do next, for the line at the top; undefined leaves the usual warnings there. */
   hint?(ctx: RulesContext): string | undefined;
   /** Whether a signal shows green. Signals the rules say nothing about do. */

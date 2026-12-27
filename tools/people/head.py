@@ -17,19 +17,34 @@ class Head:
                  beard=0.0, moustache=0.0, skin=(0.42, 0.24, 0.145), hair_col=(0.012, 0.009, 0.008), bindi=None,
                  glasses=False, seed=1):
         self.__dict__.update(locals())
+        # What makes one face differ from the next: lower face, jaw width, brow width, eye slant, and a little
+        # unevenness between the two sides
+        self.own = np.random.default_rng(seed * 101 + 3).uniform(-1, 1, 6).astype(np.float32)
+
+    def local(self, p):
+        """Bends space a little, the same for shape and paint, so features stay under their colour."""
+        a, b, c, d, e, f = self.own
+        x, y, z = p[..., 0], p[..., 1], p[..., 2]
+        front = smooth(0.0, 0.06, z)
+        low, high = smooth(0.0, -0.07, y), smooth(0.01, 0.06, y)
+        x2 = x * (1 - 0.045 * b * low - 0.03 * c * high) + front * 0.0011 * e * np.sin(y * 38 + f)
+        y2 = y * (1 - 0.05 * a * low) - front * (np.abs(x) - 0.03) * 0.045 * d + front * x * 0.018 * f
+        return np.stack([x2, y2, z], -1).astype(np.float32)
 
     # Mirror to one side; the face is near enough symmetrical at this scale
     def face(self, p):
         jw = self.jaw * (0.93 if self.female else 1.0)
         nz = self.nose * (0.88 if self.female else 1.0)
-        q = p.copy()
+        q = self.local(p)
         q[..., 0] = np.abs(q[..., 0]) / self.wide
         d = ellipsoid(q, (0, 0.036, -0.014), (0.0735, 0.083, 0.094))
         d = smin(d, ellipsoid(q, (0, -0.022, 0.018), (0.0585 + self.full * 0.006, 0.074, 0.063)), 0.035)
         d = smin(d, chain(q, [(0.052 * jw, -0.03, -0.012), (0.045 * jw, -0.062, 0.012), (0.012, -0.091, 0.058)],
-                          [0.015, 0.0165, 0.015], 0.015), 0.026)
+                          [0.013, 0.0145, 0.015], 0.02), 0.034)
         d = smin(d, ellipsoid(q, (0, -0.0905, 0.062), (0.018 * jw, 0.014, 0.017)), 0.018)
         d = smin(d, ellipsoid(q, (0.041, -0.014, 0.052), (0.021 + self.full * 0.006, 0.02, 0.021)), 0.022)
+        # The soft of the cheek, between cheekbone and jaw
+        d = smin(d, ellipsoid(q, (0.031, -0.046, 0.044), (0.0215 + self.full * 0.006, 0.030, 0.0245)), 0.026)
         # Brow, sockets, eyeballs and lids
         d = smin(d, cone(q, (0.008, 0.0245, 0.0805), (0.043, 0.0265, 0.064), 0.0085, 0.0075),
                  0.012 if self.female else 0.016)
@@ -48,8 +63,8 @@ class Head:
         # Nose
         nb = 0.0875 if not self.female else 0.0845
         d = smin(d, chain(q, [(0, 0.017, nb - 0.004), (0, -0.006, nb + 0.0055), (0, -0.0245, nb + 0.0125 * nz)],
-                          [0.0062, 0.0066, 0.0088 * nz], 0.006), 0.0085)
-        d = smin(d, ellipsoid(q, (0.0108 * nz, -0.0285, 0.0885), (0.0072 * nz, 0.0068, 0.0095)), 0.0055)
+                          [0.0072, 0.0080, 0.0102 * nz], 0.008), 0.0125)
+        d = smin(d, ellipsoid(q, (0.0112 * nz, -0.0285, 0.0885), (0.0078 * nz, 0.0070, 0.0100)), 0.0075)
         d = smax(d, -ellipsoid(q, (0.0062 * nz, -0.0345, 0.0925), (0.0034, 0.0042, 0.0052)), 0.002)
         # Mouth
         d = smin(d, ellipsoid(q, (0, -0.0535, 0.0685), (0.027, 0.0185, 0.0185)), 0.012)
@@ -85,6 +100,10 @@ class Head:
 
     def hairline(self, p):
         """Positive where scalp hair grows."""
+        return self.hairline_smooth(p) + noise(p, 95, self.seed + 5) * 0.0032 + noise(
+            np.stack([p[..., 0], p[..., 1] * 0.25, p[..., 2]], -1), 640, 5) * 0.0026
+
+    def hairline_smooth(self, p):
         th = np.abs(np.arctan2(p[..., 0], p[..., 2] + 0.01))
         xs = np.array([0, 0.45, 0.8, 1.05, 1.3, 1.5, 1.72, 2.1, 2.6, 3.15])
         if self.female:
@@ -92,8 +111,7 @@ class Head:
         else:
             rec = 0.012 * self.age
             ys = np.array([0.066 + rec, 0.068 + rec * 2, 0.056 + rec, 0.028, 0.002, -0.018, 0.008, -0.034, -0.062, -0.070])
-        h = p[..., 1] - np.interp(th, xs, ys)
-        return h + noise(p, 210, 5) * 0.0028
+        return p[..., 1] - np.interp(th, xs, ys)
 
     def hair_sdf(self, p):
         if self.hair == "bald":
@@ -104,7 +122,7 @@ class Head:
         cran = smin(cran, ellipsoid(p, (0, -0.02, -0.032), (0.063, 0.06, 0.062)), 0.03)
         top = smooth(0.02, 0.1, p[..., 1])
         if self.female:
-            thick = 0.0085 + 0.004 * top
+            thick = 0.0072 + 0.003 * top
             # Combed back from a centre parting
             streak = noise(np.stack([p[..., 0], p[..., 1] * 0.5, p[..., 2] * 0.12], -1), (420, 330, 330), 3) * 0.0013
             part = 0.0045 * np.exp(-(ax / 0.0032) ** 2) * smooth(-0.045, 0.02, p[..., 2])
@@ -113,8 +131,12 @@ class Head:
             a = np.stack([p[..., 0] * 0.8 + p[..., 2] * 0.35, p[..., 1] * 0.6, p[..., 2] * 0.25 - p[..., 0] * 0.1], -1)
             streak = noise(a, (560, 420, 460), 3) * (0.0009 + 0.0011 * top)
             part = 0.0
-        d = cran - thick - streak + part
-        d = smax(d, -self.hairline(p) * 0.8, 0.006)
+        # The hair starts at nothing along its edge and thickens inwards, so it grows out of the skin
+        edge = self.hairline(p)
+        grow = np.clip((self.hairline_smooth(p) + 0.003) / (0.055 if self.female else 0.036), 0, 1)
+        grow = np.sqrt(grow) * (1.25 - 0.25 * grow) if not self.female else grow ** 0.7
+        d = cran + 0.0016 - (thick + 0.0016) * grow - streak * (0.35 + 0.65 * grow) + part
+        d = smax(d, -edge * 0.8 - 0.0016, 0.003)
         if self.hair == "bun":
             tw = noise(np.stack([np.arctan2(p[..., 0], p[..., 1] - 0.01) * 0.02, p[..., 2], p[..., 1] * 0.1], -1), 330, 4) * 0.0016
             d = smin(d, ellipsoid(p, (0, 0.004, -0.128), (0.04, 0.036, 0.03)) - tw, 0.012)
@@ -147,11 +169,11 @@ class Head:
     def skin_colour(self, p):
         """Paint for a point on the face, in linear colour."""
         s = np.array(self.skin, dtype=np.float32)
-        q = p.copy()
+        q = self.local(p)
         q[..., 0] = np.abs(q[..., 0]) / self.wide
         x, y, z = q[..., 0], q[..., 1], q[..., 2]
         c = np.broadcast_to(s, p.shape).copy()
-        mott = 1 + 0.07 * noise(p, 55, 2) + 0.05 * noise(p, 190, 3)
+        mott = 1 + 0.07 * noise(p, 55, 2) + 0.05 * noise(p, 190, 3) + 0.05 * noise(p, 620, 4)
         c *= mott[..., None]
 
         def blend(mask, col, k=1.0):
@@ -203,7 +225,9 @@ class Head:
         blend(jawm * np.clip(st, 0, 1), self.hair_col)
         # Shadow of hair at the hairline
         if self.hair != "bald":
-            blend(smooth(-0.004, 0.006, self.hairline(p)), self.hair_col, 0.85)
+            edge = self.hairline(p)
+            strand = noise(np.stack([p[..., 0], p[..., 1] * 0.2, p[..., 2] * 0.5], -1), 900, 12)
+            blend(smooth(-0.0075, 0.0025, edge + strand * 0.004), self.hair_col, 0.95)
         if self.bindi is not None:
             blend(smooth(0.0036, 0.0030, sphere(p, (0, 0.0315, 0.0885), 0)) + smooth(0.0036, 0.003, np.sqrt(p[..., 0] ** 2 + (y - 0.0315) ** 2)) * smooth(0.07, 0.08, z), self.bindi)
         return np.clip(c, 0, 1)

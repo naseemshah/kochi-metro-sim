@@ -81,6 +81,10 @@ export interface PhysicsState {
   holdingBrakeActive: boolean;
   distanceM: number;
   elapsedSec: number;
+  /** The wheels slide: the rail gives less than was asked of it. */
+  sliding: boolean;
+  /** Seconds until they grip again, once the rail can hold what is asked. */
+  slideLeftSec: number;
 }
 
 export interface PhysicsInput {
@@ -96,11 +100,18 @@ export interface PhysicsInput {
   towShare?: number;
   /** Scales dry service braking (e.g. damp rail); defaults to monsoon factor when wet, else 1. */
   brakeFactor?: number;
+  /** The supply is gone: no motors, no help on hills, and only the air brakes work. */
+  dead?: boolean;
+  /** The most braking or power the rail will take, m/s². Asking for more makes the wheels slide. */
+  grip?: number;
   /** The part of the motors' power a worn train has left. */
   tractionShare?: number;
   /** Extra resistance of worn or flat wheels, m/s². */
   dragMs2?: number;
 }
+
+/** What is left of the grip while the wheels slide, and how soon they take hold again. */
+export const SLIDE = { share: 0.7, recoverSec: 0.5, atpShare: 0.9 };
 
 export function createInitialPhysicsState(startS: number): PhysicsState {
   return {
@@ -127,6 +138,8 @@ export function createInitialPhysicsState(startS: number): PhysicsState {
     holdingBrakeActive: true,
     distanceM: 0,
     elapsedSec: 0,
+    sliding: false,
+    slideLeftSec: 0,
   };
 }
 
@@ -182,7 +195,11 @@ export function stepPhysics(state: PhysicsState, input: PhysicsInput, dt: number
     ? notchDemand(-4, input.monsoon, input.brakeFactor)
     : (input.demandMs2 ?? notchDemand(input.notch, input.monsoon, input.brakeFactor));
   if (state.doorsOpen && target > 0) target = 0; // door / traction interlock
-  if (input.atpIntervention) target = Math.min(target, notchDemand(-3, input.monsoon, input.brakeFactor));
+  if (input.dead) target = Math.min(0, target);
+  if (input.atpIntervention) {
+    // The protection brakes no harder than the rail will take
+    target = input.grip && !emergency ? -input.grip * SLIDE.atpShare : Math.min(target, notchDemand(-3, input.monsoon, input.brakeFactor));
+  }
 
   // Holding brake: keeps a stopped train still on any gradient until traction is asked for.
   if (state.speedMs <= 0.03 && target <= 0) {
@@ -194,6 +211,7 @@ export function stepPhysics(state: PhysicsState, input: PhysicsInput, dt: number
     state.regenKn = 0;
     state.brakeCylinderBar += clamp(2.4 - state.brakeCylinderBar, -4 * dt, 4 * dt);
     state.holdingBrakeActive = true;
+    state.sliding = false;
     return;
   }
   state.holdingBrakeActive = false;
@@ -223,6 +241,16 @@ export function stepPhysics(state: PhysicsState, input: PhysicsInput, dt: number
   state.demandMs2 += dDemand;
   state.jerkMs3 = dDemand / dt;
 
+  // Wheel slide: it starts when more is asked than the rail holds, and ends a moment after less is
+  let given = state.demandMs2;
+  if (input.grip) {
+    if (Math.abs(state.demandMs2) > input.grip) {
+      state.sliding = true;
+      state.slideLeftSec = SLIDE.recoverSec;
+    } else if (state.sliding && Math.abs(target) <= input.grip && (state.slideLeftSec -= dt) <= 0) state.sliding = false;
+    if (state.sliding) given = clamp(given, -input.grip * SLIDE.share, input.grip * SLIDE.share);
+  } else state.sliding = false;
+
   // Comfort is judged on sustained jerk (~0.7 s), the kind that makes people grab a pole. One
   // notch at a time scores well; slamming from full power to full brake does not.
   const FELT_TAU = 0.7;
@@ -241,10 +269,10 @@ export function stepPhysics(state: PhysicsState, input: PhysicsInput, dt: number
   const coasting = state.demandMs2 === 0 && target === 0;
   if (coasting) hold = clamp(hold, -c.coastHoldMaxMs2, c.coastHoldMaxMs2);
   // The drive is set up for one train; towing another, the driver feels every hill
-  if (input.towShare) hold = 0;
+  if (input.towShare || input.dead) hold = 0;
 
   const wetTraction = input.monsoon ? 0.88 : 1;
-  const effort = Math.min(state.demandMs2 + hold, (tractionLimitMs2(state.speedMs) * (input.tractionShare ?? 1) + 0.05) * wetTraction);
+  const effort = Math.min(given + hold, (tractionLimitMs2(state.speedMs) * (input.tractionShare ?? 1) + 0.05) * wetTraction);
 
   // ---- 3. Forces -------------------------------------------------------------------------
   const resistance = runningResistanceMs2(state.speedMs) + (state.speedMs > 0.01 ? curveResistanceMs2(input.radiusM) + (input.dragMs2 ?? 0) : 0);
@@ -254,7 +282,7 @@ export function stepPhysics(state: PhysicsState, input: PhysicsInput, dt: number
   state.tractiveEffortKn = (effort * inertiaKg) / 1000;
   const brakeKn = Math.max(0, -state.tractiveEffortKn);
   // Motors brake down to ~8 km/h, then hand over to the friction brake
-  const regenShare = emergency ? 0 : clamp((state.speedMs - 1.0) / 1.6, 0, 1);
+  const regenShare = emergency || input.dead ? 0 : clamp((state.speedMs - 1.0) / 1.6, 0, 1);
   state.regenKn = Math.min(brakeKn * regenShare, 120);
   const barTarget = ((brakeKn - state.regenKn) / 170) * 3.8;
   state.brakeCylinderBar += clamp(barTarget - state.brakeCylinderBar, -5 * dt, 5 * dt);

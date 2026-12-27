@@ -25,6 +25,12 @@ export interface TrainUpdateInput {
   nextStation: StationData;
   upcomingStations: StationData[];
   distToNextM: number;
+  /** The board is out of sight in the rain, so no display says how far it is. */
+  boardHidden?: boolean;
+  /** A second mark on the speedometer, km/h: the speed a train without power needs. */
+  markKmh?: number | null;
+  /** The supply is gone: the cab lamp is out. */
+  dark?: boolean;
   boardingPct: number | null;
   /** False on runs to or from the yard, which carry nobody. */
   inService: boolean;
@@ -156,6 +162,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     magFilter: THREE.LinearFilter,
     format: THREE.RGBAFormat,
   });
+  const prevClear = new THREE.Color();
   const cctvCam = new THREE.PerspectiveCamera(58, 512 / 360, 0.2, 160);
   const cctvScreenMat = new THREE.MeshBasicMaterial({ map: cctvTex });
   const cctvOverlayCanvas = document.createElement('canvas');
@@ -305,7 +312,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     if (input.dwellRemainingSec !== null && input.doorsOpen) {
       ctx.fillText(`Departure in ${fmtClock(input.dwellRemainingSec)}`, 496, 350);
     } else {
-      ctx.fillText(`${Math.max(0, Math.round(input.distToNextM))} m`, 496, 350);
+      ctx.fillText(input.boardHidden ? 'Out of sight' : `${Math.max(0, Math.round(input.distToNextM))} m`, 496, 350);
     }
 
     tcmsTex.needsUpdate = true;
@@ -343,7 +350,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
       ctx.fillRect(barX - 4, yy, 8, 2);
     }
 
-    const distClamped = Math.max(0, Math.min(1000, input.distToNextM));
+    const distClamped = input.boardHidden ? 1000 : Math.max(0, Math.min(1000, input.distToNextM));
     const distFrac = 1 - Math.sqrt(distClamped / 1000);
     const fillH = Math.max(0, (1 - distFrac) * barH);
     ctx.fillStyle = input.distToNextM < 180 ? '#facc15' : '#38bdf8';
@@ -388,6 +395,17 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
       }
     }
 
+    if (input.markKmh) {
+      const a = startA + sweepA * Math.min(1, input.markKmh / 100);
+      const p = (d: number, off: number): [number, number] => [cx + Math.cos(a + off) * d, cy + Math.sin(a + off) * d];
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.moveTo(...p(r - 4, 0));
+      ctx.lineTo(...p(r + 20, 0.11));
+      ctx.lineTo(...p(r + 20, -0.11));
+      ctx.fill();
+    }
+
     const spdKmh = input.speedMs * 3.6;
     const spdFrac = Math.min(1, spdKmh / 100);
     const na = startA + sweepA * spdFrac;
@@ -425,7 +443,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillText(
       input.doorsOpen
         ? 'Doors open'
-        : `0 km/h in ${Math.max(0, Math.round(input.distToNextM))} m`,
+        : input.boardHidden ? 'Platform out of sight' : `0 km/h in ${Math.max(0, Math.round(input.distToNextM))} m`,
       16,
       334
     );
@@ -502,9 +520,14 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     renderer.shadowMap.autoUpdate = false;
     renderer.setRenderTarget(cctvRT);
     if (compileFirst) renderer.compile(scene, cctvCam);
+    // The sky is beyond the camera's reach, and its place would stay black
+    renderer.getClearColor(prevClear);
+    const prevAlpha = renderer.getClearAlpha();
+    if (scene.fog) renderer.setClearColor(scene.fog.color, 1);
     renderer.clear();
     renderer.render(scene, cctvCam);
     renderer.setRenderTarget(prevTarget);
+    renderer.setClearColor(prevClear, prevAlpha);
     renderer.shadowMap.autoUpdate = prevShadow;
 
     // Restore visibility
@@ -603,6 +626,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
           atoActive: input.atoActive,
           direction: input.direction,
           ...switches,
+          cabLight: switches.cabLight && !input.dark,
           elapsedSec: input.elapsedSec,
         },
         Math.min(0.1, Math.max(0, input.elapsedSec - lastCabSec))

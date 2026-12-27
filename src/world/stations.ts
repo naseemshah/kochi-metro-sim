@@ -11,6 +11,7 @@ import { EXIT_LANE_HALF_M, QUEUE_M, YELLOW_LINE_M } from './platformRules';
 
 export interface StationsSystem {
   group: THREE.Group;
+  lamps: THREE.PointLight[];
   setWeather: (mode: WeatherMode) => void;
   updateLights: (worldS: number, weather: WeatherMode) => void;
   loadPassengers: () => Promise<void>;
@@ -383,7 +384,7 @@ function makeSignSheet(st: StationData, ends: { up: StationData; down: StationDa
       ctx.fillStyle = '#ffa526';
       ctx.shadowColor = '#ff8a00';
       ctx.shadowBlur = 5;
-      const ends0 = dest.index === st.index;
+      const ends0 = dest.code === st.code;
       ctx.textAlign = 'left';
       text(ends0 ? 'Train terminates here' : dest.name, 22, y + 42, 42, ends0 ? 590 : 450, 600);
       text(ends0 ? 'ട്രെയിൻ ഇവിടെ അവസാനിപ്പിക്കുന്നു' : dest.nameMl, 22, y + 94, 38, ends0 ? 590 : 450, 600);
@@ -506,7 +507,18 @@ const BAY_M = 7.5;
  * tubular arches under a corrugated roof with skylight strips, grey panels in black frames with
  * white louvres above, amber LED boards under navy hoods, navy and lime platform signs.
  */
-export function buildStations(spline: TrackSpline, stations: StationData[]): StationsSystem {
+export function buildStations(
+  spline: TrackSpline,
+  stations: StationData[],
+  opts: {
+    /** Street level under the line; 0 where not given. */
+    groundAt?: (s: number) => number;
+    /** Where trains go from here, forwards (`up`) and back, if not to the first and last of `stations`. */
+    ends?: { up: StationData; down: StationData };
+    /** Platform lights of another line, borrowed while the train is on this one. */
+    lamps?: THREE.PointLight[];
+  } = {}
+): StationsSystem {
   const group = new THREE.Group();
   group.name = 'stations';
   const people = buildPassengers(spline);
@@ -875,7 +887,8 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
       const m = frameAt(spline, s, centre(s), 0, yaw);
       shell.add('sign', quads.ext, m.clone().multiply(at(0, -3.2, 0.1)));
     }
-    const y = spline.sampleAt(mid).y;
+    /** Rail above the street. */
+    const y = spline.sampleAt(mid).y - (opts.groundAt?.(mid) ?? 0);
     for (let s = cFrom + 4; s <= cTo - 3; s += 13.3) {
       for (const x of [-7.6, 7.6]) {
         const m = frameAt(spline, s, centre(s) + x, 0);
@@ -906,7 +919,7 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
       shell.box('panel', 9.2, 3.6, 5.6, m.clone().multiply(at(-side * 2.3, h - 0.6, -9.2)));
       shell.box('teal', 4.7, 0.6, 0.1, m.clone().multiply(at(0, 3.3, 13.3)));
     }
-    const signTex = makeSignSheet(st, { up: stations[stations.length - 1], down: stations[0] });
+    const signTex = makeSignSheet(st, opts.ends ?? { up: stations[stations.length - 1], down: stations[0] });
     signTextures.push(signTex);
     const sign = std({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.25, roughness: 0.5 });
     signMats.push(sign);
@@ -928,8 +941,8 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
   [markGeo, columnGeo, planterGeo, domeGeo, palmGeo].forEach((g) => g.dispose());
 
   // Two real lights follow the train from station to station; the rest is emissive
-  const lamps = [new THREE.PointLight(0xfff1dc, 0, 60, 1.5), new THREE.PointLight(0xfff1dc, 0, 60, 1.5)];
-  lamps.forEach((l) => group.add(l));
+  const lamps = opts.lamps ?? [new THREE.PointLight(0xfff1dc, 0, 60, 1.5), new THREE.PointLight(0xfff1dc, 0, 60, 1.5)];
+  if (!opts.lamps) lamps.forEach((l) => group.add(l));
 
   function updateLights(worldS: number, weather: WeatherMode): void {
     let near = built[0];
@@ -944,6 +957,7 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
         near = b;
       }
     }
+    if (opts.lamps && best >= 260) return;
     const k = weather === 'night' ? 46 : weather === 'monsoon' ? 16 : 0;
     lamps.forEach((l, i) => {
       l.intensity = best < 260 ? k : 0;
@@ -1002,5 +1016,5 @@ export function buildStations(spline: TrackSpline, stations: StationData[]): Sta
     signTextures.forEach((t) => t.dispose());
   }
 
-  return { group, setWeather, updateLights, loadPassengers: people.load, riders: people.riders, updatePassengers, dispose };
+  return { group, lamps, setWeather, updateLights, loadPassengers: people.load, riders: people.riders, updatePassengers, dispose };
 }

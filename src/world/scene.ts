@@ -3,8 +3,14 @@ import * as THREE from 'three';
 import type { CameraMode, GraphicsSettings, SplinePose, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import { buildProceduralEnvMap } from './pbrTextures';
-import type { LoadedGeoLayers } from './geoLayers';
+import type { GeoMeta, LoadedGeoLayers, TerrainShape } from './geoLayers';
 import type { LiveWeatherInfo } from './weatherApi';
+
+/** Ground built to its own shape beside another line, in the same material as the terrain. */
+export interface GroundCorridor {
+  shape: TerrainShape;
+  patch: (bounds: GeoMeta['bounds']) => THREE.BufferGeometry;
+}
 
 export interface SceneRig {
   renderer: THREE.WebGLRenderer;
@@ -14,7 +20,7 @@ export interface SceneRig {
   applyWeather: (mode: WeatherMode) => void;
   applyLiveWeather: (info: LiveWeatherInfo) => void;
   applyGraphics: (g: GraphicsSettings) => void;
-  attachTerrain: (geo: LoadedGeoLayers, spline: TrackSpline, cut?: (material: THREE.Material) => void) => void;
+  attachTerrain: (geo: LoadedGeoLayers, spline: TrackSpline, cut?: (material: THREE.Material) => void, corridor?: GroundCorridor) => void;
   updateEnvironment: (dt: number, focusPos: THREE.Vector3, elapsedSec: number) => void;
   updateCamera: (
     mode: CameraMode,
@@ -479,12 +485,21 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     windVec.set(Math.sin(rad) * Math.max(1.8, info.windSpeedKmh * 0.3), Math.cos(rad) * Math.max(1.2, info.windSpeedKmh * 0.2));
   }
 
-  function attachTerrain(geo: LoadedGeoLayers, spline: TrackSpline, cut?: (material: THREE.Material) => void): void {
+  function attachTerrain(geo: LoadedGeoLayers, spline: TrackSpline, cut?: (material: THREE.Material) => void, corridor?: GroundCorridor): void {
     if (terrainHandle) {
       scene.remove(terrainHandle.mesh);
       terrainHandle.dispose();
     }
-    terrainHandle = geo.buildTerrainMesh(spline);
+    terrainHandle = geo.buildTerrainMesh(spline, corridor?.shape);
+    if (corridor) {
+      // The patch is tinted by its corners; the terrain around it keeps the plain map colours
+      const n = terrainHandle.mesh.geometry.attributes.position.count;
+      terrainHandle.mesh.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(1), 3));
+      terrainHandle.material.vertexColors = true;
+      const patch = new THREE.Mesh(corridor.patch(geo.meta.bounds), terrainHandle.material);
+      patch.receiveShadow = true;
+      terrainHandle.mesh.add(patch);
+    }
     cut?.(terrainHandle.material);
     cut?.(groundMat);
     scene.add(terrainHandle.mesh);

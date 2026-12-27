@@ -111,7 +111,7 @@ export function resample(pts: PathPoint[], stepM: number): PathPoint[] {
 }
 
 /** Gaussian smoothing on 1 m points; `sigmaAt` lets part of the line stay untouched. */
-function gaussian(pts: PathPoint[], sigmaAt: (i: number) => number): PathPoint[] {
+export function gaussian(pts: PathPoint[], sigmaAt: (i: number) => number): PathPoint[] {
   const n = pts.length;
   const get = (i: number): PathPoint => {
     // Mirror through the end points, so ends keep their position and heading
@@ -142,7 +142,7 @@ function gaussian(pts: PathPoint[], sigmaAt: (i: number) => number): PathPoint[]
 
 const toPts = (line: XZ[]): PathPoint[] => line.map(([x, z]) => ({ x, z }));
 
-const smooth01 = (v: number): number => {
+export const smooth01 = (v: number): number => {
   const t = Math.max(0, Math.min(1, v));
   return t * t * (3 - 2 * t);
 };

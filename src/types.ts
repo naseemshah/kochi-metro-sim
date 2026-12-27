@@ -2,7 +2,7 @@
 export type WeatherMode = 'day' | 'night' | 'monsoon';
 export type CameraMode = 'cab' | 'chase' | 'trackside';
 export type GameMode = 'drive' | 'ato';
-export type RouteScope = 'demo' | 'full' | 'return' | 'yard';
+export type RouteScope = 'demo' | 'full' | 'return' | 'yard' | 'pink' | 'pinkReturn';
 export type GraphicsQuality = 'performance' | 'balanced' | 'ultra';
 
 export interface GraphicsSettings {
@@ -77,6 +77,8 @@ export interface StationData {
   lon: number;
   /** Depot stabling position: no platform, so the train is secured instead of opening doors. */
   isYard?: boolean;
+  /** Stopping point beyond the last station where the driver changes cabs. */
+  isTurnback?: boolean;
 }
 
 export interface TrainsetInfo {
@@ -139,4 +141,6 @@ export interface RunSummary {
   trainset: string;
   weather: WeatherMode;
   stationScores: StationScore[];
+  /** First and last station, when the trip is not one of the standard routes. */
+  title?: string;
 }

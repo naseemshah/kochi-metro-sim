@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { DEAD_END_M, extendedLine } from './aluva';
-import { starterSignalS } from '../sim/berth';
+import { buildLineSigns, type LineSigns } from './lineSigns';
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
@@ -14,6 +14,7 @@ import {
   frameAt,
   ribbonSteps,
   seededRandom,
+  type PathLike,
   type Profile,
 } from './geoKit';
 import {
@@ -43,6 +44,11 @@ import {
   type TrackMaterials,
 } from './trackShapes';
 
+/** A track that crosses from one side of the deck to the other, followed by forward chainage. */
+export interface CrossoverPath extends Zone {
+  path: PathLike;
+}
+
 export interface ViaductSystem {
   group: THREE.Group;
   /** Shared with the yard spur, so both follow the same weather. */
@@ -50,13 +56,7 @@ export interface ViaductSystem {
   setWeather: (mode: WeatherMode) => void;
   /** Builds and drops detail around the viewpoint. Call every frame with the train's chainage. */
   update: (worldS: number, budget?: number) => void;
-  updateSignals: (
-    worldS: number,
-    targetStationIdx: number,
-    holdRedSignal: boolean,
-    scoredIndices: Set<number>,
-    reversed: boolean
-  ) => void;
+  updateSignals: LineSigns['update'];
   /** Called with every piece of full-detail viaduct as it is built, before it is shown. */
   onChunkBuilt: (fn: (piece: THREE.Group, fromS: number, toS: number) => void) => void;
   dispose: () => void;
@@ -145,28 +145,6 @@ function makeTrackBedTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function makeSpeedSignTexture(limitKmh: number): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#f8fafc';
-  ctx.beginPath();
-  ctx.arc(64, 64, 58, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.lineWidth = 12;
-  ctx.strokeStyle = '#dc2626';
-  ctx.stroke();
-  ctx.fillStyle = '#0f172a';
-  ctx.font = '800 50px Inter, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(String(limitKmh), 64, 67);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 /** Hand-painted geometric mural that KMRL uses around the feet of its piers. */
 function makePierMuralTexture(): THREE.CanvasTexture {
   return canvasTexture(512, 128, (ctx) => {
@@ -188,15 +166,6 @@ function makePierMuralTexture(): THREE.CanvasTexture {
   }, true);
 }
 
-interface StarterSignal {
-  s: number;
-  stationIdx: number;
-  reversed: boolean;
-  green: THREE.MeshBasicMaterial;
-  red: THREE.MeshBasicMaterial;
-  group: THREE.Group;
-}
-
 interface Chunk {
   from: number;
   to: number;
@@ -207,13 +176,26 @@ interface Chunk {
 const CHUNK_M = 250;
 const NEAR_RANGE_M = 620;
 
+/** Rails of a track that wanders across the deck. */
+export function addCrossoverRails(b: GeoBatch, path: PathLike, from: number, to: number): void {
+  const n = Math.max(1, Math.ceil((to - from) / 3));
+  const steps = Array.from({ length: n + 1 }, (_, i) => from + ((to - from) * i) / n);
+  // A hair lower than the through tracks, so faces that overlap do not flicker
+  const sink = (p: Profile): Profile => p.map(([r, u]) => [r, u - 0.004]);
+  for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+    b.ribbon('plinth', path, steps, sink(plinthAt(r)), { closed: true });
+    b.ribbon('railWeb', path, steps, sink(railWeb(r)), { closed: true });
+    b.ribbon('railHead', path, steps, sink(railTop(r)));
+  }
+}
+
 /**
  * Kochi Metro elevated viaduct: concrete deck on four precast I-girders, round hammerhead piers,
  * ballastless twin standard-gauge track and a covered 750 V DC third rail on the inner side of
  * each track (away from the platforms). A light version of the whole line is always present;
  * full detail is built around the train and dropped behind it.
  */
-export function buildViaduct(spline: TrackSpline, stations: StationData[] = []): ViaductSystem {
+export function buildViaduct(spline: TrackSpline, stations: StationData[] = [], crossovers: CrossoverPath[] = []): ViaductSystem {
   const group = new THREE.Group();
   group.name = 'viaduct';
   const total = spline.totalLengthM;
@@ -265,7 +247,9 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
         : inZone(CANTILEVER_SPAN, s)
           ? 'cantilever'
           : 'open';
-  const zoneEdges = [...platforms, TRUSS_BRIDGE, CANTILEVER_SPAN].flatMap((z) => [z.from, z.to]);
+  /** The cable trough and the third rails leave a gap where a crossover passes between the tracks. */
+  const onCrossover = (s: number) => crossovers.some((z) => inZone(z, s));
+  const zoneEdges = [...platforms, TRUSS_BRIDGE, CANTILEVER_SPAN, ...crossovers].flatMap((z) => [z.from, z.to]);
 
   /** Splits a chunk wherever the structure underneath changes. */
   function sections(from: number, to: number): Array<Zone & { kind: Kind }> {
@@ -377,19 +361,25 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
         fine.push(sec.to);
         b.ribbon('concrete', line, fine, cantGirder, endCaps);
       }
-      b.ribbon('plinth', line, steps, troughAt(0), C);
+      const gap = onCrossover((sec.from + sec.to) / 2);
+      if (!gap) b.ribbon('plinth', line, steps, troughAt(0), C);
       for (const [off, inner] of [[undefined, -1], [opposite, 1]] as const) {
         for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
           b.ribbon('plinth', line, steps, plinthAt(r), { closed: true, offset: off });
           b.ribbon('railWeb', line, steps, railWeb(r), { closed: true, offset: off });
           b.ribbon('railHead', line, steps, railTop(r), { offset: off });
         }
+        if (gap) continue;
         b.ribbon('third', line, steps, thirdCover(inner * THIRD_RAIL_M), { closed: true, offset: off });
         b.ribbon('railHead', line, steps, contactRail(inner * THIRD_RAIL_M), { closed: true, offset: off });
       }
     }
     for (const p of piers) if ((p.s >= from || from === 0) && p.s < to) addPier(b, p.s, p.tall, false);
     if (TRUSS_BRIDGE.from >= from && TRUSS_BRIDGE.from < to) addTruss(b);
+    for (const x of crossovers) {
+      const [a, z] = [Math.max(from, x.from), Math.min(to, x.to)];
+      if (z > a) addCrossoverRails(b, x.path, a, z);
+    }
     return b.build(mats, ['railHead', 'cable', 'lamp', 'deck']);
   }
 
@@ -502,7 +492,7 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     let k = 0;
     for (let s = Math.ceil(Math.max(-DEAD_END_M + 1.2, worldS - NEAR_CLIPS_M) / BRACKET_SPACING_M) * BRACKET_SPACING_M; s < Math.min(total, worldS + NEAR_CLIPS_M); s += BRACKET_SPACING_M) {
       for (const r of [-1.32, opposite(s) + 1.32]) {
-        if (k < brackets.instanceMatrix.count) brackets.setMatrixAt(k++, frameAt(line, s, r, -0.02));
+        if (!onCrossover(s) && k < brackets.instanceMatrix.count) brackets.setMatrixAt(k++, frameAt(line, s, r, -0.02));
       }
     }
     brackets.count = k;
@@ -531,95 +521,11 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     }
   }
 
-  // --- Starter signals, one per direction at each station -----------------------------------------
-  const signals: StarterSignal[] = [];
-  const sigMats: THREE.Material[] = [];
-  const sigBody = std({ color: 0x11161c, roughness: 0.5, metalness: 0.5 });
-  const mTex = canvasTexture(64, 64, (ctx) => {
-    ctx.fillStyle = '#090d12';
-    ctx.fillRect(0, 0, 64, 64);
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '900 44px Inter, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('M', 32, 34);
-  });
-  const mMat = new THREE.MeshBasicMaterial({ map: mTex });
-  sigMats.push(sigBody, mMat);
-  const lensGeo = new THREE.CircleGeometry(0.13, 18);
-  geometries.push(lensGeo);
-  const textures: THREE.Texture[] = [mTex, muralTex];
-  const sigShell = (() => {
-    const b = new GeoBatch();
-    b.box('galv', 0.12, 4.0, 0.12, at(0, 1.6, 0));
-    b.box('body', 0.44, 1.2, 0.26, at(0, 3.25, 0));
-    b.box('body', 0.44, 0.42, 0.24, at(0, 4.1, 0));
-    const visor = new THREE.CylinderGeometry(0.15, 0.15, 0.2, 16, 1, true, -Math.PI * 0.62, Math.PI * 1.24);
-    visor.rotateX(Math.PI / 2);
-    for (const y of [3.62, 3.25, 2.88]) b.add('body', visor, at(0, y, 0.23));
-    b.add('m', new THREE.PlaneGeometry(0.36, 0.34), at(0, 4.1, 0.125));
-    visor.dispose();
-    return b.geometries();
-  })();
-  sigShell.forEach((g) => geometries.push(g));
-  stations.forEach((st, i) => {
-    for (const reversed of [false, true]) {
-      if (i === (reversed ? 0 : stations.length - 1)) continue;
-      const s = starterSignalS(st, reversed);
-      const g = new THREE.Group();
-      g.applyMatrix4(frameAt(spline, s, centre(s), -0.1, reversed ? Math.PI : 0));
-      for (const [key, geo] of sigShell) {
-        g.add(new THREE.Mesh(geo, key === 'galv' ? mats.galv : key === 'm' ? mMat : sigBody));
-      }
-      const green = new THREE.MeshBasicMaterial({ color: 0x22c55e });
-      const red = new THREE.MeshBasicMaterial({ color: 0x450a0a });
-      sigMats.push(green, red);
-      const gl = new THREE.Mesh(lensGeo, green);
-      gl.position.set(0, 3.62, 0.14);
-      const rl = new THREE.Mesh(lensGeo, red);
-      rl.position.set(0, 2.88, 0.14);
-      g.add(gl, rl);
-      group.add(g);
-      signals.push({ s, stationIdx: i, reversed, green, red, group: g });
-    }
-  });
-
-  // --- Speed boards where a lower limit starts, for both directions ---------------------------------
-  const boardGeo = new THREE.CircleGeometry(0.42, 28);
-  const boardPole = new THREE.BoxGeometry(0.07, 2.1, 0.07);
-  geometries.push(boardGeo, boardPole);
-  const boardMats = new Map<number, THREE.MeshBasicMaterial>();
-  const boards: Array<{ s: number; group: THREE.Group }> = [];
-  function addBoard(s: number, limit: number, reversed: boolean): void {
-    const z = platforms.find((p) => s > p.from - 3 && s < p.to + 3);
-    if (z) s = reversed ? z.to + 4 : z.from - 4;
-    let m = boardMats.get(limit);
-    if (!m) {
-      const tex = makeSpeedSignTexture(limit);
-      textures.push(tex);
-      m = new THREE.MeshBasicMaterial({ map: tex });
-      boardMats.set(limit, m);
-      sigMats.push(m);
-    }
-    const lateral = reversed ? centre(s) - 4.0 : centre(s) + 4.0;
-    const g = new THREE.Group();
-    g.applyMatrix4(frameAt(spline, s, lateral, 0, reversed ? Math.PI : 0));
-    const pole = new THREE.Mesh(boardPole, mats.galv);
-    pole.position.set(0, 0.63, -0.05);
-    const disc = new THREE.Mesh(boardGeo, m);
-    disc.position.y = 1.95;
-    g.add(pole, disc);
-    group.add(g);
-    boards.push({ s, group: g });
-  }
-  for (let i = 1; i < spline.samples.length; i++) {
-    const a = spline.samples[i - 1];
-    const b = spline.samples[i];
-    if (b.limitKmh < a.limitKmh) addBoard(b.s, b.limitKmh, false);
-    if (a.limitKmh < b.limitKmh) addBoard(a.s, a.limitKmh, true);
-  }
+  const signs = buildLineSigns(spline, stations, mats.galv);
+  group.add(signs.group);
 
   // --- Buffer stops ---------------------------------------------------------------------------------
+  const buffer = std({ color: 0xc8202b, roughness: 0.5, metalness: 0.2 });
   {
     const b = new GeoBatch();
     for (const [s, dir] of [[2.6 - DEAD_END_M, 1], [total - 1.5, -1]] as const) {
@@ -632,8 +538,6 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
         b.box('lamp', 0.22, 0.22, 0.08, m.clone().multiply(at(0, 1.35, 0.1)));
       }
     }
-    const buffer = std({ color: 0xc8202b, roughness: 0.5, metalness: 0.2 });
-    sigMats.push(buffer);
     group.add(b.build({ ...mats, buffer }));
   }
 
@@ -648,35 +552,6 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     mats.bridgeSteel.roughness = wet ? 0.3 : 0.55;
   }
 
-  function updateSignals(
-    worldS: number,
-    targetStationIdx: number,
-    holdRedSignal: boolean,
-    scoredIndices: Set<number>,
-    reversed: boolean
-  ): void {
-    const n = stations.length;
-    for (const sig of signals) {
-      const near = Math.abs(sig.s - worldS) < 1500;
-      sig.group.visible = near;
-      if (!near) continue;
-      // The yard run has its own signal at Muttom, drawn with the depot
-      if (targetStationIdx < 0 && sig.reversed && stations[sig.stationIdx].name === 'Muttom') sig.group.visible = false;
-      let showRed = false;
-      if (sig.reversed === reversed) {
-        // Red on the approach to a booked stop, while berthed, and until the route is set again
-        const idx = reversed ? n - 1 - sig.stationIdx : sig.stationIdx;
-        const ahead = reversed ? worldS - sig.s : sig.s - worldS;
-        showRed =
-          (idx === targetStationIdx && !scoredIndices.has(idx)) ||
-          (holdRedSignal && ahead > -8 && ahead < 60);
-      }
-      sig.green.color.setHex(showRed ? 0x05281a : 0x2bff8a);
-      sig.red.color.setHex(showRed ? 0xff3626 : 0x2a0606);
-    }
-    for (const b of boards) b.group.visible = Math.abs(b.s - worldS) < 700;
-  }
-
   function dispose(): void {
     for (const c of chunks) {
       disposeGroup(c.far);
@@ -687,10 +562,11 @@ export function buildViaduct(spline: TrackSpline, stations: StationData[] = []):
     geometries.forEach((g) => g.dispose());
     concretePbr.dispose();
     trackBedTex.dispose();
-    textures.forEach((t) => t.dispose());
-    sigMats.forEach((m) => m.dispose());
+    muralTex.dispose();
+    buffer.dispose();
+    signs.dispose();
     Object.values(mats).forEach((m) => m.dispose());
   }
 
-  return { group, materials: mats, setWeather, update, updateSignals, onChunkBuilt: (fn) => (chunkBuilt = fn), dispose };
+  return { group, materials: mats, setWeather, update, updateSignals: signs.update, onChunkBuilt: (fn) => (chunkBuilt = fn), dispose };
 }

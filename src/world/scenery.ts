@@ -52,6 +52,8 @@ export interface ScenerySystem {
   update: (trainS: number, dt: number, elapsedSec: number, oppIsMainTrack?: boolean) => void;
   setWeather: (mode: WeatherMode) => void;
   setChunkRadius: (r: number) => void;
+  /** Keeps the other trains off a stretch of the line, or lets them back on. */
+  setKeepOut: (zone: { from: number; to: number } | null) => void;
   dispose: () => void;
   aiTrains: AiTrain[];
 }
@@ -651,6 +653,19 @@ export function buildScenery(
     aiTrains.push({ train, s: 1150 + i * 4550, speedMs: 14, doors: 0, dwell: 0, served: -1 });
   });
 
+  let keepOut: { from: number; to: number } | null = null;
+  function setKeepOut(zone: { from: number; to: number } | null): void {
+    keepOut = zone;
+    if (!zone) return;
+    for (const ai of aiTrains) {
+      const L = TRAIN_CONSTANTS.lengthM;
+      if (ai.s < zone.from - 200 || ai.s > zone.to + L + 200) continue;
+      ai.s = zone.from > 5000 ? zone.from - 2500 : zone.to + 2500;
+      ai.served = -1;
+      ai.dwell = 0;
+    }
+  }
+
   const oppositeTrack = (s: number) => -spline.getTrackCentreAt(s);
 
   function updateAiTrain(ai: AiTrain, trainS: number, dt: number, oppIsMainTrack: boolean): void {
@@ -664,6 +679,10 @@ export function buildScenery(
       if (s < 0 || s > spline.totalLengthM) break;
       const v = spline.sampleAt(s).limitKmh / 3.6 - 0.6;
       target = Math.min(target, Math.sqrt(v * v + 2 * brake * d));
+    }
+    if (keepOut) {
+      const room = dir === 1 ? keepOut.from - ai.s : ai.s - keepOut.to;
+      if (room > -5) target = Math.min(target, Math.sqrt(2 * brake * Math.max(0, room - 25)));
     }
     let stop: StationData | null = null;
     let left = Infinity;
@@ -689,7 +708,7 @@ export function buildScenery(
         ai.served = stop.index;
         return;
       }
-      target = Math.max(target, 0.5);
+      if (!keepOut) target = Math.max(target, 0.5);
     } else if ((dir === 1 && ai.s > spline.totalLengthM - 40) || (dir === -1 && ai.s < 40)) {
       // End of the line: rejoin at the far end unless the player could see it happen
       if (Math.abs(ai.s - trainS) > 1200) {
@@ -1101,5 +1120,5 @@ export function buildScenery(
     activeRadiusChunks = Math.max(2, Math.min(5, Math.round(r)));
   }
 
-  return { group, update, setWeather, setChunkRadius, dispose, aiTrains };
+  return { group, update, setWeather, setChunkRadius, setKeepOut, dispose, aiTrains };
 }

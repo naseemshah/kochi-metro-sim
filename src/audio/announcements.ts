@@ -76,7 +76,9 @@ export function buildAnnouncement(
     const destEn = station?.name ?? 'Thrippunithura Terminal';
     const destMl = station?.nameMl ?? 'തൃപ്പൂണിത്തുറ ടെർമിനൽ';
     const destHi = station?.nameHi ?? 'त्रिप्पुनिथुरा टर्मिनल';
-    const en = `Welcome aboard Kochi Metro Blue Line. This train terminates at ${destEn}.`;
+    // Both ends of the pink line; no Blue Line trip ends at either
+    const line = station?.code === 'INFO' || station?.code === 'JLSD' ? 'Pink' : 'Blue';
+    const en = `Welcome aboard Kochi Metro ${line} Line. This train terminates at ${destEn}.`;
     const ml = `കൊച്ചി മെട്രോയിലേക്ക് സ്വാഗതം. ഈ ട്രെയിൻ ${destMl} വരെ പോകുന്നു.`;
     const hi = `कोच्चि मेट्रो में आपका स्वागत है। यह ट्रेन ${destHi} तक जाएगी।`;
     return {

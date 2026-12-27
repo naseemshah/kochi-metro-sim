@@ -1,0 +1,506 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Viaduct of the pink line: each track lies in its own concrete U-girder, two side by side on single
+// round piers about every 25 m. Near JLN Stadium the two part company: one leaves the Blue Line on its
+// outer side and stays low, the other climbs over both Blue Line tracks on portal frames.
+import * as THREE from 'three';
+import {
+  INFOPARK_CROSSOVER,
+  PINK_END_C,
+  PINK_PAIRED_C,
+  PINK_TRACK_CENTRE_M,
+  pinkGroundAt,
+  type PinkLine,
+} from '../sim/pinkLine';
+import type { TrackSpline } from '../sim/spline';
+import type { StationData } from '../types';
+import { platformZone } from './corridor';
+import { GeoBatch, at, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
+import { buildLineSigns, type LineSigns } from './lineSigns';
+import {
+  BRACKET_SPACING_M,
+  CLIP_SPACING_M,
+  HALF_GAUGE,
+  THIRD_RAIL_M,
+  bracketGeometry,
+  clipGeometry,
+  columnGeometry,
+  contactRail,
+  muralGeometry,
+  plinthAt,
+  railTop,
+  railWeb,
+  thirdCover,
+  tube,
+  type TrackMaterials,
+} from './trackShapes';
+import { addCrossoverRails } from './viaduct';
+import { cutViaductForTracks, type Line } from './yardGeometry';
+
+export interface PinkViaduct {
+  group: THREE.Group;
+  signs: LineSigns;
+  /** Where buildings, trees and street furniture must keep away. */
+  exclusionZones: Array<{ x: number; z: number; r: number }>;
+  isNear: (x: number, z: number, margin: number) => boolean;
+  /** Opens the Blue Line's edge walls where the two pink tracks leave its deck. */
+  openViaduct: (piece: THREE.Object3D, fromS: number, toS: number) => void;
+  /** `c` is the chainage of the viewpoint; far below zero when the train is nowhere near. */
+  update: (c: number, budget?: number) => void;
+  dispose: () => void;
+}
+
+const FLOOR = -0.42;
+const SOFFIT = -0.75;
+/** Track centre to the outer face of its girder, and to the inner face of its outer web. */
+const OUTER_M = 2.9;
+const WEB_IN_M = 2.35;
+/** Outer face of the Blue Line's edge wall and edge of its slab, from the middle of its deck. */
+const BLUE_WALL_M = 4.62;
+const BLUE_SLAB_M = 4.35;
+/** Columns beside the Blue Line stand past the edge of the road below it. */
+const ROAD_EDGE_M = 13.5;
+const CHUNK_M = 250;
+const NEAR_M = 480;
+const FAR_M = 3600;
+const DETAIL_M = 140;
+const PIER_M = 25;
+
+/** U-shaped girder around one track; `inner` is how far it reaches towards the other track. */
+const trough = (inner: number, side: 1 | -1): Profile => {
+  const p: Profile = [
+    [-inner, 0.95], [-inner + 0.22, 0.95], [-inner + 0.24, FLOOR], [WEB_IN_M, FLOOR], [WEB_IN_M + 0.05, 0.68], [2.24, 0.78],
+    [2.24, 0.95], [OUTER_M, 0.95], [OUTER_M, 0.78], [2.72, 0.66], [2.72, -0.3], [2.4, SOFFIT], [-inner, SOFFIT],
+  ];
+  return side === 1 ? p : p.map(([r, u]) => [-r, u] as [number, number]).reverse();
+};
+/** While the track is still beside the Blue Line's deck there is no inner web, only the slab between. */
+const halfTrough = (inner: number, side: 1 | -1): Profile => {
+  const p: Profile = [
+    [-inner, FLOOR], [WEB_IN_M, FLOOR], [WEB_IN_M + 0.05, 0.68], [2.24, 0.78], [2.24, 0.95], [OUTER_M, 0.95], [OUTER_M, 0.78],
+    [2.72, 0.66], [2.72, -0.3], [2.4, SOFFIT], [-inner, SOFFIT],
+  ];
+  return side === 1 ? p : p.map(([r, u]) => [-r, u] as [number, number]).reverse();
+};
+
+export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: StationData[], mats: TrackMaterials): PinkViaduct {
+  const group = new THREE.Group();
+  group.name = 'pink-viaduct';
+  const { out, back } = pink;
+  const toeC = out.cAt(out.sAt(0)) + (out.blueS(out.sAt(0)) - pink.toeS);
+
+  // Both tracks are followed by chainage, looking towards Infopark
+  const O: PathLike = { sampleAt: (c) => out.spline.sampleAt(out.sAt(c)) };
+  const B: PathLike = {
+    sampleAt: (c) => {
+      if (c >= PINK_PAIRED_C) {
+        const p = out.spline.sampleAt(out.sAt(c));
+        return { ...p, x: p.x - p.rx * PINK_TRACK_CENTRE_M, z: p.z - p.rz * PINK_TRACK_CENTRE_M };
+      }
+      const p = back.spline.sampleAt(back.sAt(c));
+      return { ...p, rx: -p.rx, rz: -p.rz };
+    },
+  };
+  const M: PathLike = {
+    sampleAt: (c) => {
+      const p = O.sampleAt(c);
+      return { ...p, x: p.x - (p.rx * PINK_TRACK_CENTRE_M) / 2, z: p.z - (p.rz * PINK_TRACK_CENTRE_M) / 2 };
+    },
+  };
+
+  // --- Beside the Blue Line --------------------------------------------------------------------
+  const deckPts: Array<{ x: number; z: number; y: number; rx: number; rz: number; s: number }> = [];
+  for (let s = pink.toeS + 40; s > pink.toeS - 640; s -= 2) {
+    const p = blue.sampleAt(s);
+    const off = -blue.getTrackCentreAt(s) / 2;
+    deckPts.push({ x: p.x + p.rx * off, z: p.z + p.rz * off, y: p.y, rx: p.rx, rz: p.rz, s });
+  }
+  /** Position across the Blue Line's deck: distance from its middle, positive to the north-west. */
+  const acrossBlue = (x: number, z: number): { lat: number; near: (typeof deckPts)[number] } => {
+    let near = deckPts[0];
+    let best = Infinity;
+    for (const d of deckPts) {
+      const d2 = (d.x - x) ** 2 + (d.z - z) ** 2;
+      if (d2 < best) {
+        best = d2;
+        near = d;
+      }
+    }
+    return { lat: (x - near.x) * near.rx + (z - near.z) * near.rz, near };
+  };
+  const table = (path: PathLike, side: 1 | -1): number[] =>
+    Array.from({ length: PINK_PAIRED_C + 1 }, (_, c) => {
+      const p = path.sampleAt(c);
+      // Clear of the Blue Line once the pink rails are high enough to pass over its trains
+      const a = acrossBlue(p.x, p.z);
+      return p.y - a.near.y > 5.2 ? Infinity : -side * a.lat;
+    });
+  const latO = table(O, 1);
+  const latB = table(B, -1);
+  const gap = Array.from({ length: PINK_PAIRED_C + 1 }, (_, c) => {
+    const p = O.sampleAt(c);
+    let best = Infinity;
+    for (let k = Math.max(0, c - 60); k <= Math.min(PINK_PAIRED_C, c + 60); k += 2) {
+      const q = B.sampleAt(k);
+      best = Math.min(best, Math.hypot(q.x - p.x, q.z - p.z));
+    }
+    return best;
+  });
+  const read = (t: number[], c: number): number => {
+    const i = Math.max(0, Math.min(t.length - 2, Math.floor(c)));
+    const [a, b] = [t[i], t[i + 1]];
+    return Number.isFinite(a) && Number.isFinite(b) ? a + (b - a) * (c - i) : Infinity;
+  };
+  const lat = (side: 1 | -1, c: number): number => (c > PINK_PAIRED_C ? Infinity : read(side === 1 ? latO : latB, c));
+  /** Has the girder its own inner web here? */
+  const ownWeb = (side: 1 | -1, c: number): boolean => lat(side, c) - BLUE_WALL_M > 2.15;
+  const innerAt = (side: 1 | -1, c: number): number => {
+    const half = c >= PINK_PAIRED_C ? PINK_TRACK_CENTRE_M / 2 : read(gap, c) / 2;
+    return Math.max(2.05, Math.min(OUTER_M - 0.3, half, lat(side, c) - BLUE_WALL_M - 0.06));
+  };
+
+  const near0 = (c: number, z: { from: number; to: number }): boolean => c > z.from && c < z.to;
+  const zones = stations.map((st) => {
+    const z = platformZone(st, out.spline);
+    return { from: out.cAt(z.from), to: out.cAt(z.to) };
+  });
+
+  const steps = (from: number, to: number, max: number): number[] => {
+    const cs = [from];
+    let c = from;
+    while (c < to - 0.01) {
+      const r = out.spline.sampleAt(out.sAt(c)).radius;
+      c = Math.min(to, c + (c < PINK_PAIRED_C ? Math.min(max, 5) : Math.min(max, r < 260 ? 4 : r < 900 ? 6 : max)));
+      cs.push(c);
+    }
+    return cs;
+  };
+
+  const girderFrom = (side: 1 | -1): number => {
+    for (let c = Math.ceil(toeC); c < PINK_PAIRED_C; c++) if (lat(side, c) > 2.3) return c;
+    return toeC;
+  };
+  const start = { 1: girderFrom(1), [-1]: girderFrom(-1) } as Record<1 | -1, number>;
+  const webFrom = { 1: 0, [-1]: 0 } as Record<1 | -1, number>;
+  for (const side of [1, -1] as const) {
+    let c = start[side];
+    while (!ownWeb(side, c)) c++;
+    webFrom[side] = c;
+  }
+
+  function addGirders(b: GeoBatch, from: number, to: number, max: number): void {
+    for (const side of [1, -1] as const) {
+      const path = side === 1 ? O : B;
+      const [f, w] = [Math.max(from, start[side]), webFrom[side]];
+      if (f < Math.min(to, w)) {
+        b.ribbon('concrete', path, steps(f, Math.min(to, w), max), (c) => halfTrough(Math.max(-1.5, Math.abs(lat(side, c)) - BLUE_SLAB_M), side), {
+          closed: true,
+          caps: true,
+        });
+      }
+      if (to > Math.max(f, w)) {
+        b.ribbon('concrete', path, steps(Math.max(f, w), to, max), (c) => trough(innerAt(side, c), side), { closed: true, caps: true });
+      }
+    }
+  }
+
+  // --- Piers ---------------------------------------------------------------------------------------
+  const column = columnGeometry();
+  const columnFar = columnGeometry(8);
+  const mural = muralGeometry();
+  const headShape = new THREE.Shape();
+  for (const [i, [x, y]] of ([[-3.9, 0], [3.9, 0], [3.9, -0.55], [1.2, -1.7], [-1.2, -1.7], [-3.9, -0.55]] as const).entries()) {
+    if (i === 0) headShape.moveTo(x, y);
+    else headShape.lineTo(x, y);
+  }
+  const head = new THREE.ExtrudeGeometry(headShape, { depth: 2.0, bevelEnabled: false }).translate(0, 0, -1);
+
+  type Pier = { c: number; build: (b: GeoBatch, far: boolean) => void };
+  const piers: Pier[] = [];
+  const feet: Array<{ x: number; z: number }> = [];
+  /** Round column from the street up to `top`, `m` being a level frame at any height. */
+  const addColumn = (b: GeoBatch, m: THREE.Matrix4, top: number, ground: number, far: boolean): void => {
+    const p = new THREE.Vector3().setFromMatrixPosition(m);
+    const foot = m.clone().setPosition(p.x, ground, p.z);
+    // The ground slopes, so the column starts a little below street level
+    const h = top - ground + 1.2;
+    b.add('concrete', far ? columnFar : column, foot.clone().multiply(at(0, -1.2, 0)).multiply(new THREE.Matrix4().makeScale(1, h, 1)));
+    if (far) return;
+    b.add('mural', mural, foot);
+    b.box('concrete', 3.0, 0.9, 3.0, foot.clone().multiply(at(0, -0.2, 0)));
+  };
+  const single = (path: PathLike, c: number): void => {
+    const p = path.sampleAt(c);
+    const a = acrossBlue(p.x, p.z);
+    const m = frameAt(path, c, 0, SOFFIT);
+    const top = p.y + SOFFIT;
+    const { near } = a;
+    /** A frame across the Blue Line, `r` metres from the middle of its deck. */
+    const across = (r: number, y: number): THREE.Matrix4 =>
+      new THREE.Matrix4()
+        .makeBasis(new THREE.Vector3(near.rx, 0, near.rz), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-near.rz, 0, near.rx))
+        .setPosition(near.x + near.rx * r, y, near.z + near.rz * r);
+    const beam = (r0: number, r1: number) => (b: GeoBatch) =>
+      b.box('concrete', r1 - r0, 1.5, 2.0, across((r0 + r1) / 2, top - 0.75));
+    const stand = (r: number): void => void feet.push({ x: near.x + near.rx * r, z: near.z + near.rz * r });
+    if (Math.abs(a.lat) >= ROAD_EDGE_M) {
+      feet.push({ x: p.x, z: p.z });
+      piers.push({
+        c,
+        build: (b, far) => {
+          b.add('concrete', head, m.clone().multiply(new THREE.Matrix4().makeScale(0.74, 1, 1)));
+          addColumn(b, m, top - 1.5, 0, far);
+        },
+      });
+    } else if (path === O || a.lat > 5.4) {
+      // One column past the road, its crosshead reaching back under the girder
+      const s = Math.sign(a.lat);
+      const [r0, r1] = [Math.abs(a.lat) - 2.6, ROAD_EDGE_M + 1.2];
+      stand(s * ROAD_EDGE_M);
+      piers.push({
+        c,
+        build: (b, far) => {
+          beam(s > 0 ? r0 : -r1, s > 0 ? r1 : -r0)(b);
+          addColumn(b, across(s * ROAD_EDGE_M, 0), top - 1.2, 0, far);
+        },
+      });
+    } else if (a.lat > -4.2) {
+      // Portal frame: the Blue Line passes underneath
+      stand(ROAD_EDGE_M);
+      stand(-6.45);
+      piers.push({
+        c,
+        build: (b, far) => {
+          beam(-7.5, ROAD_EDGE_M + 1.1)(b);
+          for (const r of [ROAD_EDGE_M, -6.45]) addColumn(b, across(r, 0), top - 1.2, 0, far);
+        },
+      });
+    } else {
+      // Just past the crossing the only room in the road is between the two lanes
+      const r = Math.abs(a.lat + 6.45) < 3 ? -6.45 : a.lat;
+      stand(r);
+      piers.push({
+        c,
+        build: (b, far) => {
+          beam(Math.min(a.lat, r) - 2.2, Math.max(a.lat, r) + 2.2)(b);
+          addColumn(b, across(r, 0), top - 1.2, 0, far);
+        },
+      });
+    }
+  };
+  for (let c = 172; c < 600; c += 24) single(O, c);
+  for (const c of [184, 208, 232, 256, 280, 304, 328, 352, 376, 400, 420, 438, 457, 481, 503, 527, 551, 575]) single(B, c);
+  for (let c = 606; c < PINK_END_C - 4; c += PIER_M) {
+    if (zones.some((z) => near0(c, z))) continue;
+    const at0 = O.sampleAt(c);
+    const other = B.sampleAt(c);
+    const mid = c >= PINK_PAIRED_C ? M : { sampleAt: () => ({ ...at0, x: (at0.x + other.x) / 2, z: (at0.z + other.z) / 2 }) };
+    const low = Math.min(at0.y, other.y);
+    const wide = (Math.hypot(at0.x - other.x, at0.z - other.z) + 3.6) / 7.8;
+    const m = frameAt(mid, c, 0, 0);
+    m.elements[13] = low + SOFFIT;
+    const ground = pinkGroundAt(c);
+    feet.push({ x: m.elements[12], z: m.elements[14] });
+    piers.push({
+      c,
+      build: (b, far) => {
+        b.add('concrete', head, m.clone().multiply(new THREE.Matrix4().makeScale(wide, 1, 1)));
+        // Where one track is still a little higher it stands on a pedestal
+        for (const [path, p] of [[O, at0], [B, other]] as const) {
+          if (p.y - low > 0.05) b.box('concrete', 2.6, p.y - low, 1.6, frameAt(path, c, 0, SOFFIT - (p.y - low) / 2));
+        }
+        addColumn(b, m, low + SOFFIT - 1.5, ground, far);
+      },
+    });
+  }
+
+  // --- Chunks --------------------------------------------------------------------------------------
+  const first = Math.floor(toeC);
+  interface Chunk {
+    from: number;
+    to: number;
+    far: THREE.Group;
+    near: THREE.Group | null;
+  }
+  const crossRails: PathLike = { sampleAt: (c) => pink.turn.spline.sampleAt(out.sAt(c)) };
+  const X = INFOPARK_CROSSOVER;
+
+  function buildFar(from: number, to: number): THREE.Group {
+    const b = new GeoBatch();
+    addGirders(b, from, to, 25);
+    for (const p of piers) if (p.c >= from && p.c < to) p.build(b, true);
+    return b.build(mats as unknown as Record<string, THREE.Material>);
+  }
+
+  function buildNear(from: number, to: number): THREE.Group {
+    const b = new GeoBatch();
+    addGirders(b, from, to, 10);
+    for (const side of [1, -1] as const) {
+      const path = side === 1 ? O : B;
+      const cs = steps(Math.max(from, toeC), to, 10);
+      const sink = (p: Profile): Profile => (from < webFrom[side] ? p.map(([r, u]) => [r, u - 0.004]) : p);
+      for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+        b.ribbon('plinth', path, cs, sink(plinthAt(r)), { closed: true });
+        b.ribbon('railWeb', path, cs, sink(railWeb(r)), { closed: true });
+        b.ribbon('railHead', path, cs, sink(railTop(r)));
+      }
+      for (const [f, t] of thirdSpans(side, from, to)) {
+        const run = steps(f, t, 10);
+        b.ribbon('third', path, run, thirdCover(-side * THIRD_RAIL_M), { closed: true });
+        b.ribbon('railHead', path, run, contactRail(-side * THIRD_RAIL_M), { closed: true });
+      }
+      const w = Math.max(from, start[side] + 4);
+      if (w < to) {
+        const run = steps(w, to, 10);
+        for (const u of [0.05, 0.2, 0.35]) b.ribbon('cable', path, run, tube(side * 2.3, u, 0.07), { closed: true });
+        for (const u of [1.35, 1.75]) b.ribbon('galv', path, run, tube(side * 2.6, u, 0.045), { closed: true });
+        for (let c = Math.ceil(w / 2.5) * 2.5; c < to; c += 2.5) b.box('galv', 0.05, 0.86, 0.05, frameAt(path, c, side * 2.6, 1.36));
+        for (let c = Math.ceil(w / PIER_M) * PIER_M; c < to; c += PIER_M) b.box('lamp', 0.1, 0.07, 0.3, frameAt(path, c, side * 2.3, 0.84));
+      }
+    }
+    if (X.from < to && X.to > from) addCrossoverRails(b, crossRails, Math.max(from, X.from), Math.min(to, X.to));
+    for (const p of piers) if (p.c >= from && p.c < to) p.build(b, false);
+    return b.build(mats as unknown as Record<string, THREE.Material>, ['railHead', 'cable', 'lamp']);
+  }
+
+  /** The third rail lies on the inner side of each track, with gaps at the points. */
+  function thirdSpans(side: 1 | -1, from: number, to: number): Array<[number, number]> {
+    const begin = webFrom[side] + 6;
+    return ([[begin, X.from - 2], [X.to + 2, PINK_END_C - 6]] as const)
+      .map(([a, z]): [number, number] => [Math.max(from, a), Math.min(to, z)])
+      .filter(([a, z]) => z - a > 1);
+  }
+
+  const chunks: Chunk[] = [];
+  for (let c = first; c < PINK_END_C - 1; ) {
+    const to = Math.min(PINK_END_C - 1, (Math.floor(c / CHUNK_M) + 1) * CHUNK_M);
+    const far = buildFar(c, to);
+    chunks.push({ from: c, to, far, near: null });
+    group.add(far);
+    c = to;
+  }
+
+  // Buffer stops at the far end
+  const endGroup = (() => {
+    const b = new GeoBatch();
+    for (const path of [O, B]) {
+      const m = frameAt(path, PINK_END_C - 3, 0, 0);
+      b.box('buffer', 2.3, 0.45, 0.35, m.clone().multiply(at(0, 0.95, 0)));
+      for (const x of [-0.75, 0.75]) {
+        b.box('clip', 0.2, 1.1, 0.25, m.clone().multiply(at(x, 0.45, -0.1)));
+        b.box('clip', 0.16, 1.7, 0.16, m.clone().multiply(at(x, 0.45, -0.75, 0.95)));
+      }
+      b.box('lamp', 0.22, 0.22, 0.08, m.clone().multiply(at(0, 1.35, 0.2)));
+    }
+    return b;
+  })();
+  const buffer = new THREE.MeshStandardMaterial({ color: 0xc8202b, roughness: 0.5, metalness: 0.2 });
+  const end = endGroup.build({ ...(mats as unknown as Record<string, THREE.Material>), buffer });
+  group.add(end);
+
+  // Fastenings follow the viewpoint
+  const clipGeo = clipGeometry();
+  const bracketGeo = bracketGeometry();
+  const clips = new THREE.InstancedMesh(clipGeo, mats.clip, Math.ceil((DETAIL_M * 2) / CLIP_SPACING_M) * 4 + 8);
+  const brackets = new THREE.InstancedMesh(bracketGeo, mats.third, Math.ceil((DETAIL_M * 2) / BRACKET_SPACING_M) * 2 + 4);
+  for (const m of [clips, brackets]) {
+    m.frustumCulled = false;
+    m.count = 0;
+    group.add(m);
+  }
+  let clipsAt = -1e9;
+  function placeFastenings(c0: number): void {
+    if (Math.abs(c0 - clipsAt) < 25) return;
+    clipsAt = c0;
+    let n = 0;
+    let k = 0;
+    const [lo, hi] = [Math.max(toeC, c0 - DETAIL_M), Math.min(PINK_END_C - 2, c0 + DETAIL_M)];
+    for (const side of [1, -1] as const) {
+      const path = side === 1 ? O : B;
+      for (let c = Math.ceil(lo / CLIP_SPACING_M) * CLIP_SPACING_M; c < hi; c += CLIP_SPACING_M) {
+        for (const r of [-HALF_GAUGE, HALF_GAUGE]) if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, frameAt(path, c, r, -0.098));
+      }
+      for (const [f, t] of thirdSpans(side, lo, hi)) {
+        for (let c = Math.ceil(f / BRACKET_SPACING_M) * BRACKET_SPACING_M; c < t; c += BRACKET_SPACING_M) {
+          if (k < brackets.instanceMatrix.count) brackets.setMatrixAt(k++, frameAt(path, c, -side * (THIRD_RAIL_M + 0.12), -0.02));
+        }
+      }
+    }
+    clips.count = n;
+    brackets.count = k;
+    clips.instanceMatrix.needsUpdate = brackets.instanceMatrix.needsUpdate = true;
+  }
+
+  const signs = buildLineSigns(out.spline, stations, mats.galv, { boardLateralM: 4.68, boardsFrom: out.sAt(PINK_PAIRED_C), turnback: true });
+  group.add(signs.group);
+
+  function update(c0: number, budget = 1): void {
+    placeFastenings(c0);
+    let left = budget;
+    const ordered = chunks.map((k) => ({ k, d: Math.max(0, k.from - c0, c0 - k.to) })).sort((p, q) => p.d - q.d);
+    for (const { k, d } of ordered) {
+      if (d < NEAR_M && !k.near && left > 0) {
+        k.near = buildNear(k.from, k.to);
+        group.add(k.near);
+        left--;
+      } else if (k.near && d > NEAR_M + 200) {
+        group.remove(k.near);
+        disposeGroup(k.near);
+        k.near = null;
+      }
+      k.far.visible = !k.near && d < FAR_M;
+    }
+    end.visible = PINK_END_C - c0 < 700;
+  }
+
+  // --- The Blue Line's edge walls ---------------------------------------------------------------------
+  const cutRange: [number, number] = [pink.toeS - 130, pink.toeS + 20];
+  const cutLines: Line[] = [O, B].map((path, i) => ({
+    name: i ? 'pink-back' : 'pink-out',
+    lengthM: 130,
+    at: (d) => {
+      const p = path.sampleAt(toeC + d);
+      return { x: p.x, y: p.y, z: p.z, rx: p.rx, rz: p.rz, yaw: 0 };
+    },
+  }));
+
+  const nearPts: Array<{ x: number; z: number }> = [];
+  const exclusionZones: PinkViaduct['exclusionZones'] = [];
+  for (let c = Math.ceil(webFrom[1]); c <= 1500; c += 8) {
+    // Plain ground starts where the two lines have parted; until then only the girders need room.
+    // It climbs above the level the Blue Line's houses stand on, so they stop where it begins.
+    const r = c < 560 ? 7 : Math.min(130, 14 + Math.max(0, c - 640) * 0.8);
+    for (const path of [O, B]) {
+      const p = path.sampleAt(c);
+      nearPts.push({ x: p.x, z: p.z });
+      exclusionZones.push({ x: p.x, z: p.z, r });
+    }
+  }
+  for (const f of feet.slice(0, 80)) exclusionZones.push({ ...f, r: 3 });
+
+  function dispose(): void {
+    for (const k of chunks) {
+      disposeGroup(k.far);
+      if (k.near) disposeGroup(k.near);
+    }
+    disposeGroup(end);
+    buffer.dispose();
+    [column, columnFar, mural, head, clipGeo, bracketGeo].forEach((g) => g.dispose());
+    clips.dispose();
+    brackets.dispose();
+    signs.dispose();
+  }
+
+  return {
+    group,
+    signs,
+    exclusionZones,
+    isNear: (x, z, margin) => nearPts.some((p) => Math.hypot(p.x - x, p.z - z) < margin + 5.5),
+    openViaduct: (piece, fromS, toS) => {
+      if (toS < cutRange[0] || fromS > cutRange[1]) return;
+      cutViaductForTracks(piece, blue, cutLines, cutRange);
+    },
+    update,
+    dispose,
+  };
+}

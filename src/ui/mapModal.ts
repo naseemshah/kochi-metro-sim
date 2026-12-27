@@ -3,6 +3,11 @@ import type { StationData } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import type { OsmCorridorData } from '../world/scenery';
 
+interface MapPoint {
+  x: number;
+  z: number;
+}
+
 export interface MapModalCallbacks {
   onSelectStation: (station: StationData, direction: 'south' | 'north') => void;
 }
@@ -25,7 +30,7 @@ export class MapModal {
 
   private layers = { roads: true, water: true, parks: true, limits: false };
   private direction: 'south' | 'north' = 'south';
-  private trainWorldS = 0;
+  private train: MapPoint = { x: 0, z: 0 };
 
   // Map view state in world metres (Aluva = 0,0)
   private centerX = 0;
@@ -43,6 +48,8 @@ export class MapModal {
     spline: TrackSpline,
     stations: StationData[],
     osm: OsmCorridorData | null,
+    /** The pink line and its stations, drawn for reference. */
+    private readonly pink: { path: readonly MapPoint[]; stations: ReadonlyArray<MapPoint & { name: string }> },
     cb: MapModalCallbacks
   ) {
     this.spline = spline;
@@ -104,7 +111,7 @@ export class MapModal {
       </div>
 
       <div class="h-6 bg-slate-950/90 border-t border-white/10 flex items-center justify-center text-[10px] text-white/55 px-3">
-        © OpenStreetMap contributors (ODbL) · 25 stations · 27.92 km Phase I Blue Line
+        © OpenStreetMap contributors (ODbL) · 25 stations · 27.92 km Phase I Blue Line · Pink Line (dashed): under construction, unofficial
       </div>
     `;
   }
@@ -329,6 +336,37 @@ export class MapModal {
       }
     }
 
+    // Pink Line, under construction
+    ctx.strokeStyle = '#f472b6';
+    ctx.lineWidth = 3.5;
+    ctx.lineJoin = 'round';
+    ctx.setLineDash([9, 5]);
+    ctx.beginPath();
+    this.pink.path.forEach((p, i) => {
+      const [sx, sy] = this.worldToScreen(p.x, p.z);
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    this.pink.stations.forEach((st, i) => {
+      const [sx, sy] = this.worldToScreen(st.x, st.z);
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = '#f9a8d4';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (this.pxPerM >= 0.085 || i === this.pink.stations.length - 1) {
+        ctx.font = '600 10.5px Inter, sans-serif';
+        ctx.fillStyle = 'rgba(251, 207, 232, 0.9)';
+        ctx.fillText(st.name, sx + 9, sy);
+      }
+    });
+
     // Blue Line track alignment (optionally color-coded by DPR curve speed limit!)
     const step = 4;
     if (this.layers.limits) {
@@ -383,8 +421,7 @@ export class MapModal {
     }
 
     // Live train position dot
-    const tp = this.spline.sampleAt(this.trainWorldS);
-    const [tx, ty] = this.worldToScreen(tp.x, tp.z);
+    const [tx, ty] = this.worldToScreen(this.train.x, this.train.z);
     ctx.fillStyle = '#38bdf8';
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2.5;
@@ -394,8 +431,8 @@ export class MapModal {
     ctx.stroke();
   }
 
-  open(currentWorldS: number): void {
-    this.trainWorldS = currentWorldS;
+  open(train: MapPoint): void {
+    this.train = train;
     this.isOpen = true;
     this.root.classList.remove('hidden');
     requestAnimationFrame(() => {

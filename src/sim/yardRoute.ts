@@ -153,8 +153,11 @@ export function yardTrackPoints(name: YardTrackName): PathPoint[] {
   const line = /^stable([2-7])$/.exec(name);
   if (!line) return pts;
   const spread = (Number(line[1]) - 1) * (STABLING_SPACING_M - 3.54);
+  // Start spreading only after the last turnout node on each track so switch nodes stay pinned
+  const x0 = name === 'stable2' ? -722 : -738;
+  const span = -665 - x0;
   return pts.map((p) => {
-    const w = smooth01((p.x + 765) / 85);
+    const w = smooth01((p.x - x0) / span);
     return { x: p.x + 0.665 * spread * w, z: p.z + 0.747 * spread * w };
   });
 }

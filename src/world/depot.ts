@@ -20,14 +20,26 @@ import {
   type YardRoute,
 } from '../sim/yardRoute';
 import { buildYardSouth, type YardExit } from '../sim/yardExit';
-import { MAINLINE_RAIL, YARD_BOUNDARY, YARD_TRACKS, type YardTrackName } from '../sim/yardOsm';
+import { MAINLINE_RAIL, YARD_BOUNDARY, type YardTrackName } from '../sim/yardOsm';
 import { COACH_LAYOUT, HALF_BOGIE_M } from './corridor';
 import type { MetroTrainKit } from './metroTrain';
 import type { TrackMaterials } from './trackShapes';
 import { buildTrainWash } from './trainWash';
 import { buildYardSpur } from './yardSpur';
-import { Bucket, cutViaductForTracks, flattenTerrain, insidePolygon, type Line } from './yardGeometry';
 import { isNight, isRain } from '../sim/weather';
+import { Bucket, cutViaductForTracks, flattenTerrain, insidePolygon, type Line, type LinePose } from './yardGeometry';
+import {
+  TrackProximityIndex,
+  clippedBallastProfile,
+  evaluateMergedRail,
+  hermiteBlendLine,
+  lineTangent,
+  shapedRailProfile,
+  snapPointToLine,
+  splitActiveRuns,
+  trimmedSleeperSpan,
+  type TangentJoin,
+} from './trackMerge';
 
 export interface DepotFrame {
   camera: THREE.Vector3;
@@ -190,11 +202,31 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
 
   // ---------------------------------------------------------------- track centrelines
   const spline = route.spline;
-  const driveFrom = Math.ceil(route.turnoutS / 5) * 5;
+  const mainNorthAt = (s: number) => {
+    const p = main.sampleOffset(s, -main.getTrackCentreAt(s));
+    return { x: p.x, y: p.y, z: p.z, rx: -p.pose.rx, rz: -p.pose.rz, yaw: Math.atan2(-p.pose.tx, -p.pose.tz) };
+  };
+  const driveFrom = (() => {
+    const lo = Math.max(0, Math.floor((route.turnoutS - 60) / 5) * 5);
+    let lastOnMain = lo;
+    for (let s = lo; s <= route.turnoutS; s += 2) {
+      const p = spline.sampleAt(s);
+      const m = mainNorthAt(route.worldS(s));
+      if (Math.hypot(p.x - m.x, p.z - m.z) < 0.012) lastOnMain = s;
+    }
+    return Math.floor(lastOnMain / 5) * 5;
+  })();
   const drive: Line = {
     name: 'drive',
     lengthM: spline.totalLengthM - driveFrom,
     at: (d) => spline.sampleAt(driveFrom + d),
+  };
+  const mainNorthFrom = route.worldS(driveFrom) + 10;
+  const mainNorthTo = Math.max(0, route.worldS(driveFrom + 120) - 10);
+  const mainNorth: Line = {
+    name: 'mainNorth',
+    lengthM: Math.max(10, mainNorthFrom - mainNorthTo),
+    at: (d) => mainNorthAt(mainNorthFrom - d),
   };
   const planLine = (name: string, lines: PathPoint[][], yAt: (x: number, z: number) => number, sigma = 6): Line => {
     const p = buildPlanPath(lines, sigma);
@@ -209,7 +241,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
   };
   // The second track on the ramp, by which trains leave the yard
   const second = buildYardSouth(route);
-  const south: Line = {
+  const southRaw: Line = {
     name: 'south',
     lengthM: second.plan.lengthM,
     at: (d) => {
@@ -217,17 +249,45 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
       return { x: q.x, y: second.yAt(d), z: q.z, rx: q.rx, rz: q.rz, yaw: Math.atan2(q.tx, q.tz) };
     },
   };
+  const branchStartD = route.turnoutS + 18 - driveFrom;
+  const driveAtBranch = drive.at(branchStartD);
+  const driveT = lineTangent(driveAtBranch);
+  const south = hermiteBlendLine(southRaw, {
+    start: { x: driveAtBranch.x, y: driveAtBranch.y, z: driveAtBranch.z, tx: driveT.tx, tz: driveT.tz },
+    leadM: 22,
+  });
 
-  const covered: YardTrackName[] = [
-    'spurNorth', 'rampNorth', 'p3Loop', 'spurSouth', 'rampSouth', 'yardSouth', 'throatA', 'stable1',
+  // Build ground tracks in topological parent-before-child order so every turnout merges tangentially
+  const GROUND_ORDER: YardTrackName[] = [
+    'yardNorth', 'workshop1', 'throatB', 'workshopLead',
+    'inspect1', 'inspect2', 'inspect3',
+    'workshop2', 'workshop3', 'testTrack', 'testLink',
+    'sideLine', 'shed2', 'shed1', 'shed3', 'shed4', 'shed5', 'shed6', 'shed7',
+    'stable7', 'stable4', 'stable5', 'stable6', 'stable3', 'stable2',
   ];
-  const groundLines: Line[] = (Object.keys(YARD_TRACKS) as YardTrackName[])
-    .filter((n) => !covered.includes(n))
-    .map((name) => {
-      const pts = yardTrackPoints(name);
-      return planLine(name, [name === 'yardNorth' ? pts.slice(1) : pts], () => YARD_RAIL_Y);
-    });
-  const lines: Line[] = [drive, south, ...groundLines];
+  const snappedLines: Line[] = [drive, south];
+  const findJoin = (pt: LinePose, rawDir: { tx: number; tz: number }): TangentJoin | undefined => {
+    let best: ReturnType<typeof snapPointToLine> | null = null;
+    for (const parent of snappedLines) {
+      const s = snapPointToLine(parent, pt.x, pt.z, 2);
+      if (s.dist < 2.8 && (!best || s.dist < best.dist)) best = s;
+    }
+    if (!best) return undefined;
+    const sign = best.tx * rawDir.tx + best.tz * rawDir.tz >= 0 ? 1 : -1;
+    return { x: best.x, y: YARD_RAIL_Y, z: best.z, tx: best.tx * sign, tz: best.tz * sign };
+  };
+  const groundLines: Line[] = GROUND_ORDER.map((name) => {
+    const pts = yardTrackPoints(name);
+    const raw = planLine(name, [name === 'yardNorth' ? pts.slice(1) : pts], () => YARD_RAIL_Y);
+    const p0 = raw.at(0);
+    const p1 = raw.at(raw.lengthM);
+    const start = findJoin(p0, lineTangent(p0));
+    const end = findJoin(p1, lineTangent(p1));
+    const line = hermiteBlendLine(raw, { start, end, leadM: 22 });
+    snappedLines.push(line);
+    return line;
+  });
+  const lines: Line[] = snappedLines;
   const byName = new Map(lines.map((l) => [l.name, l]));
 
   // Grid of centreline points for quick "how close is the nearest track" questions
@@ -284,32 +344,86 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     steel: new Bucket(), glass: new Bucket(), lamp: new Bucket(), red: new Bucket(),
     canopyTop: new Bucket(), canopySteel: new Bucket(),
   };
-  const headProfile = (c: number): Array<[number, number]> => [[c - 0.036, 0.02], [c - 0.036, 0.063], [c + 0.036, 0.063], [c + 0.036, 0.02]];
-  const webProfile = (c: number): Array<[number, number]> => [[c - 0.07, -0.08], [c - 0.02, -0.05], [c - 0.02, 0.022], [c + 0.02, 0.022], [c + 0.02, -0.05], [c + 0.07, -0.08]];
+  const headProfileZero: Array<[number, number]> = [[-0.036, 0.02], [-0.036, 0.063], [0.036, 0.063], [0.036, 0.02]];
+  const webProfileZero: Array<[number, number]> = [[-0.07, -0.08], [-0.02, -0.05], [-0.02, 0.022], [0.02, 0.022], [0.02, -0.05], [0.07, -0.08]];
 
   const sleepers: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
-  /** Ballasted track at yard level. The spur's own track is in yardSpur.ts. */
+  const laidIndex = new TrackProximityIndex(10);
+  /** Ballasted track at yard level, merged cleanly against earlier tracks. */
   const layTrack = (l: Line, li: number, d0: number, d1: number): void => {
     if (d1 - d0 < 1) return;
-    const step = li === 0 ? 2.5 : 5;
-    for (const c of [-RAIL_X, RAIL_X]) {
-      yardB.rail.ribbon(l, d0, d1, step, headProfile(c));
-      yardB.web.ribbon(l, d0, d1, step, webProfile(c));
+    // Dense steps near junctions/crossings so turnout leads and clipped edges stay smooth
+    const steps: number[] = [d0];
+    let cur = d0;
+    while (cur < d1 - 0.01) {
+      const p = l.at(cur);
+      const t = lineTangent(p);
+      const nearEnd = cur - d0 < 30 || d1 - cur < 30;
+      const nearOther = laidIndex.nearestTrack(p.x, p.z, p.rx, p.rz, t.tx, t.tz, li)?.dist ?? 99;
+      const step = nearEnd || nearOther < 4.5 ? 1.25 : 5;
+      cur = Math.min(d1, cur + step);
+      steps.push(cur);
     }
-    yardB.third.ribbon(l, d0, d1, step, [[1.02, 0.1], [1.02, 0.2], [1.14, 0.2], [1.14, 0.1]], {
-      closed: true,
-      keep: (p) => trackDist(p.x + p.rx * 1.08, p.z + p.rz * 1.08, li) > 1.9,
-    });
-    const dy = li * 0.0012;
-    yardB.ballast.ribbon(l, d0, d1, 5, [[-2.3, GROUND_Y - YARD_RAIL_Y], [-1.6, -0.1 - dy], [1.6, -0.1 - dy], [2.3, GROUND_Y - YARD_RAIL_Y]], { uvPerM: 0.25 });
+
+    for (const c of [-RAIL_X, RAIL_X]) {
+      const shapeAt = (d: number) => {
+        const p = l.at(d);
+        const t = lineTangent(p);
+        const q = laidIndex.nearestRail(p.x + p.rx * c, p.z + p.rz * c, p.rx, p.rz, t.tx, t.tz, RAIL_X, li);
+        return evaluateMergedRail(q?.lat ?? null, q?.dist ?? Infinity, q?.sinAngle ?? 0);
+      };
+      for (const run of splitActiveRuns(steps, (d) => shapeAt(d).keep)) {
+        yardB.rail.ribbon(l, run[0], run[run.length - 1], 1.25, (d) => shapedRailProfile(headProfileZero, c, shapeAt(d)), { steps: run });
+        yardB.web.ribbon(l, run[0], run[run.length - 1], 1.25, (d) => shapedRailProfile(webProfileZero, c, shapeAt(d)), { steps: run });
+      }
+    }
+
+    // Third rail: omit short isolated stubs inside complex switchwork/throat crossings
+    const thirdOpen = (d: number): boolean => {
+      const p = l.at(d);
+      return trackDist(p.x + p.rx * 1.08, p.z + p.rz * 1.08, li) > 2.15;
+    };
+    for (const run of splitActiveRuns(steps, thirdOpen)) {
+      if (run[run.length - 1] - run[0] < 12) continue;
+      yardB.third.ribbon(l, run[0], run[run.length - 1], 2.5, [[1.02, 0.1], [1.02, 0.2], [1.14, 0.2], [1.14, 0.1]], {
+        closed: true,
+        steps: run,
+      });
+    }
+
+    const ballastAt = (d: number) => {
+      const p = l.at(d);
+      const t = lineTangent(p);
+      const q = laidIndex.nearestTrack(p.x, p.z, p.rx, p.rz, t.tx, t.tz, li);
+      return clippedBallastProfile(q?.lat ?? null, q?.sinAngle ?? 0, 1.6, 2.3, -0.1, GROUND_Y - YARD_RAIL_Y);
+    };
+    for (const run of splitActiveRuns(steps, (d) => ballastAt(d) !== null)) {
+      yardB.ballast.ribbon(
+        l,
+        run[0],
+        run[run.length - 1],
+        2.5,
+        (d) => ballastAt(d) ?? [[-2.3, GROUND_Y - YARD_RAIL_Y], [-1.6, -0.1], [1.6, -0.1], [2.3, GROUND_Y - YARD_RAIL_Y]],
+        { uvPerM: 0.25, steps: run }
+      );
+    }
+
     for (let d = d0 + 0.3; d < d1; d += 0.7) {
       const p = l.at(d);
-      dummy.position.set(p.x, p.y - 0.15, p.z);
+      const t = lineTangent(p);
+      const q = laidIndex.nearestTrack(p.x, p.z, p.rx, p.rz, t.tx, t.tz, li);
+      const span = trimmedSleeperSpan(q?.lat ?? null, q?.sinAngle ?? 0, 1.2);
+      if (!span) continue;
+      const w = span[1] - span[0];
+      const midR = (span[0] + span[1]) * 0.5;
+      dummy.position.set(p.x + p.rx * midR, p.y - 0.15, p.z + p.rz * midR);
       dummy.rotation.set(0, p.yaw, 0);
+      dummy.scale.set(w / 2.4, 1, 1);
       dummy.updateMatrix();
       sleepers.push(dummy.matrix.clone());
     }
+    laidIndex.addSampled(li, (d) => l.at(d), Math.max(0, d0 - 15), d1, 1.5);
   };
 
   // Where each spur track touches down
@@ -392,6 +506,8 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     {
       drive,
       south,
+      mainNorth,
+      branchStartD,
       driveFoot: spurs[0].foot,
       southFoot: spurs[1].foot,
       slab: [spurs[0].slab[0], spurs[0].slab[1]],
@@ -409,8 +525,8 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     yardB.ballast.ribbon(l, 0, l.lengthM, 8, [[-3, -0.62], [-1.9, -0.09], [1.9, -0.09], [3, -0.62]], { uvPerM: 0.2 });
     // Broad gauge: 1676 mm
     for (const c of [-0.875, 0.875]) {
-      yardB.rail.ribbon(l, 0, l.lengthM, 8, headProfile(c));
-      yardB.web.ribbon(l, 0, l.lengthM, 8, webProfile(c));
+      yardB.rail.ribbon(l, 0, l.lengthM, 8, headProfileZero.map(([x, u]) => [c + x, u]));
+      yardB.web.ribbon(l, 0, l.lengthM, 8, webProfileZero.map(([x, u]) => [c + x, u]));
     }
   });
 

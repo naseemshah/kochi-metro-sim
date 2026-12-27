@@ -61,7 +61,7 @@ export function driveChallenge(rules: ChallengeRules, setup: RunSetup, d: Driver
   setDoorCommand(sim, true);
   sim.doorsOpen = true;
   sim.doorProgress = 1;
-  const ctx = (): RulesContext => ({ sim, stations: trip.stations, targetIdx: idx, called });
+  const ctx = (): RulesContext => ({ sim, stations: trip.stations, targetIdx: idx, called, bendM: trip.spline.bendAt(sim.s) });
 
   for (let tick = 0; tick < 60 * 60 * 30; tick++) {
     const st = trip.stations[idx];

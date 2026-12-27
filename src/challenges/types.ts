@@ -31,7 +31,7 @@ export interface StoryShot {
   /** Seen from the driver's seat; the places above are then not used. */
   cab?: boolean;
   /** Something in the world to set going. */
-  cue?: 'ferry-leaves';
+  cue?: 'ferry-leaves' | 'tea-stall' | 'tea-glass';
   /** The train stands on one of the rescue's two tracks instead; `trainS` is then a place on it. */
   on?: 'rescueOut' | 'rescueTow';
   /** Optional dawn sight distance in metres for pre-dawn story shots. */
@@ -98,6 +98,8 @@ export interface RunSetup {
   empty?: boolean;
   /** No other metro trains run, not even in the story. */
   alone?: boolean;
+  /** Seen from the driver's seat all the way. */
+  cabOnly?: boolean;
   /** Scale dry service braking (e.g. damp rail); defaults to 1. */
   brakeFactor?: number;
 }
@@ -128,6 +130,8 @@ export interface RulesContext {
   waiting?: boolean;
   /** The automatic protection is braking the train. */
   protecting?: boolean;
+  /** Radius of the curve at the cab in metres, negative where it turns left. */
+  bendM?: number;
   /** What the cursor is on, for rules that ask the player to point at things. */
   pointedAt?: number | null;
 }

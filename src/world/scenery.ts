@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { STALL } from './teaStall';
 import { blueTrees } from './blueSites';
 import { noseStopS } from '../sim/berth';
 import * as THREE from 'three';
@@ -613,7 +614,7 @@ export function buildScenery(
     sampleLandCover: landCover,
     isBlocked: footprints.isBlocked,
     cutGround: north?.periyar.cut,
-    median: { centreOffset: -1.85, halfWidth: 1.5, topY: 0.32, isClear: clearOfPier },
+    median: { centreOffset: -1.85, halfWidth: 1.5, topY: 0.32, isClear: (s) => clearOfPier(s) && Math.abs(s - STALL.s) > 5 },
     fixed: blueTrees(spline),
   });
   group.add(vegetation.group);

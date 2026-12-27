@@ -104,6 +104,15 @@ export class TrackSpline {
     return this.trackCentres[i] + (this.trackCentres[i + 1] - this.trackCentres[i]) * (f - i);
   }
 
+  /** Radius at a place with the way it turns: negative to the left. */
+  bendAt(s: number): number {
+    const a = this.sampleAt(s - 5);
+    const b = this.sampleAt(s + 5);
+    // Its right-hand side is where the track turns to
+    const right = (b.tx - a.tx) * a.rx + (b.tz - a.tz) * a.rz;
+    return this.sampleAt(s).radius * (right < 0 ? -1 : 1);
+  }
+
   /** Gradient and tightest radius under a whole train whose front is at `frontS`. */
   profileUnderTrain(frontS: number, lengthM: number): { grade: number; radius: number } {
     const n = 7;

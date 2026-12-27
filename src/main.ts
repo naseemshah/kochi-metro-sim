@@ -34,6 +34,7 @@ import { buildMuttomDepot } from './world/depot';
 import { buildCorridorLandmarks } from './world/landmarks';
 import { buildRescueScene, type RescueScene } from './world/rescueScene';
 import { FAILED_AT, buildRescueTrack } from './sim/rescueTrack';
+import { buildTeaStall, type TeaStall } from './world/teaStall';
 import { buildFirstTrainScene, type FirstTrainScene } from './world/firstTrainScene';
 import { buildStreetscape } from './world/streetscape';
 import { createMetroTrainKit } from './world/metroTrain';
@@ -65,6 +66,7 @@ import { PINK_FLYOVER_C } from './world/pinkRoad';
 import { BLADE_M } from './world/switchPoints';
 import { ChallengeController } from './challenges/controller';
 import { FirstTrainRules } from './challenges/rules/firsttrain';
+import { TeaRules } from './challenges/rules/tea';
 import type { RulesContext, StoryShot } from './challenges/types';
 import { reducedMotion } from './ui/challengeKit';
 import { challengesTab, medalNote } from './ui/challengesTab';
@@ -97,6 +99,7 @@ const LINKED_TRIPS: Record<string, TripPick> = {
   pink: { from: 'JLSD', to: 'INFO' },
   pinkReturn: { from: 'INFO', to: 'JLSD' },
 };
+const FRESH_TEA = { tea: 100, along: 0, across: 0, spilling: false, heat: 1 };
 const FIRST_TRIP: TripPick = { from: 'ALVA', to: 'KLMT' };
 
 const DEFAULT_GRAPHICS: GraphicsSettings = {
@@ -193,6 +196,8 @@ async function bootstrap(): Promise<void> {
   let director: ((camera: THREE.PerspectiveCamera, dt: number) => void) | null = null;
   /** A story shot from the driver's seat. */
   let stageCab = false;
+  /** The story shows the glass of tea on the desk. */
+  let stageTea = false;
 
   // Active station list (Demo = Aluva -> Kalamassery Town, 6 stations; Full = all 25 stations)
   let activeStations: StationData[] = trip.stations;
@@ -569,7 +574,15 @@ async function bootstrap(): Promise<void> {
     return null;
   }
 
+  /** Says so when a challenge is seen from the driver's seat only. */
+  function cabOnly(): boolean {
+    if (!challenges.cabOnly) return false;
+    challenges.say('This challenge is played from the cab.');
+    return true;
+  }
+
   function cycleCamera(): void {
+    if (cabOnly()) return;
     const order: CameraMode[] = ['cab', 'chase', 'trackside'];
     cameraMode = order[(order.indexOf(cameraMode) + 1) % order.length];
     settings.syncState(currentWeather, cameraMode, currentTrainset);
@@ -658,6 +671,7 @@ async function bootstrap(): Promise<void> {
     return {
       sim, stations: activeStations, targetIdx: targetStationIdx,
       called: scoredStationIndices.has(targetStationIdx), waiting: awaitingSignalGreen, protecting,
+      bendM: activeSpline.bendAt(sim.s),
     };
   }
 
@@ -792,6 +806,7 @@ async function bootstrap(): Promise<void> {
     syncPhoneStage();
     director = null;
     stageCab = false;
+    stageTea = false;
     challengeEmpty = false;
     challengeBrakeFactor = undefined;
     shotSightM = null;
@@ -821,6 +836,7 @@ async function bootstrap(): Promise<void> {
       applyWeatherAll(w);
     },
     onChangeCamera: (c) => {
+      if (c !== 'cab' && cabOnly()) return settings.syncState(currentWeather, cameraMode, currentTrainset);
       cameraMode = c;
       settings.syncState(currentWeather, cameraMode, currentTrainset);
     },
@@ -933,6 +949,7 @@ async function bootstrap(): Promise<void> {
     inLaunch = true;
     runFinished = false;
     stageCab = false;
+    stageTea = false;
     challengeEmpty = false;
     challengeBrakeFactor = undefined;
     shotSightM = null;
@@ -974,8 +991,10 @@ async function bootstrap(): Promise<void> {
     cameraMode = shot.cab ? 'cab' : 'chase';
     if (shot.cue === 'ferry-leaves') landmarks.jetty.depart();
     else landmarks.jetty.reset();
+    stageTea = shot.cue === 'tea-glass';
+    if (shot.cue === 'tea-stall') teaStallWorld();
     if (shot.cab) {
-      director = null;
+      director = stageTea ? towardsTheTea(shot.sec) : null;
       return;
     }
     const [from, to, look, lookTo] = [shot.from, shot.to, shot.look, shot.lookTo ?? shot.look].map(spotAt);
@@ -994,12 +1013,44 @@ async function bootstrap(): Promise<void> {
     };
   }
 
+  /** From the driver's eyes in to the glass on the desk. */
+  function towardsTheTea(sec: number): (camera: THREE.PerspectiveCamera, dt: number) => void {
+    const still = reducedMotion();
+    const glass = new THREE.Vector3();
+    const near = new THREE.Vector3();
+    const from = new THREE.Quaternion();
+    let t = 0;
+    return (camera, dt) => {
+      t += dt;
+      placeInCab(camera);
+      const k = still ? 1 : smooth01(Math.min(1, t / sec));
+      train3d.cab.teaAt(glass);
+      glass.y += 0.06;
+      near.copy(camera.position).lerp(glass, 0.52);
+      near.y += 0.02;
+      from.copy(camera.quaternion);
+      camera.position.lerp(near, k);
+      camera.lookAt(glass);
+      camera.quaternion.slerpQuaternions(from, camera.quaternion.clone(), Math.min(1, k * 1.6));
+    };
+  }
+
+  let teaStall: TeaStall | null = null;
+  function teaStallWorld(): TeaStall {
+    if (!teaStall) {
+      teaStall = buildTeaStall(forwardSpline, stations3d.riders());
+      rig.scene.add(teaStall.group);
+    }
+    return teaStall;
+  }
+
   /** A challenge run takes over from its screens: the cab, the panels and the driving. */
   function openRun(): void {
     phoneStage?.enter();
     touch?.closeMenu();
     director = null;
     stageCab = false;
+    stageTea = false;
     shotSightM = null;
     landmarks.jetty.reset();
     inLaunch = false;
@@ -1715,6 +1766,10 @@ async function bootstrap(): Promise<void> {
     );
     cabControls.update(frameDt);
     train3d.update(trainUpdatePayload, activeSpline);
+    // After a run the story shows the glass as it was brought
+    const tea = inLaunch && !stageTea ? null : challenges.rules instanceof TeaRules ? challenges.rules.glass : stageTea ? FRESH_TEA : null;
+    train3d.cab.setTea(tea, Math.min(0.1, simDt));
+    if (teaStall) teaStall.update(worldS, elapsedRenderSec);
 
     scenery.setOtherTrains(!challenges.alone);
     scenery.update(worldS, simDt, elapsedRenderSec, trip.north);

@@ -4,6 +4,7 @@
 import { BOAT, BoatRules } from './rules/boat';
 import { FIRST_TRAIN, FirstTrainRules } from './rules/firsttrain';
 import { RESCUE, RescueRules } from './rules/rescue';
+import { TEA, TeaRules } from './rules/tea';
 import { clock, type ChallengeGroup, type ChallengeId, type ChallengeInfo } from './types';
 
 export const GROUPS: Array<{ id: ChallengeGroup; name: string }> = [
@@ -70,7 +71,49 @@ export const CHALLENGES: ChallengeInfo[] = [
     hard: ['Three 40 km/h curves', 'Every notch moves the tea', 'It also goes cold'],
     tale: 'One chaya, full glass, for the station controller at Vyttila. He says no driver has brought it full yet.',
     stretch: ['LSSE', 'VYTL'],
-    medals: { bronze: '40% left', silver: '70% left', gold: '90% left, and still hot' },
+    medals: { bronze: `${TEA.medals.bronze}% left`, silver: `${TEA.medals.silver}% left`, gold: `${TEA.medals.gold}% left, and still hot` },
+    play: {
+      story: [
+        {
+          lines: ['A tea stall under the viaduct at Town Hall.', 'One chaya, full glass, for the station controller at Vyttila.'],
+          weather: 'day', trainS: 15844.03, sec: 13, cue: 'tea-stall',
+          from: [15897.8, 0.2, 2.7], to: [15899.9, -1.1, 2], look: [15905.2, -1.75, 1.72],
+        },
+        {
+          lines: ['It rides on the desk, beside you.', 'He says no driver has brought it full yet.'],
+          weather: 'day', trainS: 15844.03, sec: 11, cab: true, cue: 'tea-glass',
+          from: [15800, 13, 17], to: [15820, 7, 15.4], look: [15900, -2, 13],
+        },
+        {
+          lines: ['The curve before Ernakulam South. 40 km/h.', 'He also says it was cold.'],
+          weather: 'day', trainS: 18960, sec: 13,
+          from: [18992, 17, 23], to: [18978, 14.5, 18.5], look: [18930, -1, 13],
+        },
+      ],
+      briefing: {
+        goal: `Bring the glass to Vyttila with as much tea in it as you can. It stays hot for ${clock(TEA.hotSec)}.`,
+        rules: [
+          'Watch the glass on the desk. Power throws the tea back, brakes throw it forward, curves lean it over.',
+          'P1, P2, B1 and B2 are safe, one notch at a time. P3 and B3 spill it.',
+          'Too slow and it goes cold. Press E as soon as boarding is done.',
+        ],
+        keys: [['W / S', 'Power and brake'], ['X', 'Lever to 0'], ['E', 'Doors']],
+      },
+      setup: { from: 'LSSE', to: 'VYTL', north: false, weather: 'day', doorsOpen: true, cabOnly: true },
+      createRules: () => new TeaRules(),
+      outro: (r) => [
+        {
+          lines: [
+            'Vyttila. The station controller looks into the glass.',
+            r.medal === 'gold' ? '“Full. And hot.” He looks at it for a long time.'
+              : r.medal === 'silver' ? '“Nearly.” He drinks it anyway.'
+                : r.medal === 'bronze' ? '“Is this the saucer or the glass?”' : '“Next time, bring me a biscuit instead.”',
+          ],
+          weather: 'day', trainS: 22827.95, sec: 9, cab: true, cue: 'tea-glass',
+          from: [22822, 4.4, 15], to: [22817, 4.2, 14.8], look: [22801, 2.6, 13.9],
+        },
+      ],
+    },
   },
   {
     id: 'diwali', name: 'Diwali Sky', group: 'easy',

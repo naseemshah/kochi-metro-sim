@@ -77,6 +77,11 @@ export class ChallengeController {
     return !!this.current?.play?.setup?.alone;
   }
 
+  /** The run is seen from the driver's seat only. */
+  get cabOnly(): boolean {
+    return this.playing && !!this.run!.play.setup?.cabOnly;
+  }
+
   get rules(): ChallengeRules | null {
     return this.run?.rules ?? null;
   }

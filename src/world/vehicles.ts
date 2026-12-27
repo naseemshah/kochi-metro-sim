@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
 import { GeoBatch } from './geoKit';
+import { AUTO_LIVERIES, AUTO_STICKERS, BUS_LIVERIES, CAR_PAINTS } from './vehicleLooks';
 
 export type VehicleKind = 'hatchback' | 'sedan' | 'suv' | 'auto' | 'bus';
 
@@ -13,12 +14,8 @@ export interface VehicleRig {
 
 interface SharedVehicleAssets {
   bodyMats: THREE.MeshPhysicalMaterial[];
-  autoYellowMat: THREE.MeshPhysicalMaterial;
-  autoGreenMat: THREE.MeshStandardMaterial;
-  autoCanopyMat: THREE.MeshStandardMaterial;
-  busRedMat: THREE.MeshPhysicalMaterial;
-  busCreamMat: THREE.MeshStandardMaterial;
-  busTealMat: THREE.MeshPhysicalMaterial;
+  /** Plain paint of any colour, for the liveries of autos and buses. */
+  paintOf: (hex: number) => THREE.MeshStandardMaterial;
   glassMat: THREE.MeshPhysicalMaterial;
   trimDarkMat: THREE.MeshStandardMaterial;
   chromeMat: THREE.MeshStandardMaterial;
@@ -40,9 +37,8 @@ let cachedAssets: SharedVehicleAssets | null = null;
 function getVehicleAssets(): SharedVehicleAssets {
   if (cachedAssets) return cachedAssets;
 
-  const paintPalette = [0xf8fafc, 0xcbd5e1, 0x1e293b, 0x0284c7, 0xdc2626, 0x0d9488, 0xf59e0b, 0x475569];
-  const bodyMats = paintPalette.map(
-    (c) =>
+  const bodyMats = CAR_PAINTS.map(
+    ([c]) =>
       new THREE.MeshPhysicalMaterial({
         color: c,
         roughness: 0.28,
@@ -52,28 +48,15 @@ function getVehicleAssets(): SharedVehicleAssets {
       })
   );
 
-  const autoYellowMat = new THREE.MeshPhysicalMaterial({
-    color: 0xfacc15,
-    roughness: 0.34,
-    metalness: 0.22,
-    clearcoat: 0.6,
-  });
-  const autoGreenMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.42, metalness: 0.18 });
-  const autoCanopyMat = new THREE.MeshStandardMaterial({ color: 0x171c22, roughness: 0.88, metalness: 0.05 });
-
-  const busRedMat = new THREE.MeshPhysicalMaterial({
-    color: 0xb91c1c,
-    roughness: 0.32,
-    metalness: 0.25,
-    clearcoat: 0.65,
-  });
-  const busCreamMat = new THREE.MeshStandardMaterial({ color: 0xf5efe6, roughness: 0.45, metalness: 0.1 });
-  const busTealMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0e7490,
-    roughness: 0.3,
-    metalness: 0.28,
-    clearcoat: 0.65,
-  });
+  const paints = new Map<number, THREE.MeshStandardMaterial>();
+  const paintOf = (hex: number): THREE.MeshStandardMaterial => {
+    let m = paints.get(hex);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.4, metalness: 0.15 });
+      paints.set(hex, m);
+    }
+    return m;
+  };
 
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0x0c1c28,
@@ -143,12 +126,7 @@ function getVehicleAssets(): SharedVehicleAssets {
 
   cachedAssets = {
     bodyMats,
-    autoYellowMat,
-    autoGreenMat,
-    autoCanopyMat,
-    busRedMat,
-    busCreamMat,
-    busTealMat,
+    paintOf,
     glassMat,
     trimDarkMat,
     chromeMat,
@@ -164,12 +142,7 @@ function getVehicleAssets(): SharedVehicleAssets {
     beamGeo,
     dispose: () => {
       bodyMats.forEach((m) => m.dispose());
-      autoYellowMat.dispose();
-      autoGreenMat.dispose();
-      autoCanopyMat.dispose();
-      busRedMat.dispose();
-      busCreamMat.dispose();
-      busTealMat.dispose();
+      paints.forEach((m) => m.dispose());
       glassMat.dispose();
       trimDarkMat.dispose();
       chromeMat.dispose();
@@ -241,6 +214,14 @@ function makeCarChassis(profilePts: Array<[number, number]>, width: number): THR
   return geo;
 }
 
+/** A flat shape in [forward, up] pushed through the whole width, so that it shows on both sides. */
+function makeSlab(outline: ReadonlyArray<readonly [number, number]>, width: number): THREE.ExtrudeGeometry {
+  const geo = new THREE.ExtrudeGeometry(new THREE.Shape(outline.map(([z, y]) => new THREE.Vector2(z, y))), { depth: width, bevelEnabled: false });
+  geo.translate(0, 0, -width / 2);
+  geo.rotateY(-Math.PI / 2);
+  return geo;
+}
+
 const paintMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.18 });
 const lampsMat = new THREE.MeshBasicMaterial({ vertexColors: true });
 
@@ -270,6 +251,38 @@ export function createProceduralVehicle(kind: VehicleKind, colorIndex: number): 
   group.matrixAutoUpdate = true;
   group.add(...keep);
   return { group, wheels: [], wheelRadius: parts.wheelRadius, headlightBeam: parts.headlightBeam };
+}
+
+/** Vehicles that never move, merged into one painted mesh and one of soft shadows, with lamps off. */
+export function buildParkedVehicles(
+  list: ReadonlyArray<{ kind: VehicleKind; colour: number; m: THREE.Matrix4 }>
+): { group: THREE.Group; dispose: () => void } {
+  const shared = getVehicleAssets();
+  const batch = new GeoBatch();
+  const kinds = new Map<string, Map<string, THREE.BufferGeometry>>();
+  for (const v of list) {
+    const id = `${v.kind}:${v.colour}`;
+    let model = kinds.get(id);
+    if (!model) {
+      const parts = assembleVehicle(v.kind, v.colour);
+      parts.group.updateMatrixWorld(true);
+      const one = new GeoBatch();
+      parts.group.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh || mesh.material === shared.beamMat) return;
+        const shadow = mesh.material === shared.shadowMat;
+        const hex = (mesh.material as THREE.MeshStandardMaterial).color.getHex();
+        one.add(shadow ? 'shadow' : 'paint', mesh.geometry, mesh.matrixWorld, shadow ? 0xffffff : hex);
+        const own = ![shared.wheelGeo, shared.rimGeo, shared.shadowGeo].includes(mesh.geometry as THREE.CylinderGeometry & THREE.PlaneGeometry);
+        if (own) mesh.geometry.dispose();
+      });
+      model = one.geometries(true);
+      kinds.set(id, model);
+    }
+    for (const [key, g] of model) batch.add(key, g, v.m);
+  }
+  const group = batch.build({ paint: paintMat, shadow: shared.shadowMat }, ['paint', 'shadow']);
+  return { group, dispose: () => group.children.forEach((o) => (o as THREE.Mesh).geometry.dispose()) };
 }
 
 /**
@@ -394,40 +407,53 @@ function assembleVehicle(kind: VehicleKind, colorIndex: number): VehicleRig {
   }
 
   if (kind === 'auto') {
-    // Iconic Kerala 3-wheeler auto-rickshaw (yellow/green or yellow/black livery!)
+    // Kerala's three-wheeled auto-rickshaw
     wheelRadius = 0.23;
-    const lowerMat = colorIndex % 2 === 0 ? assets.autoGreenMat : assets.trimDarkMat;
-    const baseTub = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.56, 2.38), lowerMat);
-    baseTub.position.set(0, 0.48, -0.05);
-    const upperYellow = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.36, 2.34), assets.autoYellowMat);
-    upperYellow.position.set(0, 0.88, -0.05);
-    const frontCowl = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.58, 0.72, 10), assets.autoYellowMat);
-    frontCowl.position.set(0, 0.68, 1.05);
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.52, 0.08), assets.glassMat);
-    windshield.position.set(0, 1.24, 0.96);
-    windshield.rotation.x = -0.18;
-    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.34, 2.02), assets.autoCanopyMat);
-    canopy.position.set(0, 1.56, -0.14);
-    const canopyCap = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 2.0, 10, 1, false, 0, Math.PI), assets.autoCanopyMat);
-    canopyCap.rotation.z = Math.PI / 2;
-    canopyCap.rotation.y = Math.PI / 2;
-    canopyCap.scale.set(1, 0.35, 1);
-    canopyCap.position.set(0, 1.72, -0.14);
-    g.add(baseTub, upperYellow, frontCowl, windshield, canopy, canopyCap);
+    const livery = AUTO_LIVERIES[colorIndex % AUTO_LIVERIES.length];
+    const sticker = AUTO_STICKERS[Math.floor(colorIndex / AUTO_LIVERIES.length) % AUTO_STICKERS.length];
+    const lowerMat = assets.paintOf(livery.body);
+    const frameMat = assets.paintOf(livery.frame);
+    // Side outlines in [along, up]. The hood closes the back and runs on over the open doorway to the
+    // windscreen, so every part rests on another
+    const tub: Array<[number, number]> = [
+      [-1.2, 0.36], [-1.24, 0.96], [-0.5, 0.96], [-0.44, 0.42], [0.42, 0.42], [0.58, 0.9], [0.9, 0.9], [1.16, 0.62],
+      [1.14, 0.52], [0.78, 0.5], [0.72, 0.36],
+    ];
+    const hood: Array<[number, number]> = [
+      [-1.22, 0.98], [-1.18, 1.46], [-0.98, 1.64], [0.5, 1.64], [0.66, 1.57], [0.64, 1.53], [-0.4, 1.53], [-0.56, 0.98],
+    ];
+    g.add(new THREE.Mesh(makeCarChassis(tub, 1.1), lowerMat), new THREE.Mesh(makeCarChassis(hood, 1.06), assets.paintOf(livery.hood)));
+    const part = (w: number, h: number, d: number, y: number, z: number, mat: THREE.Material, rx = 0, x = 0): void => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.position.set(x, y, z);
+      mesh.rotation.x = rx;
+      g.add(mesh);
+    };
+    const rake = -0.38;
+    part(1.08, 0.66, 0.03, 1.25, 0.8, assets.glassMat, rake);
+    if (sticker) part(1.06, 0.12, 0.03, 1.448, 0.748, assets.paintOf(sticker), rake);
+    for (const px of [-0.57, 0.57]) {
+      part(0.07, 0.76, 0.07, 1.25, 0.8, frameMat, rake, px);
+      part(0.06, 0.62, 0.06, 1.25, -0.42, assets.trimDarkMat, 0, px);
+    }
+    part(1.1, 0.3, 0.42, 0.64, -0.26, assets.trimDarkMat);
+    part(0.5, 0.34, 0.32, 0.64, 0.2, assets.trimDarkMat);
+    part(1.24, 0.07, 0.05, 0.84, -1.31, frameMat);
+    part(0.34, 0.06, 0.5, 0.5, 1.12, frameMat);
 
     // Classic single centered headlamp + twin rear tail lamps
-    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.08, 10), assets.headMat);
+    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.1, 10), assets.headMat);
     hl.rotation.x = Math.PI / 2;
-    hl.position.set(0, 0.72, 1.54);
+    hl.position.set(0, 0.7, 1.2);
     g.add(hl);
     for (const lx of [-0.46, 0.46]) {
       const tl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.06), assets.tailMat);
-      tl.position.set(lx, 0.58, -1.26);
+      tl.position.set(lx, 0.62, -1.3);
       g.add(tl);
     }
 
     // 3 wheels (1 front steering, 2 rear)
-    wheels.push(addWheel(g, assets, 0, wheelRadius, 1.12, wheelRadius, 0.15));
+    wheels.push(addWheel(g, assets, 0, wheelRadius, 1.06, wheelRadius, 0.15));
     wheels.push(addWheel(g, assets, -0.62, wheelRadius, -0.82, wheelRadius, 0.16));
     wheels.push(addWheel(g, assets, 0.62, wheelRadius, -0.82, wheelRadius, 0.16));
 
@@ -443,27 +469,37 @@ function assembleVehicle(kind: VehicleKind, colorIndex: number): VehicleRig {
     return { group: g, wheels, wheelRadius, headlightBeam: beam };
   }
 
-  // Kerala KSRTC / Kochi Low-Floor City Bus!
+  // City and KSRTC buses: one body, painted in one of the liveries
   wheelRadius = 0.48;
-  const isKsrtc = colorIndex % 2 === 0;
-  const primaryMat = isKsrtc ? assets.busRedMat : assets.busTealMat;
-  const lower = new THREE.Mesh(new THREE.BoxGeometry(2.42, 1.12, 9.6), primaryMat);
-  lower.position.set(0, 0.98, 0);
-  const belt = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.34, 9.62), assets.busCreamMat);
-  belt.position.set(0, 1.56, 0);
-  const glassBand = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.92, 9.4), assets.glassMat);
-  glassBand.position.set(0, 2.18, 0);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.34, 9.54), assets.busCreamMat);
-  roof.position.set(0, 2.78, 0);
-  const acPod = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.28, 3.2), assets.busCreamMat);
-  acPod.position.set(0, 3.06, 0.6);
-  const destLed = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.2, 0.08), new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
-  destLed.position.set(0, 2.55, 4.78);
-  g.add(lower, belt, glassBand, roof, acPod, destLed);
+  const livery = BUS_LIVERIES[colorIndex % BUS_LIVERIES.length];
+  const box = (w: number, h: number, d: number, y: number, z: number, mat: THREE.Material, x = 0): void => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    mesh.position.set(x, y, z);
+    g.add(mesh);
+  };
+  box(2.42, 1.12, 9.6, 0.98, 0, assets.paintOf(livery.lower));
+  box(2.44, 0.34, 9.62, 1.56, 0, assets.paintOf(livery.belt));
+  box(2.4, 0.92, 9.4, 2.18, 0, assets.glassMat);
+  box(2.38, 0.34, 9.54, 2.78, 0, assets.paintOf(livery.roof));
+  if (livery.pod !== undefined) box(1.55, 0.28, 3.2, 3.06, 0.6, assets.paintOf(livery.pod));
+  if (livery.posts !== undefined) {
+    const post = assets.paintOf(livery.posts);
+    for (let z = -4.62; z < 4; z += 1.07) box(2.43, 0.92, 0.11, 2.18, z, post);
+    for (const x of [-1.15, 1.15]) box(0.12, 0.92, 0.12, 2.18, 4.66, post, x);
+  }
+  // Each panel a little further out than the last, so that none share a surface
+  livery.sides.forEach((p, i) => g.add(new THREE.Mesh(makeSlab(p.outline, 2.47 + i * 0.016), assets.paintOf(p.color))));
+  let up = 0.44;
+  for (const [hex, top] of livery.front) {
+    box(2.4, top - up, 0.04, (up + top) / 2, 4.81, assets.paintOf(hex));
+    up = top;
+  }
+  if (livery.led) box(1.3, 0.2, 0.08, 2.55, 4.78, new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+  else box(1.5, 0.24, 0.08, 2.5, 4.72, assets.paintOf(0xf1efe8));
 
   for (const lx of [-0.88, 0.88]) {
     const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, 0.08), assets.headMat);
-    hl.position.set(lx, 0.78, 4.82);
+    hl.position.set(lx, 0.78, 4.84);
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.26, 0.08), assets.tailMat);
     tl.position.set(lx, 0.85, -4.82);
     g.add(hl, tl);

@@ -8,6 +8,7 @@ import { DOOR_OFFSETS_M, PLATFORM_TOP_M, PLATFORM_WIDTH_M, platformEdgeAt, platf
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, ribbonSteps, seededRandom, type Profile } from './geoKit';
 import { buildPassengers, type PassengerSystem } from './passengers';
 import { EXIT_LANE_HALF_M, QUEUE_M, YELLOW_LINE_M } from './platformRules';
+import { isNight, isRain } from '../sim/weather';
 
 export interface StationsSystem {
   group: THREE.Group;
@@ -552,7 +553,7 @@ export function buildStations(
     granite: lit({ map: tex.granite, roughness: 0.24, metalness: 0.05, envMapIntensity: 0.9 }),
     coping: lit({ map: tex.coping, roughness: 0.7 }),
     line: lit({ map: tex.line, roughness: 0.6 }),
-    doorMark: lit({ map: tex.doorMark, roughness: 0.4, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    doorMark: lit({ map: tex.doorMark, roughness: 0.4, transparent: true, depthWrite: false }),
     tactile: lit({ map: tex.tactile, roughness: 0.75 }),
     clad: lit({ map: tex.clad, roughness: 0.35 }),
     black: lit({ color: 0x1b1c1f, roughness: 0.22, metalness: 0.1 }),
@@ -716,8 +717,8 @@ export function buildStations(
       const hang = (q: keyof typeof quads, w: number, h: number, s: number, d: number, up: number, deep = 0.07) => {
         const m = spot(side, s, d, up);
         detail.box('black', w + 0.05, h + 0.05, deep, m);
-        detail.add('sign', quads[q], m.clone().multiply(at(0, 0, deep / 2 + 0.005)));
-        detail.add('sign', quads[q], m.clone().multiply(at(0, 0, -deep / 2 - 0.005, 0, Math.PI)));
+        detail.add('sign', quads[q], m.clone().multiply(at(0, 0, deep / 2 + 0.012)));
+        detail.add('sign', quads[q], m.clone().multiply(at(0, 0, -deep / 2 - 0.012, 0, Math.PI)));
         for (const x of w > 0.7 ? [-w * 0.36, w * 0.36] : [0]) {
           detail.box('steel', 0.05, 4.6 - up, 0.05, m.clone().multiply(at(x, (4.6 - up + h) / 2, 0)));
         }
@@ -730,7 +731,7 @@ export function buildStations(
         hang(no === 1 ? 'pid1' : 'pid2', 2.5, 0.51, s, 2.25, 3.35, 0.2);
         const hood = spot(side, s, 2.25, 3.84);
         detail.box('navy', 2.3, 0.4, 0.12, hood);
-        for (const z of [1, -1]) detail.add('sign', quads.hood, hood.clone().multiply(at(0, 0, z * 0.066, 0, z === 1 ? 0 : Math.PI)));
+        for (const z of [1, -1]) detail.add('sign', quads.hood, hood.clone().multiply(at(0, 0, z * 0.072, 0, z === 1 ? 0 : Math.PI)));
       }
       const head = side === 1 ? to : from;
       const inward = side === 1 ? -1 : 1;
@@ -741,8 +742,8 @@ export function buildStations(
         const m = spot(side, along(f), W - 0.95, T, side === 1 ? -Math.PI / 2 : Math.PI / 2);
         for (const x of [-0.56, 0.56]) detail.box('black', 0.07, 2.15, 0.07, m.clone().multiply(at(x, 1.07, 0)));
         detail.box('navy', 1.08, 0.67, 0.06, m.clone().multiply(at(0, 1.82, 0)));
-        detail.add('sign', quads.board, m.clone().multiply(at(0, 1.82, 0.036)));
-        detail.add('sign', quads.board, m.clone().multiply(at(0, 1.82, -0.036, 0, Math.PI)));
+        detail.add('sign', quads.board, m.clone().multiply(at(0, 1.82, 0.042)));
+        detail.add('sign', quads.board, m.clone().multiply(at(0, 1.82, -0.042, 0, Math.PI)));
         detail.box('black', 1.1, 0.06, 0.06, m.clone().multiply(at(0, 0.3, 0)));
       }
 
@@ -750,14 +751,14 @@ export function buildStations(
       // that lead from it to the platform edge
       const stairS = mid + side * 10;
       const pit = spot(side, stairS, W - 1.25, T);
-      detail.add('stair', plane, pit.clone().multiply(at(0, 0.012, 0, -Math.PI / 2)).scale(new THREE.Vector3(1.6, 7.2, 1)));
+      detail.add('stair', plane, pit.clone().multiply(at(0, 0.016, 0, -Math.PI / 2)).scale(new THREE.Vector3(1.6, 7.2, 1)));
       for (const [x, z, w, d] of [[-0.85, 0, 0.07, 7.4], [0.85, 0, 0.07, 7.4], [0, -3.7, 1.7, 0.07]]) {
         detail.box('clear', w, 0.95, d, pit.clone().multiply(at(x, 0.55, z)));
         detail.box('stainless', w + 0.03, 0.06, d + 0.03, pit.clone().multiply(at(x, 1.06, z)));
         detail.box('black', w + 0.03, 0.12, d + 0.03, pit.clone().multiply(at(x, 0.06, z)));
       }
       const tile = (s0: number, s1: number, d0: number, d1: number) =>
-        rib(detail, 'tactile', side, [[d0, T + 0.004], [d1, T + 0.004]], {
+        rib(detail, 'tactile', side, [[d0, T + 0.007], [d1, T + 0.007]], {
           uv: [1 / 0.3, 1 / 0.3],
           steps: ribbonSteps(spline, s0, s1, 6),
         });
@@ -774,7 +775,7 @@ export function buildStations(
 
       // Queue and exit marking at every door
       for (const s of doors) {
-        const m = spot(side, s, YELLOW_LINE_M.to + MARK.d / 2, T + 0.006, side === 1 ? -Math.PI / 2 : Math.PI / 2);
+        const m = spot(side, s, YELLOW_LINE_M.to + MARK.d / 2, T + 0.011, side === 1 ? -Math.PI / 2 : Math.PI / 2);
         detail.add('doorMark', markGeo, m);
       }
 
@@ -805,10 +806,10 @@ export function buildStations(
         for (const x of [-1.85, -0.9, 0, 0.9, 1.85]) detail.box('stainless', 0.05, 1.1, 0.05, e.clone().multiply(at(x, 0.55, 0)));
         const cab = spot(side, s + dir * 1.0, W - 1.45, T, dir === 1 ? Math.PI : 0);
         detail.box('white', 1.15, 2.0, 0.6, cab.clone().multiply(at(0, 1.0, 0)));
-        detail.box('black', 1.17, 0.95, 0.03, cab.clone().multiply(at(0, 0.55, 0.3)));
-        detail.box('plinth', 1.0, 0.8, 0.03, cab.clone().multiply(at(0, 0.55, 0.32)));
-        detail.box('glass', 0.42, 0.26, 0.03, cab.clone().multiply(at(-0.27, 1.65, 0.3)));
-        detail.box('glass', 0.42, 0.26, 0.03, cab.clone().multiply(at(0.27, 1.65, 0.3)));
+        detail.box('black', 1.17, 0.95, 0.03, cab.clone().multiply(at(0, 0.55, 0.315)));
+        detail.box('plinth', 1.0, 0.8, 0.03, cab.clone().multiply(at(0, 0.55, 0.335)));
+        detail.box('glass', 0.42, 0.26, 0.03, cab.clone().multiply(at(-0.27, 1.65, 0.315)));
+        detail.box('glass', 0.42, 0.26, 0.03, cab.clone().multiply(at(0.27, 1.65, 0.315)));
         // `hang` draws both faces
         hang('noEntry', 0.8, 0.32, s + dir * 0.6, 2.4, 2.95);
         hang(no === 1 ? 'flag1' : 'flag2', 0.24, 0.44, s + dir * 0.6, 1.55, 3.05);
@@ -816,9 +817,9 @@ export function buildStations(
       // Stop board at the berthing point of trains on this track, hung clear of the coaches
       const stop = spot(side, stopS, 0.34, 2.95, side === 1 ? 0 : Math.PI);
       detail.box('black', 0.54, 0.63, 0.05, stop);
-      detail.add('sign', quads.stop, stop.clone().multiply(at(0, 0, 0.03)));
+      detail.add('sign', quads.stop, stop.clone().multiply(at(0, 0, 0.036)));
       detail.box('steel', 0.05, 1.3, 0.05, stop.clone().multiply(at(0, 0.92, 0)));
-      detail.box('tactile', 0.62, 0.012, 0.3, spot(side, stopS, 0.32, T + 0.008));
+      detail.box('tactile', 0.62, 0.01, 0.3, spot(side, stopS, 0.32, T + 0.014));
 
       people.addCrowd(detail, from, to, side, (i + 1) * 977 + side, seats, doors);
     }
@@ -878,12 +879,12 @@ export function buildStations(
     const conc = { offset: centre, uv: [1 / 1.5, 1 / 1.5] as [number, number] };
     shell.ribbon('panel', spline, cSteps, [[-cw, -1.0], [cw, -1.0], [cw, -6.0], [-cw, -6.0]], { ...conc, closed: true, caps: true });
     for (const side of [1, -1]) {
-      const band: Profile = [[cw + 0.04, -2.1], [cw + 0.04, -4.1]];
+      const band: Profile = [[cw + 0.05, -2.1], [cw + 0.05, -4.1]];
       const p = side === 1 ? band : (band.map(([r, u]) => [-r, u]) as Profile).reverse();
       shell.ribbon('glass', spline, cSteps.slice(2, -2), p, conc);
-      const trim: Profile = [[cw + 0.06, -4.6], [cw + 0.06, -5.0]];
+      const trim: Profile = [[cw + 0.08, -4.6], [cw + 0.08, -5.0]];
       shell.ribbon('teal', spline, cSteps, side === 1 ? trim : (trim.map(([r, u]) => [-r, u]) as Profile).reverse(), conc);
-      shell.add('sign', quads.ext, frameAt(spline, mid, centre(mid) + side * (cw + 0.12), -3.1, (side * Math.PI) / 2));
+      shell.add('sign', quads.ext, frameAt(spline, mid, centre(mid) + side * (cw + 0.13), -3.1, (side * Math.PI) / 2));
     }
     for (const [s, yaw] of [[cFrom, 0], [cTo, Math.PI]] as const) {
       const m = frameAt(spline, s, centre(s), 0, yaw);
@@ -935,6 +936,12 @@ export function buildStations(
       from,
       to,
     };
+    built.detail.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      if (mesh.material === mats.doorMark) mesh.renderOrder = 1;
+      else if (mesh.material === mats.blob) mesh.renderOrder = 2;
+    });
     built.shell.name = `station-${st.code}`;
     group.add(built.shell, built.detail);
     return built;
@@ -963,7 +970,7 @@ export function buildStations(
       }
     }
     if (opts.lamps && best >= 260) return;
-    const k = weather === 'night' ? 46 : weather === 'monsoon' ? 16 : 0;
+    const k = isNight(weather) ? 46 : isRain(weather) ? 16 : 0;
     lamps.forEach((l, i) => {
       l.intensity = best < 260 ? k : 0;
       const s = near.from + (near.to - near.from) * (i ? 0.73 : 0.27);
@@ -973,8 +980,8 @@ export function buildStations(
   }
 
   function setWeather(mode: WeatherMode): void {
-    const night = mode === 'night';
-    const wet = mode === 'monsoon';
+    const night = isNight(mode);
+    const wet = isRain(mode);
     people.setWeather(mode);
     for (const m of litMats) m.emissiveIntensity = night ? 0.2 : wet ? 0.08 : 0.05;
     mats.led.emissiveIntensity = night ? 2.6 : wet ? 1.9 : 1.1;

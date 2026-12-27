@@ -37,6 +37,7 @@ import {
 import { BLADE_M, buildSwitchPoints } from './switchPoints';
 import { addCrossoverRails, stepsOutside } from './viaduct';
 import { cutViaductForTracks, type Line } from './yardGeometry';
+import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
 
 export interface PinkViaduct {
   group: THREE.Group;
@@ -191,7 +192,10 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     webFrom[side] = c;
   }
 
+  const X = INFOPARK_CROSSOVER;
+
   function addGirders(b: GeoBatch, from: number, to: number, max: number): void {
+    const crossZone = { from: X.from - 2, to: X.to + 2 };
     for (const side of [1, -1] as const) {
       const path = side === 1 ? O : B;
       const [f, w] = [Math.max(from, start[side]), webFrom[side]];
@@ -201,8 +205,18 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
           caps: true,
         });
       }
-      if (to > Math.max(f, w)) {
-        b.ribbon('concrete', path, steps(Math.max(f, w), to, max), (c) => trough(innerAt(side, c), side), { closed: true, caps: true });
+      const wStart = Math.max(f, w);
+      if (to > wStart) {
+        const allSteps = steps(wStart, to, max);
+        for (const run of stepsOutside(allSteps, crossZone)) {
+          b.ribbon('concrete', path, run, (c) => trough(innerAt(side, c), side), { closed: true, caps: true });
+        }
+        // Open the central inner web wall across the Infopark crossover so tracks cross unobstructed
+        const cx0 = Math.max(wStart, crossZone.from);
+        const cx1 = Math.min(to, crossZone.to);
+        if (cx1 > cx0) {
+          b.ribbon('concrete', path, steps(cx0, cx1, max), (c) => halfTrough(innerAt(side, c), side), { closed: true, caps: true });
+        }
       }
     }
   }
@@ -326,7 +340,23 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     near: THREE.Group | null;
   }
   const crossRails: PathLike = { sampleAt: (c) => pink.turn.spline.sampleAt(out.sAt(c)) };
-  const X = INFOPARK_CROSSOVER;
+  const juncMergeEndC = Math.ceil(toeC + 75);
+  const blueRefIndex = new TrackProximityIndex(10);
+  const blueMainPath: PathLike = { sampleAt: (s) => blue.sampleAt(s) };
+  const blueOppPath: PathLike = {
+    sampleAt: (s) => {
+      const p = blue.sampleAt(s);
+      const o = -blue.getTrackCentreAt(s);
+      return { ...p, x: p.x + p.rx * o, z: p.z + p.rz * o };
+    },
+  };
+  blueRefIndex.addSampled(0, (s) => blueMainPath.sampleAt(s), pink.toeS - 110, pink.toeS + 10, 1);
+  blueRefIndex.addSampled(1, (s) => blueOppPath.sampleAt(s), pink.toeS - 110, pink.toeS + 10, 1);
+
+  const fastenOverlapIndex = new TrackProximityIndex(10);
+  fastenOverlapIndex.addSampled(0, (s) => blueMainPath.sampleAt(s), pink.toeS - 110, pink.toeS + 10, 1);
+  fastenOverlapIndex.addSampled(1, (s) => blueOppPath.sampleAt(s), pink.toeS - 110, pink.toeS + 10, 1);
+  fastenOverlapIndex.addSampled(2, (c) => crossRails.sampleAt(c), X.from, X.to, 1);
 
   function buildFar(from: number, to: number): THREE.Group {
     const b = new GeoBatch();
@@ -340,14 +370,31 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     addGirders(b, from, to, 10);
     for (const side of [1, -1] as const) {
       const path = side === 1 ? O : B;
-      const cs = steps(Math.max(from, toeC), to, 10);
-      const sink = (p: Profile): Profile => (from < webFrom[side] ? p.map(([r, u]) => [r, u - 0.004]) : p);
-      for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
-        b.ribbon('plinth', path, cs, sink(plinthAt(r)), { closed: true });
-        const isBlade = side === 1 && r < 0;
-        for (const run of isBlade ? stepsOutside(cs, { from: toeC, to: toeC + BLADE_M }) : [cs]) {
-          b.ribbon('railWeb', path, run, sink(railWeb(r)), { closed: true });
-          b.ribbon('railHead', path, run, sink(railTop(r)));
+      const c0 = Math.max(from, toeC);
+      if (c0 < Math.min(to, juncMergeEndC)) {
+        const jTo = Math.min(to, juncMergeEndC);
+        const jN = Math.max(1, Math.ceil(jTo - c0));
+        const jSteps = Array.from({ length: jN + 1 }, (_, i) => c0 + ((jTo - c0) * i) / jN);
+        const skipZones = side === 1 ? [{ r: -HALF_GAUGE, from: toeC, to: toeC + BLADE_M }] : [];
+        emitMergedMetroTrack(b, path, jSteps, blueRefIndex, { skipZones });
+        // Slide plates under the JLN-bound merge switch (B)
+        if (side === -1 && c0 <= toeC + 18 && jTo >= toeC) {
+          for (let d = 0.4; d < BLADE_M * 0.75; d += 1.2) {
+            const c = toeC + d;
+            if (c < c0 || c > jTo) continue;
+            const s = pink.toeS - d;
+            for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+              b.box('galv', 0.75, 0.02, 0.22, frameAt(blueMainPath, s, r - Math.sign(r) * 0.1, -0.112));
+            }
+          }
+        }
+      }
+      if (to > Math.max(c0, juncMergeEndC)) {
+        const cs = steps(Math.max(c0, juncMergeEndC), to, 10);
+        for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+          b.ribbon('plinth', path, cs, plinthAt(r), { closed: true });
+          b.ribbon('railWeb', path, cs, railWeb(r), { closed: true });
+          b.ribbon('railHead', path, cs, railTop(r));
         }
       }
       for (const [f, t] of thirdSpans(side, from, to)) {
@@ -364,7 +411,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
         for (let c = Math.ceil(w / PIER_M) * PIER_M; c < to; c += PIER_M) b.box('lamp', 0.1, 0.07, 0.3, frameAt(path, c, side * 2.3, 0.84));
       }
     }
-    if (X.from < to && X.to > from) addCrossoverRails(b, crossRails, Math.max(from, X.from), Math.min(to, X.to));
+    if (X.from < to && X.to > from) addCrossoverRails(b, crossRails, Math.max(from, X.from), Math.min(to, X.to), [O, B]);
     for (const p of piers) if (p.c >= from && p.c < to) p.build(b, false);
     return b.build(mats as unknown as Record<string, THREE.Material>, ['railHead', 'cable', 'lamp']);
   }
@@ -424,7 +471,12 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     for (const side of [1, -1] as const) {
       const path = side === 1 ? O : B;
       for (let c = Math.ceil(lo / CLIP_SPACING_M) * CLIP_SPACING_M; c < hi; c += CLIP_SPACING_M) {
-        for (const r of [-HALF_GAUGE, HALF_GAUGE]) if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, frameAt(path, c, r, -0.098));
+        if (c < toeC + BLADE_M) continue;
+        const p = path.sampleAt(c);
+        for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+          if (nearAnyRail(fastenOverlapIndex, p.x + p.rx * r, p.z + p.rz * r, HALF_GAUGE, 0.44)) continue;
+          if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, frameAt(path, c, r, -0.098));
+        }
       }
       for (const [f, t] of thirdSpans(side, lo, hi)) {
         for (let c = Math.ceil(f / BRACKET_SPACING_M) * BRACKET_SPACING_M; c < t; c += BRACKET_SPACING_M) {

@@ -335,7 +335,7 @@ const BUILD: Record<InfillKind, (m: Shell, w: number, d: number) => void> = {
     m.terrace(-x, back, x, front, h2);
     m.bays(front, w, 3, 0.15, 2.6, h1 - 0.1, 0.85);
     m.box(-x, 2.95, front, x, 3.1, front + 1.2, P, NONE, 'b', LAYER.terrace, NONE);
-    m.box(-x - 0.001, h2 - 0.25, front, x, h2 - 0.05, front + 0.5, P, ACCENT, 'b');
+    m.box(-x - 0.05, h2 - 0.25, front, x + 0.05, h2 - 0.05, front + 0.5, P, ACCENT, 'b');
     if (m.fine) m.box(-x, 0, front, x, 0.15, front + 0.7, LAYER.terrace, NONE, 'bu');
     for (const u of [-4.4, -1.5, 1.5, 4.4]) {
       m.panel(0, front, u, h1 + 1.15, 1.8, 1.45, LAYER.window, NONE);

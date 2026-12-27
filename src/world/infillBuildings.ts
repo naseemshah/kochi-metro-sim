@@ -45,7 +45,8 @@ const ACCENTS = ['#5f7f9c', '#7a8a80', '#a0a4a6', '#4d6b57', '#93503c', '#bf9a4a
 const WEATHER: Record<WeatherMode, { lit: number; glow: number; wet: number }> = {
   day: { lit: 0, glow: 0, wet: 0 },
   night: { lit: 0.46, glow: 1, wet: 0 },
-  monsoon: { lit: 0.2, glow: 0.42, wet: 1 },
+  'day-rain': { lit: 0.2, glow: 0.42, wet: 1 },
+  'night-rain': { lit: 0.46, glow: 1, wet: 1 },
 };
 
 interface Placed {

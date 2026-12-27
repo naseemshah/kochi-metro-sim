@@ -4,7 +4,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 > Unofficial fan prototype for entertainment only. Not affiliated with Kochi Metro Rail Limited (KMRL) or any building or brand owner shown. No official KMRL logos, Tata Elxsi station murals, or copyrighted KMRL audio recordings are included.
 
-![Home screen with the recorded tour of the line](docs/screenshots/launch.jpg)
+![Home page: choose where from, where to and the weather, with the Periyar behind](docs/screenshots/launch.jpg)
 
 ## Screenshots
 
@@ -19,22 +19,23 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 ## What's in it
 
-- **Routes:** `Demo` (Aluva to Kalamassery Town, 6 stations), `Full 25` (Aluva to Thrippunithura), `Return` (Thrippunithura to Aluva), and `Yard` (Kalamassery Town to Muttom and into Muttom Yard). `Pink Line preview` runs from JLN Stadium to Infopark. Includes a Quick Start station picker and a zoomable corridor map with Roads, Waterways, Parks, and Speed Limits toggles.
+- **Trips:** choose From and To on the home page and drive between any two stations, in either direction. Muttom Yard is in both lists: yard trains run to and from Muttom only, either into the yard over the washer or out of it by the second ramp and a crossover. Pink Line stations are listed as a preview of a line under construction. Includes a zoomable corridor map, with Roads, Waterways, Parks, and Speed Limits toggles, that can also start a trip. A trip can be linked with `?from=ALVA&to=EDAP`.
 - **Pink Line preview:** the Phase 2 line under construction, JLN Stadium to Infopark (11 stations, about 10 km), driven by hand or in ATO. Trains leave from platform 1 at JLN Stadium onto the line's own viaduct; trains towards JLN Stadium cross above both Blue Line tracks and stop at platform 2. Roads, buildings, water and greenery along it come from OpenStreetMap, with the well-known places drawn by hand from Palarivattom to Infopark; heights, and the sizes of a few buildings missing from the map, are estimates. Unofficial, and details may differ from the line that is built.
 - **Choosing the line and changing tracks:** at JLN Stadium pick the Blue Line to Aluva or the Pink Line to Infopark; the points slide across while the starter signal stays red. At Aluva, Thrippunithura, and Infopark the train can change tracks and go back the other way.
-- **Home screen:** a 42-second tour of the line recorded in the game (`public/video/`), with the live 3D view as the fallback.
+- **Home page:** the Periyar bridges at Aluva in the chosen weather (stills taken in the game, with smaller ones for phones), and platform announcements in Malayalam, English and Hindi behind an original chime. Sound starts at the first click or tap and can be switched off there.
+- **Weather:** day or night, each with or without rain.
 - **North of Aluva:** NH 544 continues past the terminus to the Periyar and over the two arched Marthanda Varma bridges (1940 and 2002), with slip roads, crossings, signs, river banks, and the far bank.
 - **Aluva & Muttom Yard:** Extended Aluva dead-end spur on its own pier with buffer stops and the glazed highway footbridge. Drivable Muttom Yard spur over the railway, ramp, drive-through train washer, OSM track centrelines, sheds, solar canopies, and 10 parked trainsets.
-- **Landmarks along the line:** LuLu Mall, Kochi Marriott, and the Edappally metro-coach skywalk; Ginger hotel and Njalakam Juma Masjid (Kalamassery); Kinder Hospital (Pathadipalam); Pothys (Kaloor); Seematti; ibis hotel and Centre Square Mall (MG Road); The Chennai Silks; Malayala Manorama (Manorama Junction); Choice Paradise; Changampuzha Park, CUSAT gate, JLN Stadium (at its mapped place and size), Lisie Hospital, Maharaja's College, GCDA and Rajiv Gandhi Indoor Stadium, Vyttila Mobility Hub with Water Metro jetty, and Kaniyampuzha River bridge.
+- **Landmarks along the line:** LuLu Mall, Kochi Marriott, and the Edappally metro-coach skywalk; Ginger hotel and Njalakam Juma Masjid (Kalamassery); Kinder Hospital (Pathadipalam); Pothys (Kaloor); Seematti; ibis hotel and Centre Square Mall (MG Road); The Chennai Silks; Malayala Manorama (Manorama Junction); Choice Paradise; Changampuzha Park, CUSAT gate, JLN Stadium (at its mapped place and size, with its ring of eateries, parked cars and autos, the Stadium Road arch, and the golden football), Lisie Hospital, Maharaja's College, GCDA and Rajiv Gandhi Indoor Stadium, Vyttila Mobility Hub with Water Metro jetty, and Kaniyampuzha River bridge.
 - **Track & surroundings:** Steel truss bridge before Thrippunithura, the Ernakulam South cantilever curve, 750 V DC third-rail hood, M-headed starter signals, and the mapped Indian Railways main line alongside and under the viaduct with electrification, stations, and parked trains. Kerbs, footpaths, shopfronts, power lines, billboards, infill houses/shops/sheds, and procedural grass, bushes, and trees keep clear of buildings, stations, and tracks.
 - **Stations & people:** Platforms with LED train boards, louvred walls, signage, and Blender-sculpted passengers and guards who wait near the train berth, sit, and board.
-- **Simulation & cab:** 60 Hz 1D spline physics, CBTC/ATP curves, starter signal interlock, ATO autopilot, and missed-stop scoring if you run past a station without opening doors. Randomly assigned river trainset per run (25 total), interactive 3D cab desk with drag-to-look controls, 3-screen console (TCMS, ATP speedometer, platform cameras), trilingual PA queue (`ML → EN → HI`), Day/Night/Monsoon presets, live Open-Meteo weather sync, and tabbed graphics settings.
+- **Simulation & cab:** 60 Hz 1D spline physics, CBTC/ATP curves, starter signal interlock, ATO autopilot, and missed-stop scoring if you run past a station without opening doors. Randomly assigned river trainset per run (25 total), interactive 3D cab desk with drag-to-look controls, 3-screen console (TCMS, ATP speedometer, platform cameras), trilingual PA queue (`ML → EN → HI`), day or night with or without rain, live Open-Meteo weather sync, and tabbed graphics settings.
 
 ## Run locally
 
 ```bash
 npm install
-npm test      # Vitest suite (15 files, 92 tests)
+npm test      # Vitest suite (18 files, 116 tests)
 npm run build # TypeScript check + production bundle
 npm run dev   # Local dev server
 ```
@@ -75,6 +76,7 @@ npm run build && npx wrangler deploy
 - `scripts/build-railway-data.py` — builds Indian Railways lines, platforms, and stations from OSM.
 - `scripts/fetch-geo-layers.py` — bakes Copernicus GLO-30 DEM, ESA WorldCover 10 m, and Microsoft ML building footprints into `public/data/`.
 - `tools/people/run.sh` — rebuilds the passenger and guard meshes (requires Blender 5).
+- `scripts/build-platform-pa.py` — makes the home page's chime and platform announcements (needs numpy, ffmpeg and `uvx edge-tts`).
 
 ## Data & licenses
 
@@ -97,5 +99,9 @@ Station names, distances, curves, gradients, and structures follow public docume
 - Structures: Swarajya on the [steel span at Palarivattom](https://swarajyamag.com/news-brief/kochis-palarivattom-flyover-to-soar-over-metro-viaduct-in-edappallyaroor-highway-upgrade-nhai-revises-plan) and the [U-girders](https://swarajyamag.com/news-brief/kochi-metro-begins-girder-installation-on-palarivattomkakkanad-extension)
 
 The centreline, turn directions, levels at JLN Stadium and Alinchuvadu, and the 18.5 minute trip are estimates made for this game. They are not from KMRL. Trains here keep to the right, so the junction at JLN Stadium is a mirror image of the real layout.
+
+### JLN Stadium sources
+
+The stadium's outline is from OpenStreetMap. Its look, the shops, the arch, and the football are drawn in code after a [short film of Stadium Road](https://www.instagram.com/p/DTcRHNjEgaQ/), Google Maps and Street View, and published aerial photos; none of those pictures are in the game. Heights and sizes are judged by eye, and shop positions are approximate. Shop and club names belong to their owners, who have no link to this project.
 
 Original code, shaders, procedural 3D geometry, textures, and docs are licensed under **GPL-3.0-or-later** — see [LICENSE](LICENSE). Third-party data, npm dependencies, trademark notes, and TTS audio notices are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

@@ -1,243 +1,359 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { HomeVideo } from './homeVideo';
 import { PINK_NOTICE } from '../sim/pinkLine';
-import type { GameMode, RouteScope, StationData, TrainsetInfo, WeatherMode } from '../types';
+import type { PickRules, PickSide, PickState, TripPick } from '../sim/tripPick';
+import { isNight, isRain, weatherOf } from '../sim/weather';
+import { YARD_STATION_CODE } from '../sim/yardRoute';
+import type { StationData, TrainsetInfo, WeatherMode } from '../types';
+import { HomeBackdrop } from './homeBackdrop';
 
-export interface LaunchConfig {
+export interface TripFacts {
+  stops: number;
+  minutes: number;
+  /** Runs to and from the yard carry nobody. */
+  empty: boolean;
+  pink: boolean;
+}
+
+export interface LaunchOptions {
   trainset: TrainsetInfo;
   weather: WeatherMode;
-  mode: GameMode;
-  routeScope: RouteScope;
+  muted: boolean;
+  pick: TripPick;
+  /** Stations in line order. */
+  blue: readonly StationData[];
+  pink: readonly StationData[];
+  rules: PickRules;
+  describe: (pick: TripPick) => TripFacts | null;
 }
 
 export interface LaunchCallbacks {
   onChangeWeather: (w: WeatherMode) => void;
-  onStart: (cfg: LaunchConfig) => void;
-  onQuickStartStation: (stationCode: string, cfg: LaunchConfig) => void;
+  onChangeNonStop?: (nonStop: boolean) => void;
+  onStart: (pick: TripPick) => void;
   onOpenMap: () => void;
+  /** Returns true if the sound is now off. */
+  onToggleSound: () => boolean;
 }
 
-const QUICK_STATIONS: Array<{ code: string; name: string; sub: string }> = [
-  { code: 'ALVA', name: 'Aluva', sub: 'Periyar River' },
-  { code: 'EDAP', name: 'Edappally', sub: 'NH-66 Hub' },
-  { code: 'MGRD', name: 'M. G. Road', sub: 'Sharp Curve' },
-  { code: 'VYTL', name: 'Vyttila', sub: 'Mobility Hub' },
-  { code: 'TRPT', name: 'Thrippunithura', sub: 'Return Run' },
+/** Another way to play, shown as a tab beside "Trip". */
+export interface LaunchTab {
+  id: string;
+  label: string;
+  /** Small second line, such as how many medals have been won. */
+  note?: string;
+  /** Markup of a small picture, 34 by 40. */
+  icon?: string;
+  panel: HTMLElement;
+}
+
+type Station = Pick<StationData, 'code' | 'name' | 'nameMl'>;
+
+const YARD: Station = { code: YARD_STATION_CODE, name: 'Muttom Yard', nameMl: 'മുട്ടം യാർഡ്' };
+const YARD_NOTE = 'Yard trains run to and from Muttom only';
+const OPEN_ICON = 'M4 8 L11 15 L18 8';
+const LOCK_ICON = 'M5 10 H17 V19 H5 Z M7.5 10 V7 A3.5 3.5 0 0 1 14.5 7 V10';
+
+const KEYS: ReadonlyArray<readonly [string, string]> = [
+  ['W or ↑', 'More power, or less brake'],
+  ['S or ↓', 'More brake, or less power'],
+  ['X', 'Coast'],
+  ['Space', 'Emergency brake'],
+  ['E', 'Open or close the doors'],
+  ['A', 'Let the train drive itself, or take over'],
+  ['R', 'Reverse, when stopped'],
+  ['C', 'Change the view'],
+  ['← →', 'Look round the cab'],
+  ['H', 'Horn'],
+  ['M', 'Sound on or off'],
+  ['1 or 2', 'Choose the line at JLN Stadium'],
+  ['Esc', 'Pause and settings'],
 ];
 
-const ROUTE_INFO: Record<RouteScope, string> = {
-  demo: 'Aluva to Kalamassery Town, 6 stations.',
-  full: 'Aluva to Thrippunithura Terminal, 25 stations.',
-  return: 'Thrippunithura Terminal to Aluva, 25 stations.',
-  yard: 'An empty train from Kalamassery Town to Muttom, then down the spur and through the train washer to Muttom Yard. About 7 minutes.',
-  pink: `JLN Stadium to Infopark, 11 stations. ${PINK_NOTICE}`,
-  pinkReturn: `Infopark to JLN Stadium, 11 stations. ${PINK_NOTICE}`,
-};
+const icon = (d: string, size = 22, width = 2.8): string =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"></path></svg>`;
 
-/**
- * Launch menu over the recorded tour of the line, or over the live 3D Aluva station scene where the
- * recording cannot play.
- * Shows the randomly assigned river trainset, Weather, Mode, Route (Demo / Full / Return / Yard),
- * Quick Start Station cards, and full-screen interactive corridor Map launcher.
- */
+/** Train names are stored in capitals, as painted on the coaches. */
+const properCase = (s: string): string => s.toLowerCase().replace(/(^|[\s-])\p{L}/gu, (c) => c.toUpperCase());
+
+const CITY_NAMES: ReadonlyArray<{ text: string; lang: string }> = [
+  { text: 'കൊച്ചി', lang: 'ml' },
+  { text: 'कोच्चि', lang: 'hi' },
+  { text: 'Kochi', lang: 'en' },
+];
+const CITY_CYCLE_MS = 2600;
+const CITY_FADE_MS = 300;
+
+/** The first screen: choose where to go and in what conditions, then start. */
 export class LaunchOverlay {
-  readonly root: HTMLElement;
-  readonly video: HomeVideo;
-  private config: LaunchConfig;
-  private cb: LaunchCallbacks;
-  private assignedEl!: HTMLElement;
+  readonly root = document.createElement('div');
+  readonly backdrop: HomeBackdrop;
+  private pick: PickState;
+  private nonStop: boolean;
+  private weather: WeatherMode;
+  private trainset: TrainsetInfo;
+  private readonly stations = new Map<string, Station>();
+  private readonly tabs: Array<{ id: string; button: HTMLButtonElement; panel: HTMLElement }> = [];
+  private cityIdx = 0;
+  private cityTimer: number | null = null;
+  private cityFadeTimer: number | null = null;
 
-  constructor(container: HTMLElement, initial: LaunchConfig, cb: LaunchCallbacks) {
-    this.config = { ...initial };
-    this.cb = cb;
-
-    this.video = new HomeVideo(container);
-    this.root = document.createElement('div');
-    this.root.className =
-      'pointer-events-auto fixed inset-0 z-30 flex flex-col justify-between p-4 sm:p-7 bg-gradient-to-r from-slate-950/78 via-slate-950/38 to-transparent';
+  constructor(container: HTMLElement, private readonly opt: LaunchOptions, private readonly cb: LaunchCallbacks) {
+    this.pick = { ...opt.pick };
+    this.nonStop = Boolean(opt.pick.nonStop);
+    this.weather = opt.weather;
+    this.trainset = opt.trainset;
+    for (const st of [...opt.blue, YARD, ...opt.pink]) this.stations.set(st.code, st);
+    this.backdrop = new HomeBackdrop(container);
+    this.root.id = 'home';
     this.root.innerHTML = this.template();
     container.appendChild(this.root);
-    this.assignedEl = this.root.querySelector('#launch-assigned-train')!;
     this.bind();
-    this.refreshSelectionUI();
+    this.addTab({ id: 'trip', label: 'Trip', panel: this.q('#home-trip') });
+    this.setMuted(opt.muted);
+    this.setWeather(opt.weather);
+    this.refreshTrip();
+    this.startCityCycle();
   }
 
-  private template(): string {
-    const t = this.config.trainset;
-    const quickCards = QUICK_STATIONS.map(
-      (q) => /* html */ `
-      <button data-qst="${q.code}" class="cursor-pointer group rounded-2xl bg-slate-950/65 hover:bg-teal-500/20 border border-white/12 hover:border-teal-300/60 px-3 py-2 text-left transition flex items-center justify-between gap-2 min-w-[132px]">
-        <div class="min-w-0">
-          <div class="text-xs font-extrabold text-white truncate">${q.name}</div>
-          <div class="text-[10px] text-slate-300/80 truncate">${q.sub}</div>
-        </div>
-        <span class="w-6 h-6 rounded-full bg-teal-400/20 group-hover:bg-teal-400 text-teal-300 group-hover:text-slate-950 flex items-center justify-center text-[10px] font-black shrink-0">▶</span>
-      </button>`
-    ).join('');
-
-    return /* html */ `
-      <div class="flex items-start justify-between gap-3">
-        <div class="flex items-center gap-2">
-          <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full glass-pill text-[10px] font-bold uppercase tracking-widest text-teal-300">
-            <span class="w-1.5 h-1.5 rounded-full bg-teal-400"></span>
-            Unofficial Fan Prototype
-          </span>
-          <button id="launch-map-btn" class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1 rounded-full glass-pill hover:bg-white/15 text-[11px] font-bold text-white transition">
-            <span>Map</span>
-          </button>
-        </div>
-        <div class="hidden sm:block glass-pill rounded-full px-3 py-1 text-[10px] text-white/70 font-medium">
-          OSM · Microsoft Footprints (ODbL) · Copernicus DEM · ESA WorldCover · Open-Meteo
-        </div>
-      </div>
-
-      <div class="max-w-md w-full my-auto py-2">
-        <div class="mb-4">
-          <div class="font-ml text-teal-300 text-lg font-bold tracking-wide mb-1">കൊച്ചി മെട്രോ · ബ്ലൂ ലൈൻ</div>
-          <h1 class="text-4xl sm:text-5xl font-black tracking-tight text-white leading-[1.02]">
-            Kochi Metro<br />
-            <span class="bg-gradient-to-r from-teal-300 to-cyan-200 bg-clip-text text-transparent">Blue Line Sim</span>
-          </h1>
-          <p class="text-sm text-slate-300/90 mt-2 leading-relaxed">
-            Drive the articulated 3-coach Alstom Metropolis both ways along the elevated viaduct between Aluva and Thrippunithura Terminal.
-          </p>
-        </div>
-
-        <div class="glass-pill-light rounded-3xl p-4 sm:p-5 flex flex-col gap-3">
-          <!-- Randomly Assigned Trainset Badge -->
-          <div class="rounded-xl bg-slate-900/70 border border-teal-400/25 px-3 py-2 flex items-center justify-between gap-2">
-            <span class="text-[10px] font-bold uppercase tracking-widest text-teal-300/90">Assigned Trainset</span>
-            <span id="launch-assigned-train" class="text-xs font-extrabold text-white tracking-wide">${t.id} · ${t.name} <span class="font-ml text-teal-200 font-bold">(${t.nameMl})</span></span>
-          </div>
-
-          <!-- Time / Weather -->
-          <div>
-            <div class="text-[10px] font-bold uppercase tracking-widest text-teal-300/90 mb-1.5">Conditions</div>
-            <div class="grid grid-cols-3 gap-1.5 bg-black/35 rounded-xl p-1 border border-white/10">
-              <button data-weather="day" class="cursor-pointer py-2 rounded-lg text-xs font-bold transition">Day</button>
-              <button data-weather="night" class="cursor-pointer py-2 rounded-lg text-xs font-bold transition">Night</button>
-              <button data-weather="monsoon" class="cursor-pointer py-2 rounded-lg text-xs font-bold transition">Monsoon</button>
-            </div>
-          </div>
-
-          <!-- Mode & Route -->
-          <div class="grid grid-cols-2 gap-2.5">
-            <div>
-              <div class="text-[10px] font-bold uppercase tracking-widest text-teal-300/90 mb-1.5">Mode</div>
-              <div class="grid grid-cols-2 gap-1 bg-black/35 rounded-xl p-1 border border-white/10">
-                <button data-mode="drive" class="cursor-pointer py-1.5 rounded-lg text-xs font-bold transition">Drive</button>
-                <button data-mode="ato" class="cursor-pointer py-1.5 rounded-lg text-xs font-bold transition">ATO Ride</button>
-              </div>
-            </div>
-            <div>
-              <div class="text-[10px] font-bold uppercase tracking-widest text-teal-300/90 mb-1.5">Route</div>
-              <div class="grid grid-cols-2 gap-1 bg-black/35 rounded-xl p-1 border border-white/10">
-                <button data-route="demo" class="cursor-pointer py-1.5 rounded-lg text-[11px] font-bold transition" title="Aluva → Kalamassery Town (6 stations)">Demo</button>
-                <button data-route="full" class="cursor-pointer py-1.5 rounded-lg text-[11px] font-bold transition" title="Aluva → Thrippunithura Terminal (25 stations)">Full 25</button>
-                <button data-route="return" class="cursor-pointer py-1.5 rounded-lg text-[11px] font-bold transition" title="Thrippunithura → Aluva (Return 25)">Return</button>
-                <button data-route="yard" class="cursor-pointer py-1.5 rounded-lg text-[11px] font-bold transition" title="Kalamassery Town → Muttom → Muttom Yard (depot run)">Yard</button>
-                <button data-route="pink" class="cursor-pointer col-span-2 py-1.5 rounded-lg text-[11px] font-bold transition" title="JLN Stadium → Infopark (Pink Line, under construction)">Pink Line preview</button>
-              </div>
-            </div>
-          </div>
-
-          <p id="launch-route-info" class="text-xs leading-snug text-slate-200"></p>
-
-          <button id="launch-start" class="cursor-pointer w-full py-3 mt-0.5 rounded-2xl bg-gradient-to-r from-teal-400 to-cyan-400 hover:from-teal-300 hover:to-cyan-300 text-slate-950 font-black text-base tracking-wide shadow-lg shadow-teal-500/25 transition active:scale-[0.99]">
-            Start Run →
-          </button>
-        </div>
-      </div>
-
-      <!-- Quick Start Station Picker Strip + Attribution Footer -->
-      <div class="flex flex-col gap-2">
-        <div class="glass-pill rounded-2xl p-2.5 flex flex-col gap-2 max-w-[900px]">
-          <div class="flex items-center justify-between px-1">
-            <span class="text-[10px] font-bold uppercase tracking-widest text-teal-300">Quick Start Station</span>
-            <button id="launch-view-all-map" class="cursor-pointer text-[10px] font-bold text-slate-200 hover:text-teal-300 transition">View All 25 on Map →</button>
-          </div>
-          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-1.5">${quickCards}</div>
-        </div>
-
-        <div class="flex items-center justify-between text-[11px] font-medium">
-          <span class="glass-pill rounded-full px-3 py-1 text-white/70">Not affiliated with KMRL · Not a training or navigation tool</span>
-          <span class="hidden md:inline glass-pill rounded-full px-3 py-1 text-white/80">Keys: W/S Throttle · X Coast · R Reverse · Space EB · E Doors · A ATO · C View</span>
-        </div>
-      </div>
-    `;
+  private startCityCycle(): void {
+    if (this.cityTimer !== null) return;
+    const el = this.q('#home-city');
+    this.cityTimer = window.setInterval(() => {
+      el.classList.add('fading');
+      if (this.cityFadeTimer !== null) window.clearTimeout(this.cityFadeTimer);
+      this.cityFadeTimer = window.setTimeout(() => {
+        this.cityFadeTimer = null;
+        this.cityIdx = (this.cityIdx + 1) % CITY_NAMES.length;
+        const next = CITY_NAMES[this.cityIdx];
+        el.textContent = next.text;
+        el.lang = next.lang;
+        el.classList.remove('fading');
+      }, CITY_FADE_MS);
+    }, CITY_CYCLE_MS);
   }
 
-  private bind(): void {
-    this.root.querySelector('#launch-map-btn')?.addEventListener('click', () => this.cb.onOpenMap());
-    this.root.querySelector('#launch-view-all-map')?.addEventListener('click', () => this.cb.onOpenMap());
-
-    this.root.querySelectorAll<HTMLButtonElement>('[data-weather]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.config.weather = btn.dataset.weather as WeatherMode;
-        this.cb.onChangeWeather(this.config.weather);
-        this.video.showWeather(this.config.weather);
-        this.refreshSelectionUI();
-      });
-    });
-
-    this.root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.config.mode = btn.dataset.mode as GameMode;
-        this.refreshSelectionUI();
-      });
-    });
-
-    this.root.querySelectorAll<HTMLButtonElement>('[data-route]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.config.routeScope = btn.dataset.route as RouteScope;
-        this.refreshSelectionUI();
-      });
-    });
-
-    this.root.querySelectorAll<HTMLButtonElement>('[data-qst]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const code = btn.dataset.qst!;
-        const cfg: LaunchConfig = {
-          ...this.config,
-          routeScope: code === 'TRPT' ? 'return' : this.config.routeScope === 'return' ? 'return' : 'full',
-        };
-        this.cb.onQuickStartStation(code, cfg);
-      });
-    });
-
-    this.root.querySelector('#launch-start')?.addEventListener('click', () => {
-      this.cb.onStart({ ...this.config });
-    });
+  private stopCityCycle(): void {
+    if (this.cityTimer !== null) {
+      window.clearInterval(this.cityTimer);
+      this.cityTimer = null;
+    }
+    if (this.cityFadeTimer !== null) {
+      window.clearTimeout(this.cityFadeTimer);
+      this.cityFadeTimer = null;
+    }
   }
 
-  private refreshSelectionUI(): void {
-    const activeCls = 'bg-teal-400 text-slate-950 shadow font-extrabold';
-    const idleCls = 'text-slate-300 hover:text-white hover:bg-white/10 font-bold';
-
-    this.root.querySelectorAll<HTMLButtonElement>('[data-weather]').forEach((btn) => {
-      const on = btn.dataset.weather === this.config.weather;
-      btn.className = `cursor-pointer py-2 rounded-lg text-xs transition ${on ? activeCls : idleCls}`;
+  /** Adds a way to play. The row of tabs appears once there is more than one. */
+  addTab(tab: LaunchTab): void {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = `home-tab-${tab.id}`;
+    button.className = 'home-tab';
+    button.setAttribute('role', 'tab');
+    button.innerHTML = `${tab.icon ?? ''}<span><span data-label></span><small data-note></small></span>`;
+    button.querySelector('[data-label]')!.textContent = tab.label;
+    button.querySelector('[data-note]')!.textContent = tab.note ?? '';
+    button.addEventListener('click', () => this.showTab(tab.id));
+    button.addEventListener('keydown', (e) => {
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!step) return;
+      const i = this.tabs.findIndex((t) => t.id === tab.id);
+      const to = this.tabs[(i + step + this.tabs.length) % this.tabs.length];
+      this.showTab(to.id);
+      to.button.focus();
     });
-    this.root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
-      const on = btn.dataset.mode === this.config.mode;
-      btn.className = `cursor-pointer py-1.5 rounded-lg text-xs transition ${on ? activeCls : idleCls}`;
-    });
-    this.root.querySelectorAll<HTMLButtonElement>('[data-route]').forEach((btn) => {
-      const on = btn.dataset.route === this.config.routeScope;
-      btn.className = `cursor-pointer py-1.5 rounded-lg text-[11px] transition ${btn.dataset.route === 'pink' ? 'col-span-2 ' : ''}${on ? activeCls : idleCls}`;
-    });
-    this.root.querySelector('#launch-route-info')!.textContent = ROUTE_INFO[this.config.routeScope];
+    const panel = tab.panel;
+    panel.classList.add('home-panel');
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', button.id);
+    this.q('#home-tabs').appendChild(button);
+    if (!panel.parentElement) this.q('#home-dock').appendChild(panel);
+    this.tabs.push({ id: tab.id, button, panel });
+    this.q('#home-tabs').hidden = this.tabs.length < 2;
+    this.showTab(this.tabs[0].id);
   }
 
-  setAssignedTrainset(t: TrainsetInfo): void {
-    this.config.trainset = t;
-    this.assignedEl.innerHTML = `${t.id} · ${t.name} <span class="font-ml text-teal-200 font-bold">(${t.nameMl})</span>`;
+  showTab(id: string): void {
+    for (const t of this.tabs) {
+      const on = t.id === id;
+      t.button.setAttribute('aria-selected', String(on));
+      t.button.tabIndex = on ? 0 : -1;
+      t.panel.hidden = !on;
+    }
+  }
+
+  setAssignedTrainset(info: TrainsetInfo): void {
+    this.trainset = info;
+    this.refreshFacts();
   }
 
   setVisible(visible: boolean): void {
     this.root.classList.toggle('hidden', !visible);
-    this.video.setVisible(visible);
+    this.backdrop.setVisible(visible);
+    if (visible) {
+      this.startCityCycle();
+    } else {
+      this.stopCityCycle();
+      this.q<HTMLDialogElement>('#home-controls').close();
+    }
+  }
+
+  setWeather(w: WeatherMode): void {
+    this.weather = w;
+    this.backdrop.setWeather(w);
+    this.root.dataset.weather = w;
+    this.root.querySelectorAll<HTMLButtonElement>('[data-sky]').forEach((b) => {
+      b.setAttribute('aria-pressed', String((b.dataset.sky === 'night') === isNight(w)));
+    });
+    this.q('#home-rain').setAttribute('aria-checked', String(isRain(w)));
+  }
+
+  setMuted(muted: boolean): void {
+    const b = this.q('#home-sound');
+    b.textContent = muted ? 'Sound off' : 'Sound on';
+    b.setAttribute('aria-pressed', String(!muted));
+  }
+
+  private q<T extends HTMLElement = HTMLElement>(sel: string): T {
+    return this.root.querySelector<T>(sel)!;
+  }
+
+  private template(): string {
+    const option = (st: Station): string => `<option value="${st.code}">${st.name}</option>`;
+    const line = this.opt.blue.flatMap((st) => (st.code === 'MUTT' ? [st, YARD] : [st])).map(option).join('');
+    const pink = this.opt.pink.length ? `<optgroup label="Pink Line preview">${this.opt.pink.map(option).join('')}</optgroup>` : '';
+    const field = (side: PickSide, label: string): string => /* html */ `
+      <label class="home-field" data-side="${side}">
+        <span class="home-field-text">
+          <span class="home-label">${label}</span>
+          <span class="home-station" data-name></span>
+          <span class="home-sub" data-sub></span>
+        </span>
+        <span class="home-field-icon" data-icon></span>
+        <select aria-label="${label}">${line}${pink}</select>
+      </label>`;
+    return /* html */ `
+      <header class="home-head">
+        <div>
+          <h1>Metro Driving Experience</h1>
+          <div id="home-city" lang="ml" class="home-ml">കൊച്ചി</div>
+        </div>
+        <nav class="home-links">
+          <button type="button" id="home-map">Map</button>
+          <button type="button" id="home-keys">Controls</button>
+          <button type="button" id="home-sound"></button>
+        </nav>
+      </header>
+      <div id="home-dock">
+        <div id="home-tabs" role="tablist" aria-label="Choose how to play" hidden></div>
+        <div id="home-trip">
+          <div class="home-row">
+            ${field('from', 'From')}
+            <button type="button" id="home-swap" aria-label="Swap From and To">${icon('M4 8 H20 M16 4 L20 8 L16 12 M20 16 H4 M8 12 L4 16 L8 20', 24, 2.4)}</button>
+            ${field('to', 'To')}
+            <div class="home-conditions" role="group" aria-label="Conditions">
+              <div class="home-label">Conditions</div>
+              <div class="home-switches">
+                <div class="home-sky" role="group" aria-label="Time of day">
+                  <button type="button" data-sky="day">Day</button><button type="button" data-sky="night">Night</button>
+                </div>
+                <button type="button" id="home-rain" role="switch"><span>Rain</span><i aria-hidden="true"></i></button>
+              </div>
+            </div>
+            <button type="button" id="home-start">Start</button>
+          </div>
+          <div id="home-trip-meta">
+            <div id="home-facts" aria-live="polite"><span data-facts></span> Your train is <span data-train></span>, <span lang="ml" data-train-ml></span>.</div>
+            <label id="home-nonstop-wrap">
+              <input type="checkbox" id="home-nonstop" />
+              <span>Non-stop (free drive)</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <footer class="home-foot">Unofficial fan prototype, not affiliated with KMRL. Map data from OpenStreetMap, Microsoft, Copernicus and ESA. Weather from Open-Meteo.</footer>
+      <dialog id="home-controls" aria-labelledby="home-controls-title">
+        <h2 id="home-controls-title">Controls</h2>
+        <dl>${KEYS.map(([k, what]) => `<div><dt>${k}</dt><dd>${what}</dd></div>`).join('')}</dl>
+        <p>On a phone, use the buttons on the screen and drag to look round the cab.</p>
+        <button type="button" id="home-controls-close">Close</button>
+      </dialog>`;
+  }
+
+  private bind(): void {
+    this.root.querySelectorAll<HTMLElement>('.home-field').forEach((f) => {
+      const select = f.querySelector('select')!;
+      select.addEventListener('change', () => {
+        this.pick = this.opt.rules.choose(this.pick, f.dataset.side as PickSide, select.value);
+        this.refreshTrip();
+      });
+    });
+    this.q('#home-swap').addEventListener('click', () => {
+      this.pick = { ...this.pick, from: this.pick.to, to: this.pick.from };
+      this.refreshTrip();
+    });
+    const change = (w: WeatherMode): void => {
+      this.setWeather(w);
+      this.cb.onChangeWeather(w);
+    };
+    this.root.querySelectorAll<HTMLButtonElement>('[data-sky]').forEach((b) => {
+      b.addEventListener('click', () => change(weatherOf(b.dataset.sky === 'night', isRain(this.weather))));
+    });
+    this.q('#home-rain').addEventListener('click', () => change(weatherOf(isNight(this.weather), !isRain(this.weather))));
+    this.q<HTMLInputElement>('#home-nonstop').checked = this.nonStop;
+    this.q<HTMLInputElement>('#home-nonstop').addEventListener('change', (e) => {
+      this.nonStop = (e.currentTarget as HTMLInputElement).checked;
+      this.cb.onChangeNonStop?.(this.nonStop);
+      this.refreshFacts();
+    });
+    this.q('#home-start').addEventListener('click', () =>
+      this.cb.onStart({ from: this.pick.from, to: this.pick.to, nonStop: this.nonStop })
+    );
+    this.q('#home-map').addEventListener('click', () => this.cb.onOpenMap());
+    this.q('#home-sound').addEventListener('click', () => this.setMuted(this.cb.onToggleSound()));
+    const keys = this.q<HTMLDialogElement>('#home-controls');
+    this.q('#home-keys').addEventListener('click', () => {
+      keys.showModal();
+      // Focus lands on Close, which on a phone would scroll the title away
+      keys.scrollTop = 0;
+    });
+    this.q('#home-controls-close').addEventListener('click', () => keys.close());
+    keys.addEventListener('click', (e) => {
+      if (e.target === keys) keys.close();
+    });
+  }
+
+  private refreshTrip(): void {
+    this.root.querySelectorAll<HTMLElement>('.home-field').forEach((f) => {
+      const side = f.dataset.side as PickSide;
+      const st = this.stations.get(this.pick[side])!;
+      const locked = this.opt.rules.locked(this.pick, side);
+      const select = f.querySelector('select')!;
+      select.value = st.code;
+      select.disabled = locked;
+      f.classList.toggle('locked', locked);
+      f.querySelector('[data-name]')!.textContent = st.name;
+      const sub = f.querySelector<HTMLElement>('[data-sub]')!;
+      sub.textContent = locked ? YARD_NOTE : st.nameMl;
+      sub.lang = locked ? 'en' : 'ml';
+      f.querySelector('[data-icon]')!.innerHTML = icon(locked ? LOCK_ICON : OPEN_ICON);
+    });
+    this.refreshFacts();
+  }
+
+  private refreshFacts(): void {
+    const f = this.opt.describe({ ...this.pick, nonStop: this.nonStop });
+    const stopsText = !f
+      ? ''
+      : f.empty
+        ? 'Empty train'
+        : this.nonStop
+          ? 'Non-stop'
+          : `${f.stops} stations`;
+    this.q('[data-facts]').textContent = !f
+      ? ''
+      : `${stopsText}, about ${f.minutes} min.${f.pink ? ` ${PINK_NOTICE}` : ''}`;
+    this.q('[data-train]').textContent = properCase(this.trainset.name);
+    this.q('[data-train-ml]').textContent = this.trainset.nameMl;
   }
 }
-
-export type { StationData };

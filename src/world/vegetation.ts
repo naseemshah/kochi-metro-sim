@@ -21,6 +21,7 @@ import {
   ChunkFrame, KIND, KINDS, TILE_M, TUFT_STRIDE, TUFTS_PER_TILE,
   greenAt, planGrassTile, planPlants, type MedianSpec, type PlacementSource, type Plant,
 } from './vegPlacement';
+import { isRain } from '../sim/weather';
 
 export interface VegetationOptions {
   spline: TrackSpline;
@@ -66,7 +67,8 @@ const CATCH_UP_BUDGET_MS = 9;
 const WEATHER: Record<WeatherMode, { ambient: number[]; tint: number[]; wind: number; dry: number; glow: number }> = {
   day: { ambient: [1.25, 1.42, 1.38], tint: [1, 1, 1], wind: 0.55, dry: 0, glow: 0.3 },
   night: { ambient: [0.16, 0.3, 0.4], tint: [0.8, 0.9, 1], wind: 0.35, dry: 0, glow: 0.05 },
-  monsoon: { ambient: [0.85, 1.05, 1.05], tint: [0.78, 0.92, 0.84], wind: 1.5, dry: -0.22, glow: 0.12 },
+  'day-rain': { ambient: [0.85, 1.05, 1.05], tint: [0.78, 0.92, 0.84], wind: 1.5, dry: -0.22, glow: 0.12 },
+  'night-rain': { ambient: [0.13, 0.25, 0.33], tint: [0.68, 0.84, 0.88], wind: 1.5, dry: -0.22, glow: 0.05 },
 };
 
 /** Shared by ground and grass, so that both have the same colour at the same place. */
@@ -800,7 +802,7 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
     shared.uWind.value = w.wind;
     shared.uDry.value = w.dry;
     shared.uGlow.value = w.glow;
-    groundMat.roughness = mode === 'monsoon' ? 0.72 : 0.96;
+    groundMat.roughness = isRain(mode) ? 0.72 : 0.96;
   }
 
   function setDensity(k: number): void {

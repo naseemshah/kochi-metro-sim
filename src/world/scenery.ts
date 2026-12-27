@@ -16,8 +16,6 @@ import {
   createProceduralVehicle,
   disposeSharedVehicleAssets,
   setTrafficHeadlightIntensity,
-  type VehicleKind,
-  type VehicleRig,
 } from './vehicles';
 import type { MetroTrain, MetroTrainKit } from './metroTrain';
 import { platformZone } from './corridor';
@@ -28,9 +26,11 @@ import type { Streetscape } from './streetscape';
 import { buildCorridorFootprints } from './footprints';
 import type { PathLike } from './geoKit';
 import type { NorthRoad } from './northRoad';
+import { INNER_LANE_M, LANE_GAP_M, createTrafficFlow } from './traffic';
 import type { PeriyarSystem } from './periyar';
 import { buildInfillBuildings } from './infillBuildings';
 import { buildVegetation } from './vegetation';
+import { isNight, isRain } from '../sim/weather';
 
 export interface OsmCorridorData {
   meta: {
@@ -82,19 +82,6 @@ interface ChunkHandle {
   disposables: THREE.BufferGeometry[];
   /** Set once the chunk's plants are queued. */
   vegChunk: THREE.Group | null;
-}
-
-interface TrafficCar {
-  rig: VehicleRig;
-  s: number;
-  laneRightOffset: number;
-  /** Its way over the river, for negative distances. */
-  lane: PathLike | null;
-  speedMs: number;
-  /** Speed at this moment, in the queue it is in. */
-  nowMs: number;
-  length: number;
-  dir: 1 | -1;
 }
 
 export interface AiTrain {
@@ -192,11 +179,11 @@ export function buildProceduralBuildings(
         wb.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
 
-      // Low concrete parapet coping wall around flat terraces (huge silhouette upgrade!)
+      // Low concrete parapet coping wall around flat terraces (starts cleanly at roof level h with zero wall overlap)
       if (roofStyle === 0 && h >= 5.5) {
         const pb = parapetBucket.pos.length / 3;
         const pH = h + 0.72;
-        parapetBucket.pos.push(x0, h - 0.1, z0, x1, h - 0.1, z1, x1, pH, z1, x0, pH, z0);
+        parapetBucket.pos.push(x0, h, z0, x1, h, z1, x1, pH, z1, x0, pH, z0);
         parapetBucket.uv.push(u0, 0, u1, 0, u1, 0.2, u0, 0.2);
         if (area >= 0) {
           parapetBucket.idx.push(pb, pb + 2, pb + 1, pb, pb + 3, pb + 2);
@@ -313,9 +300,11 @@ function buildOsmRoads(items: Array<[number, number, number, number[]]>, y: numb
         if (ax * bx + az * bz > 0.995 * Math.hypot(ax, az) * Math.hypot(bx, bz)) continue;
       }
       const b = pos.length / 3;
+      // Place bend/end caps slightly below the straight quads so overlapping join triangles are never coplanar
+      const capY = y - 0.002;
       for (let k = 0; k < 10; k++) {
         const t = (k / 10) * Math.PI * 2;
-        pos.push(flat[i * 2] + Math.cos(t) * hw, y, flat[i * 2 + 1] + Math.sin(t) * hw);
+        pos.push(flat[i * 2] + Math.cos(t) * hw, capY, flat[i * 2 + 1] + Math.sin(t) * hw);
         if (k > 1) idx.push(b, b + k, b + k - 1);
       }
     }
@@ -628,37 +617,16 @@ export function buildScenery(
   poleGeo.translate(0, 3.6, 0);
   const bulbGeo = new THREE.SphereGeometry(0.32, 6, 5);
 
-  // Realistic multi-part sculpted Kerala street traffic!
-  const vehicleKinds: VehicleKind[] = [
-    'hatchback',
-    'sedan',
-    'auto',
-    'suv',
-    'hatchback',
-    'bus',
-    'auto',
-    'sedan',
-  ];
-  const cars: TrafficCar[] = [];
-  for (let i = 0; i < 36; i++) {
-    const dir: 1 | -1 = i % 2 === 0 ? 1 : -1;
-    const kind = vehicleKinds[i % vehicleKinds.length];
-    const rig = createProceduralVehicle(kind, i);
+  // Road traffic: who drives and how is decided in traffic.ts
+  const flow = createTrafficFlow(40, land.startM + 5);
+  const rigs = flow.cars.map((car) => {
+    const rig = createProceduralVehicle(car.kind, car.colour);
     group.add(rig.group);
-    // Left-hand traffic: southbound left of the piers, buses and slower vehicles in the outer lane
-    const outer = kind === 'bus' || kind === 'auto' || i % 4 > 1;
-    const laneOffset = -1.85 - dir * (outer ? 8.2 : 4.9);
-    cars.push({
-      rig,
-      s: i * 27 - 560,
-      laneRightOffset: laneOffset,
-      lane: north?.road.lane(dir, laneOffset) ?? null,
-      speedMs: kind === 'auto' ? 7.8 + (i % 3) * 1.1 : kind === 'bus' ? 8.2 + (i % 3) : 9.8 + (i % 6) * 2.1,
-      nowMs: 0,
-      length: kind === 'bus' ? 11 : kind === 'auto' ? 2.8 : 4.4,
-      dir,
-    });
-  }
+    return rig;
+  });
+  /** Way over the river for each direction, by lane. */
+  const northLane = (dir: 1 | -1): PathLike[] => [0, 1].map((k) => north!.road.lane(dir, -1.85 - dir * (INNER_LANE_M + LANE_GAP_M * k)));
+  const northLanes = north ? { south: northLane(1), north: northLane(-1) } : null;
 
   // Trains on the other track, calling at every station
   const aiTrains: AiTrain[] = [];
@@ -954,44 +922,32 @@ export function buildScenery(
 
   let building: { index: number; work: Generator<void, void> } | null = null;
 
-  /** Road traffic keeps left, keeps its distance, and past Aluva follows the highway over the river. */
+  /** Draws the traffic, which past Aluva follows the highway over the river. */
   function updateTraffic(trainS: number, dt: number): void {
-    const lo = Math.max(land.startM + 12, trainS < 420 ? -Infinity : trainS - 340);
-    const hi = trainS + 340;
-    for (const car of cars) {
-      if (car.s < lo) car.s = hi;
-      else if (car.s > hi) car.s = lo;
-      let free = Infinity;
-      let ahead = 0;
-      for (const other of cars) {
-        if (other === car || other.dir !== car.dir || Math.abs(other.laneRightOffset - car.laneRightOffset) > 1.6) continue;
-        const d = (other.s - car.s) * car.dir - (car.length + other.length) / 2;
-        if (d > -2 && d < free) {
-          free = d;
-          ahead = other.nowMs;
-        }
-      }
-      // Ease towards the vehicle in front's speed as the gap closes
-      const want = free < 26 ? Math.min(car.speedMs, Math.max(0, ahead + (free - 7) * 0.35)) : car.speedMs;
-      car.nowMs += Math.max(-4 * dt, Math.min(1.8 * dt, want - car.nowMs));
-      car.s += car.dir * car.nowMs * dt;
-      const s = Math.max(land.startM + 5, Math.min(spline.totalLengthM - 5, car.s));
-      const { group: body } = car.rig;
-      const turn = car.dir === 1 ? 0 : Math.PI;
-      if (s < 0 && north && car.lane) {
+    flow.update(trainS, dt);
+    flow.cars.forEach((car, i) => {
+      const { s, dir } = car;
+      const body = rigs[i].group;
+      body.visible = s > land.startM + 5 && s < spline.totalLengthM - 5;
+      if (!body.visible) return;
+      const out = car.side * LANE_GAP_M + car.drift;
+      // The outer lane is on the driver's left both ways, so moving out turns left
+      const turn = (dir === 1 ? 0 : Math.PI) + Math.atan2(car.steer * LANE_GAP_M, Math.max(4, car.nowMs));
+      if (s < 0 && north && northLanes) {
         const a = north.road.alongAt(s);
-        const pose = car.lane.sampleAt(a);
-        const climb = car.lane.sampleAt(a + 2).y - car.lane.sampleAt(a - 2).y;
-        body.position.set(pose.x, pose.y, pose.z);
-        body.rotation.set(-Math.atan2(climb * car.dir, 4), Math.atan2(pose.rz, -pose.rx) + turn, 0, 'YXZ');
+        const [inner, outer] = (dir === 1 ? northLanes.south : northLanes.north).map((l) => l.sampleAt(a));
+        const path = (dir === 1 ? northLanes.south : northLanes.north)[0];
+        const climb = path.sampleAt(a + 2).y - path.sampleAt(a - 2).y;
+        const k = out / LANE_GAP_M;
+        body.position.set(inner.x + (outer.x - inner.x) * k, inner.y, inner.z + (outer.z - inner.z) * k);
+        body.rotation.set(-Math.atan2(climb * dir, 4), Math.atan2(inner.rz, -inner.rx) + turn, 0, 'YXZ');
       } else {
         const pose = land.sampleAt(s);
-        body.position.set(pose.x + pose.rx * car.laneRightOffset, 0.14, pose.z + pose.rz * car.laneRightOffset);
+        const right = -1.85 - dir * (INNER_LANE_M + out);
+        body.position.set(pose.x + pose.rx * right, 0.14, pose.z + pose.rz * right);
         body.rotation.set(0, pose.yaw + turn, 0, 'YXZ');
       }
-      const spinDelta = (car.nowMs * dt) / car.rig.wheelRadius;
-      for (const w of car.rig.wheels) w.rotation.x += spinDelta;
-    }
+    });
   }
 
   function update(trainS: number, dt: number, elapsedSec: number, oppIsMainTrack = false): void {
@@ -1065,36 +1021,17 @@ export function buildScenery(
   function setWeather(mode: WeatherMode): void {
     infill.setWeather(mode);
     vegetation.setWeather(mode);
-    if (mode === 'night') {
-      lampBulbMat.emissiveIntensity = 3.8;
-      bldgWallMats.forEach((m) => {
-        m.emissive.setHex(0xffffff);
-        m.emissiveIntensity = 0.72;
-      });
-      mainRoadMat.roughness = 0.56;
-      mainRoadMat.metalness = 0.12;
-      waterMat.color.setHex(0x0b2a36);
-      setTrafficHeadlightIntensity(0.45);
-    } else if (mode === 'monsoon') {
-      lampBulbMat.emissiveIntensity = 2.2;
-      bldgWallMats.forEach((m) => {
-        m.emissive.setHex(0xffffff);
-        m.emissiveIntensity = 0.3;
-      });
-      mainRoadMat.roughness = 0.24;
-      mainRoadMat.metalness = 0.26;
-      waterMat.color.setHex(0x234c58);
-      setTrafficHeadlightIntensity(0.32);
-    } else {
-      lampBulbMat.emissiveIntensity = 0.18;
-      bldgWallMats.forEach((m) => {
-        m.emissiveIntensity = 0;
-      });
-      mainRoadMat.roughness = 1.0;
-      mainRoadMat.metalness = 0.05;
-      waterMat.color.setHex(0x156572);
-      setTrafficHeadlightIntensity(0);
-    }
+    const night = isNight(mode);
+    const wet = isRain(mode);
+    lampBulbMat.emissiveIntensity = night ? 3.8 : wet ? 2.2 : 0.18;
+    bldgWallMats.forEach((m) => {
+      if (night || wet) m.emissive.setHex(0xffffff);
+      m.emissiveIntensity = night ? 0.72 : wet ? 0.3 : 0;
+    });
+    mainRoadMat.roughness = wet ? 0.24 : night ? 0.56 : 1.0;
+    mainRoadMat.metalness = wet ? 0.26 : night ? 0.12 : 0.05;
+    waterMat.color.setHex(night ? 0x0b2a36 : wet ? 0x234c58 : 0x156572);
+    setTrafficHeadlightIntensity(night ? 0.45 : wet ? 0.32 : 0);
   }
 
   function dispose(): void {

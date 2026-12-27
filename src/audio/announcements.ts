@@ -18,6 +18,12 @@ export interface AnnouncementPayload {
   captionMl: string;
   captionHi: string;
   customAudioKey: string;
+  /** Optional follow-up clips played after `customAudioKey` (e.g. terminal alight notice). */
+  extraAudioKeys?: string[];
+}
+
+export interface BuildAnnouncementOptions {
+  line?: 'Blue' | 'Pink';
 }
 
 /** Authentic station landmark notes heard on Kochi Metro Blue Line announcements */
@@ -66,7 +72,8 @@ const STATION_LANDMARKS: Record<string, { en: string; ml: string; hi: string }> 
 export function buildAnnouncement(
   kind: AnnouncementKind,
   station?: StationData,
-  side: 'left' | 'right' = 'right'
+  side: 'left' | 'right' = 'right',
+  options?: BuildAnnouncementOptions
 ): AnnouncementPayload {
   const sideEn = side === 'left' ? 'left' : 'right';
   const sideMl = side === 'left' ? 'ഇടതുവശത്ത്' : 'വലതുവശത്ത്';
@@ -76,18 +83,19 @@ export function buildAnnouncement(
     const destEn = station?.name ?? 'Thrippunithura Terminal';
     const destMl = station?.nameMl ?? 'തൃപ്പൂണിത്തുറ ടെർമിനൽ';
     const destHi = station?.nameHi ?? 'त्रिप्पुनिथुरा टर्मिनल';
-    // Both ends of the pink line; no Blue Line trip ends at either
-    const line = station?.code === 'INFO' || station?.code === 'JLSD' ? 'Pink' : 'Blue';
+    const code = station?.code ?? 'TRPT';
+    const line = options?.line ?? (code === 'INFO' || code === 'JLSD' ? 'Pink' : 'Blue');
     const en = `Welcome aboard Kochi Metro ${line} Line. This train terminates at ${destEn}.`;
     const ml = `കൊച്ചി മെട്രോയിലേക്ക് സ്വാഗതം. ഈ ട്രെയിൻ ${destMl} വരെ പോകുന്നു.`;
     const hi = `कोच्चि मेट्रो में आपका स्वागत है। यह ट्रेन ${destHi} तक जाएगी।`;
+    const customAudioKey = line === 'Blue' && code === 'TRPT' ? 'welcome' : `welcome/${line.toLowerCase()}_${code}`;
     return {
       kind,
       stationCode: station?.code,
       captionEn: en,
       captionMl: ml,
       captionHi: hi,
-      customAudioKey: 'welcome',
+      customAudioKey,
       segments: [
         { lang: 'ml-IN', text: ml, label: 'ML' },
         { lang: 'en-IN', text: en, label: 'EN' },
@@ -165,6 +173,7 @@ export function buildAnnouncement(
       captionMl: ml,
       captionHi: hi,
       customAudioKey: `stations/${code}_arrive`,
+      ...(station?.isTerminal && code !== 'TRPT' ? { extraAudioKeys: ['terminal'] } : {}),
       segments: [
         { lang: 'ml-IN', text: ml, label: 'ML' },
         { lang: 'en-IN', text: en, label: 'EN' },

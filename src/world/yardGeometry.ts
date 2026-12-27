@@ -41,29 +41,37 @@ export class Bucket {
     d0: number,
     d1: number,
     stepM: number,
-    profile: Array<[number, number]>,
-    opts: { closed?: boolean; uvPerM?: number; keep?: (p: LinePose) => boolean; groundY?: number } = {}
+    profile: Array<[number, number]> | ((d: number) => Array<[number, number]>),
+    opts: { closed?: boolean; uvPerM?: number; keep?: (p: LinePose) => boolean; groundY?: number; steps?: number[] } = {}
   ): void {
-    const count = Math.max(1, Math.ceil((d1 - d0) / stepM - 1e-6));
-    const segs = opts.closed ? profile.length : profile.length - 1;
+    const atD = typeof profile === 'function' ? profile : () => profile;
+    const ds = opts.steps ?? (() => {
+      const count = Math.max(1, Math.ceil((d1 - d0) / stepM - 1e-6));
+      const out = [d0];
+      for (let i = 1; i <= count; i++) out.push(Math.min(d1, d0 + i * stepM));
+      return out;
+    })();
+    if (ds.length < 2) return;
+    const nPts = atD(ds[0]).length;
+    const segs = opts.closed ? nPts : nPts - 1;
     const uvScale = opts.uvPerM ?? 0.1;
     const row = (d: number): { p: LinePose; pts: number[] } => {
       const p = line.at(d);
       const pts: number[] = [];
-      for (const [r, u] of profile) {
+      for (const [r, u] of atD(d)) {
         const y = opts.groundY !== undefined && u <= -99 ? opts.groundY : p.y + u;
         pts.push(p.x + p.rx * r, y, p.z + p.rz * r);
       }
       return { p, pts };
     };
-    let prev = row(d0);
-    let prevD = d0;
-    for (let i = 1; i <= count; i++) {
-      const d = Math.min(d1, d0 + i * stepM);
+    let prev = row(ds[0]);
+    let prevD = ds[0];
+    for (let i = 1; i < ds.length; i++) {
+      const d = ds[i];
       const cur = row(d);
       if (!opts.keep || (opts.keep(prev.p) && opts.keep(cur.p))) {
         for (let j = 0; j < segs; j++) {
-          const k = (j + 1) % profile.length;
+          const k = (j + 1) % nPts;
           const b = this.pos.length / 3;
           this.pos.push(
             prev.pts[j * 3], prev.pts[j * 3 + 1], prev.pts[j * 3 + 2],

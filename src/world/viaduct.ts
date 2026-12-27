@@ -43,6 +43,8 @@ import {
   tube,
   type TrackMaterials,
 } from './trackShapes';
+import { isNight, isRain } from '../sim/weather';
+import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
 
 /** A track that crosses from one side of the deck to the other, followed by forward chainage. */
 export interface CrossoverPath extends Zone {
@@ -186,11 +188,22 @@ export function stepsOutside(steps: number[], zone: Zone): number[][] {
   return out;
 }
 
-/** Rails of a track that wanders across the deck. */
-export function addCrossoverRails(b: GeoBatch, path: PathLike, from: number, to: number): void {
-  const n = Math.max(1, Math.ceil((to - from) / 3));
+/** Rails of a track that wanders across the deck, trimmed and tapered cleanly into `throughPaths`. */
+export function addCrossoverRails(
+  b: GeoBatch,
+  path: PathLike,
+  from: number,
+  to: number,
+  throughPaths: PathLike[] = []
+): void {
+  const n = Math.max(1, Math.ceil(to - from));
   const steps = Array.from({ length: n + 1 }, (_, i) => from + ((to - from) * i) / n);
-  // A hair lower than the through tracks, so faces that overlap do not flicker
+  if (throughPaths.length > 0) {
+    const refIndex = new TrackProximityIndex(10);
+    throughPaths.forEach((tp, idx) => refIndex.addSampled(idx, (s) => tp.sampleAt(s), from - 4, to + 4, 1));
+    emitMergedMetroTrack(b, path, steps, refIndex);
+    return;
+  }
   const sink = (p: Profile): Profile => p.map(([r, u]) => [r, u - 0.004]);
   for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
     b.ribbon('plinth', path, steps, sink(plinthAt(r)), { closed: true });
@@ -325,6 +338,16 @@ export function buildViaduct(
     b.box('concrete', 3.4, 0.5, 3.4, ground.clone().multiply(at(0, 0.25, 0)));
   }
 
+  const oppositeLine: PathLike = {
+    sampleAt: (s) => {
+      const p = line.sampleAt(s);
+      const o = opposite(s);
+      return { ...p, x: p.x + p.rx * o, z: p.z + p.rz * o };
+    },
+  };
+  const crossoverIndex = new TrackProximityIndex(10);
+  crossovers.forEach((x, idx) => crossoverIndex.addSampled(idx, (s) => x.path.sampleAt(s), x.from, x.to, 1));
+
   // --- Whole-line light version ----------------------------------------------------------------
   function buildFar(from: number, to: number): THREE.Group {
     const b = new GeoBatch();
@@ -396,7 +419,7 @@ export function buildViaduct(
     if (TRUSS_BRIDGE.from >= from && TRUSS_BRIDGE.from < to) addTruss(b);
     for (const x of crossovers) {
       const [a, z] = [Math.max(from, x.from), Math.min(to, x.to)];
-      if (z > a) addCrossoverRails(b, x.path, a, z);
+      if (z > a) addCrossoverRails(b, x.path, a, z, [line, oppositeLine]);
     }
     return b.build(mats, ['railHead', 'cable', 'lamp', 'deck']);
   }
@@ -499,8 +522,13 @@ export function buildViaduct(
     let n = 0;
     const s0 = Math.ceil(Math.max(-DEAD_END_M + 1.2, worldS - NEAR_CLIPS_M) / CLIP_SPACING_M) * CLIP_SPACING_M;
     for (let s = s0; s < Math.min(total, worldS + NEAR_CLIPS_M); s += CLIP_SPACING_M) {
+      if (blade && s >= blade.from && s <= blade.to) continue;
       for (const off of [0, opposite(s)]) {
+        const p = line.sampleAt(s);
         for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+          const wx = p.x + p.rx * (off + r);
+          const wz = p.z + p.rz * (off + r);
+          if (nearAnyRail(crossoverIndex, wx, wz, HALF_GAUGE, 0.42)) continue;
           if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, frameAt(line, s, off + r, -0.098));
         }
       }
@@ -560,8 +588,8 @@ export function buildViaduct(
   }
 
   function setWeather(mode: WeatherMode): void {
-    const wet = mode === 'monsoon';
-    mats.lamp.emissiveIntensity = mode === 'night' ? 2.8 : wet ? 1.4 : 0.2;
+    const wet = isRain(mode);
+    mats.lamp.emissiveIntensity = isNight(mode) ? 2.8 : wet ? 1.4 : 0.2;
     mats.concrete.color.setHex(wet ? 0x98978f : 0xc4c1b8);
     mats.concrete.roughness = wet ? 0.6 : 1;
     mats.deck.color.setHex(wet ? 0x74736d : 0xa9a69d);

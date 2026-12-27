@@ -10,15 +10,18 @@ import type { WeatherMode } from '../types';
 import { buildMalls, mallZones } from './malls';
 import { aluvaZones, buildAluva } from './aluva';
 import { brandZones, buildBrandSites } from './brandSites';
+import { buildJlnRound, JLN_ROUND_ZONES, type JlnRound } from './jlnRound';
 import { buildJlnStadium, JLN_STADIUM_ZONE, stadiumGround } from './jlnStadium';
 import { setPieceZones } from './streetscape';
 import type { TrackSpline } from '../sim/spline';
+import { isNight, isRain } from '../sim/weather';
 
 export interface LandmarkSystem {
   group: THREE.Group;
   exclusionZones: Array<{ x: number; z: number; r: number }>;
   setWeather: (mode: WeatherMode) => void;
   update: (elapsedSec: number, eye: THREE.Vector3) => void;
+  addDiners: JlnRound['addDiners'];
   dispose: () => void;
 }
 
@@ -300,6 +303,7 @@ export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: numbe
       return { x: p.x + p.rx * off, z: p.z + p.rz * off, r };
     }),
     JLN_STADIUM_ZONE,
+    ...JLN_ROUND_ZONES,
     ...setPieceZones(spline),
     ...mallZones(),
     ...brandZones(),
@@ -412,7 +416,7 @@ export function buildCorridorLandmarks(
     const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(widthM, 0.9, lengthM)), concreteMat);
     deck.position.y = deckY;
     const road = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(widthM - 1.6, 0.12, lengthM)), asphaltMat);
-    road.position.y = deckY + 0.5;
+    road.position.y = deckY + 0.51;
     g.add(deck, road);
 
     // Parapet barriers + piers
@@ -435,11 +439,11 @@ export function buildCorridorLandmarks(
     gSign.side = THREE.FrontSide;
     const gPlane = trackGeo(new THREE.PlaneGeometry(11.5, 1.9));
     const gBoard = new THREE.Mesh(gPlane, gSign);
-    gBoard.position.set(0, deckY + 4.0, -lengthM / 2 + 14);
+    gBoard.position.set(0, deckY + 4.0, -lengthM / 2 + 14 - 0.015);
     gBoard.rotation.y = Math.PI;
     // Bare metal behind, so that traffic the other way does not see mirrored text
     const gBack = new THREE.Mesh(gPlane, steelMat);
-    gBack.position.copy(gBoard.position);
+    gBack.position.set(0, deckY + 4.0, -lengthM / 2 + 14 + 0.015);
     g.add(gBoard, gBack);
     group.add(g);
   };
@@ -581,7 +585,7 @@ export function buildCorridorLandmarks(
     const { g } = placeAlongSpline(spline, 12170, 46, 0);
     const lawn = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(54, 88)), pitchMat);
     lawn.rotation.x = -Math.PI / 2;
-    lawn.position.y = 0.08;
+    lawn.position.y = 0.13;
     // Traditional Kerala octagonal terracotta pavilion
     const stageBase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(8, 8.8, 1.3, 8)), creamWallMat);
     stageBase.position.set(0, 0.65, 0);
@@ -620,11 +624,10 @@ export function buildCorridorLandmarks(
   // =========================================================================
   // #10 Jawaharlal Nehru International Stadium (Kaloor), at its mapped place 265 m from the line
   // =========================================================================
-  {
-    const jlnSign = makeSignMat({ bg: '#0c3b6e', fg: '#ffffff', accent: '#38bdf8', title: 'JLN INTERNATIONAL STADIUM', subtitle: 'KALOOR · KOCHI', w: 1360, h: 192 });
-    const looks = { dark: concreteDarkMat, steel: steelMat, bulbs: floodBulbMat, sign: jlnSign };
-    group.add(buildJlnStadium(looks, stadiumGround(groundAt), trackGeo, trackMat));
-  }
+  const jlnY = stadiumGround(groundAt);
+  group.add(buildJlnStadium({ dark: concreteDarkMat, steel: steelMat, bulbs: floodBulbMat }, jlnY, trackGeo, trackMat));
+  const jlnRound = buildJlnRound(jlnY, groundAt);
+  group.add(...jlnRound.groups);
 
   // =========================================================================
   // #12 Lisie Hospital Campus (s = 16100m, west/right off Banerji Road)
@@ -677,7 +680,7 @@ export function buildCorridorLandmarks(
     const { g } = placeAlongSpline(spline, 18100, 86, 0);
     const field = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(110, 128)), pitchMat);
     field.rotation.x = -Math.PI / 2;
-    field.position.y = 0.09;
+    field.position.y = 0.13;
     // Colonial red-brick heritage academic blocks with terracotta hip roofs along back edge
     for (const bz of [-42, 42]) {
       const hall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(22, 11.5, 42)), brickMat);
@@ -732,7 +735,7 @@ export function buildCorridorLandmarks(
     const { g } = placeAlongSpline(spline, 22590, -82, 0);
     const pad = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(92, 128)), asphaltMat);
     pad.rotation.x = -Math.PI / 2;
-    pad.position.y = 0.14;
+    pad.position.y = 0.17;
     // Arched wave-roof bus terminal bays
     const hubHall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(36, 9, 98)), concreteMat);
     hubHall.position.set(16, 4.5, 0);
@@ -752,7 +755,7 @@ export function buildCorridorLandmarks(
       const col = i < 7 ? -22 : -8;
       const row = -48 + (i % 7) * 16;
       const mat = i % 3 === 0 ? ksrtcRedMat : i % 3 === 1 ? ksrtcYellowMat : i % 2 === 0 ? privGreenMat : privBlueMat;
-      addBus(g, col, 0.18, row, 0.48, mat);
+      addBus(g, col, 0.2, row, 0.48, mat);
     }
 
     // Water Metro Jetty & 2 docked electric teal/white Water Metro catamarans on adjacent canal!
@@ -907,11 +910,12 @@ export function buildCorridorLandmarks(
     malls.setWeather(mode);
     brands.setWeather(mode);
     aluva.setWeather(mode);
+    jlnRound.setWeather(mode);
     for (const g of glowMaterials) {
-      g.mat.emissiveIntensity = mode === 'night' ? g.night : mode === 'monsoon' ? g.monsoon : g.day;
+      g.mat.emissiveIntensity = isNight(mode) ? g.night : isRain(mode) ? g.monsoon : g.day;
     }
     for (const fb of floodlightBulbs) {
-      fb.emissiveIntensity = mode === 'night' ? 4.8 : mode === 'monsoon' ? 2.4 : 0.25;
+      fb.emissiveIntensity = isNight(mode) ? 4.8 : isRain(mode) ? 2.4 : 0.25;
     }
   }
 
@@ -927,6 +931,7 @@ export function buildCorridorLandmarks(
 
   function update(elapsedSec: number, eye: THREE.Vector3): void {
     for (const r of reach) r.o.visible = Math.hypot(eye.x - r.x, eye.z - r.z) < r.d;
+    jlnRound.update(eye);
     // Aviation red obstruction beacon pulse
     const pulse = 0.55 + 0.45 * Math.sin(elapsedSec * 4.2);
     beaconMat.color.setRGB(pulse > 0.7 ? 1 : 0.35, 0.08, 0.08);
@@ -938,6 +943,7 @@ export function buildCorridorLandmarks(
 
   function dispose(): void {
     malls.dispose();
+    jlnRound.dispose();
     brands.dispose();
     aluva.dispose();
     geos.forEach((g) => g.dispose());
@@ -945,5 +951,5 @@ export function buildCorridorLandmarks(
     textures.forEach((t) => t.dispose());
   }
 
-  return { group, exclusionZones, setWeather, update, dispose };
+  return { group, exclusionZones, setWeather, update, addDiners: jlnRound.addDiners, dispose };
 }

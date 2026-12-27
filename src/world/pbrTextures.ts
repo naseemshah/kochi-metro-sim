@@ -542,13 +542,18 @@ export function buildProceduralEnvMap(
       uSunDir: { value: sunDir.clone().normalize() },
     },
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
       varying vec3 vDir;
       void main() {
         vDir = normalize(position);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
       uniform vec3 uTop, uHor, uGnd, uSun, uSunDir;
       varying vec3 vDir;
       void main() {
@@ -559,6 +564,7 @@ export function buildProceduralEnvMap(
         float s = max(dot(normalize(vDir), uSunDir), 0.0);
         col += uSun * pow(s, 36.0) * 1.6;
         gl_FragColor = vec4(col, 1.0);
+        #include <logdepthbuf_fragment>
       }
     `,
   });

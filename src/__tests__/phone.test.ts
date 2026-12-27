@@ -15,6 +15,7 @@ describe('phoneWords', () => {
     expect(phoneWords('Press H to report & clear. Two hazards are beside the track: press H while passing.')).toBe(
       'Tap Horn to report & clear. Two hazards are beside the track: tap Horn while passing.'
     );
+    expect(phoneWords('Put the cursor on a hazard, then press H.')).toBe('Tap on a hazard, then tap Horn.');
   });
 
   it('strips single-key parenthetical hints and expands notch shorthand', () => {

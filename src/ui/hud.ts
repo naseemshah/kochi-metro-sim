@@ -111,6 +111,7 @@ export class HudController {
   private notchFillEl!: HTMLElement;
   private notchLabelEl!: HTMLElement;
   private dirBtnEl!: HTMLButtonElement;
+  private wayEl!: HTMLElement;
 
   private camBtnLabelEl!: HTMLElement;
   private atoBtnEl!: HTMLButtonElement;
@@ -164,7 +165,10 @@ export class HudController {
       <div class="fixed top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 max-w-[460px] w-[92vw] sm:w-auto">
         <div class="relative glass-pill rounded-2xl px-4 py-2.5 min-w-[300px] sm:min-w-[420px]">
           <div class="flex items-center justify-between gap-4 text-[11px] font-medium text-slate-300/90 mb-0.5 h-4">
-            <span id="hud-top-sub-left" class="truncate">Next station</span>
+            <span class="flex min-w-0 items-center gap-2">
+              <span id="hud-way" role="status" title="R when stopped"></span>
+              <span id="hud-top-sub-left" class="truncate">Next station</span>
+            </span>
             <span id="hud-st-action" class="whitespace-nowrap shrink-0"></span>
           </div>
           <div class="flex items-end justify-between gap-5">
@@ -340,6 +344,7 @@ export class HudController {
     this.notchFillEl = q('#hud-notch-fill');
     this.notchLabelEl = q('#hud-notch-label');
     this.dirBtnEl = q('#hud-dir-btn');
+    this.wayEl = q('#hud-way');
     this.dirBtnEl.addEventListener('click', () => this.cb.onToggleDirection());
 
     this.camBtnLabelEl = q('#hud-cam-label');
@@ -686,6 +691,9 @@ export class HudController {
       this.notchFillEl.style.height = '0%';
     }
     this.notchLabelEl.textContent = NOTCH_HUMAN[d.notch];
+    const way = d.direction === 1 ? '▲ Forward' : '▼ Reverse';
+    if (this.wayEl.textContent !== way) this.wayEl.textContent = way;
+    this.wayEl.className = `shrink-0 rounded px-1.5 text-xs font-extrabold leading-4 ${d.direction === 1 ? 'bg-teal-500/30 text-teal-100' : 'bg-amber-400 text-slate-950'}`;
     this.dirBtnEl.textContent = d.direction === 1 ? 'F' : 'R';
     this.dirBtnEl.className =
       d.direction === 1

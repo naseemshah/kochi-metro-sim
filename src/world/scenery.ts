@@ -55,6 +55,8 @@ export interface ScenerySystem {
   setChunkRadius: (r: number) => void;
   /** Keeps the other trains off a stretch of the line, or lets them back on. */
   setKeepOut: (zone: { from: number; to: number } | null) => void;
+  /** Whether the other trains are there at all. */
+  setOtherTrains: (on: boolean) => void;
   dispose: () => void;
   aiTrains: AiTrain[];
   /** Materials that another line's surroundings share; `setWeather` here looks after them. */
@@ -653,6 +655,11 @@ export function buildScenery(
     }
   }
 
+  let otherTrains = true;
+  const setOtherTrains = (on: boolean): void => {
+    otherTrains = on;
+  };
+
   const oppositeTrack = (s: number) => -spline.getTrackCentreAt(s);
 
   function updateAiTrain(ai: AiTrain, trainS: number, dt: number, oppIsMainTrack: boolean): void {
@@ -1013,7 +1020,7 @@ export function buildScenery(
     for (const ai of aiTrains) {
       updateAiTrain(ai, trainS, dt, oppIsMainTrack);
       const away = Math.abs(ai.s - trainS);
-      ai.train.group.visible = away < 1500;
+      ai.train.group.visible = otherTrains && away < 1500;
       if (!ai.train.group.visible) continue;
       ai.train.setNear(away < 320);
       ai.train.setDoors(ai.doors);
@@ -1082,5 +1089,5 @@ export function buildScenery(
     props: { tank: { geo: tankGeo, mat: tankMat }, penthouse: { geo: penthouseGeo, mat: penthouseMat }, ac: { geo: acGeo, mat: acMat } },
     foliage: vegetation.textures,
   };
-  return { group, update, setWeather, setChunkRadius, setKeepOut, dispose, aiTrains, kit };
+  return { group, update, setWeather, setChunkRadius, setKeepOut, setOtherTrains, dispose, aiTrains, kit };
 }

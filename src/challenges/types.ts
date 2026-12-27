@@ -96,6 +96,8 @@ export interface RunSetup {
   nonStop?: boolean;
   /** Run without passengers or platform boarding. */
   empty?: boolean;
+  /** No other metro trains run, not even in the story. */
+  alone?: boolean;
   /** Scale dry service braking (e.g. damp rail); defaults to 1. */
   brakeFactor?: number;
 }
@@ -126,6 +128,8 @@ export interface RulesContext {
   waiting?: boolean;
   /** The automatic protection is braking the train. */
   protecting?: boolean;
+  /** What the cursor is on, for rules that ask the player to point at things. */
+  pointedAt?: number | null;
 }
 
 export type RulesStatus =

@@ -47,7 +47,7 @@ import type { AnnouncementLangMode } from './audio/announcements';
 import { CabControls } from './ui/cabControls';
 import { HudController, type HudCallbacks, type HudUpdateData } from './ui/hud';
 import { TouchControls } from './ui/touchControls';
-import { PHONE, PhoneStage, viewSize } from './phone';
+import { PHONE, PhoneStage, viewPoint, viewSize } from './phone';
 import { buildNorthRoad, loadNorthData } from './world/northRoad';
 import { buildPeriyar } from './world/periyar';
 import { LaunchOverlay } from './ui/launchOverlay';
@@ -677,7 +677,7 @@ async function bootstrap(): Promise<void> {
     if (!inLaunch && challenges.playing && challenges.rules instanceof FirstTrainRules) {
       sound.unlock();
       sound.playNotchClick();
-      challenges.takesKey('horn', rulesContext());
+      challenges.takesKey('horn', { ...rulesContext(), pointedAt: pointedHazard() });
       return;
     }
     sound.hornDown();
@@ -1023,6 +1023,36 @@ async function bootstrap(): Promise<void> {
   }
 
   let firstTrainScene: FirstTrainScene | null = null;
+  /** Where the mouse is on the picture, or what a finger last tapped: a finger cannot stay on a thing and tap Horn. */
+  let mouseAt: { x: number; y: number } | null = null;
+  let tapped: { id: number | null; atMs: number } | null = null;
+  let touchedAt: { x: number; y: number } | null = null;
+  const TAP_LASTS_MS = 5000;
+  function hazardAt(p: { x: number; y: number }): number | null {
+    const maxS = sim.s + (challenges.sightM(rulesContext()) ?? 0);
+    return firstTrainScene?.hazardAt(rig.camera, p.x, p.y, ...viewSize(), maxS) ?? null;
+  }
+  function pointedHazard(): number | null {
+    if (mouseAt) return hazardAt(mouseAt);
+    return tapped && performance.now() - tapped.atMs < TAP_LASTS_MS ? tapped.id : null;
+  }
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse') mouseAt = viewPoint(e);
+  });
+  canvas.addEventListener('pointerleave', () => {
+    mouseAt = null;
+  });
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    mouseAt = null;
+    touchedAt = viewPoint(e);
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    const p = viewPoint(e);
+    // A drag looks around instead
+    if (touchedAt && Math.hypot(p.x - touchedAt.x, p.y - touchedAt.y) < 12) tapped = { id: hazardAt(p), atMs: performance.now() };
+    touchedAt = null;
+  });
   let challengeEmpty = false;
   let challengeBrakeFactor: number | undefined;
   let shotSightM: number | null = null;
@@ -1686,6 +1716,7 @@ async function bootstrap(): Promise<void> {
     cabControls.update(frameDt);
     train3d.update(trainUpdatePayload, activeSpline);
 
+    scenery.setOtherTrains(!challenges.alone);
     scenery.update(worldS, simDt, elapsedRenderSec, trip.north);
     railway?.update(worldS);
     landmarks.update(elapsedRenderSec, rig.camera.position);

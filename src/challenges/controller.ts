@@ -50,6 +50,8 @@ export class ChallengeController {
   private readonly hud: ChallengeHud;
   private readonly resultCard: ResultCard;
   private run: Run | null = null;
+  /** The challenge being told, explained or played. */
+  private current: ChallengeInfo | null = null;
   /** A challenge screen or run is up: the player's own weather and trips are set aside. */
   engaged = false;
 
@@ -70,12 +72,18 @@ export class ChallengeController {
     return !!this.run && !this.run.over;
   }
 
+  /** The challenge has the line to itself. */
+  get alone(): boolean {
+    return !!this.current?.play?.setup?.alone;
+  }
+
   get rules(): ChallengeRules | null {
     return this.run?.rules ?? null;
   }
 
   openPage(id?: ChallengeId): void {
     this.run = null;
+    this.current = null;
     this.engaged = true;
     this.hud.clear();
     this.host.openStage();
@@ -85,6 +93,7 @@ export class ChallengeController {
 
   leave(): void {
     this.run = null;
+    this.current = null;
     this.engaged = false;
     this.page.hide();
     this.hud.clear();
@@ -111,6 +120,7 @@ export class ChallengeController {
   private tell(id: ChallengeId): void {
     const c = challenge(id);
     if (!c.play) return;
+    this.current = c;
     this.page.hide();
     this.story.play(c.play.story, 'Go on', () => {
       this.store.sawStory(id);
@@ -121,6 +131,7 @@ export class ChallengeController {
   private brief(id: ChallengeId): void {
     const c = challenge(id);
     if (!c.play) return;
+    this.current = c;
     this.page.hide();
     this.hud.briefing(c, () => this.begin(id), () => this.openPage(id));
   }
@@ -129,6 +140,7 @@ export class ChallengeController {
     const info = challenge(id);
     const play = info.play;
     if (!play) return;
+    this.current = info;
     const rules = play.createRules(this.host.world);
     this.run = {
       info, play, rules, fails: 0, over: false,

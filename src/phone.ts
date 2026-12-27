@@ -90,6 +90,7 @@ export function phoneWords(text: string): string {
     .replace(/(?<=3C board,? and )press E/g, 'tap Secure train')
     .replace(/press E\b/gi, tap('Close doors'))
     .replace(/press H\b/gi, tap('Horn'))
+    .replace(/\bput the cursor on\b/gi, tap('on'))
     .replace(/The right screen shows the couplers\./, 'Drag the view up to see the couplers on the right screen.')
     .replace(/\s*\((?:[A-Z]|[0-9]|Esc)\)/g, '')
     .replace(/\bB([1-3])\b/g, 'Brake $1')

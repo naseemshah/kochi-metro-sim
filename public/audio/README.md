@@ -22,4 +22,4 @@ For legal compliance, this repo does **not** bundle copyrighted official KMRL re
 | `stations/<CODE>_next.mp3` | After leaving previous station (e.g. `stations/PNCU_next.mp3`) |
 | `stations/<CODE>_arrive.mp3` | Approaching station (e.g. `stations/EDAP_arrive.mp3`) |
 
-The horn recording is one short toot; `src/audio/hornStitch.ts` extends its steady note for as long as the horn is held. A different recording needs its own `STEADY_FROM` and `STEADY_TO` there. The guard's whistle is synthesized in `src/audio/railSignals.ts`. `horn.mp3`, `doors_open.mp3` and `doors_closing.mp3` are no longer played.
+The horn recording is one short toot; `src/audio/hornStitch.ts` extends its steady note for as long as the horn is held. A different recording needs its own `STEADY_FROM` and `STEADY_TO` there. The guard's whistle is synthesized in `src/audio/railSignals.ts`. The door messages are in English only.

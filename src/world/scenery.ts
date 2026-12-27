@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { STALL } from './teaStall';
 import { blueTrees } from './blueSites';
 import { noseStopS } from '../sim/berth';
 import * as THREE from 'three';
@@ -30,6 +31,7 @@ import type { NorthRoad } from './northRoad';
 import { INNER_LANE_M, LANE_GAP_M, createTrafficFlow } from './traffic';
 import type { PeriyarSystem } from './periyar';
 import { buildInfillBuildings } from './infillBuildings';
+import type { InfillBuilding } from './infillPlan';
 import { buildVegetation, type FoliageTextures } from './vegetation';
 import { isNight, isRain } from '../sim/weather';
 
@@ -57,10 +59,13 @@ export interface ScenerySystem {
   setKeepOut: (zone: { from: number; to: number } | null) => void;
   /** Whether the other trains are there at all. */
   setOtherTrains: (on: boolean) => void;
+  setWindowLight: (k: number) => void;
   dispose: () => void;
   aiTrains: AiTrain[];
   /** Materials that another line's surroundings share; `setWeather` here looks after them. */
   kit: SceneryKit;
+  /** Every house beside a stretch of the line, for things that go on them. */
+  houses: { mapped: (from: number, to: number) => UnifiedBuilding[]; infill: readonly InfillBuilding[] };
 }
 
 export interface SceneryKit {
@@ -569,7 +574,7 @@ export function buildScenery(
 
   // Water with animated scrolling normal map!
   const waterNormal = makeWaterNormalMap(256);
-  waterNormal.repeat.set(3, 3);
+  waterNormal.repeat.set(1.7, 1.7);
   const waterMat = new THREE.MeshPhysicalMaterial({
     color: 0x156572,
     normalMap: waterNormal,
@@ -580,6 +585,13 @@ export function buildScenery(
     clearcoat: 0.85,
     side: THREE.DoubleSide,
   });
+  // A second set of ripples, larger and turned, so that the pattern does not show
+  waterMat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace(
+      'mapN.xy *= normalScale;',
+      'mapN.xy = (mapN.xy + texture2D( normalMap, mat2( 0.8, -0.6, 0.6, 0.8 ) * vNormalMapUv * 0.31 + 0.37 ).xy * 2.0 - 1.0) * 0.6;\n\tmapN.xy *= normalScale;'
+    ));
+  };
 
   const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.52, metalness: 0.62 });
   const lampBulbMat = new THREE.MeshStandardMaterial({
@@ -613,7 +625,7 @@ export function buildScenery(
     sampleLandCover: landCover,
     isBlocked: footprints.isBlocked,
     cutGround: north?.periyar.cut,
-    median: { centreOffset: -1.85, halfWidth: 1.5, topY: 0.32, isClear: clearOfPier },
+    median: { centreOffset: -1.85, halfWidth: 1.5, topY: 0.32, isClear: (s) => clearOfPier(s) && Math.abs(s - STALL.s) > 5 },
     fixed: blueTrees(spline),
   });
   group.add(vegetation.group);
@@ -1028,7 +1040,16 @@ export function buildScenery(
     }
   }
 
+  let windowLight = 1;
+  let weatherNow: WeatherMode = 'day';
+  /** 1 as usual; less for a night when people sit by lamps instead. */
+  function setWindowLight(k: number): void {
+    windowLight = k;
+    setWeather(weatherNow);
+  }
+
   function setWeather(mode: WeatherMode): void {
+    weatherNow = mode;
     infill.setWeather(mode);
     vegetation.setWeather(mode);
     const night = isNight(mode);
@@ -1036,7 +1057,7 @@ export function buildScenery(
     lampBulbMat.emissiveIntensity = night ? 3.8 : wet ? 2.2 : 0.18;
     bldgWallMats.forEach((m) => {
       if (night || wet) m.emissive.setHex(0xffffff);
-      m.emissiveIntensity = night ? 0.72 : wet ? 0.3 : 0;
+      m.emissiveIntensity = (night ? 0.72 : wet ? 0.3 : 0) * windowLight;
     });
     mainRoadMat.roughness = wet ? 0.24 : night ? 0.56 : 1.0;
     mainRoadMat.metalness = wet ? 0.26 : night ? 0.12 : 0.05;
@@ -1089,5 +1110,9 @@ export function buildScenery(
     props: { tank: { geo: tankGeo, mat: tankMat }, penthouse: { geo: penthouseGeo, mat: penthouseMat }, ac: { geo: acGeo, mat: acMat } },
     foliage: vegetation.textures,
   };
-  return { group, update, setWeather, setChunkRadius, setKeepOut, setOtherTrains, dispose, aiTrains, kit };
+  const houses = {
+    mapped: (from: number, to: number): UnifiedBuilding[] => [...bldgByChunk.values()].flat().filter((b) => b.sApprox >= from && b.sApprox < to),
+    infill: infill.buildings,
+  };
+  return { group, update, setWeather, setChunkRadius, setKeepOut, setOtherTrains, setWindowLight, dispose, aiTrains, kit, houses };
 }

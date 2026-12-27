@@ -16,6 +16,7 @@ import { buildJlnStadium, JLN_STADIUM_ZONE, stadiumGround } from './jlnStadium';
 import { setPieceZones } from './streetscape';
 import { JETTY_CLEAR, buildVyttilaJetty, type JettySystem } from './vyttilaJetty';
 import { buildVyttilaFlyover, flyoverZones } from './vyttilaFlyover';
+import { GeoBatch, at } from './geoKit';
 import type { TrackSpline } from '../sim/spline';
 import { isNight, isRain } from '../sim/weather';
 
@@ -746,7 +747,19 @@ export function buildCorridorLandmarks(
     rs.position.set(-6.2, poseY - 0.6, 0);
     rs.rotation.y = -Math.PI / 2;
     // Parallel steel truss suburban railway bridge beside the metro viaduct
-    const rTruss = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.8, 5.2, 92)), steelMat);
+    const truss = new GeoBatch();
+    const PANEL = 92 / 12;
+    const pt = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    for (const x of [-3.3, 3.3]) {
+      for (const y of [-2.5, 2.5]) truss.box('steel', 0.42, 0.42, 92, at(x, y, 0));
+      for (let i = 0; i <= 12; i++) {
+        const z = -46 + i * PANEL;
+        truss.box('steel', 0.3, 5, 0.3, at(x, 0, z));
+        if (i < 12) truss.beam('steel', pt(x, i < 6 ? 2.5 : -2.5, z), pt(x, i < 6 ? -2.5 : 2.5, z + PANEL), 0.24, 0.24);
+      }
+    }
+    for (let i = 0; i <= 12; i++) truss.box('steel', 6.6, 0.26, 0.26, at(0, 2.5, -46 + i * PANEL));
+    const rTruss = new THREE.Mesh(trackGeo(truss.geometries().get('steel')!), steelMat);
     rTruss.position.set(36, 4.2, 0);
     const rDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.6, 1.1, 96)), concreteDarkMat);
     rDeck.position.set(36, 1.6, 0);

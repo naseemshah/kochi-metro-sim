@@ -3,6 +3,7 @@
 // Leads from the challenges page through story, briefing, run and result, and keeps the checkpoints.
 // The game itself is reached only through `ChallengeHost`.
 import type { StationData, WeatherMode } from '../types';
+import { AlbumCard } from '../ui/albumCard';
 import { ChallengeHud } from '../ui/challengeHud';
 import { ChallengesPage } from '../ui/challengesPage';
 import { ResultCard } from '../ui/resultCard';
@@ -31,6 +32,8 @@ export interface ChallengeHost {
   /** Back to the player's own weather. */
   restoreWeather: () => void;
   backToLaunch: () => void;
+  /** Pictures taken on this run, as addresses of images. */
+  pictures: () => readonly string[];
 }
 
 interface Run {
@@ -49,6 +52,7 @@ export class ChallengeController {
   private readonly story: StoryPlayer;
   private readonly hud: ChallengeHud;
   private readonly resultCard: ResultCard;
+  private readonly album: AlbumCard;
   private run: Run | null = null;
   /** The challenge being told, explained or played. */
   private current: ChallengeInfo | null = null;
@@ -65,6 +69,7 @@ export class ChallengeController {
     this.story = new StoryPlayer(container, (shot) => host.stageShot(shot));
     this.hud = new ChallengeHud(container);
     this.resultCard = new ResultCard(container);
+    this.album = new AlbumCard(container);
   }
 
   /** A run is being driven. */
@@ -75,6 +80,21 @@ export class ChallengeController {
   /** The challenge has the line to itself. */
   get alone(): boolean {
     return !!this.current?.play?.setup?.alone;
+  }
+
+  /** The run is seen from the driver's seat only. */
+  get cabOnly(): boolean {
+    return this.playing && !!this.run!.play.setup?.cabOnly;
+  }
+
+  /** The speed the driver keeps when the player leaves the train to them; null where there is no driver. */
+  get autoKmh(): number | null {
+    return (this.playing && this.run!.play.setup?.autoKmh) || null;
+  }
+
+  /** The challenge being told, explained or played. */
+  get showing(): ChallengeId | null {
+    return this.current?.id ?? null;
   }
 
   get rules(): ChallengeRules | null {
@@ -103,7 +123,17 @@ export class ChallengeController {
 
   /** From the menu during a run, back to the page. */
   quit(): void {
-    this.openPage(this.run?.info.id);
+    const r = this.run;
+    if (r && !r.info.medals && !r.over) {
+      // Leaving early is fine, and the pictures are kept
+      this.store.sawRide(r.info.id);
+      if (this.host.pictures().length) {
+        r.over = true;
+        this.host.freeze();
+        return this.showAlbum(r);
+      }
+    }
+    this.openPage(r?.info.id);
   }
 
   restart(): void {
@@ -269,15 +299,32 @@ export class ChallengeController {
     this.fromCheckpoint();
   }
 
+  private onwards(id: ChallengeId): (() => void) | null {
+    const next = nextChallenge(id);
+    return next ? () => (this.store.get(next.id).storySeen ? this.brief(next.id) : this.tell(next.id)) : null;
+  }
+
+  private showAlbum({ info }: Run): void {
+    this.hud.clear();
+    this.album.show(info.name, this.host.pictures(), {
+      again: () => this.begin(info.id),
+      next: this.onwards(info.id),
+      back: () => this.openPage(info.id),
+    });
+  }
+
   private finish(r: Run): void {
     const { info, play } = r;
+    if (!info.medals) {
+      this.store.sawRide(info.id);
+      return this.showAlbum(r);
+    }
     const result = r.rules.result();
     const news = this.store.finish(info.id, result);
     const show = (): void => {
-      const next = nextChallenge(info.id);
       this.resultCard.show(info, result, news, {
         retry: () => this.begin(info.id),
-        next: next ? () => (this.store.get(next.id).storySeen ? this.brief(next.id) : this.tell(next.id)) : null,
+        next: this.onwards(info.id),
         back: () => this.openPage(info.id),
       });
     };

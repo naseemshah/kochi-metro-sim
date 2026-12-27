@@ -23,7 +23,7 @@ import {
   toggleDirection,
   type PhysicsState,
 } from './sim/physics';
-import { CbtcController } from './sim/cbtc';
+import { CbtcController, type CbtcStatus } from './sim/cbtc';
 import { AtoController } from './sim/ato';
 import { buildRunSummary, scoreMissedStop, scoreStationStop } from './sim/scoring';
 import { createSceneRig } from './world/scene';
@@ -34,7 +34,9 @@ import { buildMuttomDepot } from './world/depot';
 import { buildCorridorLandmarks } from './world/landmarks';
 import { buildRescueScene, type RescueScene } from './world/rescueScene';
 import { FAILED_AT, buildRescueTrack } from './sim/rescueTrack';
+import { buildTeaStall, type TeaStall } from './world/teaStall';
 import { buildFirstTrainScene, type FirstTrainScene } from './world/firstTrainScene';
+import { VIEWS, buildDiwaliScene, type DiwaliScene, type DiwaliView } from './world/diwaliScene';
 import { buildStreetscape } from './world/streetscape';
 import { createMetroTrainKit } from './world/metroTrain';
 import { buildTrain } from './world/train';
@@ -43,6 +45,7 @@ import { buildRailway, loadRailwayData } from './world/railway';
 import { loadGeoLayers } from './world/geoLayers';
 import { fetchKochiLiveWeather, type LiveWeatherInfo } from './world/weatherApi';
 import { SoundEngine } from './audio/soundEngine';
+import { createFireworkSound } from './audio/fireworkSound';
 import type { AnnouncementLangMode } from './audio/announcements';
 import { CabControls } from './ui/cabControls';
 import { HudController, type HudCallbacks, type HudUpdateData } from './ui/hud';
@@ -50,6 +53,7 @@ import { TouchControls } from './ui/touchControls';
 import { PHONE, PhoneStage, viewPoint, viewSize } from './phone';
 import { buildNorthRoad, loadNorthData } from './world/northRoad';
 import { buildPeriyar } from './world/periyar';
+import { kaniyampuzha } from './world/kaniyampuzha';
 import { LaunchOverlay } from './ui/launchOverlay';
 import { SettingsDrawer } from './ui/settingsDrawer';
 import { MapModal } from './ui/mapModal';
@@ -64,9 +68,12 @@ import { blueDistance } from './world/pinkPlan';
 import { PINK_FLYOVER_C } from './world/pinkRoad';
 import { BLADE_M } from './world/switchPoints';
 import { ChallengeController } from './challenges/controller';
+import { DIWALI } from './challenges/rules/diwali';
 import { FirstTrainRules } from './challenges/rules/firsttrain';
+import { TeaRules } from './challenges/rules/tea';
 import type { RulesContext, StoryShot } from './challenges/types';
 import { reducedMotion } from './ui/challengeKit';
+import { DiwaliBar } from './ui/diwaliBar';
 import { challengesTab, medalNote } from './ui/challengesTab';
 import { YardInterlocking, buildYardRoute, smooth01 } from './sim/yardRoute';
 import { buildYardExit, muttomCrossover } from './sim/yardExit';
@@ -97,6 +104,7 @@ const LINKED_TRIPS: Record<string, TripPick> = {
   pink: { from: 'JLSD', to: 'INFO' },
   pinkReturn: { from: 'INFO', to: 'JLSD' },
 };
+const FRESH_TEA = { tea: 100, along: 0, across: 0, spilling: false, heat: 1 };
 const FIRST_TRIP: TripPick = { from: 'ALVA', to: 'KLMT' };
 
 const DEFAULT_GRAPHICS: GraphicsSettings = {
@@ -193,6 +201,13 @@ async function bootstrap(): Promise<void> {
   let director: ((camera: THREE.PerspectiveCamera, dt: number) => void) | null = null;
   /** A story shot from the driver's seat. */
   let stageCab = false;
+  /** Speed of the train in a story shot. */
+  let stageMs = 0;
+  /** Diwali Sky: its world, made when first needed, and where the ride is watched from. */
+  let diwali: DiwaliScene | null = null;
+  let diwaliView: DiwaliView | null = null;
+  /** The story shows the glass of tea on the desk. */
+  let stageTea = false;
 
   // Active station list (Demo = Aluva -> Kalamassery Town, 6 stations; Full = all 25 stations)
   let activeStations: StationData[] = trip.stations;
@@ -237,6 +252,7 @@ async function bootstrap(): Promise<void> {
 
   // 3D World
   const rig = createSceneRig(canvas);
+  osmData?.waters.push(kaniyampuzha(forwardSpline));
   // The highway past Aluva and the river it crosses
   const northRoad = northData ? buildNorthRoad(forwardSpline, northData) : null;
   const periyar = northRoad ? buildPeriyar(northRoad, forwardSpline, osmData) : null;
@@ -338,6 +354,7 @@ async function bootstrap(): Promise<void> {
       : Math.max(2, Math.min(4, Math.round((currentGraphics.detailPct / 100) * 3)));
     scenery.setChunkRadius(effChunkRadius);
     pinkScenery.setChunkRadius(effChunkRadius);
+    diwali?.setQuality(currentGraphics);
     savePrefs();
   }
   applyGraphicsAll(currentGraphics);
@@ -569,7 +586,16 @@ async function bootstrap(): Promise<void> {
     return null;
   }
 
+  /** Says so when a challenge is seen from the driver's seat only. */
+  function cabOnly(): boolean {
+    if (!challenges.cabOnly) return false;
+    challenges.say('This challenge is played from the cab.');
+    return true;
+  }
+
   function cycleCamera(): void {
+    if (cabOnly()) return;
+    if (diwaliView) return setDiwaliView(VIEWS[(VIEWS.indexOf(diwaliView) + 1) % VIEWS.length]);
     const order: CameraMode[] = ['cab', 'chase', 'trackside'];
     cameraMode = order[(order.indexOf(cameraMode) + 1) % order.length];
     settings.syncState(currentWeather, cameraMode, currentTrainset);
@@ -653,16 +679,24 @@ async function bootstrap(): Promise<void> {
     }
   }
 
+  /** The driver of a challenge keeps to its own speed, below what the signals allow. */
+  function driverCbtc(c: CbtcStatus): CbtcStatus {
+    const kmh = challenges.autoKmh;
+    // The autopilot stays 3.2 km/h under what it is given
+    return kmh ? { ...c, permittedSpeedKmh: Math.min(c.permittedSpeedKmh, kmh + 3.2) } : c;
+  }
+
   /** The run as the rules of a challenge see it. */
   function rulesContext(): RulesContext {
     return {
       sim, stations: activeStations, targetIdx: targetStationIdx,
       called: scoredStationIndices.has(targetStationIdx), waiting: awaitingSignalGreen, protecting,
+      bendM: activeSpline.bendAt(sim.s),
     };
   }
 
   function toggleAto(): void {
-    if (challenges.playing) return challenges.say('No autopilot in challenges.');
+    if (challenges.playing && !challenges.autoKmh) return challenges.say('No autopilot in challenges.');
     currentMode = currentMode === 'ato' ? 'drive' : 'ato';
     if (currentMode === 'ato') ato.reset();
     else manualNotch = sim.notch;
@@ -792,11 +826,14 @@ async function bootstrap(): Promise<void> {
     syncPhoneStage();
     director = null;
     stageCab = false;
+    stageTea = false;
     challengeEmpty = false;
     challengeBrakeFactor = undefined;
     shotSightM = null;
     rig.setDawnSight(null);
     landmarks.jetty.reset();
+    stageMs = 0;
+    endDiwali();
     launch.setTabNote('challenges', medalNote(challenges.store.medalCount()));
     trip = trips.standard('demo');
     activeSpline = trip.spline;
@@ -821,6 +858,8 @@ async function bootstrap(): Promise<void> {
       applyWeatherAll(w);
     },
     onChangeCamera: (c) => {
+      if (c !== 'cab' && cabOnly()) return settings.syncState(currentWeather, cameraMode, currentTrainset);
+      if (diwaliView) return setDiwaliView(c === 'cab' ? 'cab' : c === 'chase' ? 'roof' : 'drone');
       cameraMode = c;
       settings.syncState(currentWeather, cameraMode, currentTrainset);
     },
@@ -889,7 +928,7 @@ async function bootstrap(): Promise<void> {
       rig.resize();
       touch.resize(...viewSize());
     }
-    touch.setVisible(!inLaunch && (!challenges.engaged || challenges.playing));
+    touch.setVisible(!inLaunch && (!challenges.engaged || challenges.playing) && (!diwaliView || diwaliView === 'cab'));
     touch.setTurned(phoneStage.turned);
   }
 
@@ -933,6 +972,7 @@ async function bootstrap(): Promise<void> {
     inLaunch = true;
     runFinished = false;
     stageCab = false;
+    stageTea = false;
     challengeEmpty = false;
     challengeBrakeFactor = undefined;
     shotSightM = null;
@@ -974,8 +1014,15 @@ async function bootstrap(): Promise<void> {
     cameraMode = shot.cab ? 'cab' : 'chase';
     if (shot.cue === 'ferry-leaves') landmarks.jetty.depart();
     else landmarks.jetty.reset();
+    stageTea = shot.cue === 'tea-glass';
+    if (shot.cue === 'tea-stall') teaStallWorld();
+    stageMs = shot.trainMs ?? 0;
+    if (shot.cue === 'lamp-balcony') {
+      diwaliWorld().begin();
+      diwaliWorld().story(true);
+    } else endDiwali();
     if (shot.cab) {
-      director = null;
+      director = stageTea ? towardsTheTea(shot.sec) : null;
       return;
     }
     const [from, to, look, lookTo] = [shot.from, shot.to, shot.look, shot.lookTo ?? shot.look].map(spotAt);
@@ -994,12 +1041,45 @@ async function bootstrap(): Promise<void> {
     };
   }
 
+  /** From the driver's eyes in to the glass on the desk. */
+  function towardsTheTea(sec: number): (camera: THREE.PerspectiveCamera, dt: number) => void {
+    const still = reducedMotion();
+    const glass = new THREE.Vector3();
+    const near = new THREE.Vector3();
+    const from = new THREE.Quaternion();
+    let t = 0;
+    return (camera, dt) => {
+      t += dt;
+      placeInCab(camera);
+      const k = still ? 1 : smooth01(Math.min(1, t / sec));
+      train3d.cab.teaAt(glass);
+      glass.y += 0.06;
+      near.copy(camera.position).lerp(glass, 0.52);
+      near.y += 0.02;
+      from.copy(camera.quaternion);
+      camera.position.lerp(near, k);
+      camera.lookAt(glass);
+      camera.quaternion.slerpQuaternions(from, camera.quaternion.clone(), Math.min(1, k * 1.6));
+    };
+  }
+
+  let teaStall: TeaStall | null = null;
+  function teaStallWorld(): TeaStall {
+    if (!teaStall) {
+      teaStall = buildTeaStall(forwardSpline, stations3d.riders());
+      rig.scene.add(teaStall.group);
+    }
+    return teaStall;
+  }
+
   /** A challenge run takes over from its screens: the cab, the panels and the driving. */
   function openRun(): void {
     phoneStage?.enter();
     touch?.closeMenu();
     director = null;
     stageCab = false;
+    stageTea = false;
+    stageMs = 0;
     shotSightM = null;
     landmarks.jetty.reset();
     inLaunch = false;
@@ -1010,6 +1090,109 @@ async function bootstrap(): Promise<void> {
     cameraMode = 'cab';
     syncPhoneStage();
   }
+
+  const bangs = createFireworkSound(() => sound.mixer);
+  let bangsSoft = false;
+  /** The six newest pictures of a ride, as addresses of images. */
+  let pictures: string[] = [];
+  let wantsPicture = false;
+  /** Where the ride was watched from before the player took the lever. */
+  let viewBefore: DiwaliView = 'window';
+  let wasAuto = true;
+  let roseForFinale = false;
+
+  function diwaliWorld(): DiwaliScene {
+    if (!diwali) {
+      diwali = buildDiwaliScene({
+        rig, spline: forwardSpline, stations: allStations, houses: scenery.houses, jetty: landmarks.jetty, river: scenery.kit.water,
+        people: stations3d.riders(), coaches: train3d.coaches, sound: bangs, reducedMotion,
+        dimLights: (windows, coachLights) => {
+          scenery.setWindowLight(windows);
+          trainKit.setCabinLight(coachLights);
+        },
+      });
+      diwali.setQuality(currentGraphics);
+    }
+    return diwali;
+  }
+
+  function setDiwaliView(view: DiwaliView): void {
+    diwaliView = view;
+    cameraMode = view === 'cab' ? 'cab' : 'chase';
+    hud.setVisible(view === 'cab');
+    settings.syncState(currentWeather, cameraMode, currentTrainset);
+  }
+
+  function beginDiwali(): void {
+    const w = diwaliWorld();
+    w.story(false);
+    w.begin();
+    pictures.forEach((p) => URL.revokeObjectURL(p));
+    pictures = [];
+    wantsPicture = false;
+    currentMode = 'ato';
+    ato.reset();
+    wasAuto = true;
+    roseForFinale = false;
+    viewBefore = 'window';
+    setDiwaliView('window');
+  }
+
+  function endDiwali(): void {
+    diwali?.end();
+    diwaliView = null;
+  }
+
+  function takePicture(): void {
+    if (!diwaliView || !challenges.playing) return;
+    wantsPicture = true;
+    sound.unlock();
+    diwaliBar.blink();
+  }
+
+  /** Straight after the frame is drawn, while the canvas still holds it. */
+  function keepPicture(): void {
+    wantsPicture = false;
+    const [w, h] = [canvas.width, canvas.height];
+    const wide = Math.min(w, (h * 16) / 9);
+    const tall = (wide * 9) / 16;
+    const out = document.createElement('canvas');
+    out.width = Math.min(1600, Math.round(wide));
+    out.height = Math.round((out.width * 9) / 16);
+    out.getContext('2d')!.drawImage(canvas, (w - wide) / 2, (h - tall) / 2, wide, tall, 0, 0, out.width, out.height);
+    const ride = pictures;
+    out.toBlob((blob) => {
+      if (!blob || ride !== pictures) return;
+      pictures.push(URL.createObjectURL(blob));
+      if (pictures.length > DIWALI.pictures) URL.revokeObjectURL(pictures.shift()!);
+    }, 'image/jpeg', 0.9);
+  }
+
+  function launchOwn(x: number, y: number): void {
+    if (!diwali || !diwaliView || !challenges.playing) return;
+    sound.unlock();
+    diwali.launch(x, y);
+  }
+
+  const diwaliBar = new DiwaliBar(uiRoot, canvas, {
+    view: () => cycleCamera(),
+    photo: () => takePicture(),
+    driver: () => {
+      sound.unlock();
+      toggleAto();
+    },
+    sound: () => {
+      sound.unlock();
+      bangsSoft = !bangsSoft;
+      bangs.setSoft(bangsSoft);
+    },
+    leave: () => challenges.quit(),
+    drag: (dx, dy) => {
+      // Half a turn across the screen; in the cab the driver's own head does this
+      if (diwaliView && diwaliView !== 'cab') diwali?.look((dx / viewSize()[0]) * 2.4, (dy / viewSize()[1]) * 1.5);
+    },
+    tap: launchOwn,
+  });
 
   /** The failed train and its surroundings, made when a rescue first needs them. */
   let rescueScene: RescueScene | null = null;
@@ -1082,6 +1265,8 @@ async function bootstrap(): Promise<void> {
       challengeEmpty = Boolean(setup.empty);
       challengeBrakeFactor = setup.brakeFactor;
       openRun();
+      if (setup.autoKmh) beginDiwali();
+      else endDiwali();
       beginTrip({ trip: next, s: next.stations[startIdx].s, targetIdx: doorsOpen ? startIdx : startIdx + 1 });
       if (doorsOpen) {
         sim.doorsOpen = true;
@@ -1095,6 +1280,7 @@ async function bootstrap(): Promise<void> {
       challengeEmpty = false;
       challengeBrakeFactor = undefined;
       openRun();
+      endDiwali();
       beginTrip(part);
       if (part.waits) {
         clockFromGreen = true;
@@ -1127,6 +1313,7 @@ async function bootstrap(): Promise<void> {
       if (ownWeather !== currentWeather) showWeather(ownWeather);
     },
     backToLaunch: () => backToLaunch(),
+    pictures: () => pictures,
   });
   launch.addTab(challengesTab(challenges.store.medalCount(), () => challenges.openPage()));
 
@@ -1242,6 +1429,12 @@ async function bootstrap(): Promise<void> {
         break;
       case 'KeyA':
         toggleAto();
+        break;
+      case 'KeyP':
+        if (!e.repeat) takePicture();
+        break;
+      case 'KeyF':
+        if (!e.repeat) launchOwn(0, diwaliView === 'cab' ? 0.45 : 0.25);
         break;
       case 'Digit1':
         chooseLine('blue');
@@ -1425,6 +1618,24 @@ async function bootstrap(): Promise<void> {
 
     const simDt = isPaused ? 0 : frameDt;
     elapsedRenderSec += simDt;
+    if (inLaunch && stageMs) {
+      sim.s = prevSimS = sim.s + stageMs * Math.min(0.1, simDt);
+      sim.speedMs = stageMs;
+    }
+    if (diwaliView && challenges.playing) {
+      // Whoever takes the lever wants to see the track; giving it back brings the window back
+      const auto = currentMode === 'ato';
+      if (wasAuto && !auto) {
+        if (diwaliView !== 'cab') viewBefore = diwaliView;
+        setDiwaliView('cab');
+      } else if (!wasAuto && auto) setDiwaliView(viewBefore);
+      wasAuto = auto;
+      // The platform wall would hide the end of the show from the window
+      if (!roseForFinale && currentMode === 'ato' && activeStations[activeStations.length - 1].s - sim.s < 95) {
+        roseForFinale = true;
+        if (diwaliView === 'window') setDiwaliView('drone');
+      }
+    }
 
     const targetSt = activeStations[targetStationIdx] ?? activeStations[activeStations.length - 1];
     const isFinalSt = targetStationIdx >= activeStations.length - 1;
@@ -1447,7 +1658,7 @@ async function bootstrap(): Promise<void> {
           const atoOut = ato.update(
             FIXED_DT,
             sim,
-            latestCbtc,
+            driverCbtc(latestCbtc),
             st.index,
             st.s,
             getDwellSec(),
@@ -1715,6 +1926,10 @@ async function bootstrap(): Promise<void> {
     );
     cabControls.update(frameDt);
     train3d.update(trainUpdatePayload, activeSpline);
+    // After a run the story shows the glass as it was brought
+    const tea = inLaunch && !stageTea ? null : challenges.rules instanceof TeaRules ? challenges.rules.glass : stageTea ? FRESH_TEA : null;
+    train3d.cab.setTea(tea, Math.min(0.1, simDt));
+    if (teaStall) teaStall.update(worldS, elapsedRenderSec);
 
     scenery.setOtherTrains(!challenges.alone);
     scenery.update(worldS, simDt, elapsedRenderSec, trip.north);
@@ -1735,6 +1950,8 @@ async function bootstrap(): Promise<void> {
         midPose.z - Math.cos(orbitAngle) * dist * 0.85
       );
       rig.camera.lookAt(midPose.x, midPose.y + 2.5, midPose.z + 6);
+    } else if (diwali && diwaliView && diwaliView !== 'cab') {
+      diwali.placeCamera(diwaliView, Math.min(0.1, frameDt));
     } else {
       rig.updateCamera(cameraMode, frameDt, leadPose, midPose, sim.speedMs, placeInCab, Boolean(trip.tow));
     }
@@ -1752,13 +1969,24 @@ async function bootstrap(): Promise<void> {
         : yardSignals.yard,
       exit: trip.scope === 'yardOut' && !inLaunch ? { s: renderS, interlocking: yardSignals.yardOut } : null,
     });
+    // Behind the album the sky goes on
+    diwali?.update(Math.min(0.1, simDt), frameDt * 1000, worldS, diwaliView, !!diwaliView && challenges.playing);
+    diwaliBar.setVisible(!!diwaliView && challenges.playing && !isPaused);
+    if (diwaliView) {
+      diwaliBar.update({
+        view: { window: 'Window seat', cab: 'Front', roof: 'Roof level', drone: 'From the air' }[diwaliView],
+        auto: currentMode === 'ato', soft: bangsSoft, pictures: pictures.length, place: diwali?.moment?.name ?? '', driving: diwaliView === 'cab',
+      });
+    }
     rig.updateEnvironment(frameDt, rig.camera.position, elapsedRenderSec);
     // Render real live 3D platform CCTV feed into the right cab screen when at a station!
     // A phone driver looks above the desk, and only sees the screens after dragging the view
     if (!inLaunch && !(PHONE && cabControls.look.pitch > -0.05)) {
       train3d.renderLiveCctv(rig.renderer, rig.scene, trainUpdatePayload, activeSpline);
     }
-    rig.draw();
+    if (diwali) diwali.draw();
+    else rig.draw();
+    if (wantsPicture) keepPicture();
 
     sound.update(
       sim.speedMs,
@@ -1844,6 +2072,7 @@ async function bootstrap(): Promise<void> {
     (window as unknown as Record<string, unknown>).__km = {
       rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkScenery, pinkLine, chooseLine, changeTrack, challenges, landmarks, sound, hud, THREE, forwardSpline, allStations,
       get sim() { return sim; },
+      get diwali() { return diwali; }, setDiwaliView, takePicture, launchOwn, get pictures() { return pictures; },
       trips, startTrip, applyWeatherAll, backToLaunch, launch,
       get trip() { return { ...trip, targetStationIdx, stationScores, awaitingSignalGreen }; },
       setNotch: (n: Notch) => { currentMode = 'drive'; manualNotch = n; },

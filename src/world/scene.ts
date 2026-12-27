@@ -14,6 +14,14 @@ export interface GroundCorridor {
   patch: (bounds: GeoMeta['bounds']) => THREE.BufferGeometry;
 }
 
+/** A burst in the sky as a light on the city. */
+export interface BurstLight {
+  at: THREE.Vector3;
+  colour: THREE.Color;
+  /** 0 to about 1. */
+  power: number;
+}
+
 export interface SceneRig {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
@@ -25,6 +33,10 @@ export interface SceneRig {
   applyLiveWeather: (info: LiveWeatherInfo) => void;
   /** Dawn visibility override for First Train Out (120..300 m), or null to restore weather. */
   setDawnSight: (sightM: number | null) => void;
+  /** The darkest night of the month: no moon, and the two main lights are free for fireworks. */
+  setNewMoon: (on: boolean) => void;
+  /** Points those two lights at the brightest bursts. Only while there is no moon. */
+  lightFromBursts: (bursts: readonly [BurstLight, BurstLight]) => void;
   applyGraphics: (g: GraphicsSettings) => void;
   attachTerrain: (geo: LoadedGeoLayers, spline: TrackSpline, cut?: (material: THREE.Material) => void, corridor?: GroundCorridor) => void;
   updateEnvironment: (dt: number, focusPos: THREE.Vector3, elapsedSec: number) => void;
@@ -117,6 +129,9 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     uZenithTint: { value: new THREE.Color('#1f61a8') },
     uWindVec: { value: new THREE.Vector2(0.012, 0.006) },
     uRainAmt: { value: 0.0 },
+    uMoon: { value: 1.0 },
+    uBurstDir: { value: new THREE.Vector3(0, 1, 0) },
+    uBurst: { value: new THREE.Color(0, 0, 0) },
   };
   const skyGeo = new THREE.SphereGeometry(5200, 40, 24);
   const skyMat = new THREE.ShaderMaterial({
@@ -147,6 +162,9 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       uniform vec3 uZenithTint;
       uniform vec2 uWindVec;
       uniform float uRainAmt;
+      uniform float uMoon;
+      uniform vec3 uBurstDir;
+      uniform vec3 uBurst;
       varying vec3 vDir;
 
       // Compact hash & 4-octave smooth fBM for realistic tropical cumulus / monsoon stratus!
@@ -213,7 +231,9 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
         float moonDot = max(dot(dir, normalize(vec3(-0.38, 0.44, -0.45))), 0.0);
         float moonDisc = smoothstep(0.9986, 0.9993, moonDot);
         float moonHalo = pow(moonDot, 16.0) * 0.22;
-        nightCol += cityGlow + vec3(0.75, 0.86, 1.0) * (moonDisc * 1.6 + moonHalo) * (1.0 - uRainAmt * 0.9);
+        nightCol += cityGlow + vec3(0.75, 0.86, 1.0) * (moonDisc * 1.6 + moonHalo) * (1.0 - uRainAmt * 0.9) * uMoon;
+        // Haze lit up round a burst
+        nightCol += uBurst * (pow(max(dot(dir, uBurstDir), 0.0), 7.0) * 0.16 + airmass * 0.03);
 
         vec3 skyCol = mix(scat, nightCol, uNightAmt);
 
@@ -234,7 +254,8 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
           vec3 cloudShade = mix(vec3(0.56, 0.65, 0.72), vec3(0.08, 0.11, 0.16), uNightAmt);
           cloudBright = mix(cloudBright, vec3(0.54, 0.62, 0.67), uCloudDark);
           cloudShade = mix(cloudShade, vec3(0.24, 0.31, 0.35), uCloudDark);
-          vec3 cloudCol = mix(cloudShade, cloudBright, litEdge);
+          vec3 cloudCol = mix(cloudShade, cloudBright, litEdge) * mix(0.55, 1.0, max(uMoon, 1.0 - uNightAmt));
+          cloudCol += uBurst * pow(max(dot(dir, uBurstDir), 0.0), 4.0) * 0.3 * litEdge;
           cloudCol += vec3(1.0, 0.88, 0.68) * pow(max(cosTheta, 0.0), 8.0) * 0.28 * (1.0 - uNightAmt) * (1.0 - uCloudDark * 0.7);
           skyCol = mix(skyCol, cloudCol, density * (0.78 + uCloudDark * 0.18));
         }
@@ -349,6 +370,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   scene.add(rainMesh);
 
   let weather: WeatherMode = 'day';
+  let newMoon = false;
   let currentCamMode: CameraMode = 'chase';
   let lightningTimer = 9;
   let windVec = new THREE.Vector2(4.2, -2.2);
@@ -504,6 +526,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       renderer.toneMappingExposure = 1.04;
       rebuildEnvMap('#334750', '#6d858c', '#24332c', '#d0e2e6', sDir);
     }
+    if (newMoon) dimForNewMoon();
   }
 
   let currentDetailScale = 1.0;
@@ -633,6 +656,57 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     renderer.toneMappingExposure = 1.12 - 0.06 * t;
   }
 
+  /** Where the main light comes from while there is no moon. */
+  const burstFrom = new THREE.Vector3(-60, 90, -55);
+
+  function dimForNewMoon(): void {
+    skyUniforms.uCloudCover.value = 0.2;
+    hemiLight.intensity = 0.62;
+    sunLight.intensity = 0;
+    // Its usual teal would draw a streak on water, from nowhere
+    fillLight.intensity = 0;
+    rebuildEnvMap('#07121f', '#17303f', '#0b1216', '#1b2d3c', skyUniforms.uSunDir.value);
+  }
+
+  function setNewMoon(on: boolean): void {
+    if (on === newMoon) return;
+    newMoon = on;
+    skyUniforms.uMoon.value = on ? 0 : 1;
+    skyUniforms.uBurst.value.setRGB(0, 0, 0);
+    renderer.shadowMap.autoUpdate = true;
+    if (!on) {
+      fillLight.position.set(-40, 25, 40);
+      fillLight.color.set('#1e7e86');
+    }
+    applyWeather(weather);
+  }
+
+  const toBurst = new THREE.Vector3();
+  function lightFromBursts([first, second]: readonly [BurstLight, BurstLight]): void {
+    if (!newMoon) return;
+    const glow = skyUniforms.uBurst.value;
+    glow.setRGB(0, 0, 0);
+    sunLight.intensity = first.power * 1.9;
+    // Nothing to cast shadows with between bursts
+    renderer.shadowMap.autoUpdate = first.power > 0.02;
+    if (first.power > 0) {
+      sunLight.color.copy(first.colour);
+      toBurst.copy(first.at).sub(camera.position).normalize();
+      skyUniforms.uBurstDir.value.copy(toBurst);
+      // The light must stand above the ground for its shadow map
+      toBurst.y = Math.max(toBurst.y, 0.25);
+      burstFrom.copy(toBurst.normalize()).multiplyScalar(140);
+      glow.copy(first.colour).multiplyScalar(first.power);
+    }
+    // This one casts no shadows and would shine through roofs
+    fillLight.intensity = second.power * 0.7;
+    if (second.power > 0) {
+      fillLight.color.copy(second.colour);
+      fillLight.position.copy(second.at).sub(camera.position).normalize().multiplyScalar(60);
+    }
+    hemiLight.intensity = 0.62 + (first.power + second.power) * 0.32;
+  }
+
   function applyLiveWeather(info: LiveWeatherInfo): void {
     applyWeather(info.suggestedMode);
     skyUniforms.uCloudCover.value = Math.max(0.18, Math.min(0.95, info.cloudCoverPct / 100));
@@ -675,9 +749,9 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     skyDome.position.copy(focusPos);
     stars.position.copy(focusPos);
 
-    const sunOffsetX = isNight(weather) ? -60 : 88;
-    const sunOffsetY = isNight(weather) ? 90 : 122;
-    const sunOffsetZ = isNight(weather) ? -55 : -68;
+    const sunOffsetX = newMoon ? burstFrom.x : isNight(weather) ? -60 : 88;
+    const sunOffsetY = newMoon ? burstFrom.y : isNight(weather) ? 90 : 122;
+    const sunOffsetZ = newMoon ? burstFrom.z : isNight(weather) ? -55 : -68;
     // Move the shadow map in whole texels, or every shadow edge crawls while the camera moves
     sunBack.set(sunOffsetX, sunOffsetY, sunOffsetZ).normalize();
     sunRight.crossVectors(UP, sunBack).normalize();
@@ -839,6 +913,8 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     applyWeather,
     applyLiveWeather,
     setDawnSight,
+    setNewMoon,
+    lightFromBursts,
     applyGraphics,
     attachTerrain,
     updateEnvironment,

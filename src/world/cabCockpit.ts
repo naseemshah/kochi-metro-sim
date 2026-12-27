@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { Notch, WeatherMode } from '../types';
 import { createCabLight } from './cabLight';
 import { GeoBatch, at, canvasTexture, disposeGroup, seededRandom } from './geoKit';
+import { buildTeaGlass, type TeaGlass, type TeaGlassState } from './teaGlass';
 import { FLOOR, NOSE_Z, halfWidth, noseReach, noseZ } from './metroTrain';
 import { isNight, isRain } from '../sim/weather';
 
@@ -70,6 +71,10 @@ export interface CabCockpit {
   syncLight: (camera: THREE.Camera) => void;
   setWeather: (mode: WeatherMode) => void;
   update: (state: CabState, dt: number) => void;
+  /** Stands a glass of tea on the desk, or takes it away. */
+  setTea: (tea: TeaGlassState | null, dt: number) => void;
+  /** Where the glass stands, in the world. */
+  teaAt: (target: THREE.Vector3) => THREE.Vector3;
   dispose: () => void;
 }
 
@@ -1099,6 +1104,10 @@ export function buildCabCockpit(
     for (const w of wipers) w.set(sweep);
   }
 
+  let tea: TeaGlass | null = null;
+  // On top of the desk, against the windscreen, clear of the displays and of the track ahead
+  const teaSpot = v3(-0.42, 2.352, -0.9);
+
   const q = new THREE.Quaternion();
   const e = new THREE.Euler(0, 0, 0, 'YXZ');
   const eye = v3(0, 0, 0);
@@ -1152,7 +1161,22 @@ export function buildCabCockpit(
       pointerMat.color.setHex(night ? 0x9aa4a6 : 0xe8edee);
     },
     update,
+    setTea: (st, dt) => {
+      if (st && !tea) {
+        tea = buildTeaGlass(std);
+        tea.group.position.copy(teaSpot);
+        cab.add(tea.group);
+      }
+      if (!tea) return;
+      tea.group.visible = !!st;
+      if (st) tea.update(st, dt);
+    },
+    teaAt: (target) => {
+      cab.updateWorldMatrix(true, false);
+      return target.copy(teaSpot).applyMatrix4(cab.matrixWorld);
+    },
     dispose: () => {
+      tea?.dispose();
       disposeGroup(group);
       for (const m of materials) m.dispose();
       for (const t of textures) t.dispose();

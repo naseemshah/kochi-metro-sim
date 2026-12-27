@@ -10,6 +10,8 @@ export interface ChallengeRecord {
   /** The best run's main figure and score. */
   best: { figure: string; caption: string; score: number } | null;
   storySeen: boolean;
+  /** Ridden at least once, for a run with nothing to win. */
+  seen: boolean;
 }
 
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
@@ -31,7 +33,7 @@ export class ChallengeStore {
   get(id: ChallengeId): ChallengeRecord {
     const r = this.records[id];
     const medal = r?.medal && MEDALS.includes(r.medal) ? r.medal : null;
-    return { medal, best: r?.best ?? null, storySeen: !!r?.storySeen };
+    return { medal, best: r?.best ?? null, storySeen: !!r?.storySeen, seen: !!r?.seen };
   }
 
   /** Medals won, counting silver as two and gold as three: each one includes those below it. */
@@ -43,6 +45,10 @@ export class ChallengeStore {
     this.put(id, { ...this.get(id), storySeen: true });
   }
 
+  sawRide(id: ChallengeId): void {
+    this.put(id, { ...this.get(id), seen: true });
+  }
+
   /** Keeps the better medal and the better run. Says whether anything improved. */
   finish(id: ChallengeId, r: ChallengeResult): { newMedal: boolean; newBest: boolean } {
     const old = this.get(id);
@@ -50,6 +56,7 @@ export class ChallengeStore {
     const newBest = !old.best || r.score > old.best.score;
     this.put(id, {
       storySeen: old.storySeen,
+      seen: old.seen,
       medal: newMedal ? r.medal : old.medal,
       best: newBest ? { figure: r.figure, caption: r.caption, score: r.score } : old.best,
     });

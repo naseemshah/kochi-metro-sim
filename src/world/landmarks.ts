@@ -290,7 +290,6 @@ function placeAlongSpline(
 export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: number; z: number; r: number }> {
   const pts: Array<[number, number, number]> = [
     [4420, -78, 92], // Muttom Depot yard
-    [7120, -52, 48], // HMT east
     [7180, 48, 48], // Kalamassery industrial west
     [8200, -48, 46], // CUSAT east
     [12160, 48, 46], // Changampuzha Park
@@ -511,28 +510,9 @@ export function buildCorridorLandmarks(
   // #3 Muttom Yard & Depot is built by src/world/depot.ts (mounted in main.ts)
 
   // =========================================================================
-  // #4 Kalamassery Industrial Corridor & HMT Stretch (s = 7070m)
+  // #4 Kalamassery Industrial Warehouse (s = 7180m, west/right; HMT itself sits far inland off the line)
   // =========================================================================
   {
-    const { g } = placeAlongSpline(spline, 7130, -48, 0);
-    const hmtShed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(44, 11.5, 96)), concreteMat);
-    hmtShed.position.y = 5.75;
-    const sawGeo = trackGeo(new THREE.CylinderGeometry(7, 7, 44, 3));
-    sawGeo.rotateZ(Math.PI / 2);
-    for (let sz = -32; sz <= 32; sz += 18) {
-      const saw = new THREE.Mesh(sawGeo, steelMat);
-      saw.position.set(0, 12.6, sz);
-      g.add(saw);
-    }
-    const chimney = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.1, 2.2, 34, 10)), concreteDarkMat);
-    chimney.position.set(14, 17, 36);
-    const sMat = makeSignMat({ bg: '#1e3a5f', fg: '#ffffff', accent: '#f59e0b', title: 'HMT MACHINE TOOLS', subtitle: 'KALAMASSERY INDUSTRIAL ESTATE', w: 1024, h: 192 });
-    const sign = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(24, 4.2)), sMat);
-    sign.position.set(-22.2, 8.6, 0);
-    sign.rotation.y = -Math.PI / 2;
-    g.add(hmtShed, chimney, sign);
-    group.add(g);
-
     const { g: gw } = placeAlongSpline(spline, 7180, 48, 0);
     const wh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(36, 9.5, 78)), steelMat);
     wh.position.y = 4.75;

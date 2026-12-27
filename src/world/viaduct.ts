@@ -43,6 +43,7 @@ import {
   tube,
   type TrackMaterials,
 } from './trackShapes';
+import { isNight, isRain } from '../sim/weather';
 
 /** A track that crosses from one side of the deck to the other, followed by forward chainage. */
 export interface CrossoverPath extends Zone {
@@ -560,8 +561,8 @@ export function buildViaduct(
   }
 
   function setWeather(mode: WeatherMode): void {
-    const wet = mode === 'monsoon';
-    mats.lamp.emissiveIntensity = mode === 'night' ? 2.8 : wet ? 1.4 : 0.2;
+    const wet = isRain(mode);
+    mats.lamp.emissiveIntensity = isNight(mode) ? 2.8 : wet ? 1.4 : 0.2;
     mats.concrete.color.setHex(wet ? 0x98978f : 0xc4c1b8);
     mats.concrete.roughness = wet ? 0.6 : 1;
     mats.deck.color.setHex(wet ? 0x74736d : 0xa9a69d);

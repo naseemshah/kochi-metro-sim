@@ -14,6 +14,7 @@ import { buildJlnRound, JLN_ROUND_ZONES, type JlnRound } from './jlnRound';
 import { buildJlnStadium, JLN_STADIUM_ZONE, stadiumGround } from './jlnStadium';
 import { setPieceZones } from './streetscape';
 import type { TrackSpline } from '../sim/spline';
+import { isNight, isRain } from '../sim/weather';
 
 export interface LandmarkSystem {
   group: THREE.Group;
@@ -911,10 +912,10 @@ export function buildCorridorLandmarks(
     aluva.setWeather(mode);
     jlnRound.setWeather(mode);
     for (const g of glowMaterials) {
-      g.mat.emissiveIntensity = mode === 'night' ? g.night : mode === 'monsoon' ? g.monsoon : g.day;
+      g.mat.emissiveIntensity = isNight(mode) ? g.night : isRain(mode) ? g.monsoon : g.day;
     }
     for (const fb of floodlightBulbs) {
-      fb.emissiveIntensity = mode === 'night' ? 4.8 : mode === 'monsoon' ? 2.4 : 0.25;
+      fb.emissiveIntensity = isNight(mode) ? 4.8 : isRain(mode) ? 2.4 : 0.25;
     }
   }
 

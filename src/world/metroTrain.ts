@@ -4,6 +4,7 @@ import type { TrackSpline } from '../sim/spline';
 import type { TrainsetInfo, WeatherMode } from '../types';
 import { COACH_LAYOUT, HALF_BOGIE_M } from './corridor';
 import { GeoBatch, at, canvasTexture, seededRandom } from './geoKit';
+import { isNight, isRain } from '../sim/weather';
 
 /**
  * Three-coach Kochi Metro train, shared by the player's train and every passing train.
@@ -895,8 +896,8 @@ export function createMetroTrainKit(): MetroTrainKit {
   }
 
   function setWeather(mode: WeatherMode): void {
-    const night = mode === 'night';
-    const wet = mode === 'monsoon';
+    const night = isNight(mode);
+    const wet = isRain(mode);
     inside.emissiveIntensity = night ? 0.78 : wet ? 0.5 : 0.26;
     strip.emissiveIntensity = night ? 2.4 : wet ? 1.7 : 1;
     glass.opacity = night ? 0.3 : wet ? 0.5 : 0.62;

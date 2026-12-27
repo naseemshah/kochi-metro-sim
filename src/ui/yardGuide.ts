@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { YardInterlocking, YardRoute } from '../sim/yardRoute';
 import { YARD_LIMITS } from '../sim/yardRoute';
+import type { YardExit } from '../sim/yardExit';
+import { CROSSOVER_KMH } from '../sim/pinkLine';
 
 export interface YardGuideState {
+  way: 'in' | 'out';
   s: number;
   muttomDone: boolean;
   atMuttom: boolean;
+  /** Points are being set, so the train may not leave yet. */
+  waiting: boolean;
   secured: boolean;
   interlocking: YardInterlocking;
 }
 
-/** Small card that briefs the driver and says what comes next on the run into the depot. */
+/** Small card that briefs the driver and says what comes next on the runs into and out of the depot. */
 export class YardGuide {
   private readonly root: HTMLElement;
   private readonly titleEl: HTMLElement;
@@ -19,7 +24,8 @@ export class YardGuide {
 
   constructor(
     container: HTMLElement,
-    private readonly route: YardRoute
+    private readonly route: YardRoute,
+    private readonly exit: YardExit
   ) {
     this.root = document.createElement('div');
     this.root.id = 'yard-guide';
@@ -44,9 +50,11 @@ export class YardGuide {
   }
 
   private message(d: YardGuideState): [string, string] {
+    if (d.way === 'out') return this.wayOut(d);
     const r = this.route;
     if (d.secured) return ['Train secured', 'Stabled on line 1 at Muttom Yard.'];
     if (d.atMuttom) return ['Muttom', 'The train is empty and nobody gets on. Shut the doors and wait for the signal.'];
+    if (d.waiting && d.s < r.turnoutS) return ['Muttom', 'The points for the yard are being set. Wait for the green signal.'];
     if (!d.muttomDone) {
       if (d.s < r.stations[0].s + 60) {
         return [
@@ -67,5 +75,19 @@ export class YardGuide {
     if (d.s < r.rampFootS) return ['Washer clear', `You can go up to ${YARD_LIMITS.yard} km/h into the yard.`];
     if (d.s < r.canopyS) return ['Yard throat', `Cross to the stabling lines at ${YARD_LIMITS.yard} km/h or less.`];
     return ['Stabling line 1', `${YARD_LIMITS.stabling} km/h. Stop at the 3C board, then press E to secure the train.`];
+  }
+
+  private wayOut(d: YardGuideState): [string, string] {
+    const x = this.exit;
+    if (d.secured || d.atMuttom) return ['Muttom', 'The train is in service. Passengers can get on.'];
+    if (d.waiting) return ['Leaving Muttom Yard', 'The way out is being set. Wait for the green signal.'];
+    const red = d.interlocking.nextRed(d.s);
+    if (red && red.s - d.s < 230) return [`Signal ${red.id} is red`, 'Slow down. It clears once the points onto the main line are set.'];
+    if (d.s < x.canopyClearS) return ['Stabling line 1', `Take the empty train to Muttom. ${YARD_LIMITS.stabling} km/h until the last coach is out from under the roof.`];
+    if (d.s < x.rampFootS) return ['Yard throat', `Keep to ${YARD_LIMITS.yard} km/h, and take the ramp beside the train washer.`];
+    if (d.s < x.rampTopS) return ['Ramp up', `About 3% uphill, so it needs power. ${YARD_LIMITS.spur} km/h once the last coach is on the ramp.`];
+    if (d.s < x.turnoutS - 40) return ['Yard spur', 'The viaduct crosses over the Indian Railways main line.'];
+    if (d.s < x.crossoverClearS) return ['Crossing over', `The points take you to the track towards Thrippunithura. Keep to ${CROSSOVER_KMH} km/h.`];
+    return ['Muttom', 'Stop at the 3C board, then open the doors.'];
   }
 }

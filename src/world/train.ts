@@ -5,6 +5,7 @@ import { NOTCH_LABELS } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import { buildCabCockpit, type CabCockpit } from './cabCockpit';
 import type { MetroTrainKit } from './metroTrain';
+import { isNight, isRain } from '../sim/weather';
 
 export interface TrainUpdateInput {
   s: number;
@@ -529,8 +530,8 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
 
   function applyHeadlights(): void {
     const on = switches.headlight;
-    coneMat.uniforms.uOpacity.value = !on ? 0 : weather === 'night' ? 0.22 : weather === 'monsoon' ? 0.15 : 0.03;
-    headlightSpot.intensity = !on ? 0 : weather === 'night' ? 24 : 14;
+    coneMat.uniforms.uOpacity.value = !on ? 0 : isNight(weather) ? 0.22 : isRain(weather) ? 0.15 : 0.03;
+    headlightSpot.intensity = !on ? 0 : isNight(weather) ? 24 : 14;
   }
 
   function toggleSwitch(name: CabSwitch): void {
@@ -541,8 +542,8 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   /** A change of weather resets headlights and wiper; the cab light stays as the driver left it. */
   function setWeather(mode: WeatherMode): void {
     weather = mode;
-    switches.headlight = mode !== 'day';
-    switches.wiper = mode === 'monsoon';
+    switches.headlight = isNight(mode) || isRain(mode);
+    switches.wiper = isRain(mode);
     cab.setWeather(mode);
     applyHeadlights();
   }

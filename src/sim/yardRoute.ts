@@ -177,6 +177,14 @@ export interface YardSignal {
   clear: boolean;
 }
 
+export interface YardSignalSpec {
+  id: string;
+  s: number;
+  /** How far ahead of the signal the train is when its route starts to be set, and how long that takes. */
+  armDistM: number;
+  settingSec: number;
+}
+
 export interface YardRoute {
   track: TrackData;
   spline: TrackSpline;
@@ -429,14 +437,16 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[]): Yard
 export class YardInterlocking {
   readonly signals: YardSignal[];
   private timers: number[];
-  private readonly armDistM = [170, 190];
-  private readonly settingSec = [6, 5];
+  private readonly specs: readonly YardSignalSpec[];
 
-  constructor(route: Pick<YardRoute, 'rampFootS' | 'throatS'>) {
-    this.signals = [
-      { id: 'MY1', s: route.rampFootS - 15, clear: false },
-      { id: 'MY2', s: route.throatS - 22, clear: false },
-    ];
+  constructor(route: Pick<YardRoute, 'rampFootS' | 'throatS'> | readonly YardSignalSpec[]) {
+    this.specs = 'rampFootS' in route
+      ? [
+          { id: 'MY1', s: route.rampFootS - 15, armDistM: 170, settingSec: 6 },
+          { id: 'MY2', s: route.throatS - 22, armDistM: 190, settingSec: 5 },
+        ]
+      : route;
+    this.signals = this.specs.map(({ id, s }) => ({ id, s, clear: false }));
     this.timers = this.signals.map(() => 0);
   }
 
@@ -447,9 +457,9 @@ export class YardInterlocking {
 
   update(dt: number, trainS: number): void {
     this.signals.forEach((sig, i) => {
-      if (sig.clear || trainS < sig.s - this.armDistM[i]) return;
+      if (sig.clear || trainS < sig.s - this.specs[i].armDistM) return;
       this.timers[i] += dt;
-      if (this.timers[i] >= this.settingSec[i]) sig.clear = true;
+      if (this.timers[i] >= this.specs[i].settingSec) sig.clear = true;
     });
   }
 

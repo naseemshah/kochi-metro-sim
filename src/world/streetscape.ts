@@ -7,6 +7,7 @@ import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
 import { SOUTH_TURN, TRUSS_BRIDGE, platformZone } from './corridor';
 import { GeoBatch, at, canvasTexture, frameAt, ribbonSteps, seededRandom, type PathLike, type Profile } from './geoKit';
+import { isNight, isRain } from '../sim/weather';
 
 /**
  * Everything built beside the road under the viaduct: kerbs, footpaths, shopfronts, overhead
@@ -637,8 +638,8 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
   }
 
   function setWeather(mode: WeatherMode): void {
-    const night = mode === 'night';
-    const wet = mode === 'monsoon';
+    const night = isNight(mode);
+    const wet = isRain(mode);
     facades.forEach((m) => (m.emissiveIntensity = night ? 0.95 : wet ? 0.35 : 0));
     mats.atlas.emissiveIntensity = night ? 0.9 : wet ? 0.4 : 0.12;
     mats.lamp.emissiveIntensity = night ? 3 : wet ? 1.2 : 0;

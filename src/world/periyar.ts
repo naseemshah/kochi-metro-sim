@@ -14,6 +14,7 @@ import { APPROACH_M, BRIDGE_ENDS, CARRIAGEWAY_HALF, DECK_Y, HIGHWAY_END, ROAD_Y,
 import { heightCanvasToNormalMap } from './pbrTextures';
 import { SiteMaterials, grain, word, type Ctx } from './siteKit';
 import { hashCell, smoothstep, valueNoise } from './vegRandom';
+import { isNight, isRain } from '../sim/weather';
 
 const WATER_Y = -4.6;
 const HIGHWAY_START = -625;
@@ -701,10 +702,10 @@ export function buildPeriyar(road: NorthRoad, metro: TrackSpline, map: OsmCorrid
   const road3 = mats.asphalt as THREE.MeshStandardMaterial;
   const setWeather = (mode: WeatherMode): void => {
     site.setWeather(mode);
-    pool.visible = mode === 'night';
-    water.color.setHex(mode === 'night' ? 0x081c20 : mode === 'monsoon' ? 0x4d4a34 : 0x1b4a45);
-    water.roughness = mode === 'monsoon' ? 0.3 : 0.13;
-    road3.roughness = mode === 'monsoon' ? 0.3 : mode === 'night' ? 0.7 : 0.88;
+    pool.visible = isNight(mode);
+    water.color.setHex(isNight(mode) ? 0x081c20 : isRain(mode) ? 0x4d4a34 : 0x1b4a45);
+    water.roughness = isRain(mode) ? 0.3 : 0.13;
+    road3.roughness = isRain(mode) ? 0.3 : isNight(mode) ? 0.7 : 0.88;
   };
   setWeather('day');
 

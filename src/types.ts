@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-export type WeatherMode = 'day' | 'night' | 'monsoon';
+export type WeatherMode = 'day' | 'night' | 'day-rain' | 'night-rain';
 export type CameraMode = 'cab' | 'chase' | 'trackside';
 export type GameMode = 'drive' | 'ato';
-export type RouteScope = 'demo' | 'full' | 'return' | 'yard' | 'pink' | 'pinkReturn';
+export type RouteScope = 'demo' | 'full' | 'return' | 'yard' | 'yardOut' | 'pink' | 'pinkReturn';
 export type GraphicsQuality = 'performance' | 'balanced' | 'ultra';
 
 export interface GraphicsSettings {

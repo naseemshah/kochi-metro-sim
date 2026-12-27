@@ -5,6 +5,7 @@ import type { Notch, WeatherMode } from '../types';
 import { createCabLight } from './cabLight';
 import { GeoBatch, at, canvasTexture, disposeGroup, seededRandom } from './geoKit';
 import { FLOOR, NOSE_Z, halfWidth, noseReach, noseZ } from './metroTrain';
+import { isNight, isRain } from '../sim/weather';
 
 /**
  * Driving cab, modelled at full size inside the nose of the leading coach.
@@ -1034,10 +1035,10 @@ export function buildCabCockpit(
   let lampOn = -1;
 
   function setLamps(on: boolean): void {
-    const key = (on ? 1 : 0) + (weather === 'night' ? 2 : weather === 'monsoon' ? 4 : 0);
+    const key = (on ? 1 : 0) + (isNight(weather) ? 2 : isRain(weather) ? 4 : 0);
     if (key === lampOn) return;
     lampOn = key;
-    const night = weather === 'night';
+    const night = isNight(weather);
     light.setLamps(on ? (night ? 4.6 : 6.4) : night ? 0.12 : 0, night ? 0.07 : 0.02);
     lampMat.color.setHex(on ? 0xfff4e2 : 0x2c3032);
   }
@@ -1132,7 +1133,7 @@ export function buildCabCockpit(
     },
     setWeather: (mode) => {
       weather = mode;
-      const night = mode === 'night';
+      const night = isNight(mode);
       // Displays dim themselves after dark
       for (const m of [tcmsMat, speedoMat, cctvMat]) m.color.setScalar(night ? 0.72 : 1);
       pointerMat.color.setHex(night ? 0x9aa4a6 : 0xe8edee);

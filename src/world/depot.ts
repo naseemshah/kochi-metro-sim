@@ -19,6 +19,7 @@ import {
   type YardInterlocking,
   type YardRoute,
 } from '../sim/yardRoute';
+import { buildYardSouth, type YardExit } from '../sim/yardExit';
 import { MAINLINE_RAIL, YARD_BOUNDARY, YARD_TRACKS, type YardTrackName } from '../sim/yardOsm';
 import { COACH_LAYOUT, HALF_BOGIE_M } from './corridor';
 import type { MetroTrainKit } from './metroTrain';
@@ -26,6 +27,7 @@ import type { TrackMaterials } from './trackShapes';
 import { buildTrainWash } from './trainWash';
 import { buildYardSpur } from './yardSpur';
 import { Bucket, cutViaductForTracks, flattenTerrain, insidePolygon, type Line } from './yardGeometry';
+import { isNight, isRain } from '../sim/weather';
 
 export interface DepotFrame {
   camera: THREE.Vector3;
@@ -35,6 +37,8 @@ export interface DepotFrame {
   /** Muttom northbound starter signal is held at red. */
   starterRed: boolean;
   interlocking: YardInterlocking;
+  /** Train position and signals on the way out of the yard, or null on the other routes. */
+  exit: { s: number; interlocking: YardInterlocking } | null;
 }
 
 export interface DepotSystem {
@@ -121,7 +125,7 @@ function cladTexture(): THREE.CanvasTexture {
 }
 
 /** `opts.railway`: draw the Indian Railways tracks under the spur here, when nothing else does. */
-export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { railway: boolean; trains: MetroTrainKit; track: TrackMaterials }): DepotSystem {
+export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { railway: boolean; trains: MetroTrainKit; track: TrackMaterials; exit: YardExit }): DepotSystem {
   const group = new THREE.Group();
   group.name = 'muttom-yard';
   const spurGroup = new THREE.Group();
@@ -203,44 +207,14 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
       },
     };
   };
-  /** Height of the drive line beside a point, for the second track that runs down next to it. */
-  const beside = (x: number, z: number): number => {
-    let best = Infinity;
-    let y = YARD_RAIL_Y;
-    for (const s of spline.samples) {
-      if (s.s < driveFrom || s.s > route.rampFootS + 60) continue;
-      const d2 = (s.x - x) ** 2 + (s.z - z) ** 2;
-      if (d2 < best) {
-        best = d2;
-        // Between samples: follow the local slope
-        y = s.y + ((x - s.x) * s.tx + (z - s.z) * s.tz) * s.ty;
-      }
-    }
-    return y;
-  };
-
-  // The second spur track really starts at a third platform track in Muttom station. The game's
-  // station has none, so here it branches off just after the turnout instead.
-  const branchS = route.turnoutS + 18;
-  const branch: PathPoint[] = [];
-  for (let k = 0; k <= 14; k++) {
-    const t = k / 14;
-    const p = spline.sampleAt(branchS + t * 78);
-    const off = 4.7 * t * t * (3 - 2 * t);
-    branch.push({ x: p.x + p.rx * off, z: p.z + p.rz * off });
-  }
-  const branchEnd = branch[branch.length - 1];
-  const spurSouth = yardTrackPoints('spurSouth').filter((p) => p.x > branchEnd.x + 8);
-  const southSpur = planLine('south', [branch, spurSouth, yardTrackPoints('rampSouth'), yardTrackPoints('yardSouth')], () => 0);
-  const southY = Array.from({ length: Math.ceil(southSpur.lengthM / 2.5) + 2 }, (_, i) => {
-    const p = southSpur.at(i * 2.5);
-    return p.x > -960 ? YARD_RAIL_Y : beside(p.x, p.z);
-  });
+  // The second track on the ramp, by which trains leave the yard
+  const second = buildYardSouth(route);
   const south: Line = {
-    ...southSpur,
+    name: 'south',
+    lengthM: second.plan.lengthM,
     at: (d) => {
-      const i = Math.floor(Math.max(0, d) / 2.5);
-      return { ...southSpur.at(d), y: southY[i] + (southY[i + 1] - southY[i]) * (d / 2.5 - i) };
+      const q = second.plan.at(d);
+      return { x: q.x, y: second.yAt(d), z: q.z, rx: q.rx, rz: q.rz, yaw: Math.atan2(q.tx, q.tz) };
     },
   };
 
@@ -696,12 +670,12 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     return m;
   };
   /** Group standing beside the route at `s`, its +z side facing the approaching driver. */
-  const post = (s: number, lateral: number): THREE.Group => {
-    const p = spline.sampleAt(s);
+  const post = (s: number, lateral: number, path = spline): THREE.Group => {
+    const p = path.sampleAt(s);
     const g = new THREE.Group();
     g.position.set(p.x + p.rx * lateral, p.y, p.z + p.rz * lateral);
     g.rotation.y = p.yaw + Math.PI;
-    (s < route.rampFootS ? spurGroup : yardGroup).add(g);
+    (path !== spline || s < route.rampFootS ? spurGroup : yardGroup).add(g);
     return g;
   };
   const pole = (g: THREE.Group, y0: number, y1: number): void => {
@@ -736,8 +710,8 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
   const RED_ON = 0xff3b30;
   const GREEN_ON = 0x2ee86b;
   const OFF = 0x151a1d;
-  const makeSignal = (s: number, lateral: number, id: string, base: number): ((clear: boolean, shown?: boolean) => void) => {
-    const g = post(s, lateral);
+  const makeSignal = (s: number, lateral: number, id: string, base: number, path = spline): ((clear: boolean, shown?: boolean) => void) => {
+    const g = post(s, lateral, path);
     pole(g, base, 2.9);
     const head = new THREE.Mesh(headGeo, darkMat);
     head.position.y = 3.3;
@@ -769,6 +743,9 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     makeSignal(route.rampFootS - 15, -2.85, 'MY1', GROUND_Y - spline.sampleAt(route.rampFootS - 15).y),
     makeSignal(route.throatS - 22, -2.45, 'MY2', GROUND_Y - YARD_RAIL_Y),
   ];
+
+  // On the way out, before the spur joins the main line
+  const setExitSignals = opts.exit.signals.map((sig) => makeSignal(sig.s, -1.95, sig.id, 0.2, opts.exit.spline));
 
   const speedBoard = (s: number, kmh: number, lateral: number): void => {
     const g = post(s, lateral);
@@ -826,7 +803,10 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     wash.update(f.yardS, f.elapsedSec);
     f.interlocking.signals.forEach((sig, i) => setYardSignals[i](sig.clear));
 
-    const under = f.yardS !== null && f.yardS > route.throatS - 60 && f.camera.y > 7.5;
+    setExitSignals.forEach((set, i) => set(f.exit?.interlocking.signals[i].clear ?? false));
+
+    const beneath = f.exit ? f.exit.s < opts.exit.canopyClearS + 260 : f.yardS !== null && f.yardS > route.throatS - 60;
+    const under = beneath && f.camera.y > 7.5;
     canopyOpacity += ((under ? 0.16 : 1) - canopyOpacity) * 0.08;
     const solid = canopyOpacity > 0.985;
     canopyMats.forEach((m, i) => {
@@ -841,9 +821,9 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
   }
 
   function setWeather(mode: WeatherMode): void {
-    lampMat.emissiveIntensity = mode === 'night' ? 3.4 : mode === 'monsoon' ? 1.6 : 0.1;
-    for (const m of floodlit) m.emissiveIntensity = mode === 'night' ? 0.13 : 0;
-    glassMat.emissiveIntensity = mode === 'night' ? 0.55 : mode === 'monsoon' ? 0.2 : 0;
+    lampMat.emissiveIntensity = isNight(mode) ? 3.4 : isRain(mode) ? 1.6 : 0.1;
+    for (const m of floodlit) m.emissiveIntensity = isNight(mode) ? 0.13 : 0;
+    glassMat.emissiveIntensity = isNight(mode) ? 0.55 : isRain(mode) ? 0.2 : 0;
   }
   setWeather('day');
 

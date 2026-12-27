@@ -4,6 +4,7 @@ import type { TrackSpline } from '../sim/spline';
 import type { AnnouncementPayload } from '../audio/announcements';
 import type { OsmCorridorData } from '../world/scenery';
 import type { LiveWeatherInfo } from '../world/weatherApi';
+import { isNight, isRain } from '../sim/weather';
 
 export interface HudCallbacks {
   onSelectNotch: (n: Notch) => void;
@@ -621,7 +622,7 @@ export class HudController {
       this.weatherTextEl.textContent = `Kochi · ${this.liveWeather.temperatureC}°C · ${this.liveWeather.label}`;
       this.weatherSubEl.textContent = `Live · Cloud ${Math.round(this.liveWeather.cloudCoverPct)}% · Open-Meteo`;
     } else {
-      const wLabel = d.weather === 'day' ? '29°C · Day' : d.weather === 'night' ? '25°C · Night' : '24°C · Monsoon';
+      const wLabel = `${isRain(d.weather) ? 24 : isNight(d.weather) ? 25 : 29}°C · ${isNight(d.weather) ? 'Night' : 'Day'}${isRain(d.weather) ? ', rain' : ''}`;
       this.weatherTextEl.textContent = `Kochi · ${wLabel}`;
       this.weatherSubEl.textContent = this.liveWeather ? `Preset (Live: ${this.liveWeather.temperatureC}°C)` : 'Preset conditions';
     }

@@ -31,6 +31,7 @@ import type { NorthRoad } from './northRoad';
 import type { PeriyarSystem } from './periyar';
 import { buildInfillBuildings } from './infillBuildings';
 import { buildVegetation } from './vegetation';
+import { isNight, isRain } from '../sim/weather';
 
 export interface OsmCorridorData {
   meta: {
@@ -1049,36 +1050,17 @@ export function buildScenery(
   function setWeather(mode: WeatherMode): void {
     infill.setWeather(mode);
     vegetation.setWeather(mode);
-    if (mode === 'night') {
-      lampBulbMat.emissiveIntensity = 3.8;
-      bldgWallMats.forEach((m) => {
-        m.emissive.setHex(0xffffff);
-        m.emissiveIntensity = 0.72;
-      });
-      mainRoadMat.roughness = 0.56;
-      mainRoadMat.metalness = 0.12;
-      waterMat.color.setHex(0x0b2a36);
-      setTrafficHeadlightIntensity(0.45);
-    } else if (mode === 'monsoon') {
-      lampBulbMat.emissiveIntensity = 2.2;
-      bldgWallMats.forEach((m) => {
-        m.emissive.setHex(0xffffff);
-        m.emissiveIntensity = 0.3;
-      });
-      mainRoadMat.roughness = 0.24;
-      mainRoadMat.metalness = 0.26;
-      waterMat.color.setHex(0x234c58);
-      setTrafficHeadlightIntensity(0.32);
-    } else {
-      lampBulbMat.emissiveIntensity = 0.18;
-      bldgWallMats.forEach((m) => {
-        m.emissiveIntensity = 0;
-      });
-      mainRoadMat.roughness = 1.0;
-      mainRoadMat.metalness = 0.05;
-      waterMat.color.setHex(0x156572);
-      setTrafficHeadlightIntensity(0);
-    }
+    const night = isNight(mode);
+    const wet = isRain(mode);
+    lampBulbMat.emissiveIntensity = night ? 3.8 : wet ? 2.2 : 0.18;
+    bldgWallMats.forEach((m) => {
+      if (night || wet) m.emissive.setHex(0xffffff);
+      m.emissiveIntensity = night ? 0.72 : wet ? 0.3 : 0;
+    });
+    mainRoadMat.roughness = wet ? 0.24 : night ? 0.56 : 1.0;
+    mainRoadMat.metalness = wet ? 0.26 : night ? 0.12 : 0.05;
+    waterMat.color.setHex(night ? 0x0b2a36 : wet ? 0x234c58 : 0x156572);
+    setTrafficHeadlightIntensity(night ? 0.45 : wet ? 0.32 : 0);
   }
 
   function dispose(): void {

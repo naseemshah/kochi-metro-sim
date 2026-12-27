@@ -8,6 +8,7 @@ import { DOOR_OFFSETS_M, PLATFORM_TOP_M, PLATFORM_WIDTH_M, platformEdgeAt, platf
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, ribbonSteps, seededRandom, type Profile } from './geoKit';
 import { buildPassengers, type PassengerSystem } from './passengers';
 import { EXIT_LANE_HALF_M, QUEUE_M, YELLOW_LINE_M } from './platformRules';
+import { isNight, isRain } from '../sim/weather';
 
 export interface StationsSystem {
   group: THREE.Group;
@@ -958,7 +959,7 @@ export function buildStations(
       }
     }
     if (opts.lamps && best >= 260) return;
-    const k = weather === 'night' ? 46 : weather === 'monsoon' ? 16 : 0;
+    const k = isNight(weather) ? 46 : isRain(weather) ? 16 : 0;
     lamps.forEach((l, i) => {
       l.intensity = best < 260 ? k : 0;
       const s = near.from + (near.to - near.from) * (i ? 0.73 : 0.27);
@@ -968,8 +969,8 @@ export function buildStations(
   }
 
   function setWeather(mode: WeatherMode): void {
-    const night = mode === 'night';
-    const wet = mode === 'monsoon';
+    const night = isNight(mode);
+    const wet = isRain(mode);
     people.setWeather(mode);
     for (const m of litMats) m.emissiveIntensity = night ? 0.2 : wet ? 0.08 : 0.05;
     mats.led.emissiveIntensity = night ? 2.6 : wet ? 1.9 : 1.1;

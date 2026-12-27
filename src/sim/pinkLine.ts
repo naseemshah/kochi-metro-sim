@@ -213,7 +213,7 @@ function toTrack(pts: Laid[], name: string, stations: number): { track: TrackDat
 }
 
 /** Works out direction, gradient and radius for evenly spaced points. */
-function withGeometry(pts: Array<Pick<Laid, 'x' | 'y' | 'z' | 'limitKmh'>>): TrackSample[] {
+export function withGeometry(pts: Array<Pick<Laid, 'x' | 'y' | 'z' | 'limitKmh'>>): TrackSample[] {
   const n = pts.length;
   const get = (i: number) => pts[Math.max(0, Math.min(n - 1, i))];
   const heading = (i: number): number => Math.atan2(get(i + 1).x - get(i - 1).x, get(i + 1).z - get(i - 1).z);

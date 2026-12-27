@@ -2,6 +2,7 @@
 import type { YardInterlocking, YardRoute } from '../sim/yardRoute';
 import { YARD_LIMITS } from '../sim/yardRoute';
 import type { YardExit } from '../sim/yardExit';
+import { PHONE, phoneWords } from '../phone';
 import { CROSSOVER_KMH } from '../sim/pinkLine';
 
 export interface YardGuideState {
@@ -46,7 +47,12 @@ export class YardGuide {
     if (title + text === this.shown) return;
     this.shown = title + text;
     this.titleEl.textContent = title;
-    this.textEl.textContent = text;
+    this.textEl.textContent = PHONE ? phoneWords(text) : text;
+    // On a phone the text fades after a while, so new text has to start again
+    this.textEl.getAnimations().forEach((a) => {
+      a.cancel();
+      a.play();
+    });
   }
 
   private message(d: YardGuideState): [string, string] {

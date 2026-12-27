@@ -45,7 +45,9 @@ import { fetchKochiLiveWeather, type LiveWeatherInfo } from './world/weatherApi'
 import { SoundEngine } from './audio/soundEngine';
 import type { AnnouncementLangMode } from './audio/announcements';
 import { CabControls } from './ui/cabControls';
-import { HudController } from './ui/hud';
+import { HudController, type HudCallbacks, type HudUpdateData } from './ui/hud';
+import { TouchControls } from './ui/touchControls';
+import { PHONE, PhoneStage, viewSize } from './phone';
 import { buildNorthRoad, loadNorthData } from './world/northRoad';
 import { buildPeriyar } from './world/periyar';
 import { LaunchOverlay } from './ui/launchOverlay';
@@ -108,6 +110,7 @@ const DEFAULT_GRAPHICS: GraphicsSettings = {
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   const uiRoot = document.getElementById('ui-root') as HTMLElement;
+  const phoneStage = PHONE ? new PhoneStage(document.getElementById('app') as HTMLElement) : null;
 
   // Reuse the static inline #boot-loader already painted in index.html (zero initial flicker!)
   const loaderEl = document.getElementById('boot-loader');
@@ -716,7 +719,7 @@ async function bootstrap(): Promise<void> {
     });
     stationScores.push(sc);
     sound.playArrivalChime();
-    hud.showStopToast(sc);
+    showStop(sc);
     dwellElapsed = 0;
     dwellCountdown = getDwellSec();
 
@@ -751,6 +754,11 @@ async function bootstrap(): Promise<void> {
     }
   }
 
+  function showStop(score: StationScore): void {
+    if (touch) touch.showStop(score);
+    else hud.showStopToast(score);
+  }
+
   function setPaused(next: boolean): void {
     isPaused = next;
     hud.setPaused(next);
@@ -769,14 +777,19 @@ async function bootstrap(): Promise<void> {
   /** From the first screen, or from the map, into the cab. */
   function startTrip(mode: GameMode, pick: TripPick): void {
     inLaunch = false;
+    phoneStage?.enter();
+    touch?.closeMenu();
     launch.setVisible(false);
     hud.setVisible(true);
     hud.setScored(true);
     resetRun(mode, pick, false);
+    syncPhoneStage();
   }
 
   function backToLaunch(): void {
     inLaunch = true;
+    phoneStage?.leave();
+    syncPhoneStage();
     director = null;
     stageCab = false;
     challengeEmpty = false;
@@ -825,7 +838,7 @@ async function bootstrap(): Promise<void> {
     onBackToLaunch: () => (challenges.engaged ? challenges.quit() : backToLaunch()),
   });
 
-  const hud = new HudController(uiRoot, {
+  const hudCallbacks: HudCallbacks = {
     onSelectNotch: (n) => {
       sound.unlock();
       if (currentMode === 'ato') currentMode = 'drive';
@@ -863,7 +876,22 @@ async function bootstrap(): Promise<void> {
     onRestart: () => (challenges.engaged ? challenges.restart() : resetRun(currentMode, currentPick)),
     onBackToLaunch: () => (challenges.engaged ? challenges.quit() : backToLaunch()),
     onChangeTrack: () => changeTrack(),
-  });
+  };
+  const hud = new HudController(uiRoot, hudCallbacks);
+  /** Takes the place of the HUD on a phone. */
+  const touch = PHONE
+    ? new TouchControls(uiRoot, { ...hudCallbacks, getNotch: () => (currentMode === 'ato' ? sim.notch : manualNotch), onChooseLine: chooseLine })
+    : null;
+
+  function syncPhoneStage(): void {
+    if (!phoneStage || !touch) return;
+    if (phoneStage.sync()) {
+      rig.resize();
+      touch.resize(...viewSize());
+    }
+    touch.setVisible(!inLaunch && (!challenges.engaged || challenges.playing));
+    touch.setTurned(phoneStage.turned);
+  }
 
   const routeCard = new RouteCard(uiRoot, chooseLine);
   const yardGuide = new YardGuide(uiRoot, yardRoute, yardExit);
@@ -968,6 +996,8 @@ async function bootstrap(): Promise<void> {
 
   /** A challenge run takes over from its screens: the cab, the panels and the driving. */
   function openRun(): void {
+    phoneStage?.enter();
+    touch?.closeMenu();
     director = null;
     stageCab = false;
     shotSightM = null;
@@ -978,6 +1008,7 @@ async function bootstrap(): Promise<void> {
     hud.setVisible(true);
     hud.setScored(false);
     cameraMode = 'cab';
+    syncPhoneStage();
   }
 
   /** The failed train and its surroundings, made when a rescue first needs them. */
@@ -1009,6 +1040,8 @@ async function bootstrap(): Promise<void> {
     stageShot,
     stageIdle: () => {
       shotSightM = null;
+      phoneStage?.leave();
+      syncPhoneStage();
       stageShot({
         lines: [], weather: ownWeather, trainS: allStations[14].s, sec: 90,
         from: [16930, 60, 34], to: [17150, 48, 26], look: [17040, 0, 12],
@@ -1348,12 +1381,14 @@ async function bootstrap(): Promise<void> {
     const frameDt = Math.min(0.5, (nowMs - lastFrameMs) / 1000);
     lastFrameMs = nowMs;
 
+    syncPhoneStage();
+
     // Behind the picture on the first screen there is nothing to see, so the GPU can rest
     if (inLaunch && launch.backdrop.covers) return;
 
     // Auto-sync pause state with open Settings / Map overlays (Esc toggles cleanly!)
     const overlayOpen =
-      !settings.root.classList.contains('hidden') || !mapModal.root.classList.contains('hidden');
+      !settings.root.classList.contains('hidden') || !mapModal.root.classList.contains('hidden') || !!touch?.menuOpen;
     if (isPaused !== overlayOpen && !inLaunch) {
       setPaused(overlayOpen);
     }
@@ -1431,7 +1466,7 @@ async function bootstrap(): Promise<void> {
             scoredStationIndices.add(st.index);
             const missed = scoreMissedStop(st, sim.elapsedSec);
             stationScores.push(missed);
-            hud.showStopToast(missed);
+            showStop(missed);
           }
           headForNextStation();
         }
@@ -1688,7 +1723,8 @@ async function bootstrap(): Promise<void> {
     });
     rig.updateEnvironment(frameDt, rig.camera.position, elapsedRenderSec);
     // Render real live 3D platform CCTV feed into the right cab screen when at a station!
-    if (!inLaunch) {
+    // A phone driver looks above the desk, and only sees the screens after dragging the view
+    if (!inLaunch && !(PHONE && cabControls.look.pitch > -0.05)) {
       train3d.renderLiveCctv(rig.renderer, rig.scene, trainUpdatePayload, activeSpline);
     }
     rig.draw();
@@ -1717,7 +1753,7 @@ async function bootstrap(): Promise<void> {
       const liveDelta =
         sim.elapsedSec > curTarget.schedSec ? sim.elapsedSec - curTarget.schedSec : lastScoredDelta;
 
-      hud.update({
+      const now: HudUpdateData = {
         speedKmh: sim.speedMs * 3.6,
         permittedKmh: sim.direction === -1 ? 25 : latestCbtc.permittedSpeedKmh,
         staticLimitKmh: latestCbtc.staticLimitKmh,
@@ -1756,7 +1792,18 @@ async function bootstrap(): Promise<void> {
         spline: activeSpline,
         // The map data is keyed by distance along the Blue Line
         osmData: trip.pinkC ? null : mapData,
-      });
+      };
+      if (touch) {
+        touch.update({
+          ...now,
+          doorsClosing: doorClosingAnnouncing || (sim.doorsOpen && sim.doorTarget === 0),
+          route: routeCardState(),
+          challenge: challenges.engaged,
+          finished: runFinished,
+        });
+      } else {
+        hud.update(now);
+      }
     }
     void isFinalSt;
   }

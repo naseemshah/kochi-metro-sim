@@ -1,0 +1,851 @@
+/* Driving on a phone, held sideways. Drawn at 844 x 390; offsets keep clear of the notch and home bar. */
+
+#touch {
+  --ink: 8 33 43;
+  --glass: rgb(var(--ink) / 0.24);
+  --halo: 0 1px 2px rgb(var(--ink) / 0.9), 0 0 8px rgb(var(--ink) / 0.7);
+  --z: 1;
+  --sl: calc(env(safe-area-inset-left, 0px) / var(--z));
+  --sr: calc(env(safe-area-inset-right, 0px) / var(--z));
+  --st: calc(env(safe-area-inset-top, 0px) / var(--z));
+  --sb: calc(env(safe-area-inset-bottom, 0px) / var(--z));
+  --stop-end: 304px;
+  --speed-at: 312px;
+  --pad: 120px;
+  --face: 14px;
+  --pad-low: 22px;
+  --row1: 154px;
+  --row2: 236px;
+  --small: 54px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 10;
+  width: calc(100% / var(--z));
+  height: calc(100% / var(--z));
+  transform: scale(var(--z));
+  transform-origin: 0 0;
+  color: #fff;
+  font-family: Manjari, 'Noto Sans Malayalam', system-ui, sans-serif;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Turned a quarter clockwise: the picture's left edge is the top of the phone */
+.turned #touch {
+  --sl: calc(env(safe-area-inset-top, 0px) / var(--z));
+  --sr: calc(env(safe-area-inset-bottom, 0px) / var(--z));
+  --st: calc(env(safe-area-inset-right, 0px) / var(--z));
+  --sb: calc(env(safe-area-inset-left, 0px) / var(--z));
+}
+#touch.outside {
+  --glass: rgb(var(--ink) / 0.44);
+}
+#touch.narrow {
+  --stop-end: 272px;
+  --speed-at: 278px;
+}
+/* A browser bar takes 40 to 60 px of a sideways phone */
+#touch.short {
+  --pad: 104px;
+  --face: 12px;
+  --pad-low: 10px;
+  --row1: 118px;
+  --row2: 188px;
+  --small: 46px;
+}
+#touch[hidden],
+#touch [hidden],
+#touch-turn[hidden] {
+  display: none !important;
+}
+#touch b {
+  font-weight: 700;
+}
+#touch button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+#touch button:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+/* ---- What the driver reads, along the cab's dark header ---- */
+#touch .t-shade {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 104px;
+  background: linear-gradient(rgb(var(--ink) / 0.74), rgb(var(--ink) / 0.5) 62%, rgb(var(--ink) / 0));
+}
+#touch .t-stop {
+  position: absolute;
+  left: max(50px, var(--sl));
+  right: calc(100% - var(--stop-end));
+  top: calc(13px + var(--st));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+  text-shadow: var(--halo);
+}
+#touch .t-dist {
+  flex: none;
+  height: 40px;
+  font-size: 17px;
+}
+#touch .t-dist b {
+  font-size: 38px;
+  line-height: 50px;
+  letter-spacing: -0.02em;
+}
+#touch .t-names {
+  min-width: 0;
+}
+#touch .t-names span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 19px;
+  line-height: 23px;
+  font-weight: 700;
+}
+#touch .t-names [lang='ml'] {
+  font-size: 14px;
+  line-height: 19px;
+  font-weight: 400;
+}
+#touch .t-speed {
+  position: absolute;
+  left: var(--speed-at);
+  top: calc(7px + var(--st));
+  width: 220px;
+  text-shadow: var(--halo);
+}
+#touch .t-speed-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  height: 48px;
+  white-space: nowrap;
+  font-size: 16px;
+}
+#touch .t-speed-row b {
+  font-size: 52px;
+  line-height: 60px;
+  letter-spacing: -0.03em;
+}
+#touch .t-speed-row [data-step] {
+  font-size: 20px;
+  font-weight: 700;
+}
+#touch .t-line {
+  position: relative;
+  height: 38px;
+}
+#touch .t-line i {
+  position: absolute;
+  left: 0;
+  top: 15px;
+  width: 100%;
+  height: 8px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.32);
+  box-shadow: 0 0 0 1px rgb(var(--ink) / 0.4);
+}
+#touch .t-line [data-fill] {
+  background: #fff;
+  box-shadow: none;
+}
+#touch .t-sign {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: solid #c8281e;
+  background: #fff;
+  color: rgb(var(--ink));
+  line-height: 1;
+  text-shadow: none;
+}
+#touch .t-line .t-sign {
+  position: absolute;
+  top: 0;
+  width: 38px;
+  height: 38px;
+  margin-left: -19px;
+  border-width: 5px;
+  padding-top: 4px;
+  font-size: 17px;
+  box-shadow: 0 1px 4px rgb(var(--ink) / 0.6);
+}
+#touch.hot [data-kmh] {
+  color: #ff8d80;
+}
+#touch.hot .t-line [data-fill] {
+  background: #ff6a5c;
+}
+#touch .t-signal {
+  position: absolute;
+  right: calc(max(48px, var(--sr)) + 126px);
+  top: calc(27px + var(--st));
+  display: none;
+  align-items: center;
+  gap: 8px;
+  font-size: 17px;
+  line-height: 1;
+  font-weight: 700;
+  white-space: nowrap;
+  text-shadow: var(--halo);
+}
+#touch .t-signal.on {
+  display: flex;
+}
+#touch .t-signal i {
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: #ff4b3a;
+  box-shadow: 0 0 0 3px rgb(var(--ink) / 0.6);
+}
+
+/* ---- Buttons ---- */
+#touch .t-btn {
+  position: absolute;
+  touch-action: none;
+}
+#touch .t-face {
+  position: absolute;
+  border-radius: 50%;
+  border: 2px solid rgb(255 255 255 / 0.75);
+  background: var(--glass);
+  box-shadow: 0 2px 6px rgb(var(--ink) / 0.35);
+}
+#touch .t-btn svg {
+  display: block;
+}
+#touch .t-icon {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  filter: drop-shadow(0 1px 2px rgb(var(--ink) / 0.7));
+}
+#touch .t-round {
+  top: calc(10px + var(--st));
+  width: 52px;
+  height: 52px;
+}
+#touch .t-round .t-face {
+  inset: 1px;
+}
+#touch #touch-menu {
+  right: max(48px, var(--sr));
+}
+#touch #touch-horn {
+  right: calc(max(48px, var(--sr)) + 62px);
+}
+#touch .t-small {
+  width: 84px;
+  height: calc(var(--small) + 24px);
+}
+#touch .t-small .t-face {
+  left: calc(42px - var(--small) / 2);
+  top: 0;
+  width: var(--small);
+  height: var(--small);
+}
+#touch .t-small .t-icon {
+  position: absolute;
+  inset: calc(var(--small) / 2 - 13px) 0 auto;
+}
+#touch .t-label {
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  top: calc(var(--small) + 6px);
+  font-size: 15px;
+  line-height: 18px;
+  font-weight: 700;
+  text-align: center;
+  text-shadow: var(--halo);
+}
+#touch #touch-direction,
+#touch #touch-emergency {
+  left: max(44px, var(--sl));
+}
+#touch #touch-camera,
+#touch #touch-coast {
+  right: max(44px, var(--sr));
+}
+#touch #touch-direction,
+#touch #touch-camera {
+  bottom: var(--row2);
+}
+#touch #touch-emergency,
+#touch #touch-coast {
+  bottom: var(--row1);
+}
+#touch .t-pad {
+  bottom: max(var(--pad-low), var(--sb));
+  width: var(--pad);
+  height: var(--pad);
+  border-radius: 50%;
+}
+#touch #touch-brake {
+  left: max(48px, var(--sl));
+}
+#touch #touch-power {
+  right: max(48px, var(--sr));
+}
+#touch .t-pad .t-face {
+  inset: var(--face);
+}
+#touch .t-arcs {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke: rgb(255 255 255 / 0.4);
+  stroke-width: 8;
+  stroke-linecap: round;
+  filter: drop-shadow(0 1px 2px rgb(var(--ink) / 0.7));
+}
+#touch [data-lit='1'] path:nth-child(-n + 1),
+#touch [data-lit='2'] path:nth-child(-n + 2),
+#touch [data-lit='3'] path:nth-child(-n + 3) {
+  stroke: #fff;
+}
+#touch .eb .t-arcs path {
+  stroke: #ff6a5c;
+}
+#touch .t-pad-label {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding-top: 6px;
+  font-size: 21px;
+  line-height: 1;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgb(var(--ink) / 0.9);
+}
+#touch .t-pad-label svg path {
+  stroke: currentColor;
+}
+#touch #touch-coast.set .t-face {
+  background: rgb(255 255 255 / 0.42);
+}
+#touch #touch-direction.off {
+  opacity: 0.62;
+}
+#touch #touch-emergency .t-face {
+  background: rgb(179 38 30 / 0.6);
+}
+#touch .t-ring {
+  position: absolute;
+  left: calc(42px - var(--small) / 2 - 6px);
+  top: -6px;
+  width: calc(var(--small) + 12px);
+  transform: rotate(-90deg);
+  fill: none;
+  stroke: #ff6a5c;
+  stroke-width: 5;
+}
+#touch .t-ring circle {
+  stroke-dasharray: 0 100;
+}
+#touch .down:not(.set) .t-ring circle {
+  stroke-dasharray: 100 100;
+  transition: stroke-dasharray 0.6s linear;
+}
+#touch .down .t-face,
+#touch #touch-coast:active .t-face,
+#touch #touch-camera:active .t-face,
+#touch #touch-direction:active .t-face,
+#touch #touch-menu:active .t-face {
+  background: rgb(255 255 255 / 0.5);
+}
+#touch #touch-emergency.down .t-face,
+#touch #touch-emergency.set .t-face {
+  background: #b3261e;
+}
+/* The one the driver needs now */
+#touch #touch-emergency.need .t-face,
+#touch .need .t-face {
+  background: #fff;
+}
+#touch .need .t-icon,
+#touch .need .t-pad-label {
+  color: rgb(var(--ink));
+  text-shadow: none;
+  filter: none;
+}
+#touch #touch-emergency.need.down .t-face,
+#touch .need.down .t-face {
+  background: rgb(255 255 255 / 0.75);
+}
+#touch.finished .t-pads,
+#touch.finished #touch-horn {
+  display: none;
+}
+
+/* ---- What to do next ---- */
+#touch .t-prompt {
+  position: absolute;
+  left: 192px;
+  right: 192px;
+  bottom: max(23px, calc(var(--sb) + 2px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 21px;
+  line-height: 28px;
+  font-weight: 700;
+  text-align: center;
+  text-shadow: var(--halo);
+}
+#touch .t-prompt > *,
+#touch .t-top > * {
+  display: none;
+}
+#touch .t-prompt > .on {
+  display: block;
+}
+#touch .t-prompt > .t-next.on {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+#touch .t-next .t-sign {
+  width: 32px;
+  height: 32px;
+  margin-top: -5px;
+  border-width: 4px;
+  padding-top: 3px;
+  font-size: 14px;
+}
+#touch .t-bar {
+  position: relative;
+  width: 300px;
+  height: 22px;
+  margin-top: 3px;
+}
+#touch .t-bar i {
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 100%;
+  height: 8px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.35);
+  box-shadow: 0 0 0 1px rgb(var(--ink) / 0.5);
+}
+#touch .t-bar .t-box {
+  left: 77.5%;
+  top: -1px;
+  width: 11%;
+  height: 24px;
+  border-radius: 8px;
+  border: 3px solid #fff;
+  background: none;
+}
+#touch .t-bar .t-dot {
+  top: 3px;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgb(var(--ink));
+}
+#touch #touch-action {
+  position: relative;
+  overflow: hidden;
+  min-width: 216px;
+  height: 56px;
+  padding: 5px 24px 0;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1.5px solid rgb(255 255 255 / 0.7);
+  border-radius: 28px;
+  background: rgb(var(--ink) / 0.5);
+  box-shadow: 0 2px 6px rgb(var(--ink) / 0.35);
+  font-size: 22px;
+  line-height: 1;
+  font-weight: 700;
+  touch-action: manipulation;
+}
+#touch #touch-action.on {
+  display: flex;
+}
+#touch [data-text].on ~ #touch-action.on {
+  margin-top: 6px;
+}
+#touch #touch-action.main {
+  background: rgb(0 105 110 / 0.92);
+}
+#touch #touch-action:active {
+  background: rgb(0 134 138);
+}
+#touch #touch-action span {
+  position: relative;
+}
+#touch #touch-action span:empty {
+  display: none;
+}
+#touch [data-action-pct] {
+  min-width: 44px;
+  font-size: 18px;
+  font-weight: 400;
+  text-align: right;
+}
+#touch [data-boarding] {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: rgb(0 120 124 / 0.9);
+}
+
+/* ---- Under the header: the stop just made, the route, the choice of line ---- */
+#touch .t-top {
+  position: absolute;
+  left: 50%;
+  top: calc(106px + var(--st));
+  width: 400px;
+  margin-left: -200px;
+  text-align: center;
+  text-shadow: var(--halo);
+}
+#touch .t-top > .on {
+  display: block;
+}
+#touch .t-result {
+  font-size: 18px;
+  line-height: 1.25;
+}
+#touch .t-result b {
+  display: block;
+  font-size: 32px;
+}
+#touch .t-route {
+  font-size: 17px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+#touch [data-points] {
+  padding-bottom: 6px;
+  font-size: 21px;
+  line-height: 1.2;
+  font-weight: 700;
+}
+#touch .t-halves {
+  display: flex;
+  padding: 4px;
+  border-radius: 34px;
+  background: rgb(var(--ink) / 0.5);
+}
+#touch .t-halves button {
+  flex: 1 1 0;
+  height: 58px;
+  padding: 7px 12px 0;
+  border-radius: 30px;
+  text-shadow: none;
+}
+#touch .t-halves [aria-pressed='true'] {
+  background: #fff;
+  color: rgb(var(--ink));
+}
+#touch .t-line-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 20px;
+  line-height: 1.1;
+  font-weight: 700;
+}
+#touch .t-line-name i {
+  width: 15px;
+  height: 15px;
+  margin-top: -5px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+}
+#touch .t-dot-blue {
+  background: #1f5fbf;
+}
+#touch .t-dot-pink {
+  background: #c9307c;
+}
+#touch .t-line-to {
+  display: block;
+  font-size: 15px;
+  line-height: 1.25;
+}
+
+/* ---- Menu ---- */
+#touch .t-menu,
+#touch .t-out {
+  position: absolute;
+  inset: 0;
+}
+#touch .t-out {
+  width: 100%;
+  background: rgb(var(--ink) / 0.25);
+}
+#touch .t-panel {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: calc(418px + max(50px, var(--sr)));
+  padding: calc(16px + var(--st)) max(50px, var(--sr)) max(12px, var(--sb)) 26px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  overflow-y: auto;
+  background: rgb(var(--ink) / 0.84);
+  pointer-events: auto;
+}
+#touch .t-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 17px;
+}
+#touch h2 {
+  margin: 0;
+  font-size: 32px;
+  line-height: 1.1;
+  font-weight: 700;
+}
+#touch .t-switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  font-size: 21px;
+  font-weight: 700;
+  text-align: left;
+}
+#touch .t-switch span {
+  flex: 1;
+  padding-top: 5px;
+}
+#touch .t-switch small {
+  padding-top: 5px;
+  font-size: 15px;
+  font-weight: 400;
+}
+#touch .t-switch i {
+  position: relative;
+  width: 56px;
+  height: 34px;
+  border-radius: 17px;
+  background: rgb(255 255 255 / 0.35);
+}
+#touch .t-switch i::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #fff;
+  transition: left 0.15s;
+}
+#touch .t-switch[aria-checked='true'] i {
+  background: #1f8f8a;
+}
+#touch .t-switch[aria-checked='true'] i::after {
+  left: 25px;
+}
+#touch .t-switch:disabled i {
+  opacity: 0.4;
+}
+#touch .t-links {
+  display: flex;
+  gap: 8px;
+}
+#touch .t-links button {
+  flex: 1 1 auto;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  padding: 5px 12px 0;
+  border-radius: 24px;
+  background: rgb(255 255 255 / 0.16);
+  font-size: 18px;
+  font-weight: 700;
+}
+#touch .t-links svg {
+  margin-top: -5px;
+}
+#touch .t-links button:not(#touch-map),
+#touch #touch-map.on {
+  display: flex;
+}
+#touch .t-resume {
+  flex: none;
+  height: 56px;
+  padding-top: 6px;
+  border-radius: 28px;
+  background: #00696e;
+  font-size: 24px;
+  font-weight: 700;
+}
+#touch.short .t-resume {
+  height: 48px;
+}
+#touch .t-credits {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+/* ---- Held upright ---- */
+#touch-turn {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 20;
+  width: 200px;
+  padding: 20px 14px 14px;
+  border-radius: 24px;
+  transform: translate(-50%, -50%);
+  background: rgb(8 33 43 / 0.88);
+  color: #fff;
+  font: 700 21px/1.25 Manjari, 'Noto Sans Malayalam', system-ui, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
+#touch-turn svg {
+  display: block;
+  margin: 0 auto 10px;
+}
+
+/* ---- The rest of the game, made to fit round the controls ---- */
+/* Only its end-of-trip card is left, and that goes over the controls */
+.phone #hud-root {
+  z-index: 11;
+}
+.phone #hud-root > :not(#hud-summary),
+.phone #route-card,
+.phone [data-tab='controls'] {
+  display: none !important;
+}
+.phone body {
+  background: #08212b;
+  overscroll-behavior: none;
+}
+.phone #hud-summary {
+  align-items: safe center;
+}
+.phone #hud-summary > div {
+  max-height: 100%;
+}
+.phone #yard-guide,
+.phone #challenge-panel {
+  left: 50%;
+  right: auto;
+  top: calc(104px + env(safe-area-inset-top, 0px));
+  width: 420px;
+  max-width: calc(100% - 300px);
+  padding: 0;
+  transform: translateX(-50%);
+  border: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  text-align: center;
+  text-shadow: 0 1px 2px rgb(8 33 43 / 0.9), 0 0 8px rgb(8 33 43 / 0.8);
+}
+.phone #yard-guide [data-title] {
+  font-size: 17px;
+  color: #fff;
+}
+.phone #yard-guide [data-text] {
+  font-size: 15px;
+  animation: phone-note 10s forwards;
+}
+@keyframes phone-note {
+  95% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.phone #challenge-panel > div {
+  display: none;
+}
+.phone #challenge-panel dl {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 18px;
+}
+.phone #challenge-panel dl > div {
+  margin: 0;
+  gap: 7px;
+}
+.phone #challenge-panel dt {
+  font-size: 14px;
+  color: #fff;
+}
+.phone #challenge-panel p {
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  font-size: 15px;
+  color: #fff;
+}
+.phone #challenge-message {
+  top: auto;
+  bottom: 112px;
+}
+.phone #cab-look-ahead {
+  bottom: 100px;
+  padding: 12px 20px;
+  font-size: 15px;
+}
+.phone #cab-look-ahead kbd {
+  display: none;
+}
+.phone #challenge-card,
+.phone #challenge-result {
+  align-items: safe center;
+}
+.turned #challenge-result img,
+.turned #challenge-result .h-28 {
+  display: none;
+}
+@media (orientation: landscape) {
+  .phone #challenge-result .h-28 {
+    display: none;
+  }
+}
+.phone #map-canvas {
+  touch-action: none;
+}
+.phone #map-zoom-in,
+.phone #map-zoom-out,
+.phone #map-fit {
+  width: 44px;
+  height: 44px;
+}
+.phone #map-close,
+.phone #settings-close {
+  min-width: 44px;
+  min-height: 44px;
+}

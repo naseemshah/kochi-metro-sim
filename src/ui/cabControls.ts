@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
 import type { Notch } from '../types';
+import { PHONE, viewPoint } from '../phone';
 import { CAB_REST_PITCH, type CabAction, type CabCockpit, type CabLook } from '../world/cabCockpit';
 
 export interface CabControlCallbacks {
@@ -17,13 +18,15 @@ const PITCH_MAX = 0.75;
 /** Radians per second while an arrow key is held. */
 const KEY_TURN = 1.7;
 const HINT_KEY = 'kochi_metro_cab_hint_v1';
+/** On a phone the buttons cover what the desk offers, so the driver looks up at the track. */
+const REST_PITCH = PHONE ? 0.08 : CAB_REST_PITCH;
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 /** Looking round the cab and working its controls with a mouse or finger. */
 export class CabControls {
-  readonly look: CabLook = { yaw: 0, pitch: CAB_REST_PITCH };
-  private readonly goal: CabLook = { yaw: 0, pitch: CAB_REST_PITCH };
+  readonly look: CabLook = { yaw: 0, pitch: REST_PITCH };
+  private readonly goal: CabLook = { yaw: 0, pitch: REST_PITCH };
   private mode: 'on' | 'paused' | 'off' = 'off';
   private active = false;
   private pointer: { id: number; x: number; y: number; mode: 'look' | 'lever' | 'button'; notch: Notch } | null = null;
@@ -34,7 +37,7 @@ export class CabControls {
   private readonly tip: HTMLDivElement;
   private readonly centreBtn: HTMLButtonElement;
   private readonly hint: HTMLDivElement;
-  private hintDone = false;
+  private hintDone = PHONE;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -58,7 +61,7 @@ export class CabControls {
     this.hint.textContent = 'Drag to look around. Click or tap the desk controls to use them.';
     container.append(this.tip, this.centreBtn, this.hint);
     try {
-      this.hintDone = localStorage.getItem(HINT_KEY) === '1';
+      this.hintDone ||= localStorage.getItem(HINT_KEY) === '1';
     } catch {
       // Storage can be blocked; the hint then shows once per visit
     }
@@ -119,13 +122,13 @@ export class CabControls {
     const k = 1 - Math.exp(-dt * 14);
     this.look.yaw += (this.goal.yaw - this.look.yaw) * k;
     this.look.pitch += (this.goal.pitch - this.look.pitch) * k;
-    const away = Math.abs(this.goal.yaw) > 0.3 || Math.abs(this.goal.pitch - CAB_REST_PITCH) > 0.3;
+    const away = Math.abs(this.goal.yaw) > 0.3 || Math.abs(this.goal.pitch - REST_PITCH) > 0.3;
     this.centreBtn.classList.toggle('hidden', !away);
   }
 
   private recentre(): void {
     this.goal.yaw = 0;
-    this.goal.pitch = CAB_REST_PITCH;
+    this.goal.pitch = REST_PITCH;
   }
 
   private pick(e: PointerEvent): THREE.Intersection | null {
@@ -139,9 +142,9 @@ export class CabControls {
     if (!this.active || this.pointer || e.button !== 0) return;
     this.canvas.setPointerCapture(e.pointerId);
     this.dismissHint();
-    const hit = this.pick(e);
+    const hit = PHONE ? null : this.pick(e);
     const spot = hit && this.cab.hotspotOf(hit.object);
-    this.pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: spot ? 'button' : 'look', notch: 0 };
+    this.pointer = { id: e.pointerId, ...viewPoint(e), mode: spot ? 'button' : 'look', notch: 0 };
     if (!hit || !spot) {
       this.canvas.style.cursor = 'grabbing';
       this.showTip(null);
@@ -177,10 +180,11 @@ export class CabControls {
     if (p.mode === 'look') {
       // The view follows the hand: one pixel of drag is one pixel of scene at the centre
       const perPx = (2 * Math.tan((this.camera.fov * Math.PI) / 360)) / this.canvas.clientHeight;
-      this.goal.yaw = clamp(this.goal.yaw + (e.clientX - p.x) * perPx, -YAW_LIMIT, YAW_LIMIT);
-      this.goal.pitch = clamp(this.goal.pitch + (e.clientY - p.y) * perPx, PITCH_MIN, PITCH_MAX);
-      p.x = e.clientX;
-      p.y = e.clientY;
+      const at = viewPoint(e);
+      this.goal.yaw = clamp(this.goal.yaw + (at.x - p.x) * perPx, -YAW_LIMIT, YAW_LIMIT);
+      this.goal.pitch = clamp(this.goal.pitch + (at.y - p.y) * perPx, PITCH_MIN, PITCH_MAX);
+      p.x = at.x;
+      p.y = at.y;
     } else if (p.mode === 'lever') {
       const n = this.cab.dragNotch(p.notch, p.y - e.clientY, this.camera, this.canvas.clientHeight);
       if (n !== this.cb.getNotch()) this.cb.onNotch(n);

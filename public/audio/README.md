@@ -1,7 +1,7 @@
 # Kochi Metro Audio Pack (`public/audio/`)
 
 Bundled by default in this folder:
-- **51 pre-made neural trilingual MP3 announcements** (`ml-IN-SobhanaNeural` Malayalam → `en-IN-NeerjaNeural` English → `hi-IN-SwaraNeural` Hindi), played through a **strict single-channel FIFO queue** so announcements never overlap.
+- **On-board announcements** for all 35 stations of the Blue and Pink Lines, made by `scripts/build-train-pa.py` with neural voices (`ml-IN-SobhanaNeural` Malayalam → `en-IN-NeerjaNeural` English → `hi-IN-SwaraNeural` Hindi). Station names are respelled for the English and Hindi voices so that they come out as in Malayalam (where no spelling works, the Malayalam voice says the name itself); correct one in the `SPOKEN` table of that script. Each clip has an English-only version ending in `_en`. They play through a **strict single-channel FIFO queue** so announcements never overlap. The browser's own speech voices are never used.
 - **Smooth studio-clean acoustic bell chimes** (`chime.mp3`, `chime_open.mp3`, `chime_close.mp3`) — used instead of synthetic drum approximations, since synthesized sine waves cannot faithfully mimic a real recorded wooden *chenda* & *ilathalam*.
 - **Home page platform announcements** (`platform/`): `chime.mp3`, an original tune, and four messages (`yellow_line`, `let_off`, `mind_gap`, `bags`), each in `_ml`, `_en` and `_hi`. Made by `scripts/build-platform-pa.py`, played by `src/audio/platformPa.ts`.
 
@@ -12,13 +12,14 @@ For legal compliance, this repo does **not** bundle copyrighted official KMRL re
 | File path | Played when |
 |---|---|
 | `chime.mp3` | Before station announcements |
-| `chime_open.mp3` | Platform door opening cue (played before `doors_open.mp3`) |
-| `chime_close.mp3` | Platform door closing cue (played before `doors_closing.mp3`) |
-| `welcome.mp3` | Departure from Aluva |
+| `chime_open.mp3` | Platform door opening cue (played before `doors_open_en.mp3`) |
+| `chime_close.mp3` | Platform door closing cue (played before `doors_closing_en.mp3`) |
 | `doors-opening.mp3` | Doors opening and closing sound |
-| `doors_open.mp3` | Doors opening (mind the gap) |
-| `doors_closing.mp3` | Doors closing (stand clear) |
+| `doors_open_en.mp3` | Doors opening (mind the gap) |
+| `doors_closing_en.mp3` | Doors closing (stand clear) |
+| `terminal.mp3` | After the arrival clip at the last stop of the trip |
+| `metro-horn.mp3` | Train horn (hold H) |
 | `stations/<CODE>_next.mp3` | After leaving previous station (e.g. `stations/PNCU_next.mp3`) |
 | `stations/<CODE>_arrive.mp3` | Approaching station (e.g. `stations/EDAP_arrive.mp3`) |
 
-The train horn and the guard's whistle are synthesized in `src/audio/railSignals.ts`; `horn.mp3` is no longer played.
+The horn recording is one short toot; `src/audio/hornStitch.ts` extends its steady note for as long as the horn is held. A different recording needs its own `STEADY_FROM` and `STEADY_TO` there. The guard's whistle is synthesized in `src/audio/railSignals.ts`. The door messages are in English only.

@@ -37,14 +37,17 @@ const sampleLandCover = (x: number, z: number): number => {
 
 const line = Array.from({ length: Math.floor(spline.totalLengthM) + 1 }, (_, s) => spline.sampleAt(s));
 /** Chainage and signed distance from the track, positive to the right. */
+let lastS = 0;
 function onLine(x: number, z: number): { s: number; r: number } {
-  let best = 0;
-  let d = Infinity;
+  // The last answer is usually close to this one, and a close start lets the search skip nearly all of the line
+  let best = lastS;
+  let d = Math.hypot(line[best].x - x, line[best].z - z);
   for (let i = 0; i < line.length; ) {
     const q = Math.hypot(line[i].x - x, line[i].z - z);
     if (q < d) [d, best] = [q, i];
     i += Math.max(1, Math.floor((q - d) / 1.05));
   }
+  lastS = best;
   const p = line[best];
   return { s: best, r: Math.sign((x - p.x) * p.rx + (z - p.z) * p.rz) * d };
 }

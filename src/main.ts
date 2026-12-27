@@ -457,10 +457,7 @@ async function bootstrap(): Promise<void> {
     }
     sound.clearPaQueue();
     sound.unlock();
-    if (tripService().riders) welcome();
   }
-
-  const welcome = (): void => sound.triggerAnnouncement('welcome', activeStations[activeStations.length - 1], 'right');
 
   /** A train that has just changed cabs in the turnback is empty until its first stop. */
   function tripService(): ServiceState {
@@ -490,8 +487,9 @@ async function bootstrap(): Promise<void> {
     sim.s = start.s;
     prevSimS = start.s;
     targetStationIdx = start.targetIdx;
+    // Whatever was being said is about the other line
     sound.clearPaQueue();
-    if (tripService().riders) welcome();
+    if (tripService().riders) sound.triggerAnnouncement('next', activeStations[targetStationIdx], 'right');
   }
 
   function chooseLine(line: JlnLine): void {
@@ -523,7 +521,6 @@ async function bootstrap(): Promise<void> {
     sound.unlock();
     sound.playNotchClick();
     sound.clearPaQueue();
-    if (tripService().riders) welcome();
   }
 
   /** From the end of a trip, over the crossover to the other track and off the other way. */
@@ -1573,7 +1570,11 @@ async function bootstrap(): Promise<void> {
 
     sound.update(
       sim.speedMs,
-      (sim.tractiveEffortKn * 1000) / sim.massKg,
+      {
+        effortMs2: (sim.tractiveEffortKn * 1000) / sim.massKg,
+        regenMs2: (sim.regenKn * 1000) / sim.massKg,
+        brakeBar: sim.brakeCylinderBar,
+      },
       isRain(currentWeather),
       !inLaunch && (latestCbtc.overspeedWarning || latestCbtc.interventionActive)
     );

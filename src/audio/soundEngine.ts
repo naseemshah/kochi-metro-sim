@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { StationData } from '../types';
 import {
+  announcementClips,
   buildAnnouncement,
   type AnnouncementKind,
   type AnnouncementLangMode,
   type AnnouncementPayload,
 } from './announcements';
+import { HORN_MIN_SEC, stitchHorn, type StitchedHorn } from './hornStitch';
+import { motorSound, type DriveState } from './motorSound';
 import { blowWhistle, makeEcho } from './railSignals';
 
 export type CaptionListener = (payload: AnnouncementPayload | null) => void;
@@ -21,18 +24,21 @@ interface QueuedAnnouncement {
 export interface AnnouncementOptions {
   precedeWithDoorChime?: boolean;
   englishOnly?: boolean;
-  line?: 'Blue' | 'Pink';
   onComplete?: () => void;
 }
 
-// This steady slice sustains the horn without retriggering the recorded blast or its silent tail.
-const HORN_SUSTAIN_START_SEC = 0.2735;
-const HORN_SUSTAIN_END_SEC = 0.3235;
+const HORN_LEVEL = 0.95;
+
+interface HornBlast {
+  startedAt: number;
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+}
 
 /**
  * Procedural Web Audio synthesizer + STRICT FIFO Trilingual Kochi Metro PA System.
  * - Guarantees ZERO overlapping announcements: every cue waits for the active clip to finish + 0.55s pause.
- * - Plays pre-made neural ML/EN/HI MP3 files from `/audio/` when in trilingual mode.
+ * - Plays pre-made ML/EN/HI (or English-only) MP3 files from `/audio/`, never the browser's own speech voices.
  * - Soft, studio-clean acoustic bell chime fallback (replace `/audio/chime_*.mp3` with a real recorded chenda anytime!).
  */
 export class SoundEngine {
@@ -45,14 +51,17 @@ export class SoundEngine {
   private vvvfOsc1: OscillatorNode | null = null;
   private vvvfOsc2: OscillatorNode | null = null;
   private vvvfGain: GainNode | null = null;
+  private regenOsc: OscillatorNode | null = null;
+  private regenGain: GainNode | null = null;
+  private brakeGain: GainNode | null = null;
   private rumbleGain: GainNode | null = null;
   private rumbleFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
   private lastAtpBeepTime = 0;
   private hornHeld = false;
-  private hornAudioBuf: Promise<AudioBuffer | null> | null = null;
-  private hornSource: AudioBufferSourceNode | null = null;
-  private hornGain: GainNode | null = null;
+  private hornAudioBuf: Promise<{ buffer: AudioBuffer; horn: StitchedHorn } | null> | null = null;
+  private hornBlast: HornBlast | null = null;
+  private hornReady: { buffer: AudioBuffer; horn: StitchedHorn } | null = null;
   private hornBus: GainNode | null = null;
   private whistleBus: StereoPannerNode | null = null;
   private doorAudioBuf: Promise<AudioBuffer | null> | null = null;
@@ -63,7 +72,6 @@ export class SoundEngine {
   private paPlaying = false;
   private paAbortToken = 0;
   private currentAudioEl: HTMLAudioElement | null = null;
-  private availableVoices: SpeechSynthesisVoice[] = [];
   private missingCustomKeys = new Set<string>();
   private captionClearTimer: number | null = null;
 
@@ -83,10 +91,6 @@ export class SoundEngine {
   }
 
   unlock(): void {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      this.refreshVoices();
-      window.speechSynthesis.onvoiceschanged = () => this.refreshVoices();
-    }
     if (this.unlocked) {
       if (this.ctx?.state === 'suspended') {
         void this.ctx.resume();
@@ -122,6 +126,18 @@ export class SoundEngine {
       this.vvvfOsc1.start();
       this.vvvfOsc2.start();
 
+      // Electric braking: the motors run as generators, a rougher and deeper note than pulling away
+      this.regenGain = this.ctx.createGain();
+      this.regenGain.gain.value = 0;
+      const regenFilter = this.ctx.createBiquadFilter();
+      regenFilter.type = 'lowpass';
+      regenFilter.frequency.value = 900;
+      this.regenOsc = this.ctx.createOscillator();
+      this.regenOsc.type = 'sawtooth';
+      this.regenOsc.frequency.value = 120;
+      this.regenOsc.connect(regenFilter).connect(this.regenGain).connect(this.masterGain);
+      this.regenOsc.start();
+
       // Shared pink/brown noise buffer for rail rumble & monsoon rain
       const bufSize = this.ctx.sampleRate * 2;
       const noiseBuf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
@@ -145,6 +161,19 @@ export class SoundEngine {
       this.rumbleFilter.connect(this.rumbleGain);
       this.rumbleGain.connect(this.masterGain);
       rumbleSrc.start();
+
+      // Friction brake: pads on discs over the last few metres of a stop
+      const brakeSrc = this.ctx.createBufferSource();
+      brakeSrc.buffer = noiseBuf;
+      brakeSrc.loop = true;
+      const brakeFilter = this.ctx.createBiquadFilter();
+      brakeFilter.type = 'bandpass';
+      brakeFilter.frequency.value = 2600;
+      brakeFilter.Q.value = 1.4;
+      this.brakeGain = this.ctx.createGain();
+      this.brakeGain.gain.value = 0;
+      brakeSrc.connect(brakeFilter).connect(this.brakeGain).connect(this.masterGain);
+      brakeSrc.start();
 
       const rainSrc = this.ctx.createBufferSource();
       rainSrc.buffer = noiseBuf;
@@ -175,34 +204,15 @@ export class SoundEngine {
       this.whistleBus.connect(roofLevel).connect(roof).connect(this.masterGain);
 
       this.unlocked = true;
+      // Ready before the first press, so that the horn answers at once
+      void this.loadHorn(this.ctx);
     } catch {
       // Web Audio unavailable — fail silently
     }
   }
 
-  private refreshVoices(): void {
-    try {
-      this.availableVoices = window.speechSynthesis.getVoices() || [];
-    } catch {
-      this.availableVoices = [];
-    }
-  }
-
-  private pickVoice(lang: 'ml-IN' | 'en-IN' | 'hi-IN'): SpeechSynthesisVoice | null {
-    if (this.availableVoices.length === 0) this.refreshVoices();
-    const prefix = lang.slice(0, 2).toLowerCase();
-    const exact = this.availableVoices.filter((v) => v.lang.toLowerCase() === lang.toLowerCase());
-    if (exact.length > 0) {
-      const preferred = exact.find((v) => /neerja|heera|kalpana|midhun|sobha|swara|google|natural|female/i.test(v.name));
-      return preferred ?? exact[0];
-    }
-    const partial = this.availableVoices.filter((v) => v.lang.toLowerCase().startsWith(prefix));
-    if (partial.length > 0) return partial[0];
-    return null;
-  }
-
   setPaused(paused: boolean): void {
-    if (paused) this.hornUp();
+    if (paused) this.cutHorn();
     if (this.ctx) {
       if (paused && this.ctx.state === 'running') void this.ctx.suspend();
       else if (!paused && this.ctx.state === 'suspended' && !this.muted) void this.ctx.resume();
@@ -232,13 +242,6 @@ export class SoundEngine {
       this.currentAudioEl.src = '';
       this.currentAudioEl = null;
     }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore
-      }
-    }
     if (this.captionClearTimer !== null) {
       window.clearTimeout(this.captionClearTimer);
       this.captionClearTimer = null;
@@ -246,14 +249,16 @@ export class SoundEngine {
     this.onCaption?.(null);
   }
 
-  /** `effortMs2` is what the motors are pushing or holding back, not the train's net acceleration. */
-  update(speedMs: number, effortMs2: number, monsoon: boolean, atpWarning: boolean): void {
+  update(speedMs: number, drive: DriveState, monsoon: boolean, atpWarning: boolean): void {
     if (
       !this.unlocked ||
       !this.ctx ||
       !this.vvvfGain ||
       !this.vvvfOsc1 ||
       !this.vvvfOsc2 ||
+      !this.regenOsc ||
+      !this.regenGain ||
+      !this.brakeGain ||
       !this.rumbleGain ||
       !this.rumbleFilter ||
       !this.rainGain
@@ -262,16 +267,13 @@ export class SoundEngine {
     }
     const t = this.ctx.currentTime;
     const speedKmh = speedMs * 3.6;
-    const load = Math.min(1, Math.abs(effortMs2));
-
-    const vvvfVol =
-      speedMs > 0.25 && speedKmh < 78
-        ? Math.min(0.1, (0.006 + load * 0.094) * Math.min(1, speedMs / 1.2))
-        : 0;
-    const baseFreq = speedKmh < 24 ? 190 + speedKmh * 18 : 420 + (speedKmh - 24) * 9.5;
-    this.vvvfOsc1.frequency.setTargetAtTime(baseFreq, t, 0.08);
-    this.vvvfOsc2.frequency.setTargetAtTime(baseFreq * 1.995, t, 0.08);
-    this.vvvfGain.gain.setTargetAtTime(vvvfVol, t, 0.09);
+    const motor = motorSound(speedMs, drive);
+    this.vvvfOsc1.frequency.setTargetAtTime(motor.powerHz, t, 0.08);
+    this.vvvfOsc2.frequency.setTargetAtTime(motor.powerHz * 1.995, t, 0.08);
+    this.vvvfGain.gain.setTargetAtTime(motor.powerLevel, t, 0.09);
+    this.regenOsc.frequency.setTargetAtTime(motor.regenHz, t, 0.08);
+    this.regenGain.gain.setTargetAtTime(motor.regenLevel, t, 0.12);
+    this.brakeGain.gain.setTargetAtTime(motor.padLevel, t, 0.1);
 
     const rumbleVol = Math.min(0.24, (speedKmh / 80) * 0.22);
     this.rumbleGain.gain.setTargetAtTime(speedMs > 0.2 ? rumbleVol : 0, t, 0.12);
@@ -361,54 +363,84 @@ export class SoundEngine {
     }
   }
 
-  /** Plays the horn while held, looping only the audible part of the recording. */
+  private loadHorn(ctx: AudioContext): Promise<{ buffer: AudioBuffer; horn: StitchedHorn } | null> {
+    this.hornAudioBuf ??= fetch('/audio/metro-horn.mp3')
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+      .then((buf) => ctx.decodeAudioData(buf))
+      .then((rec) => {
+        const horn = stitchHorn(rec.getChannelData(0), rec.sampleRate);
+        const buffer = ctx.createBuffer(1, horn.data.length, rec.sampleRate);
+        buffer.getChannelData(0).set(horn.data);
+        this.hornReady = { buffer, horn };
+        return this.hornReady;
+      })
+      .catch((error: unknown) => {
+        console.error('Unable to load metro horn audio', error);
+        this.hornAudioBuf = null;
+        return null;
+      });
+    return this.hornAudioBuf;
+  }
+
+  /** Sounds the horn until `hornUp`: the recorded attack, then its steady note for as long as it is held. */
   hornDown(): void {
     this.unlock();
     if (!this.ctx || !this.hornBus || this.muted || this.hornHeld) return;
     this.hornHeld = true;
-    const ctx = this.ctx;
-    if (!this.hornAudioBuf) {
-      this.hornAudioBuf = fetch('/audio/metro-horn.mp3')
-        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
-        .then((buf) => ctx.decodeAudioData(buf))
-        .catch((error: unknown) => {
-          console.error('Unable to load metro horn audio', error);
-          return null;
-        });
+    if (this.hornReady) this.blowHorn(this.hornReady);
+    else {
+      void this.loadHorn(this.ctx).then((ready) => {
+        if (ready && this.hornHeld && !this.muted) this.blowHorn(ready);
+      });
     }
-    void this.hornAudioBuf.then((buffer) => {
-      if (!buffer || !this.hornHeld || this.ctx !== ctx || !this.hornBus || this.muted) return;
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.loop = true;
-      source.loopStart = HORN_SUSTAIN_START_SEC;
-      source.loopEnd = HORN_SUSTAIN_END_SEC;
-      const gain = ctx.createGain();
-      const now = ctx.currentTime;
-      gain.gain.setValueAtTime(0, now);
-      gain.gain.linearRampToValueAtTime(0.65, now + 0.025);
-      source.connect(gain).connect(this.hornBus);
-      source.onended = () => {
-        source.disconnect();
-        gain.disconnect();
-        if (this.hornSource === source) {
-          this.hornSource = null;
-          this.hornGain = null;
-        }
-      };
-      this.hornSource = source;
-      this.hornGain = gain;
-      source.start(now);
-    });
   }
 
+  private blowHorn({ buffer, horn }: { buffer: AudioBuffer; horn: StitchedHorn }): void {
+    if (!this.ctx || !this.hornBus) return;
+    this.cutHorn(true);
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    source.loopStart = horn.loopStart;
+    source.loopEnd = horn.loopEnd;
+    const gain = this.ctx.createGain();
+    gain.gain.value = HORN_LEVEL;
+    source.connect(gain).connect(this.hornBus);
+    source.onended = () => gain.disconnect();
+    source.start();
+    this.hornBlast = { startedAt: this.ctx.currentTime, source, gain };
+  }
+
+  /** Lets go of the horn. A quick tap still gives a proper short toot, and the recording's own echo follows. */
   hornUp(): void {
     this.hornHeld = false;
-    if (!this.ctx || !this.hornSource || !this.hornGain) return;
-    const now = this.ctx.currentTime;
-    this.hornGain.gain.cancelScheduledValues(now);
-    this.hornGain.gain.setTargetAtTime(0, now, 0.008);
-    this.hornSource.stop(now + 0.04);
+    const blast = this.hornBlast;
+    if (!this.ctx || !this.hornBus || !blast || !this.hornReady) return;
+    this.hornBlast = null;
+    const { buffer, horn } = this.hornReady;
+    const at = Math.max(this.ctx.currentTime, blast.startedAt + HORN_MIN_SEC);
+    blast.gain.gain.setValueAtTime(HORN_LEVEL, at);
+    blast.gain.gain.linearRampToValueAtTime(0, at + 0.05);
+    blast.source.stop(at + 0.06);
+
+    const tail = this.ctx.createBufferSource();
+    tail.buffer = buffer;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(HORN_LEVEL, at + 0.05);
+    tail.connect(gain).connect(this.hornBus);
+    tail.onended = () => gain.disconnect();
+    tail.start(at, horn.tailStart);
+  }
+
+  /** Stops the horn with no echo after it: the game was paused, or it is blown again. */
+  private cutHorn(keepHeld = false): void {
+    if (!keepHeld) this.hornHeld = false;
+    const blast = this.hornBlast;
+    if (!this.ctx || !blast) return;
+    this.hornBlast = null;
+    blast.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.008);
+    blast.source.stop(this.ctx.currentTime + 0.05);
   }
 
   /**
@@ -492,12 +524,12 @@ export class SoundEngine {
       opts.onComplete?.();
       return;
     }
-    const payload = buildAnnouncement(kind, station, side, { line: opts.line });
+    const payload = buildAnnouncement(kind, station, side);
 
     // Prevent stale queued announcements from piling up:
-    // - Urgent door actions replace stale `next` or `welcome` waiting in line
+    // - Urgent door actions replace a stale `next` waiting in line
     if (kind === 'doors_open' || kind === 'arriving') {
-      this.paQueue = this.paQueue.filter((q) => q.kind !== 'next' && q.kind !== 'welcome');
+      this.paQueue = this.paQueue.filter((q) => q.kind !== 'next');
     }
     // Avoid duplicating identical announcement already at tail of queue
     const last = this.paQueue[this.paQueue.length - 1];
@@ -550,50 +582,19 @@ export class SoundEngine {
           await new Promise((r) => window.setTimeout(r, 80));
         }
 
-        // 2. Play pre-made neural trilingual MP3 file when available (unless English-only requested)
-        let playedFile = false;
-        if (this.langMode === 'trilingual' && !englishOnly) {
-          playedFile = await this.playAudioFile(payload.customAudioKey, token);
-          if (token !== this.paAbortToken) break;
-          if (playedFile && payload.extraAudioKeys?.length) {
-            for (const extraKey of payload.extraAudioKeys) {
-              if (token !== this.paAbortToken || this.muted) break;
-              await this.playAudioFile(extraKey, token);
-            }
-            if (token !== this.paAbortToken) break;
-          }
+        // 2. The spoken clips
+        let played = false;
+        for (const key of announcementClips(payload, englishOnly || this.langMode === 'english')) {
+          if (token !== this.paAbortToken || this.muted) break;
+          played = (await this.playAudioFile(key, token)) || played;
         }
+        if (token !== this.paAbortToken) break;
 
-        // 3. Fallback to browser Web Speech (for English-only mode, English-only cues, or missing MP3)
-        if (!playedFile && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-          if (kind === 'next' || kind === 'arriving' || kind === 'welcome') {
-            await this.playCleanBell('pa');
-            if (token !== this.paAbortToken) break;
-          }
-          const segments =
-            englishOnly || this.langMode === 'english'
-              ? payload.segments.filter((s) => s.lang === 'en-IN')
-              : payload.segments;
-          for (const seg of segments) {
-            if (token !== this.paAbortToken || this.muted) break;
-            const voice = this.pickVoice(seg.lang);
-            if (seg.lang !== 'en-IN' && !voice) continue;
-            await new Promise<void>((resolve) => {
-              try {
-                const utt = new SpeechSynthesisUtterance(seg.text);
-                utt.lang = seg.lang;
-                if (voice) utt.voice = voice;
-                utt.rate = seg.lang === 'en-IN' ? 0.94 : 0.92;
-                utt.volume = 0.85;
-                utt.onend = () => resolve();
-                utt.onerror = () => resolve();
-                window.speechSynthesis.speak(utt);
-                window.setTimeout(resolve, 10000);
-              } catch {
-                resolve();
-              }
-            });
-          }
+        // 3. A clip that will not load leaves the chime and the caption, never a browser voice
+        if (!played && !this.muted) {
+          if (kind === 'next' || kind === 'arriving') await this.playCleanBell('pa');
+          if (token !== this.paAbortToken) break;
+          await new Promise((r) => window.setTimeout(r, 1500));
         }
       } else if (!onComplete) {
         // Still pace captions cleanly when muted

@@ -3,6 +3,7 @@
 // Every way a trip can run: which track the train follows, where it stops, and how a place on that
 // track relates to the Blue Line and the pink line that the world is built along. The line change at
 // JLN Stadium and the track changes at the ends of the lines are made here too.
+import type { AirportLine, AirportRoute } from './airportLine';
 import {
   ALUVA_CROSSOVER,
   TRIPUNITHURA_CROSSOVER,
@@ -28,7 +29,9 @@ export interface Trip {
   blueS: (s: number) => number;
   /** Chainage from JLN Stadium on the pink line; null on a Blue Line trip. */
   pinkC: ((s: number) => number) | null;
-  /** On the track towards Aluva, or beyond it on the one towards Infopark. */
+  /** Chainage from Aluva on the proposed line to the airport; absent on every other trip. */
+  airC?: (s: number) => number;
+  /** On the track towards Aluva, or beyond it on the one towards Infopark or the airport. */
   north: boolean;
   /** The first stop is where the trip begins to count: the train arrives there empty. */
   positioning?: boolean;
@@ -77,7 +80,8 @@ export function createTrips(
   north: StationData[],
   yard: YardRoute,
   pink: PinkLine,
-  yardOut: YardExit
+  yardOut: YardExit,
+  air?: AirportLine
 ) {
   const total = forward.totalLengthM;
   const L = TRAIN_CONSTANTS.lengthM;
@@ -85,6 +89,10 @@ export function createTrips(
   const same = (s: number): number => s;
   const onPink = (scope: RouteScope, r: PinkRoute, isNorth: boolean, stations = r.stations): Trip => ({
     scope, spline: r.spline, stations, blueS: r.blueS, pinkC: r.cAt, north: isNorth,
+  });
+
+  const onAir = (scope: RouteScope, r: AirportRoute, isNorth: boolean): Trip => ({
+    scope, spline: r.spline, stations: r.stations, blueS: r.blueS, pinkC: null, airC: r.cAt, north: isNorth,
   });
 
   /** From the arrival platform at Aluva across to the other track. */
@@ -111,9 +119,14 @@ export function createTrips(
         return onPink(scope, pink.out, true);
       case 'pinkReturn':
         return onPink(scope, pink.back, false);
-      default:
-        return { scope, spline: forward, stations: scope === 'demo' ? south.slice(0, 6) : south, blueS: same, pinkC: null, north: false };
+      case 'airport':
+        if (air) return onAir(scope, air.out, true);
+        break;
+      case 'airportReturn':
+        if (air) return onAir(scope, air.back, false);
+        break;
     }
+    return { scope, spline: forward, stations: scope === 'demo' ? south.slice(0, 6) : south, blueS: same, pinkC: null, north: false };
   }
 
   /** The stretch of a trip between two of its stations, timed from its first departure; null if it does not run that way. */
@@ -132,7 +145,7 @@ export function createTrips(
           isTerminal: idx === 0 || idx === slice.length - 1,
         }))
       ),
-      ends: { [trip.pinkC ? 'pink' : 'blue']: to },
+      ends: trip.airC ? undefined : { [trip.pinkC ? 'pink' : 'blue']: to },
     };
   }
 
@@ -144,7 +157,7 @@ export function createTrips(
         : trip;
     if (from === YARD_STATION_CODE) return finish(part(standard('yardOut'), from, to));
     if (to === YARD_STATION_CODE) return from === 'MUTT' ? finish(part(standard('yard'), from, to)) : null;
-    for (const scope of ['full', 'return', 'pink', 'pinkReturn'] as const) {
+    for (const scope of ['full', 'return', 'pink', 'pinkReturn', ...(air ? (['airport', 'airportReturn'] as const) : [])] as const) {
       const trip = part(standard(scope), from, to);
       if (trip) return finish(trip);
     }
@@ -220,6 +233,13 @@ export function createTrips(
   /** What a train that has ended its trip at `code` can do next, if anything. */
   function trackChangeAt(trip: Trip): { label: string; start: (s: number) => StartedTrip } | null {
     const code = trip.stations[trip.stations.length - 1].code;
+    if (code === 'ALVA' && trip.airC) {
+      return {
+        label: 'Continue to Thrippunithura',
+        // Already on the right track, standing where Blue Line trains begin
+        start: (s) => ({ s: trip.blueS(s), targetIdx: 1, trip: standard('full') }),
+      };
+    }
     if (code === 'ALVA' && trip.north) {
       return {
         label: 'Change track and drive to Thrippunithura',

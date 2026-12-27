@@ -498,6 +498,9 @@ function signQuad(w: number, h: number, region: keyof typeof REGION): THREE.Buff
 
 const BAY_M = 7.5;
 
+/** Ceiling of the underground stations: over the platforms, and over the tracks. */
+export const STATION_CEILING = { side: 5.6, middle: 6.3, middleHalf: 4.7 } as const;
+
 /**
  * All 25 elevated stations. Platforms, walls, roof and concourse are swept along the track, so
  * they follow every curve and keep a constant gap to the coaches. Everything static is merged into
@@ -518,6 +521,8 @@ export function buildStations(
     openBelow?: { code: string; hallShift: number };
     /** Where trains go from here, forwards (`up`) and back, if not to the first and last of `stations`. */
     ends?: { up: StationData; down: StationData };
+    /** Stations in a tunnel: no roof, no building and no columns down to a street. */
+    underground?: (code: string) => boolean;
     /** Platform lights of another line, borrowed while the train is on this one. */
     lamps?: THREE.PointLight[];
   } = {}
@@ -607,11 +612,12 @@ export function buildStations(
   const T = PLATFORM_TOP_M;
   const W = PLATFORM_WIDTH_M;
   const centre = (s: number) => -spline.getTrackCentreAt(s) * 0.5;
-  type Built = { shell: THREE.Group; detail: THREE.Group; from: number; to: number };
+  type Built = { shell: THREE.Group; detail: THREE.Group; from: number; to: number; under: boolean };
 
   function buildStation(st: StationData, i: number): Built {
     const { from, to } = platformZone(st, spline);
     const mid = (from + to) / 2;
+    const under = opts.underground?.(st.code) ?? false;
     const steps = ribbonSteps(spline, from, to, 6);
     const shell = new GeoBatch();
     const detail = new GeoBatch();
@@ -666,10 +672,11 @@ export function buildStations(
       // Parapet, with the outside of the building in white panels
       rib(shell, 'clad', side, [[W, T], [W, T + 1.05]], { uv: [1 / 1.05, 1 / 1.5] });
       rib(shell, 'black', side, [[W, T + 1.05], [W + 0.28, T + 1.05]]);
-      rib(shell, 'panel', side, [[W + 0.28, T + 1.05], [W + 0.28, -1.1]], { uv: [1 / 1.5, 1 / 1.5] });
+      if (under) rib(shell, 'clad', side, [[W + 0.05, T + 1.05], [W + 0.05, 4.0]], { uv: [1 / 1.05, 1 / 1.5] });
+      else rib(shell, 'panel', side, [[W + 0.28, T + 1.05], [W + 0.28, -1.1]], { uv: [1 / 1.5, 1 / 1.5] });
       // Eaves sheeting and rails across the open side
       rib(shell, 'sheet', side, [[W + 0.05, 4.0], [W + 0.05, 5.5]], { uv: [1.6, 0.6] });
-      rib(shell, 'panel', side, [[W + 0.2, 5.5], [W + 0.2, 4.0]], { uv: [1 / 1.5, 1 / 1.5] });
+      if (!under) rib(shell, 'panel', side, [[W + 0.2, 5.5], [W + 0.2, 4.0]], { uv: [1 / 1.5, 1 / 1.5] });
       rib(shell, 'steel', side, bar(W + 0.02, W + 0.22, 3.86, 4.02), { closed: true });
       // Services above the platform edge
       rib(detail, 'stainless', side, bar(0.3, 0.62, 4.42, 4.52), { closed: true });
@@ -695,6 +702,24 @@ export function buildStations(
           );
         }
         if (last) return;
+        // One unbroken line of tube lights over the edge
+        for (const f of [0.25, 0.75]) detail.box('led', 0.11, 0.06, bay * 0.47, spot(side, s + bay * f, 0.9, 4.36));
+        if (under) {
+          // Recessed LED strips flanked by HVAC/smoke-extract plenum louvres and acoustic soffit ribs
+          for (const f of [0.25, 0.75]) {
+            detail.box('led', 0.6, 0.05, bay * 0.3, spot(side, s + bay * f, W - 1.7, 5.57));
+            detail.box('black', 0.42, 0.06, bay * 0.42, spot(side, s + bay * f, W - 2.6, 5.54));
+          }
+          detail.box('white', 1.8, 0.14, 0.24, spot(side, s, W - 1.9, 5.52));
+          // Fire-hose & SOS emergency beacon cabinet at every third bay
+          if (k % 3 === 1) {
+            const em = spot(side, s + bay * 0.5, W - 0.18, T);
+            detail.box('stainless', 0.24, 1.35, 0.78, em.clone().multiply(at(0, 0.85, 0)));
+            detail.box('teal', 0.26, 0.18, 0.74, em.clone().multiply(at(0, 1.42, 0)));
+            detail.box('led', 0.14, 0.14, 0.14, em.clone().multiply(at(0, 1.72, 0)));
+          }
+          return;
+        }
         // White louvres either side of a glazed window above the parapet
         const s1 = frames[k + 1];
         const facing = side === 1 ? -Math.PI / 2 : Math.PI / 2;
@@ -709,8 +734,6 @@ export function buildStations(
         detail.box('clear', third - 0.06, wallH - 0.1, 0.02, win);
         for (const x of [-0.5, -0.17, 0.17, 0.5]) detail.box('white', 0.06, wallH, 0.07, win.clone().multiply(at(x * (third - 0.08), 0, 0)));
         for (const u of [-0.5, 0, 0.5]) detail.box('white', third, 0.06, 0.07, win.clone().multiply(at(0, u * wallH, 0)));
-        // One unbroken line of tube lights over the edge
-        for (const f of [0.25, 0.75]) detail.box('led', 0.11, 0.06, bay * 0.47, spot(side, s + bay * f, 0.9, 4.36));
       });
 
       // Hanging signs face both ways along the platform
@@ -751,7 +774,12 @@ export function buildStations(
       // that lead from it to the platform edge
       const stairS = mid + side * 10;
       const pit = spot(side, stairS, W - 1.25, T);
-      detail.add('stair', plane, pit.clone().multiply(at(0, 0.016, 0, -Math.PI / 2)).scale(new THREE.Vector3(1.6, 7.2, 1)));
+      if (under) {
+        // Up to the hall above instead
+        for (const [y, key] of [[0, 'plinth'], [1.05, 'stainless']] as const) {
+          for (const x of y ? [-0.8, 0.8] : [0]) detail.box(key, y ? 0.06 : 1.6, y ? 0.06 : 0.3, 9, pit.clone().multiply(at(x, 2.2 + y, 0, 0.55)));
+        }
+      } else detail.add('stair', plane, pit.clone().multiply(at(0, 0.016, 0, -Math.PI / 2)).scale(new THREE.Vector3(1.6, 7.2, 1)));
       for (const [x, z, w, d] of [[-0.85, 0, 0.07, 7.4], [0.85, 0, 0.07, 7.4], [0, -3.7, 1.7, 0.07]]) {
         detail.box('clear', w, 0.95, d, pit.clone().multiply(at(x, 0.55, z)));
         detail.box('stainless', w + 0.03, 0.06, d + 0.03, pit.clone().multiply(at(x, 1.06, z)));
@@ -824,6 +852,13 @@ export function buildStations(
       people.addCrowd(detail, from, to, side, (i + 1) * 977 + side, seats, doors);
     }
 
+    if (under) {
+      const h = spline.getTrackCentreAt(mid) / 2 + edge(mid) + W + 0.3;
+      const { side, middle, middleHalf: m } = STATION_CEILING;
+      shell.ribbon('white', spline, steps, [[h, side], [m, side], [m, middle], [-m, middle], [-m, side], [-h, side]], { offset: centre });
+      // Central smoke-exhaust duct plenum along the underground ceiling crown
+      shell.ribbon('steel', spline, steps, [[1.1, middle - 0.05], [-1.1, middle - 0.05]], { offset: centre });
+    } else {
     // --- Roof: a shallow arch on lattice trusses ---------------------------------------------------
     const halfSpan = spline.getTrackCentreAt(mid) / 2 + edge(mid) + W + 0.9;
     const eave = 5.35;
@@ -925,6 +960,7 @@ export function buildStations(
       shell.box('panel', 9.2, 3.6, 5.6, m.clone().multiply(at(-side * 2.3, h - 0.6, -9.2)));
       shell.box('teal', 4.7, 0.6, 0.1, m.clone().multiply(at(0, 3.3, 13.3)));
     }
+    }
     const signTex = makeSignSheet(st, opts.ends ?? { up: stations[stations.length - 1], down: stations[0] });
     signTextures.push(signTex);
     const sign = std({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.25, roughness: 0.5 });
@@ -935,6 +971,7 @@ export function buildStations(
       detail: detail.build(all, ['led', 'clear', 'blob', 'stair', 'sign', 'doorMark']),
       from,
       to,
+      under,
     };
     built.detail.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -970,7 +1007,7 @@ export function buildStations(
       }
     }
     if (opts.lamps && best >= 260) return;
-    const k = isNight(weather) ? 46 : isRain(weather) ? 16 : 0;
+    const k = near.under || isNight(weather) ? 46 : isRain(weather) ? 16 : 0;
     lamps.forEach((l, i) => {
       l.intensity = best < 260 ? k : 0;
       const s = near.from + (near.to - near.from) * (i ? 0.73 : 0.27);

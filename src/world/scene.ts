@@ -33,6 +33,8 @@ export interface SceneRig {
   applyLiveWeather: (info: LiveWeatherInfo) => void;
   /** Dawn visibility override for First Train Out (120..300 m), or null to restore weather. */
   setDawnSight: (sightM: number | null) => void;
+  /** Darkens outdoor light, fog and sky inside underground sections (0 in the open, 1 inside the tunnel). */
+  setTunnelDarkness: (amount: number) => void;
   /** The darkest night of the month: no moon, and the two main lights are free for fireworks. */
   setNewMoon: (on: boolean) => void;
   /** Points those two lights at the brightest bursts. Only while there is no moon. */
@@ -389,8 +391,11 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     scene.environment = envTex;
   }
 
+  let tunnelDarkness = 0;
+
   function applyWeather(mode: WeatherMode): void {
     weather = mode;
+    tunnelDarkness = 0;
     if (mode === 'day') {
       const sDir = new THREE.Vector3(0.48, 0.44, -0.46).normalize();
       skyUniforms.uSunDir.value.copy(sDir);
@@ -656,6 +661,53 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     renderer.toneMappingExposure = 1.12 - 0.06 * t;
   }
 
+  const TUNNEL_FOG = new THREE.Color('#090d10');
+  const TUNNEL_SKY = new THREE.Color('#040709');
+  let baseFogColor = new THREE.Color('#cfe4ea');
+  let baseFogDensity = 0.00058;
+  let baseHemi = 1.02;
+  let baseSun = 2.35;
+  let baseFill = 0.5;
+  let baseRain = false;
+  let baseStars = false;
+  let baseZenith = new THREE.Color('#0d4a8e');
+  let baseHorizon = new THREE.Color('#b6dce4');
+
+  function captureBaseForTunnel(): void {
+    baseFogColor.copy(fog.color);
+    baseFogDensity = fog.density;
+    baseHemi = hemiLight.intensity;
+    baseSun = sunLight.intensity;
+    baseFill = fillLight.intensity;
+    baseRain = rainMesh.visible;
+    baseStars = stars.visible;
+    baseZenith.copy(skyUniforms.uZenithTint.value);
+    baseHorizon.copy(skyUniforms.uHorizonTint.value);
+  }
+
+  function setTunnelDarkness(amount: number): void {
+    const clamped = Math.max(0, Math.min(1, amount));
+    if (clamped <= 0.001) {
+      if (tunnelDarkness > 0) {
+        tunnelDarkness = 0;
+        if (dawnSightM !== null) setDawnSight(dawnSightM);
+        else applyWeather(weather);
+      }
+      return;
+    }
+    if (tunnelDarkness <= 0) captureBaseForTunnel();
+    tunnelDarkness = clamped;
+    fog.color.copy(baseFogColor).lerp(TUNNEL_FOG, clamped);
+    fog.density = baseFogDensity + (0.0042 - baseFogDensity) * clamped;
+    hemiLight.intensity = baseHemi * (1 - clamped) + 0.14 * clamped;
+    sunLight.intensity = baseSun * (1 - clamped);
+    fillLight.intensity = baseFill * (1 - clamped) + 0.06 * clamped;
+    skyUniforms.uZenithTint.value.copy(baseZenith).lerp(TUNNEL_SKY, clamped);
+    skyUniforms.uHorizonTint.value.copy(baseHorizon).lerp(TUNNEL_FOG, clamped);
+    rainMesh.visible = baseRain && clamped < 0.35;
+    stars.visible = baseStars && clamped < 0.25;
+  }
+
   /** Where the main light comes from while there is no moon. */
   const burstFrom = new THREE.Vector3(-60, 90, -55);
 
@@ -913,6 +965,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     applyWeather,
     applyLiveWeather,
     setDawnSight,
+    setTunnelDarkness,
     setNewMoon,
     lightFromBursts,
     applyGraphics,

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { AIRPORT_NOTICE } from '../sim/airportLine';
 import { PINK_NOTICE } from '../sim/pinkLine';
 import type { PickRules, PickSide, PickState, TripPick } from '../sim/tripPick';
 import { isNight, isRain, weatherOf } from '../sim/weather';
@@ -12,6 +13,7 @@ export interface TripFacts {
   /** Runs to and from the yard carry nobody. */
   empty: boolean;
   pink: boolean;
+  air?: boolean;
 }
 
 export interface LaunchOptions {
@@ -22,6 +24,7 @@ export interface LaunchOptions {
   /** Stations in line order. */
   blue: readonly StationData[];
   pink: readonly StationData[];
+  air?: readonly StationData[];
   rules: PickRules;
   describe: (pick: TripPick) => TripFacts | null;
 }
@@ -102,7 +105,7 @@ export class LaunchOverlay {
     this.nonStop = Boolean(opt.pick.nonStop);
     this.weather = opt.weather;
     this.trainset = opt.trainset;
-    for (const st of [...opt.blue, YARD, ...opt.pink]) this.stations.set(st.code, st);
+    for (const st of [...opt.blue, YARD, ...opt.pink, ...(opt.air ?? [])]) this.stations.set(st.code, st);
     this.backdrop = new HomeBackdrop(container);
     this.root.id = 'home';
     this.root.innerHTML = this.template();
@@ -228,6 +231,7 @@ export class LaunchOverlay {
     const option = (st: Station): string => `<option value="${st.code}">${st.name}</option>`;
     const line = this.opt.blue.flatMap((st) => (st.code === 'MUTT' ? [st, YARD] : [st])).map(option).join('');
     const pink = this.opt.pink.length ? `<optgroup label="Pink Line preview">${this.opt.pink.map(option).join('')}</optgroup>` : '';
+    const air = this.opt.air?.length ? `<optgroup label="Phase 3 proposal · Airport">${this.opt.air.map(option).join('')}</optgroup>` : '';
     const field = (side: PickSide, label: string): string => /* html */ `
       <label class="home-field" data-side="${side}">
         <span class="home-field-text">
@@ -236,7 +240,7 @@ export class LaunchOverlay {
           <span class="home-sub" data-sub></span>
         </span>
         <span class="home-field-icon" data-icon></span>
-        <select aria-label="${label}">${line}${pink}</select>
+        <select aria-label="${label}">${line}${pink}${air}</select>
       </label>`;
     return /* html */ `
       <header class="home-head">
@@ -358,7 +362,7 @@ export class LaunchOverlay {
           : `${f.stops} stations`;
     this.q('[data-facts]').textContent = !f
       ? ''
-      : `${stopsText}, about ${f.minutes} min.${f.pink ? ` ${PINK_NOTICE}` : ''}`;
+      : `${stopsText}, about ${f.minutes} min.${f.pink ? ` ${PINK_NOTICE}` : ''}${f.air ? ` ${AIRPORT_NOTICE}` : ''}`;
     this.q('[data-train]').textContent = properCase(this.trainset.name);
     this.q('[data-train-ml]').textContent = this.trainset.nameMl;
   }

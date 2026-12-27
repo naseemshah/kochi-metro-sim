@@ -60,6 +60,8 @@ export interface ViaductSystem {
   /** Builds and drops detail around the viewpoint. Call every frame with the train's chainage. */
   update: (worldS: number, budget?: number) => void;
   updateSignals: LineSigns['update'];
+  /** Hides Aluva's north buffer stops when carrying on onto the Airport line. */
+  setNorthOpen: (open: boolean) => void;
   /** Called with every piece of full-detail viaduct as it is built, before it is shown. May yield. */
   onChunkBuilt: (fn: (piece: THREE.Group, fromS: number, toS: number) => void | Generator<void, void>) => void;
   dispose: () => void;
@@ -720,20 +722,22 @@ export function buildViaduct(
 
   // --- Buffer stops ---------------------------------------------------------------------------------
   const buffer = std({ color: 0xc8202b, roughness: 0.5, metalness: 0.2 });
-  {
+  const buildBuffers = (s: number, dir: 1 | -1): THREE.Group => {
     const b = new GeoBatch();
-    for (const [s, dir] of [[2.6 - DEAD_END_M, 1], [total - 1.5, -1]] as const) {
-      for (const off of [0, opposite(s)]) {
-        const m = frameAt(line, s, off, 0, dir === 1 ? Math.PI : 0);
-        b.box('buffer', 2.3, 0.45, 0.35, m.clone().multiply(at(0, 0.95, 0)));
-        b.box('clip', 0.2, 1.1, 0.25, m.clone().multiply(at(-0.75, 0.45, -0.1)));
-        b.box('clip', 0.2, 1.1, 0.25, m.clone().multiply(at(0.75, 0.45, -0.1)));
-        for (const x of [-0.75, 0.75]) b.box('clip', 0.16, 1.7, 0.16, m.clone().multiply(at(x, 0.45, -0.75, 0.95)));
-        b.box('lamp', 0.22, 0.22, 0.08, m.clone().multiply(at(0, 1.35, 0.1)));
-      }
+    for (const off of [0, opposite(s)]) {
+      const m = frameAt(line, s, off, 0, dir === 1 ? Math.PI : 0);
+      b.box('buffer', 2.3, 0.45, 0.35, m.clone().multiply(at(0, 0.95, 0)));
+      b.box('clip', 0.2, 1.1, 0.25, m.clone().multiply(at(-0.75, 0.45, -0.1)));
+      b.box('clip', 0.2, 1.1, 0.25, m.clone().multiply(at(0.75, 0.45, -0.1)));
+      for (const x of [-0.75, 0.75]) b.box('clip', 0.16, 1.7, 0.16, m.clone().multiply(at(x, 0.45, -0.75, 0.95)));
+      b.box('lamp', 0.22, 0.22, 0.08, m.clone().multiply(at(0, 1.35, 0.1)));
     }
-    group.add(b.build({ ...mats, buffer }));
-  }
+    const g = b.build({ ...mats, buffer });
+    group.add(g);
+    return g;
+  };
+  const northBuffer = buildBuffers(2.6 - DEAD_END_M, 1);
+  buildBuffers(total - 1.5, -1);
 
   function setWeather(mode: WeatherMode): void {
     const wet = isRain(mode);
@@ -767,5 +771,16 @@ export function buildViaduct(
     Object.values(mats).forEach((m) => m.dispose());
   }
 
-  return { group, materials: mats, setWeather, update, updateSignals: signs.update, onChunkBuilt: (fn) => (chunkBuilt = fn), dispose };
+  return {
+    group,
+    materials: mats,
+    setWeather,
+    update,
+    updateSignals: signs.update,
+    setNorthOpen: (open) => {
+      northBuffer.visible = !open;
+    },
+    onChunkBuilt: (fn) => (chunkBuilt = fn),
+    dispose,
+  };
 }

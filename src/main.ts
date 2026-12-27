@@ -59,8 +59,11 @@ import { SettingsDrawer } from './ui/settingsDrawer';
 import { MapModal } from './ui/mapModal';
 import { RouteCard, type RouteCardState } from './ui/routeCard';
 import { YardGuide } from './ui/yardGuide';
+import { buildAirportLine, type AirportLine } from './sim/airportLine';
 import { ALUVA_CROSSOVER, PINK_CENTRE, TRIPUNITHURA_CROSSOVER, buildPinkLine, pinkGroundAt } from './sim/pinkLine';
 import { DWELL_SEC, POINTS_SEC, createTrips, standingAt, toNonStopStations, type JlnLine, type StartedTrip, type Trip } from './sim/trips';
+import { buildAirportWorld, cutTrench, darknessAt, trenchOf, type AirportWorld } from './world/airportWorld';
+import { buildAirportScenery, type AirportScenery } from './world/airportScenery';
 import { buildPinkGround } from './world/pinkGround';
 import { buildPinkViaduct } from './world/pinkViaduct';
 import { buildPinkScenery } from './world/pinkScenery';
@@ -103,6 +106,8 @@ const LINKED_TRIPS: Record<string, TripPick> = {
   yardOut: { from: 'YARD', to: 'MUTT' },
   pink: { from: 'JLSD', to: 'INFO' },
   pinkReturn: { from: 'INFO', to: 'JLSD' },
+  airport: { from: 'ALVA', to: 'AIRP' },
+  airportReturn: { from: 'AIRP', to: 'ALVA' },
 };
 const FRESH_TEA = { tea: 100, along: 0, across: 0, spilling: false, heat: 1 };
 const FIRST_TRIP: TripPick = { from: 'ALVA', to: 'KLMT' };
@@ -150,10 +155,13 @@ async function bootstrap(): Promise<void> {
   // Phase 2, from JLN Stadium to Infopark
   const pinkLine = buildPinkLine(forwardSpline, allStations);
   const pinkStations = pinkLine.out.stations.slice(1);
+  // Phase 3 proposal, from Aluva to Cochin International Airport
+  const airLine: AirportLine = buildAirportLine(forwardSpline, allStations);
+  const airStations = airLine.out.stations.slice(1);
   const rescueTrack = buildRescueTrack(buildYardRoute(forwardSpline, allStations, FAILED_AT), allStations);
   /** Its route starts further back than the ordinary one, so the yard is at higher chainages. */
   const rescueToYard = yardRoute.stopS - rescueTrack.stopS;
-  const trips = createTrips(forwardSpline, reverseSpline, allStations, reversedStations, yardRoute, pinkLine, yardExit);
+  const trips = createTrips(forwardSpline, reverseSpline, allStations, reversedStations, yardRoute, pinkLine, yardExit, airLine);
 
   let trip: Trip = trips.standard('demo');
   let activeSpline: TrackSpline = trip.spline;
@@ -258,8 +266,38 @@ async function bootstrap(): Promise<void> {
   const periyar = northRoad ? buildPeriyar(northRoad, forwardSpline, osmData) : null;
   const mapData = northRoad ? northRoad.withMap(osmData) : osmData;
   const pinkGround = buildPinkGround(blueDistance(forwardSpline));
+  const airTrench = trenchOf(airLine);
+  const airGroundPts = Array.from({ length: Math.ceil(airLine.endC / 40) + 1 }, (_, i) => {
+    const p = airLine.pointAt(Math.min(airLine.endC, i * 40));
+    return [p.x, p.z] as const;
+  });
+  const corridorGround = {
+    patch: pinkGround.patch,
+    shape: (x: number, z: number, height: number, blueM: number): number => {
+      const h = pinkGround.shape(x, z, height, blueM);
+      if (blueM < 280) return h;
+      let d2 = Infinity;
+      for (const [ax, az] of airGroundPts) d2 = Math.min(d2, (x - ax) ** 2 + (z - az) ** 2);
+      const dAir = Math.sqrt(d2);
+      const limit = x > 3400 ? 1500 : 1050;
+      const inner = x > 3400 ? 950 : 480;
+      if (dAir >= limit) return h;
+      const flat = smooth01((dAir - inner) / (limit - inner));
+      const own = smooth01((blueM - 280) / 180);
+      const target = -0.04 * (1 - flat) + h * flat;
+      return h + (target - h) * own;
+    },
+  };
   if (geoLayers) {
-    rig.attachTerrain(geoLayers, northRoad?.line ?? forwardSpline, periyar?.cut, pinkGround);
+    rig.attachTerrain(
+      geoLayers,
+      northRoad?.line ?? forwardSpline,
+      (mat) => {
+        periyar?.cut(mat);
+        cutTrench(mat, airTrench);
+      },
+      corridorGround
+    );
   }
   const viaduct = buildViaduct(forwardSpline, allStations, [
     { ...ALUVA_CROSSOVER, path: trips.crossovers.fromAluva },
@@ -343,6 +381,33 @@ async function bootstrap(): Promise<void> {
     train3d.group
   );
 
+  let airWorld: AirportWorld | null = null;
+  function airportWorld(): AirportWorld {
+    if (!airWorld) {
+      airWorld = buildAirportWorld(airLine, viaduct.materials, stations3d.lamps, northRoad);
+      airWorld.setWeather(currentWeather);
+      void airWorld.stations.loadPassengers().catch((err) => console.warn('Airport passengers skipped', err));
+      rig.scene.add(airWorld.group);
+    }
+    return airWorld;
+  }
+
+  let airScenery: AirportScenery | null = null;
+  function airportScenery(): AirportScenery {
+    if (!airScenery) {
+      airScenery = buildAirportScenery({
+        line: airLine,
+        blue: forwardSpline,
+        sampleLandCover: geoLayers?.sampleLandCover,
+        kit: scenery.kit,
+        dataUrl: `${import.meta.env.BASE_URL}data/airport_corridor.json`,
+      });
+      airScenery.setWeather(currentWeather);
+      rig.scene.add(airScenery.group);
+    }
+    return airScenery;
+  }
+
   let liveWeather: LiveWeatherInfo | null = null;
   let userOverrodeWeather = false;
 
@@ -395,6 +460,8 @@ async function bootstrap(): Promise<void> {
     stations3d.setWeather(w);
     pinkStations3d.setWeather(w);
     depot3d.setWeather(w);
+    airWorld?.setWeather(w);
+    airScenery?.setWeather(w);
     landmarks.setWeather(w);
     rescueScene?.setWeather(w);
     street.setWeather(w);
@@ -487,6 +554,23 @@ async function bootstrap(): Promise<void> {
       void pinkScenery.load();
       pinkScenery.prewarm(toPinkC(sim.s), rig.camera);
     }
+    const onAir = !!trip.airC;
+    landmarks.setAluvaOpen(onAir);
+    viaduct.setNorthOpen(onAir);
+    if (onAir) {
+      const w = airportWorld();
+      w.group.visible = true;
+      w.update(trip.airC!(sim.s), 8);
+      const sc = airportScenery();
+      sc.group.visible = true;
+      void sc.load().then(() => {
+        if (trip.airC) sc.prewarm(trip.airC(sim.s), rig.camera);
+      });
+    } else {
+      if (airWorld) airWorld.group.visible = false;
+      if (airScenery) airScenery.group.visible = false;
+    }
+    rig.setTunnelDarkness(0);
     sound.clearPaQueue();
     sound.unlock();
   }
@@ -500,7 +584,7 @@ async function bootstrap(): Promise<void> {
 
   /** Standing at JLN Stadium on the track towards Aluva, or approaching the junction in non-stop mode. */
   function canChooseLine(): boolean {
-    if (inLaunch || runFinished || !trip.north || trip.scope === 'yard') return false;
+    if (inLaunch || runFinished || !trip.north || trip.scope === 'yard' || trip.airC) return false;
     if (currentPick.nonStop) {
       const w = toWorldS(sim.s);
       return !trip.pinkC ? w <= pinkLine.toeS + 1400 && w > pinkLine.toeS + 5 : w > pinkLine.toeS + 5;
@@ -800,13 +884,25 @@ async function bootstrap(): Promise<void> {
     lastFrameMs = performance.now();
   }
 
-  const mapModal = new MapModal(uiRoot, forwardSpline, allStations, mapData, { path: PINK_CENTRE.filter((_, i) => i >= 150 && i % 20 === 0), stations: pinkStations }, {
-    onSelectStation: (st, dir) => {
-      const [first, last] = [allStations[0].code, allStations[allStations.length - 1].code];
-      const end = dir === 'north' ? first : last;
-      startTrip(currentMode, { from: st.code, to: st.code === end ? (end === first ? last : first) : end, nonStop: currentPick.nonStop });
-    },
+  const airMapPath = Array.from({ length: Math.ceil(airLine.endC / 80) + 1 }, (_, i) => {
+    const p = airLine.pointAt(Math.min(airLine.endC, i * 80));
+    return { x: p.x, z: p.z };
   });
+  const mapModal = new MapModal(
+    uiRoot,
+    forwardSpline,
+    allStations,
+    mapData,
+    { path: PINK_CENTRE.filter((_, i) => i >= 150 && i % 20 === 0), stations: pinkStations },
+    {
+      onSelectStation: (st, dir) => {
+        const [first, last] = [allStations[0].code, allStations[allStations.length - 1].code];
+        const end = dir === 'north' ? first : last;
+        startTrip(currentMode, { from: st.code, to: st.code === end ? (end === first ? last : first) : end, nonStop: currentPick.nonStop });
+      },
+    },
+    { path: airMapPath, stations: airStations, dataUrl: `${import.meta.env.BASE_URL}data/airport_corridor.json` }
+  );
 
   /** From the first screen, or from the map, into the cab. */
   function startTrip(mode: GameMode, pick: TripPick): void {
@@ -831,6 +927,11 @@ async function bootstrap(): Promise<void> {
     challengeBrakeFactor = undefined;
     shotSightM = null;
     rig.setDawnSight(null);
+    rig.setTunnelDarkness(0);
+    landmarks.setAluvaOpen(false);
+    viaduct.setNorthOpen(false);
+    if (airWorld) airWorld.group.visible = false;
+    if (airScenery) airScenery.group.visible = false;
     landmarks.jetty.reset();
     stageMs = 0;
     endDiwali();
@@ -944,12 +1045,23 @@ async function bootstrap(): Promise<void> {
       pick: FIRST_TRIP,
       blue: allStations,
       pink: pinkStations,
-      rules: createPickRules(allStations.map((st) => st.code), pinkStations.map((st) => st.code)),
+      air: airStations,
+      rules: createPickRules(
+        allStations.map((st) => st.code),
+        pinkStations.map((st) => st.code),
+        airStations.map((st) => st.code)
+      ),
       describe: ({ from, to, nonStop }) => {
         const t = trips.between(from, to, Boolean(nonStop));
         if (!t) return null;
         const last = t.stations[t.stations.length - 1];
-        return { stops: t.stations.length, minutes: Math.max(1, Math.round(last.schedSec / 60)), empty: !!yardEnd(t), pink: !!t.pinkC };
+        return {
+          stops: t.stations.length,
+          minutes: Math.max(1, Math.round(last.schedSec / 60)),
+          empty: !!yardEnd(t),
+          pink: !!t.pinkC,
+          air: !!t.airC,
+        };
       },
     },
     {
@@ -1492,10 +1604,16 @@ async function bootstrap(): Promise<void> {
       for (let i = 0; i < 8; i++) scenery.update(wJumpS, 0, 0, trip.north);
       viaduct.update(wJumpS, 8);
       pinkViaduct.update(toPinkC(sim.s), 8);
+      if (trip.airC) airportWorld().update(trip.airC(sim.s), 8);
     }
     if (trip.pinkC) {
       await pinkScenery.load();
       pinkScenery.prewarm(toPinkC(sim.s), rig.camera);
+    }
+    if (trip.airC) {
+      const sc = airportScenery();
+      await sc.load();
+      sc.prewarm(trip.airC(sim.s), rig.camera);
     }
     const qcam = qp.get('cam');
     if (qcam === 'cab' || qcam === 'chase' || qcam === 'trackside') {
@@ -1536,7 +1654,7 @@ async function bootstrap(): Promise<void> {
       atoActive: (currentMode as GameMode) === 'ato',
       cameraMode: inLaunch ? 'chase' : cameraMode,
       nextStation: activeStations[targetStationIdx] ?? allStations[0],
-      upcomingStations: activeStations.slice(targetStationIdx, targetStationIdx + 6),
+      upcomingStations: activeStations.slice(targetStationIdx),
       distToNextM: Math.max(0, (activeStations[targetStationIdx]?.s ?? sim.s) - sim.s),
       boardingPct: null,
       inService: true,
@@ -1833,16 +1951,34 @@ async function bootstrap(): Promise<void> {
     const pinkUp = trip.scope !== 'pinkReturn';
     const pinkI = pinkStations.findIndex((st) => st.code === curTarget.code);
     const pinkIdx = pinkI < 0 ? pinkStations.length : pinkUp ? pinkI : pinkStations.length - 1 - pinkI;
+    const onAir = !!trip.airC;
+    const airC = onAir ? trip.airC!(renderS) : -1e6;
+    const airS = onAir ? airLine.out.sAt(airC) : -1e6;
+    const airUp = trip.scope !== 'airportReturn';
+    const airI = airStations.findIndex((st) => st.code === curTarget.code);
+    const airIdx = airI < 0 ? airLine.out.stations.length : airUp ? airI + 1 : airStations.length - airI;
     const called = scoredStationIndices.has(targetStationIdx);
     viaduct.updateSignals(
       worldS,
-      toYard || onRescue ? -1 : blueIdx,
-      holdRedSignal && !toYard && !onRescue && pinkC < 150,
+      toYard || onRescue || onAir ? -1 : blueIdx,
+      holdRedSignal && !toYard && !onRescue && !onAir && pinkC < 150,
       called ? new Set([blueIdx]) : new Set(),
       trip.north,
       onRescue ? new Set(['KLMT'].filter((code) => !challenges.signalClear(code))) : undefined
     );
     pinkViaduct.signs.update(pinkS, pinkIdx, holdRedSignal && !!trip.pinkC, called ? new Set([pinkIdx]) : new Set(), !pinkUp);
+    if (onAir) {
+      const w = airportWorld();
+      w.group.visible = true;
+      w.signs.update(airS, airIdx, holdRedSignal, called ? new Set([airIdx]) : new Set(), !airUp);
+      w.update(airC);
+      const sc = airportScenery();
+      sc.group.visible = true;
+      sc.update(airC, simDt, elapsedRenderSec, rig.camera);
+    } else {
+      if (airWorld) airWorld.group.visible = false;
+      if (airScenery) airScenery.group.visible = false;
+    }
     viaduct.update(worldS);
     pinkViaduct.update(pinkC);
     pinkScenery.update(pinkC, simDt, elapsedRenderSec, rig.camera);
@@ -1873,11 +2009,14 @@ async function bootstrap(): Promise<void> {
     const service = inLaunch && !onRescue ? { riders: true, boarding: true } : tripService();
     stations3d.updateLights(worldS, currentWeather);
     pinkStations3d.updateLights(pinkS, currentWeather);
+    airWorld?.stations.updateLights(airS, currentWeather);
     // Only the line the train is on has people making for its doors
     const nobody = { ...service, boarding: false };
     const onPink = pinkI >= 0;
-    stations3d.updatePassengers(simDt, elapsedRenderSec, sim.doorProgress, worldS, trip.north, rig.camera.position, onPink ? nobody : service);
+    const onAirStop = airI >= 0;
+    stations3d.updatePassengers(simDt, elapsedRenderSec, sim.doorProgress, worldS, trip.north, rig.camera.position, onPink || onAirStop ? nobody : service);
     pinkStations3d.updatePassengers(simDt, elapsedRenderSec, sim.doorProgress, pinkS, !pinkUp, rig.camera.position, onPink ? service : nobody);
+    airWorld?.stations.updatePassengers(simDt, elapsedRenderSec, sim.doorProgress, airS, !airUp, rig.camera.position, onAirStop ? service : nobody);
 
     const dwellSecTotal = getDwellSec();
     const boardingPct =
@@ -1900,7 +2039,7 @@ async function bootstrap(): Promise<void> {
       atoActive: (currentMode as GameMode) === 'ato',
       cameraMode: (inLaunch && !stageCab) || freeCam ? ('chase' as CameraMode) : cameraMode,
       nextStation: inLaunch ? allStations[0] : curTarget,
-      upcomingStations: activeStations.slice(targetStationIdx, targetStationIdx + 6),
+      upcomingStations: activeStations.slice(targetStationIdx),
       distToNextM: Math.max(0, distToStopM),
       boardingPct,
       inService: service.riders,
@@ -1979,6 +2118,12 @@ async function bootstrap(): Promise<void> {
       });
     }
     rig.updateEnvironment(frameDt, rig.camera.position, elapsedRenderSec);
+    if (onAir) {
+      const eyeAirC = cameraMode === 'cab' || inLaunch || freeCam ? airC : trip.airC!(Math.max(0, renderS - 75));
+      rig.setTunnelDarkness(darknessAt(airLine, eyeAirC));
+    } else {
+      rig.setTunnelDarkness(0);
+    }
     // Render real live 3D platform CCTV feed into the right cab screen when at a station!
     // A phone driver looks above the desk, and only sees the screens after dragging the view
     if (!inLaunch && !(PHONE && cabControls.look.pitch > -0.05)) {
@@ -2039,7 +2184,7 @@ async function bootstrap(): Promise<void> {
         cameraMode,
         facingDesk: cabControls.facingDesk,
         muted: sound.isMuted,
-        line: trip.pinkC ? 'Pink Line' : 'Blue Line',
+        line: trip.pinkC ? 'Pink Line' : trip.airC ? 'Airport Line' : 'Blue Line',
         gradePct: leadPose.grade * 100,
         weather: currentWeather,
         mode: currentMode,
@@ -2050,7 +2195,7 @@ async function bootstrap(): Promise<void> {
           sim.speedMs < 0.2 && Math.abs(distToStopM) <= 25 && !scoredStationIndices.has(curTarget.index),
         spline: activeSpline,
         // The map data is keyed by distance along the Blue Line
-        osmData: trip.pinkC ? null : mapData,
+        osmData: trip.pinkC || trip.airC ? null : mapData,
       };
       if (touch) {
         touch.update({
@@ -2070,7 +2215,7 @@ async function bootstrap(): Promise<void> {
   if (import.meta.env.DEV) {
     // Dev-only inspection handle (stripped from production builds)
     (window as unknown as Record<string, unknown>).__km = {
-      rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkScenery, pinkLine, chooseLine, changeTrack, challenges, landmarks, sound, hud, THREE, forwardSpline, allStations,
+      rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkScenery, pinkLine, airLine, airportWorld, chooseLine, changeTrack, challenges, landmarks, sound, hud, THREE, forwardSpline, allStations,
       get sim() { return sim; },
       get diwali() { return diwali; }, setDiwaliView, takePicture, launchOwn, get pictures() { return pictures; },
       trips, startTrip, applyWeatherAll, backToLaunch, launch,

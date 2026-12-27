@@ -1,0 +1,628 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The proposed line from Aluva to the airport, with plain surroundings: the viaduct along the highway,
+// the ramp past Kariyad, the open cutting, the tunnel and the way into its two stations. It is built
+// the first time a train runs there and shown only then, so the Blue Line keeps its real end at Aluva.
+import * as THREE from 'three';
+import type { AirportLine } from '../sim/airportLine';
+import { PLATFORM_LENGTH_M } from '../sim/berth';
+import { smooth01 } from '../sim/yardRoute';
+import type { WeatherMode } from '../types';
+import { isNight, isRain } from '../sim/weather';
+import { DEAD_END_M } from './aluva';
+import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
+import { buildLineSigns, type LineSigns } from './lineSigns';
+import { CARRIAGEWAY_HALF, deckHeight, type NorthRoad } from './northRoad';
+import { STATION_CEILING, buildStations, type StationsSystem } from './stations';
+import {
+  BRACKET_SPACING_M,
+  CABLE_UPS,
+  CLIP_SPACING_M,
+  GIRDER_BOTTOM,
+  HALF_GAUGE,
+  HANDRAIL_UPS,
+  PIER_SPACING_M,
+  THIRD_RAIL_M,
+  bracketGeometry,
+  clipGeometry,
+  columnGeometry,
+  contactRail,
+  hammerheadGeometry,
+  iGirder,
+  muralGeometry,
+  parapetAt,
+  plinthAt,
+  railTop,
+  railWeb,
+  thirdCover,
+  troughAt,
+  tube,
+  type TrackMaterials,
+} from './trackShapes';
+
+/** Inside of the walls, from the middle of the deck; the same in the cutting and in the tunnel. */
+const WALL_M = 4.6;
+const WALL_THICK_M = 0.5;
+/** Where the tunnel's walls turn into its vault, and the top of that, above the rails. */
+const SPRING_M = 2.4;
+const CROWN_M = 6.1;
+/** The cutting's walls stand this much above the street. */
+const COPING_M = 1.0;
+const LAMP_SPACING_M = 10;
+const STATION_HALF_M = 8.4;
+
+const CHUNK_M = 250;
+const NEAR_M = 560;
+const FAR_M = 3200;
+const DETAIL_M = 140;
+const SLAB: Profile = [[-4.35, -0.42], [4.35, -0.42], [4.35, -0.7], [-4.35, -0.7]];
+/** The mapped highway leaves the line here [x, z] and turns north at Kariyad. */
+const HIGHWAY_ON: ReadonlyArray<readonly [number, number]> = [
+  [2050, -5795], [2085, -5797], [2115, -5804], [2150, -5820], [2182, -5840], [2206, -5860], [2227, -5884], [2243, -5906],
+  [2256, -5932], [2262, -5966], [2262, -5984], [2260, -6031], [2260, -6052], [2262, -6080], [2268, -6106], [2281, -6140],
+  [2292, -6164], [2306, -6188], [2314, -6206],
+];
+/** The drawn highway past Aluva ends here, and a plain one carries on. */
+const PLAIN_ROAD_FROM_C = 716;
+
+/** Upper half of the tunnel, from the foot of the right wall over the top to the foot of the left one. */
+export function vaultProfile(grow = 0): Profile {
+  const half = WALL_M + grow;
+  const out: Profile = [[half, -0.42]];
+  const N = 14;
+  for (let k = 0; k <= N; k++) {
+    const a = (Math.PI * k) / N;
+    out.push([half * Math.cos(a), SPRING_M + (CROWN_M - SPRING_M + grow) * Math.sin(a)]);
+  }
+  out.push([-half, -0.42]);
+  return out;
+}
+
+/** The opening in the ground over the cutting: a straight stretch, `half` metres either side of a line. */
+export interface Trench {
+  x: number;
+  z: number;
+  /** Unit vector along it. */
+  tx: number;
+  tz: number;
+  length: number;
+  half: number;
+}
+
+export function trenchOf(line: AirportLine): Trench {
+  const a = line.pointAt(line.cuttingC);
+  const b = line.pointAt(line.mouthC);
+  const length = Math.hypot(b.x - a.x, b.z - a.z);
+  return { x: a.x, z: a.z, tx: (b.x - a.x) / length, tz: (b.z - a.z) / length, length, half: WALL_M + WALL_THICK_M / 2 };
+}
+
+/** Leaves the ground out over the cutting. */
+export function cutTrench(material: THREE.Material, t: Trench): void {
+  const before = material.onBeforeCompile;
+  const key = material.customProgramCacheKey.bind(material);
+  const n = (v: number): string => v.toFixed(5);
+  material.onBeforeCompile = (shader, renderer) => {
+    before.call(material, shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vTrenchAt;')
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        vec2 trenchD = (modelMatrix * vec4(transformed, 1.0)).xz - vec2(${n(t.x)}, ${n(t.z)});
+        vTrenchAt = vec2(dot(trenchD, vec2(${n(t.tx)}, ${n(t.tz)})), dot(trenchD, vec2(${n(-t.tz)}, ${n(t.tx)})));`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vTrenchAt;')
+      .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+        if (vTrenchAt.x > 0.0 && vTrenchAt.x < ${n(t.length)} && abs(vTrenchAt.y) < ${n(t.half)}) discard;`
+      );
+  };
+  material.customProgramCacheKey = () => `${key()}-trench`;
+  material.needsUpdate = true;
+}
+
+export interface AirportWorld {
+  group: THREE.Group;
+  stations: StationsSystem;
+  signs: LineSigns;
+  /** `c` is the chainage of the viewpoint. */
+  update: (c: number, budget?: number) => void;
+  setWeather: (mode: WeatherMode) => void;
+  dispose: () => void;
+}
+
+export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamps: THREE.PointLight[], road: NorthRoad | null): AirportWorld {
+  const group = new THREE.Group();
+  group.name = 'airport-line';
+  const half = line.trackCentreM / 2;
+  /** Middle of the deck, followed by chainage. */
+  const M: PathLike = { sampleAt: (c) => ({ ...line.pointAt(c), y: line.railAt(c) }) };
+  /** The same at street level. */
+  const G: PathLike = { sampleAt: (c) => ({ ...line.pointAt(c), y: 0 }) };
+  const stops = line.out.stations.slice(1);
+  const zones = stops.map((st) => {
+    const c = line.stationC(st.code);
+    return { from: c - PLATFORM_LENGTH_M / 2, to: c + PLATFORM_LENGTH_M / 2, under: line.isUnderground(st.code) };
+  });
+  const zoneAt = (c: number) => zones.find((z) => c > z.from && c < z.to);
+  /** The Blue Line's own deck runs on to its dead end; this one takes over there. */
+  const startC = line.joinC + DEAD_END_M;
+
+  // --- Materials --------------------------------------------------------------------------------------
+  const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
+  const perimeter = vaultProfile().reduce((sum, [r, u], i, p) => (i ? sum + Math.hypot(r - p[i - 1][0], u - p[i - 1][1]) : 0), 0);
+  const paintLining = (glow: boolean) => (ctx: CanvasRenderingContext2D): void => {
+    const [w, h] = [512, 256];
+    ctx.fillStyle = glow ? '#000' : '#a9aaa4';
+    ctx.fillRect(0, 0, w, h);
+    if (glow) {
+      // A pool of light round the lamp on either wall, and what the floor throws back up
+      for (const u of [0.18, 0.82]) {
+        const g = ctx.createRadialGradient(u * w, h / 2, 4, u * w, h / 2, h * 0.62);
+        g.addColorStop(0, 'rgba(255,238,205,1)');
+        g.addColorStop(0.25, 'rgba(255,226,180,0.5)');
+        g.addColorStop(1, 'rgba(255,214,160,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+      }
+      return;
+    }
+    let seed = 9;
+    const rand = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 2600; i++) {
+      const v = 120 + rand() * 90;
+      ctx.fillStyle = `rgba(${v},${v},${v - 6},0.14)`;
+      ctx.fillRect(rand() * w, rand() * h, 2 + rand() * 9, 1 + rand() * 4);
+    }
+    // Damp streaks down the walls, and the joints between the cast lengths
+    for (let i = 0; i < 26; i++) {
+      ctx.fillStyle = `rgba(70,72,66,${0.05 + rand() * 0.1})`;
+      const left = rand() < 0.5;
+      ctx.fillRect(left ? 0 : w * (0.8 + rand() * 0.05), rand() * h, w * (0.12 + rand() * 0.06), 2 + rand() * 5);
+    }
+    ctx.fillStyle = 'rgba(48,50,48,0.75)';
+    for (const y of [0, h / 2]) ctx.fillRect(0, y, w, 3);
+  };
+  const lining = canvasTexture(512, 256, paintLining(false), true);
+  const glow = canvasTexture(512, 256, paintLining(true), true);
+  const exitTex = canvasTexture(128, 64, (ctx) => {
+    ctx.fillStyle = '#0b5e38';
+    ctx.fillRect(0, 0, 128, 64);
+    ctx.strokeStyle = '#9dffcb';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, 120, 56);
+    ctx.fillStyle = '#e8fff2';
+    ctx.font = '800 22px Inter, Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('EXIT →', 64, 34);
+  });
+  const asphalt = canvasTexture(256, 256, (ctx) => {
+    ctx.fillStyle = '#4a4d50';
+    ctx.fillRect(0, 0, 256, 256);
+    let seed = 4;
+    const rand = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 3000; i++) {
+      const v = 50 + rand() * 60;
+      ctx.fillStyle = `rgba(${v},${v},${v + 4},0.35)`;
+      ctx.fillRect(rand() * 256, rand() * 256, 2, 3);
+    }
+    ctx.fillStyle = '#e8e8e2';
+    for (const x of [7, 245]) ctx.fillRect(x, 0, 4, 256);
+    ctx.fillRect(126, 0, 4, 90);
+  }, true);
+  const own = {
+    lining: std({ map: lining, emissive: 0xffffff, emissiveMap: glow, emissiveIntensity: 0.62, roughness: 0.92 }),
+    tunnelLamp: std({ color: 0xfff6e2, emissive: 0xffe9c4, emissiveIntensity: 2.6 }),
+    exitSign: std({ map: exitTex, emissive: 0x8affb8, emissiveMap: exitTex, emissiveIntensity: 1.5, roughness: 0.35 }),
+    floodAmber: std({ color: 0xff9f1c, emissive: 0xff9f1c, emissiveIntensity: 2.2, roughness: 0.3 }),
+    asphalt: std({ map: asphalt, roughness: 0.9 }),
+    verge: std({ color: 0x5f7a4a, roughness: 1 }),
+    kerb: std({ color: 0xb8b6ad, roughness: 0.9 }),
+    glass: std({ color: 0x35545c, roughness: 0.08, metalness: 0.7, emissive: 0xffe2ab, emissiveIntensity: 0.02 }),
+    panel: std({ color: 0xe3e7e7, roughness: 0.45, metalness: 0.15 }),
+    teal: std({ color: 0x118c8a, roughness: 0.45, metalness: 0.15 }),
+    buffer: std({ color: 0xc8202b, roughness: 0.5, metalness: 0.2 }),
+  };
+  const mats = { ...(track as unknown as Record<string, THREE.Material>), ...own };
+
+  // --- Sweeps -------------------------------------------------------------------------------------------
+  const steps = (from: number, to: number, max: number): number[] => {
+    const out = [from];
+    let c = from;
+    while (c < to - 0.01) {
+      const r = line.out.spline.sampleAt(line.out.sAt(c)).radius;
+      c = Math.min(to, c + Math.min(max, r < 260 ? 4 : r < 900 ? 6 : max));
+      out.push(c);
+    }
+    return out;
+  };
+  const edges = [line.rampC, line.cuttingC, line.mouthC, ...zones.flatMap((z) => [z.from, z.to])];
+  /** Splits a stretch wherever the structure changes. */
+  const sections = (from: number, to: number): Array<{ from: number; to: number; mid: number }> => {
+    const cuts = [from, ...edges.filter((e) => e > from + 0.01 && e < to - 0.01).sort((a, b) => a - b), to];
+    return cuts.slice(0, -1).map((a, i) => ({ from: a, to: cuts[i + 1], mid: (a + cuts[i + 1]) / 2 }));
+  };
+  const mirrored = (p: Profile, side: 1 | -1): Profile => (side === 1 ? p : p.map(([r, u]) => [-r, u] as [number, number]).reverse());
+  const cuttingTop = (c: number): number => Math.max(1.02, COPING_M - line.railAt(c));
+  /** Concrete under the ramp, down to just below the street. */
+  const fill = (c: number): Profile => {
+    const u = -line.railAt(c) - 0.6;
+    return [[-4.4, -0.7], [4.4, -0.7], [4.4, Math.min(-0.71, u)], [-4.4, Math.min(-0.71, u)]];
+  };
+  const cuttingWall = (side: 1 | -1) => (c: number): Profile => {
+    const top = cuttingTop(c);
+    return mirrored([[WALL_M, top], [WALL_M + WALL_THICK_M, top], [WALL_M + WALL_THICK_M, -0.85], [WALL_M, -0.85]], side);
+  };
+  const cuttingRail = (side: 1 | -1, lift: number) => (c: number): Profile =>
+    tube(side * (WALL_M + WALL_THICK_M / 2), cuttingTop(c) + lift, 0.04);
+  const farDeck: Profile = [
+    [-4.6, -0.85], [-4.5, 1.02], [-4.24, 1.02], [-4.24, -0.42], [4.24, -0.42], [4.24, 1.02], [4.5, 1.02], [4.6, -0.85], [3.6, -2.3], [-3.6, -2.3],
+  ];
+
+  // --- Columns --------------------------------------------------------------------------------------------
+  const head = hammerheadGeometry();
+  const column = columnGeometry();
+  const columnFar = columnGeometry(7);
+  const mural = muralGeometry();
+  /** Where the line passes slantwise over a carriageway: its middle, from the middle of the deck. */
+  const overRoad = (c: number): { r: number; y: number } | null => {
+    if (!road || c > PLAIN_ROAD_FROM_C) return null;
+    const p = line.pointAt(c);
+    const o = road.line.sampleAt(0);
+    const a = (p.x - o.x) * o.rz - (p.z - o.z) * o.rx;
+    for (const side of ['south', 'north'] as const) {
+      const q = road.carriageway(side).sampleAt(a);
+      const r = (q.x - p.x) * p.rx + (q.z - p.z) * p.rz;
+      if (Math.abs(r) < CARRIAGEWAY_HALF + 1.3) return { r, y: deckHeight(side, a) };
+    }
+    return null;
+  };
+  const piers: number[] = [];
+  for (let c = startC + 20; c < line.rampC - 6; c += PIER_SPACING_M) if (!zoneAt(c)) piers.push(c);
+  const addPier = (b: GeoBatch, c: number, far: boolean): void => {
+    const y = line.railAt(c);
+    const m = frameAt(M, c, 0, 0);
+    const foot = (r: number): THREE.Matrix4 => m.clone().multiply(at(r, -y, 0));
+    const legs = ((): number[] => {
+      const over = overRoad(c);
+      return over ? [-1, 1].map((k) => over.r + k * (CARRIAGEWAY_HALF + 1.5)) : [0];
+    })();
+    // Feet go deep enough for the river bed
+    const DEEP = 4.5;
+    if (legs.length === 1) b.add('concrete', head, m.clone().multiply(at(0, GIRDER_BOTTOM, 0)));
+    else {
+      const [lo, hi] = [Math.min(legs[0], -3.6) - 1.1, Math.max(legs[1], 3.6) + 1.1];
+      b.box('concrete', hi - lo, 1.5, 2.1, m.clone().multiply(at((lo + hi) / 2, GIRDER_BOTTOM - 0.75, 0)));
+    }
+    for (const r of legs) {
+      const h = y + GIRDER_BOTTOM - 1.4;
+      b.add('concrete', far ? columnFar : column, foot(r).multiply(at(0, -DEEP, 0)).multiply(new THREE.Matrix4().makeScale(1, h + DEEP, 1)));
+      if (far) continue;
+      b.add('mural', mural, foot(r));
+      if (c > PLAIN_ROAD_FROM_C) b.box('concrete', 2.6, 0.5, 3.4, foot(r).multiply(at(0, 0.25, 0)));
+    }
+  };
+
+  // --- The deck, the cutting and the tunnel, piece by piece -------------------------------------------------
+  /** Wall across the line with an opening the shape of the tunnel, facing both ways. */
+  const wallWithArch = (r: number, u0: number, u1: number, thick: number): THREE.BufferGeometry => {
+    const shape = new THREE.Shape();
+    shape.moveTo(-r, u0);
+    shape.lineTo(r, u0);
+    shape.lineTo(r, u1);
+    shape.lineTo(-r, u1);
+    const hole = new THREE.Path();
+    vaultProfile().forEach(([x, y], i) => (i ? hole.lineTo(x, y) : hole.moveTo(x, y)));
+    shape.holes.push(hole);
+    return new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false }).translate(0, 0, -thick / 2);
+  };
+  const portal = wallWithArch(8.4, -0.85, 6.5 + COPING_M + 0.6, 0.8);
+  const bulkhead = wallWithArch(STATION_HALF_M + 0.3, -0.85, STATION_CEILING.middle + 0.3, 0.3);
+  const jetFanGeo = new THREE.CylinderGeometry(0.36, 0.36, 2.3, 14).rotateX(Math.PI / 2);
+
+  function addStructure(b: GeoBatch, from: number, to: number, far: boolean): void {
+    const max = far ? 25 : 10;
+    for (const sec of sections(from, to)) {
+      const cs = steps(sec.from, sec.to, max);
+      const kind = line.structureAt(sec.mid);
+      const zone = zoneAt(sec.mid);
+      if (far && kind === 'viaduct' && !zone) {
+        b.ribbon('concrete', M, cs, farDeck, { closed: true });
+        continue;
+      }
+      b.ribbon('deck', M, cs, SLAB, { closed: true, caps: true });
+      if (zone) continue;
+      if (kind === 'viaduct' || kind === 'ramp') {
+        for (const side of [1, -1] as const) {
+          b.ribbon('concrete', M, cs, parapetAt(4.24, side), { closed: true, caps: true });
+          if (far) continue;
+          for (const u of HANDRAIL_UPS) b.ribbon('galv', M, cs, tube(side * 4.37, u, 0.045), { closed: true });
+          for (const u of CABLE_UPS) b.ribbon('cable', M, cs, tube(side * 4.19, u, 0.07), { closed: true });
+        }
+        if (kind === 'ramp') b.ribbon('concrete', M, cs, fill, { closed: true, caps: true });
+        else if (!far) for (const r of [-3.3, -1.1, 1.1, 3.3]) b.ribbon('concrete', M, cs, iGirder(r), { closed: true });
+        if (far) continue;
+        for (let c = Math.ceil(sec.from / 2) * 2; c < sec.to; c += 2) {
+          for (const side of [1, -1]) b.box('galv', 0.05, 0.86, 0.05, frameAt(M, c, side * 4.37, 1.45));
+        }
+        for (let c = Math.ceil(sec.from / 25) * 25; c < sec.to; c += 25) {
+          for (const side of [1, -1]) b.box('lamp', 0.1, 0.07, 0.3, frameAt(M, c, side * 4.18, 0.88));
+        }
+      } else {
+        // Cable trays and a walkway along the right wall, lamps on both
+        if (kind === 'cutting') {
+          for (const side of [1, -1] as const) {
+            b.ribbon('concrete', M, cs, cuttingWall(side), { closed: true, caps: true });
+            // Freeboard parapet coping safety rails along the U-trough edge
+            for (const lift of [0.46, 0.9]) b.ribbon('galv', M, cs, cuttingRail(side, lift), { closed: true });
+          }
+          if (!far) {
+            for (let c = Math.ceil(sec.from / 3) * 3; c < sec.to; c += 3) {
+              const uTop = cuttingTop(c);
+              for (const side of [1, -1]) b.box('galv', 0.05, 0.94, 0.05, frameAt(M, c, side * (WALL_M + WALL_THICK_M / 2), uTop + 0.47));
+            }
+          }
+        } else {
+          b.ribbon('lining', M, cs, vaultProfile(), { uv: [1 / perimeter, 1 / LAMP_SPACING_M], v0: LAMP_SPACING_M / 2 });
+        }
+        b.ribbon('deck', M, cs, [[4.35, -0.41], [WALL_M, -0.41]]);
+        b.ribbon('deck', M, cs, [[-WALL_M, -0.41], [-4.35, -0.41]]);
+        if (far) continue;
+        b.ribbon('concrete', M, cs, [[3.85, 0.3], [WALL_M, 0.3], [WALL_M, -0.42], [3.85, -0.42]], { closed: true });
+        for (const u of [0.95, 1.2, 1.45]) b.ribbon('cable', M, cs, tube(-WALL_M + 0.1, u, 0.09), { closed: true });
+        b.ribbon('galv', M, cs, tube(WALL_M - 0.1, 1.3, 0.05), { closed: true });
+        for (let c = Math.ceil(sec.from / LAMP_SPACING_M) * LAMP_SPACING_M; c < sec.to; c += LAMP_SPACING_M) {
+          for (const side of [1, -1]) b.box(kind === 'tunnel' ? 'tunnelLamp' : 'lamp', 0.1, 0.14, 1.1, frameAt(M, c, side * (WALL_M - 0.14), SPRING_M + 0.45));
+        }
+        if (kind === 'tunnel') {
+          // NFPA 130 green illuminated emergency exit signs along the evacuation walkway
+          for (let c = Math.ceil(sec.from / 50) * 50; c < sec.to; c += 50) {
+            b.box('exitSign', 0.05, 0.28, 0.68, frameAt(M, c, WALL_M - 0.08, 1.75));
+          }
+          // Longitudinal ceiling jet ventilation fans well clear of portals and stations
+          for (let c = Math.ceil(sec.from / 100) * 100; c < sec.to; c += 100) {
+            if (c < line.mouthC + 25 || zoneAt(c - 22) || zoneAt(c + 22)) continue;
+            for (const r of [-1.45, 1.45]) {
+              const fm = frameAt(M, c, r, CROWN_M - 0.62);
+              b.add('galv', jetFanGeo, fm);
+              b.box('clip', 0.78, 0.78, 0.18, fm.clone().multiply(at(0, 0, 1.12)));
+              b.box('clip', 0.78, 0.78, 0.18, fm.clone().multiply(at(0, 0, -1.12)));
+              b.box('galv', 0.08, 0.45, 0.08, fm.clone().multiply(at(0, 0.45, 0.65)));
+              b.box('galv', 0.08, 0.45, 0.08, fm.clone().multiply(at(0, 0.45, -0.65)));
+            }
+          }
+        }
+      }
+    }
+    for (const c of piers) if (c >= from && c < to) addPier(b, c, far);
+    const within = (c: number): boolean => c >= from && c < to;
+    if (within(line.mouthC)) {
+      const pm = frameAt(M, line.mouthC);
+      b.add('concrete', portal, pm);
+      if (!far) {
+        // Automatic CIAL flood-portal bulkhead lintel, gate guides & high-water warning beacons
+        b.box('galv', 10.4, 0.68, 1.05, pm.clone().multiply(at(0, CROWN_M + 0.46, 0)));
+        b.box('buffer', 10.46, 0.18, 1.08, pm.clone().multiply(at(0, CROWN_M + 0.34, 0)));
+        for (const side of [-1, 1]) {
+          b.box('galv', 0.24, CROWN_M + 0.7, 0.92, pm.clone().multiply(at(side * (WALL_M + 0.14), (CROWN_M - 0.2) / 2, 0)));
+          b.box('floodAmber', 0.22, 0.22, 0.22, pm.clone().multiply(at(side * 4.85, CROWN_M + 0.46, -0.58)));
+        }
+      }
+    }
+    if (!far && within(line.mouthC - 5.5)) {
+      // Transverse low-point stormwater sump catch drain & steel grate ahead of the portal
+      const dm = frameAt(M, line.mouthC - 5.5);
+      for (const z of [-0.55, 0.55]) b.box('kerb', 8.8, 0.08, 0.18, dm.clone().multiply(at(0, -0.39, z)));
+      for (let z = -0.38; z <= 0.38; z += 0.19) b.box('galv', 8.6, 0.04, 0.08, dm.clone().multiply(at(0, -0.4, z)));
+    }
+    for (const z of zones) if (z.under) for (const c of [z.from, z.to]) if (within(c)) b.add('kerb', bulkhead, frameAt(M, c));
+  }
+
+  function buildFar(from: number, to: number): THREE.Group {
+    const b = new GeoBatch();
+    addStructure(b, from, to, true);
+    return b.build(mats);
+  }
+
+  function buildNear(from: number, to: number): THREE.Group {
+    const b = new GeoBatch();
+    addStructure(b, from, to, false);
+    const cs = steps(from, to, 10);
+    const sink = (p: Profile): Profile => p.map(([r, u]) => [r, u - 0.004]);
+    b.ribbon('plinth', M, cs, troughAt(0), { closed: true });
+    for (const side of [1, -1] as const) {
+      const offset = (): number => side * half;
+      for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+        b.ribbon('plinth', M, cs, sink(plinthAt(r)), { closed: true, offset });
+        b.ribbon('railWeb', M, cs, sink(railWeb(r)), { closed: true, offset });
+        b.ribbon('railHead', M, cs, sink(railTop(r)), { offset });
+      }
+      b.ribbon('third', M, cs, thirdCover(-side * THIRD_RAIL_M), { closed: true, offset });
+      b.ribbon('railHead', M, cs, contactRail(-side * THIRD_RAIL_M), { closed: true, offset });
+    }
+    return b.build(mats, ['railHead', 'cable', 'lamp', 'tunnelLamp', 'lining', 'deck']);
+  }
+
+  interface Chunk {
+    from: number;
+    to: number;
+    far: THREE.Group;
+    near: THREE.Group | null;
+  }
+  const chunks: Chunk[] = [];
+  for (let c = startC; c < line.endC - 1; ) {
+    const to = Math.min(line.endC, (Math.floor(c / CHUNK_M) + 1) * CHUNK_M);
+    const far = buildFar(c, to);
+    chunks.push({ from: c, to, far, near: null });
+    group.add(far);
+    c = to;
+  }
+
+  // --- The end of the tunnel: a wall, and buffer stops ---------------------------------------------------------
+  {
+    const b = new GeoBatch();
+    b.box('kerb', 2 * WALL_M + 1, CROWN_M + 1.6, 0.4, frameAt(M, line.endC - 0.3, 0, CROWN_M / 2 - 0.2));
+    for (const r of [-half, half]) {
+      const m = frameAt(M, line.endC - 4, r, 0);
+      b.box('buffer', 2.3, 0.45, 0.35, m.clone().multiply(at(0, 0.95, 0)));
+      for (const x of [-0.75, 0.75]) {
+        b.box('clip', 0.2, 1.1, 0.25, m.clone().multiply(at(x, 0.45, -0.1)));
+        b.box('clip', 0.16, 1.7, 0.16, m.clone().multiply(at(x, 0.45, -0.75, 0.95)));
+      }
+      b.box('tunnelLamp', 0.22, 0.22, 0.08, m.clone().multiply(at(0, 1.35, 0.2)));
+    }
+    group.add(b.build(mats, ['tunnelLamp']));
+  }
+
+  // --- Plain ground-level surroundings: the highway, and the way down to the underground stations ---------------
+  const ground: THREE.Group[] = [];
+  {
+    const ROAD_HALF = CARRIAGEWAY_HALF;
+    const OUT = 1.2 + ROAD_HALF;
+    const on = HIGHWAY_ON.map(([x, z]) => ({ x, z }));
+    const lens = [0];
+    for (let i = 1; i < on.length; i++) lens.push(lens[i - 1] + Math.hypot(on[i].x - on[i - 1].x, on[i].z - on[i - 1].z));
+    const north: PathLike = {
+      sampleAt: (d) => {
+        let i = 0;
+        while (i < on.length - 2 && lens[i + 1] < d) i++;
+        const [a, b] = [on[i], on[i + 1]];
+        const len = lens[i + 1] - lens[i];
+        const t = (d - lens[i]) / len;
+        // Square to the bend at the corners, so that the edges stay unbroken
+        const dir = (k: number): [number, number] => {
+          const [p, q] = [on[Math.max(0, k - 1)], on[Math.min(on.length - 1, k + 1)]];
+          const l = Math.hypot(q.x - p.x, q.z - p.z);
+          return [(q.x - p.x) / l, (q.z - p.z) / l];
+        };
+        const [u, v] = [dir(i), dir(i + 1)];
+        const [tx, tz] = [u[0] + (v[0] - u[0]) * t, u[1] + (v[1] - u[1]) * t];
+        return { x: a.x + (b.x - a.x) * t, y: 0, z: a.z + (b.z - a.z) * t, rx: -tz, rz: tx };
+      },
+    };
+    const lay = (path: PathLike, run: number[]): void => {
+      const b = new GeoBatch();
+      for (const side of [1, -1]) {
+        b.ribbon('asphalt', path, run, [[side * OUT - ROAD_HALF, 0.1], [side * OUT + ROAD_HALF, 0.1]], { uv: [1 / (2 * ROAD_HALF), 1 / 12] });
+        b.ribbon('verge', path, run, side === 1 ? [[OUT + ROAD_HALF, 0.06], [OUT + ROAD_HALF + 5, 0.02]] : [[-OUT - ROAD_HALF - 5, 0.02], [-OUT - ROAD_HALF, 0.06]]);
+      }
+      b.ribbon('kerb', path, run, [[-1.2, 0.28], [1.2, 0.28], [1.2, 0], [-1.2, 0]], { closed: true });
+      const g = b.build(mats, ['asphalt', 'verge', 'kerb']);
+      ground.push(g);
+      group.add(g);
+    };
+    const leavesC = line.stationC('KRYD') + 66;
+    for (let c = PLAIN_ROAD_FROM_C; c < leavesC; c += 500) lay(G, steps(c, Math.min(leavesC, c + 500), 20));
+    lay(north, lens);
+
+    const b = new GeoBatch();
+    for (const z of zones) {
+      if (!z.under) continue;
+      const mid = (z.from + z.to) / 2;
+      for (const side of [1, -1]) {
+        // A glazed hall over the stairs on either side
+        const m = frameAt(G, mid + side * 26, side * 13);
+        b.box('panel', 7, 0.35, 15, m.clone().multiply(at(0, 4.3, 0)));
+        b.box('glass', 6.2, 4.1, 13.6, m.clone().multiply(at(0, 2.1, 0)));
+        b.box('teal', 7.1, 0.5, 15.1, m.clone().multiply(at(0, 3.85, 0)));
+        b.box('kerb', 9, 0.24, 18, m.clone().multiply(at(0, 0.1, 0)));
+      }
+    }
+    const halls = b.build(mats);
+    ground.push(halls);
+    group.add(halls);
+  }
+
+  // --- Fastenings follow the viewpoint ------------------------------------------------------------------------------
+  const clipGeo = clipGeometry();
+  const bracketGeo = bracketGeometry();
+  const clips = new THREE.InstancedMesh(clipGeo, track.clip, Math.ceil((DETAIL_M * 2) / CLIP_SPACING_M) * 4 + 8);
+  const brackets = new THREE.InstancedMesh(bracketGeo, track.third, Math.ceil((DETAIL_M * 2) / BRACKET_SPACING_M) * 2 + 4);
+  for (const m of [clips, brackets]) {
+    m.frustumCulled = false;
+    m.count = 0;
+    group.add(m);
+  }
+  let clipsAt = -1e9;
+  function placeFastenings(c0: number): void {
+    if (Math.abs(c0 - clipsAt) < 25) return;
+    clipsAt = c0;
+    const [lo, hi] = [Math.max(startC, c0 - DETAIL_M), Math.min(line.endC - 2, c0 + DETAIL_M)];
+    let n = 0;
+    let k = 0;
+    for (let c = Math.ceil(lo / CLIP_SPACING_M) * CLIP_SPACING_M; c < hi; c += CLIP_SPACING_M) {
+      const m = frameAt(M, c, 0, -0.098);
+      for (const t of [-half, half]) {
+        for (const r of [-HALF_GAUGE, HALF_GAUGE]) if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, m.clone().multiply(at(t + r, 0, 0)));
+      }
+    }
+    for (let c = Math.ceil(lo / BRACKET_SPACING_M) * BRACKET_SPACING_M; c < hi; c += BRACKET_SPACING_M) {
+      for (const side of [1, -1]) if (k < brackets.instanceMatrix.count) brackets.setMatrixAt(k++, frameAt(M, c, side * (half - THIRD_RAIL_M - 0.12), -0.02));
+    }
+    clips.count = n;
+    brackets.count = k;
+    clips.instanceMatrix.needsUpdate = brackets.instanceMatrix.needsUpdate = true;
+  }
+
+  // --- Stations and signs --------------------------------------------------------------------------------------------
+  const spline = line.out.spline;
+  const stations = buildStations(spline, stops, {
+    ends: { up: stops[stops.length - 1], down: line.out.stations[0] },
+    lamps,
+    underground: line.isUnderground,
+  });
+  group.add(stations.group);
+  // With Aluva, whose platform had no signal towards the north
+  const signs = buildLineSigns(spline, line.out.stations, track.galv, { boardsFrom: line.out.sAt(startC) });
+  group.add(signs.group);
+
+  function update(c0: number, budget = 1): void {
+    placeFastenings(c0);
+    let left = budget;
+    const ordered = chunks.map((k) => ({ k, d: Math.max(0, k.from - c0, c0 - k.to) })).sort((p, q) => p.d - q.d);
+    for (const { k, d } of ordered) {
+      if (d < NEAR_M && !k.near && left > 0) {
+        k.near = buildNear(k.from, k.to);
+        group.add(k.near);
+        left--;
+      } else if (k.near && d > NEAR_M + 200) {
+        group.remove(k.near);
+        disposeGroup(k.near);
+        k.near = null;
+      }
+      k.far.visible = !k.near && d < FAR_M;
+    }
+  }
+
+  function setWeather(mode: WeatherMode): void {
+    stations.setWeather(mode);
+    const [night, wet] = [isNight(mode), isRain(mode)];
+    own.glass.emissiveIntensity = night ? 0.7 : wet ? 0.3 : 0.02;
+    own.asphalt.roughness = wet ? 0.35 : 0.9;
+  }
+
+  function dispose(): void {
+    for (const k of chunks) {
+      disposeGroup(k.far);
+      if (k.near) disposeGroup(k.near);
+    }
+    ground.forEach(disposeGroup);
+    [head, column, columnFar, mural, portal, bulkhead, clipGeo, bracketGeo, jetFanGeo].forEach((g) => g.dispose());
+    [lining, glow, exitTex, asphalt].forEach((t) => t.dispose());
+    Object.values(own).forEach((m) => m.dispose());
+    clips.dispose();
+    brackets.dispose();
+    stations.dispose();
+    signs.dispose();
+  }
+
+  return { group, stations, signs, update, setWeather, dispose };
+}
+
+/** How dark it is round a viewpoint: 0 in the open, 1 well inside the tunnel. */
+export function darknessAt(line: AirportLine, c: number): number {
+  return smooth01((c - line.mouthC + 6) / 70);
+}

@@ -44,15 +44,20 @@ const STATION_LANDMARKS: Record<string, { en: string; ml: string; hi: string }> 
     ml: 'ജവഹർലാൽ നെഹ്റു ഇന്റർനാഷണൽ സ്റ്റേഡിയം.',
     hi: 'जवाहरलाल नेहरू अंतर्राष्ट्रीय स्टेडियम।',
   },
+  LSSE: {
+    en: 'Alight for Ernakulam Town Railway Station.',
+    ml: 'എറണാകുളം ടൗൺ റെയിൽവേ സ്റ്റേഷനിലേക്ക് ഇവിടെ ഇറങ്ങുക.',
+    hi: 'एर्नाकुलम टाउन रेलवे स्टेशन के लिए यहां उतरें।',
+  },
   ERNS: {
-    en: 'Ernakulam Junction South Railway Station.',
-    ml: 'എറണാകുളം ജംഗ്ഷൻ സൗത്ത് റെയിൽവേ സ്റ്റേഷൻ.',
-    hi: 'एर्नाकुलम जंक्शन साउथ रेलवे स्टेशन।',
+    en: 'Alight for Ernakulam Junction Railway Station.',
+    ml: 'എറണാകുളം ജംഗ്ഷൻ റെയിൽവേ സ്റ്റേഷനിലേക്ക് ഇവിടെ ഇറങ്ങുക.',
+    hi: 'एर्नाकुलम जंक्शन रेलवे स्टेशन के लिए यहां उतरें।',
   },
   VYTL: {
-    en: 'Vyttila Mobility Hub and Water Metro connection.',
-    ml: 'വൈറ്റില മൊബിലിറ്റി ഹബ്ബും വാട്ടർ മെട്രോ കണക്ഷനും.',
-    hi: 'वैट्टिला मोबिलिटी हब और वॉटर मेट्रो कनेक्शन।',
+    en: 'Alight for Vyttila Hub and Vyttila Water Metro Station.',
+    ml: 'വൈറ്റില ഹബ്ബിലേക്കും വൈറ്റില വാട്ടർ മെട്രോ സ്റ്റേഷനിലേക്കും ഇവിടെ ഇറങ്ങുക.',
+    hi: 'वैटिला हब और वैटिला वॉटर मेट्रो स्टेशन के लिए यहां उतरें।',
   },
   MGRD: {
     en: 'Central commercial district.',

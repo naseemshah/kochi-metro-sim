@@ -189,10 +189,24 @@ export class ChallengeController {
     r.fails++;
     const at = ctx.stations[r.checkpoint.idx].name;
     const tip = r.fails >= 2 ? `<p class="mt-3 rounded-xl bg-white/8 px-3.5 py-2.5 text-sm font-semibold">${status.tip}</p>` : '';
-    this.hud.card(status.failed, `<p class="text-sm text-slate-100">You start again from ${at}. The time you lost is not counted.</p>${tip}`, [
+    const next = ctx.stations[r.checkpoint.idx + 1];
+    const pass = r.fails >= 4 && r.rules.pass && next
+      ? [{ label: `Go on from ${next.name}`, run: () => this.pass(r) }]
+      : [];
+    this.hud.card(status.failed, `<p class="text-sm text-slate-100">You start again from ${at}. The time you lost is not counted.</p>${tip}${pass.length ? '<p class="mt-3 text-sm text-slate-100">You can also leave this part out. It then counts as a slow one.</p>' : ''}`, [
       { label: `Try again from ${at}`, run: () => this.fromCheckpoint() },
+      ...pass,
       { label: 'Back to challenges', run: () => this.quit() },
     ], () => this.quit());
+  }
+
+  /** Leaves out the part that keeps going wrong. */
+  private pass(r: Run): void {
+    r.rules.load(r.checkpoint.state);
+    r.rules.pass!();
+    r.checkpoint = { idx: r.checkpoint.idx + 1, doorsOpen: true, state: r.rules.save() };
+    r.fails = 0;
+    this.fromCheckpoint();
   }
 
   private finish(r: Run): void {
@@ -209,6 +223,6 @@ export class ChallengeController {
     };
     if (!play.outro) return show();
     this.host.openStage();
-    this.story.play(play.outro.shots, 'See the result', show);
+    this.story.play(play.outro(result), 'See the result', show);
   }
 }

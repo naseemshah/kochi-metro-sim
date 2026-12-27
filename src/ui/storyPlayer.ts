@@ -16,7 +16,7 @@ export class StoryPlayer {
   /** `onShot` sets the scene for a shot; it runs while the picture is dark. */
   constructor(container: HTMLElement, private readonly onShot: (shot: StoryShot) => void) {
     this.root.id = 'story-player';
-    this.root.className = 'fixed inset-0 z-30 hidden text-white';
+    this.root.className = 'pointer-events-auto fixed inset-0 z-30 hidden text-white';
     this.root.innerHTML = /* html */ `
       <div data-dark class="absolute inset-0 bg-black transition-opacity duration-300"></div>
       <div class="absolute inset-x-0 top-0 mx-auto flex max-w-3xl items-center gap-3 p-4">

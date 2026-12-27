@@ -30,11 +30,11 @@ export const CHALLENGES: ChallengeInfo[] = [
         {
           lines: ['The ferry to Kakkanad leaves on time.', 'It always does.'],
           weather: 'day', trainS: 22700, sec: 14,
-          from: [22470, -190, 24], to: [22500, -172, 14], look: [22530, -112, 3],
+          from: [22538.5, -192, 17], to: [22533.5, -172, 7.5], look: [22549, -137, 2],
         },
         {
           lines: ['Five stations.', 'Go gently, but go.'],
-          weather: 'day', trainS: 17048.6, sec: 12,
+          weather: 'day', trainS: 17048.6, sec: 12, cab: true,
           from: [17010, 13, 17], to: [17036, 7, 15.4], look: [17120, -2, 13],
         },
       ],
@@ -49,6 +49,16 @@ export const CHALLENGES: ChallengeInfo[] = [
       },
       setup: { from: 'MGRD', to: 'VYTL', north: false, weather: 'day', doorsOpen: true },
       createRules: () => new BoatRules(),
+      outro: (r) => [
+        {
+          lines: [
+            `${r.figure} people caught the boat.`,
+            r.medal === 'gold' ? 'Nobody was left behind.' : r.figure === '0' ? 'It left on time. The next one is in twenty minutes.' : 'The others can have a chaya. The next boat is in twenty minutes.',
+          ],
+          weather: 'day', trainS: 22700, sec: 20, cue: 'ferry-leaves',
+          from: [22560, -162, 4], to: [22563, -186, 7], look: [22554.5, -137, 1.8], lookTo: [22551.5, -163, 1.5],
+        },
+      ],
     },
   },
   {

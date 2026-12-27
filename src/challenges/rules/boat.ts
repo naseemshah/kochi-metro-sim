@@ -17,6 +17,8 @@ export const BOAT = {
   /** Quickest and slowest walk from the train to the boat. */
   walkSec: [60, 140] as const,
   medals: { bronze: 30, silver: 60, gold: 80 },
+  /** Charged for a leg that is left out: slower than any careful driver. */
+  passedLegSec: 150,
   /** Doors open at each stop on a good run: "on time" is measured against these. */
   plan: { MACE: 96, ERNS: 218, KDVN: 350, ELMK: 468, VYTL: 590 } as Record<string, number>,
 };
@@ -74,12 +76,13 @@ export class BoatRules implements ChallengeRules {
   }
 
   holdDoors(ctx: RulesContext): string | null {
+    if (ctx.called && ctx.targetIdx === ctx.stations.length - 1) return 'They are getting off.';
     const left = this.need(ctx) - this.st.open;
     return ctx.called && left > 0 ? `People are still boarding. ${Math.ceil(left)} s more.` : null;
   }
 
   dwellSec(ctx: RulesContext): number {
-    if (this.st.t === null) return 600;
+    if (this.st.t === null) return Infinity;
     const code = ctx.stations[ctx.targetIdx].code;
     return this.need(ctx) + (code === BOAT.lateAt ? BOAT.lateSec : 0) + 14;
   }
@@ -91,6 +94,11 @@ export class BoatRules implements ChallengeRules {
 
   missed(st: StationData): RulesStatus {
     return { failed: `The train ran past ${st.name}.`, tip: 'Ease off at 400 m and use B1 or B2. The marker turns yellow when it is time to stop.' };
+  }
+
+  pass(): void {
+    this.st.t = (this.st.t ?? 0) + BOAT.passedLegSec;
+    this.st.open = 0;
   }
 
   hud(ctx: RulesContext): ChallengeHudState {

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { mallZones } from './malls';
 import { aluvaZones } from './aluva';
+import { blueZones } from './blueSites';
 import { brandZones } from './brandSites';
+import { flyoverZones } from './vyttilaFlyover';
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
 import { SOUTH_TURN, TRUSS_BRIDGE, platformZone } from './corridor';
 import { GeoBatch, at, canvasTexture, frameAt, ribbonSteps, seededRandom, type PathLike, type Profile } from './geoKit';
+import { isNight, isRain } from '../sim/weather';
 
 /**
  * Everything built beside the road under the viaduct: kerbs, footpaths, shopfronts, overhead
@@ -38,7 +41,7 @@ export interface Circle {
 }
 
 /** Half the carriageway under the viaduct, from the middle of the deck. */
-const ROAD_HALF_M = 12.6;
+const BLUE_HALF_M = 12.6;
 const ATLAS_W = 2048;
 const ATLAS_H = 1024;
 
@@ -313,7 +316,20 @@ const BRIDGE_BUILDINGS: Array<Block & { x: number; z: number; yaw: number }> = [
   { x: -168, z: 17176, yaw: -0.1, w: 24, d: 16, h: 17, style: 3 },
 ];
 
-export function buildStreetscape(spline: TrackSpline, stations: StationData[]): Streetscape {
+/** What another line's street does differently. */
+export interface StreetOptions {
+  roadHalf?: number;
+  /** Ground that is not level. */
+  heightAt?: (x: number, z: number) => number;
+  /** Named buildings that invented adverts keep clear of. */
+  named?: Circle[];
+  /** Leaves out the Blue Line's two set pieces. */
+  plain?: boolean;
+}
+
+export function buildStreetscape(spline: TrackSpline, stations: StationData[], opts: StreetOptions = {}): Streetscape {
+  const ROAD_HALF_M = opts.roadHalf ?? BLUE_HALF_M;
+  const ground = opts.heightAt ?? (() => 0);
   const atlas = makeAtlas();
   const kerbTex = canvasTexture(32, 64, (ctx) => {
     ctx.fillStyle = '#e4e2da';
@@ -369,12 +385,13 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
     sampleAt: (s) => {
       const p = spline.sampleAt(s);
       const mid = -spline.getTrackCentreAt(s) / 2;
-      return { x: p.x + p.rx * mid, y: 0, z: p.z + p.rz * mid, rx: p.rx, rz: p.rz };
+      const [x, z] = [p.x + p.rx * mid, p.z + p.rz * mid];
+      return { x, y: ground(x, z), z, rx: p.rx, rz: p.rz };
     },
   };
   const platforms = stations.map((st) => platformZone(st, spline));
   // Invented adverts keep clear of the real, named buildings and their signs
-  const named = [...mallZones(), ...brandZones(), ...aluvaZones(spline)];
+  const named = opts.named ?? [...mallZones(), ...brandZones(), ...blueZones(spline), ...flyoverZones(), ...aluvaZones(spline)];
   const hidesNamed = (x: number, z: number) => named.some((c) => Math.hypot(c.x - x, c.z - z) < 52);
   const atStation = (s: number, pad: number) => platforms.some((z) => s > z.from - pad && s < z.to + pad);
 
@@ -382,6 +399,7 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
   const shopRow = (b: GeoBatch, ax: number, az: number, bx: number, bz: number, pick: () => number, sign?: number) => {
     const len = Math.hypot(bx - ax, bz - az);
     const n = Math.max(1, Math.round(len / 5.2));
+    const floor = ground((ax + bx) / 2, (az + bz) / 2);
     const w = len / n;
     const ux = (bx - ax) / len;
     const uz = (bz - az) / len;
@@ -392,7 +410,7 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
         new THREE.Vector3(0, 1, 0),
         new THREE.Vector3(-uz, 0, ux)
       );
-      m.setPosition(ax + ux * t - uz * out, up, az + uz * t + ux * out);
+      m.setPosition(ax + ux * t - uz * out, floor + up, az + uz * t + ux * out);
       return tilt ? m.multiply(at(0, 0, 0, tilt)) : m;
     };
     for (let i = 0; i < n; i++) {
@@ -532,8 +550,8 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
   const block = (b: GeoBatch, m: THREE.Matrix4, q: Block) => {
     b.box(`f${q.style}`, q.w, q.h, q.d, m.clone().multiply(at(0, q.h / 2, 0)));
     b.box('concrete', q.w + 0.5, 0.9, q.d + 0.5, m.clone().multiply(at(0, q.h + 0.3, 0)));
-    b.box('concrete', 4, 2.6, 3.4, m.clone().multiply(at(q.w * 0.2, q.h + 1.9, 0)));
-    b.box('paint', 1.5, 1.5, 1.5, m.clone().multiply(at(-q.w * 0.28, q.h + 1.4, q.d * 0.2)), 0x1b2026);
+    b.box('concrete', 4, 2.6, 3.4, m.clone().multiply(at(q.w * 0.2, q.h + 2.05, 0)));
+    b.box('paint', 1.5, 1.5, 1.5, m.clone().multiply(at(-q.w * 0.28, q.h + 1.5, q.d * 0.2)), 0x1b2026);
   };
 
   function southTurn(): THREE.Group {
@@ -586,10 +604,10 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
     for (let s = 0; s <= FLYOVER.length; s += 7) steps.push(s);
     const H = FLYOVER.half;
     b.ribbon('concrete', path, steps, [[-H, 0.02], [H, 0.02], [H, -0.55], [H - 1.6, -1.3], [-H + 1.6, -1.3], [-H, -0.55]], { closed: true });
-    b.ribbon('asphalt', path, steps, [[-H + 0.5, 0.06], [H - 0.5, 0.06]]);
-    for (const x of [-H + 0.75, H - 0.75]) b.ribbon('paint', path, steps, [[x - 0.07, 0.08], [x + 0.07, 0.08]], { color: 0xe8e6de });
+    b.ribbon('asphalt', path, steps, [[-H + 0.5, 0.07], [H - 0.5, 0.07]]);
+    for (const x of [-H + 0.75, H - 0.75]) b.ribbon('paint', path, steps, [[x - 0.07, 0.1], [x + 0.07, 0.1]], { color: 0xe8e6de });
     for (let s = 6; s < FLYOVER.length - 4; s += 9) {
-      b.ribbon('paint', path, [s, s + 3.5], [[-0.07, 0.08], [0.07, 0.08]], { color: 0xe8e6de });
+      b.ribbon('paint', path, [s, s + 3.5], [[-0.07, 0.1], [0.07, 0.1]], { color: 0xe8e6de });
     }
     for (const side of [1, -1]) {
       const x = side * (H - 0.22);
@@ -626,7 +644,7 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
     return b.build(mats, ['paint', 'atlas']);
   }
 
-  const pieces = [
+  const pieces = opts.plain ? [] : [
     { g: southTurn(), mid: (SOUTH_TURN.from + SOUTH_TURN.to) / 2 },
     { g: bridgeSurroundings(), mid: (TRUSS_BRIDGE.from + TRUSS_BRIDGE.to) / 2 },
   ];
@@ -637,8 +655,8 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[]): 
   }
 
   function setWeather(mode: WeatherMode): void {
-    const night = mode === 'night';
-    const wet = mode === 'monsoon';
+    const night = isNight(mode);
+    const wet = isRain(mode);
     facades.forEach((m) => (m.emissiveIntensity = night ? 0.95 : wet ? 0.35 : 0));
     mats.atlas.emissiveIntensity = night ? 0.9 : wet ? 0.4 : 0.12;
     mats.lamp.emissiveIntensity = night ? 3 : wet ? 1.2 : 0;

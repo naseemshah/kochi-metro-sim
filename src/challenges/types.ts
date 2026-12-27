@@ -58,7 +58,8 @@ export interface ChallengePlay {
   briefing: { goal: string; rules: string[]; keys?: Array<[key: string, does: string]> };
   setup: RunSetup;
   createRules: () => ChallengeRules;
-  outro?: { shots: StoryShot[] };
+  /** The scene after the run, before the result. */
+  outro?: (r: ChallengeResult) => StoryShot[];
 }
 
 export interface RunSetup {
@@ -110,6 +111,8 @@ export interface ChallengeRules {
   boardingPct?(ctx: RulesContext): number | null;
   /** The station was run through without a stop. Nothing to fail when absent. */
   missed?(st: StationData): RulesStatus;
+  /** Leaves out the leg from the last checkpoint, at a price. */
+  pass?(): void;
   hud(ctx: RulesContext): ChallengeHudState;
   result(): ChallengeResult;
   save(): unknown;

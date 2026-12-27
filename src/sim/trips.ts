@@ -12,7 +12,8 @@ import {
 } from './pinkLine';
 import { TRAIN_CONSTANTS } from './physics';
 import type { TrackSpline } from './spline';
-import type { YardRoute } from './yardRoute';
+import { muttomCrossover, type YardExit } from './yardExit';
+import { YARD_STATION_CODE, type YardRoute } from './yardRoute';
 import type { RouteScope, StationData } from '../types';
 
 export const POINTS_SEC = 5;
@@ -35,6 +36,8 @@ export interface Trip {
   keepOut?: { from: number; to: number };
   /** What the driver is told about a track change at the start of the trip. */
   crossing?: { text: string; clearS: number };
+  /** Where the driver asked to end on each line, to go back to after a change of line at JLN Stadium. */
+  ends?: Partial<Record<JlnLine, string>>;
 }
 
 export interface StartedTrip {
@@ -48,13 +51,31 @@ export type JlnLine = 'blue' | 'pink';
 
 const reindex = (list: StationData[]): StationData[] => list.map((st, index) => ({ ...st, index }));
 
+/**
+ * Reduces a station list from `startIdx` onward to `[origin, destination]` for Non-stop
+ * (free drive) mode, subtracting skipped intermediate station dwells from the destination time.
+ */
+export function toNonStopStations(stations: StationData[], startIdx = 0): StationData[] {
+  const from = Math.max(0, Math.min(stations.length - 2, startIdx));
+  const origin = stations[from];
+  const dest = stations[stations.length - 1];
+  const skipped = Math.max(0, stations.length - 1 - from - 1);
+  const t0 = from > 0 ? origin.schedSec + DWELL_SEC : origin.schedSec;
+  const destSched = Math.max(30, dest.schedSec - t0 - skipped * DWELL_SEC);
+  return [
+    { ...origin, index: 0, schedSec: 0, isDemoEnd: false, isTerminal: true },
+    { ...dest, index: 1, schedSec: destSched, isTerminal: true },
+  ];
+}
+
 export function createTrips(
   forward: TrackSpline,
   reverse: TrackSpline,
   south: StationData[],
   north: StationData[],
   yard: YardRoute,
-  pink: PinkLine
+  pink: PinkLine,
+  yardOut: YardExit
 ) {
   const total = forward.totalLengthM;
   const L = TRAIN_CONSTANTS.lengthM;
@@ -67,6 +88,9 @@ export function createTrips(
   /** From the arrival platform at Aluva across to the other track. */
   const fromAluva = buildCrossoverTrack(forward, ALUVA_CROSSOVER.from, ALUVA_CROSSOVER.to, 'join');
   const fromTripunithura = buildCrossoverTrack(reverse, flip(TRIPUNITHURA_CROSSOVER.to), flip(TRIPUNITHURA_CROSSOVER.from), 'join');
+  /** From the end of the yard spur, before Muttom. */
+  const muttomPoints = muttomCrossover(yard);
+  const fromYard = buildCrossoverTrack(forward, muttomPoints.from, muttomPoints.to, 'join');
 
   function standard(scope: RouteScope): Trip {
     switch (scope) {
@@ -74,6 +98,13 @@ export function createTrips(
         return { scope, spline: reverse, stations: north, blueS: flip, pinkC: null, north: true };
       case 'yard':
         return { scope, spline: yard.spline, stations: yard.stations, blueS: yard.worldS, pinkC: null, north: true };
+      case 'yardOut':
+        return {
+          scope, spline: yardOut.spline, stations: yardOut.stations, blueS: yardOut.worldS, pinkC: null, north: false,
+          // The train runs over the other track until it has crossed
+          keepOut: { from: yard.turnoutFwdS - 60, to: muttomPoints.to + 60 },
+          crossing: { text: 'Crossing to the track towards Thrippunithura', clearS: yardOut.crossoverClearS },
+        };
       case 'pink':
         return onPink(scope, pink.out, true);
       case 'pinkReturn':
@@ -83,13 +114,72 @@ export function createTrips(
     }
   }
 
+  /** The stretch of a trip between two of its stations, timed from its first departure; null if it does not run that way. */
+  function part(trip: Trip, from: string, to: string): Trip | null {
+    const i = trip.stations.findIndex((st) => st.code === from);
+    const j = trip.stations.findIndex((st) => st.code === to);
+    if (i < 0 || j <= i) return null;
+    const t0 = i > 0 ? trip.stations[i].schedSec + DWELL_SEC : 0;
+    return {
+      ...trip,
+      stations: reindex(trip.stations.slice(i, j + 1).map((st) => ({ ...st, schedSec: Math.max(0, st.schedSec - t0) }))),
+      ends: { [trip.pinkC ? 'pink' : 'blue']: to },
+    };
+  }
+
+  /** The trip between two stations, given by code, or null if no train runs between them. */
+  function between(from: string, to: string, nonStop = false): Trip | null {
+    const finish = (trip: Trip | null): Trip | null =>
+      trip && nonStop && trip.stations.length > 2
+        ? { ...trip, stations: toNonStopStations(trip.stations, 0) }
+        : trip;
+    if (from === YARD_STATION_CODE) return finish(part(standard('yardOut'), from, to));
+    if (to === YARD_STATION_CODE) return from === 'MUTT' ? finish(part(standard('yard'), from, to)) : null;
+    for (const scope of ['full', 'return', 'pink', 'pinkReturn'] as const) {
+      const trip = part(standard(scope), from, to);
+      if (trip) return finish(trip);
+    }
+    return null;
+  }
+
+  const jr = north.findIndex((st) => st.code === 'JLSD');
+
   /** Index of JLN Stadium if this trip can still choose its line there, else -1. */
   function jlnIndex(trip: Trip): number {
     if (!trip.north || trip.scope === 'yard') return -1;
-    return trip.stations.findIndex((st) => st.code === 'JLSD');
+    const j = trip.stations.findIndex((st) => st.code === 'JLSD');
+    return j === trip.stations.length - 1 ? -1 : j;
   }
 
   const lineAtJln = (trip: Trip): JlnLine => (trip.pinkC ? 'pink' : 'blue');
+
+  /**
+   * Switches between Blue Line and Pink Line on a non-stop run while approaching or crossing
+   * JLN Stadium, keeping the train at the exact same physical position on the shared track.
+   */
+  function switchLineNonStop(trip: Trip, line: JlnLine, s: number): StartedTrip {
+    const jlnBlueS = north[jr].s;
+    const jlnPinkS = pink.out.stations[0].s;
+    const shift = line === 'pink' ? jlnPinkS - jlnBlueS : jlnBlueS - jlnPinkS;
+    const all = line === 'pink' ? pink.out.stations : north;
+    const endIdx = all.findIndex((st) => st.code === trip.ends?.[line]);
+    const dest = endIdx >= 0 ? all[endIdx] : all[all.length - 1];
+    const base = standard(line === 'pink' ? 'pink' : 'return');
+    const origin = trip.stations[0];
+    const destSched = Math.max(60, Math.round((dest.s - (s + shift)) / 12));
+    return {
+      trip: {
+        ...base,
+        ends: trip.ends,
+        stations: [
+          { ...origin, index: 0, schedSec: 0, isDemoEnd: false, isTerminal: true },
+          { ...dest, index: 1, schedSec: destSched, isTerminal: true },
+        ],
+      },
+      s: s + shift,
+      targetIdx: 1,
+    };
+  }
 
   /**
    * The same trip with the other line set at JLN Stadium. Stops already made are kept, with their
@@ -98,7 +188,9 @@ export function createTrips(
   function changeLine(trip: Trip, line: JlnLine, s: number): StartedTrip {
     const j = jlnIndex(trip);
     const here = trip.stations[j];
-    const to = line === 'pink' ? pink.out.stations : north;
+    const all = line === 'pink' ? pink.out.stations : north;
+    const end = all.findIndex((st) => st.code === trip.ends?.[line]);
+    const to = end < 0 ? all : all.slice(0, end + 1);
     const k = to.findIndex((st) => st.code === 'JLSD');
     const shift = to[k].s - here.s;
     // A trip that starts here is booked from its departure, a passing one from its arrival
@@ -108,11 +200,11 @@ export function createTrips(
       return here.schedSec + run + wait;
     };
     const stations = reindex([
-      ...trip.stations.slice(0, j + 1).map((st) => ({ ...st, s: st.s + shift, isTerminal: st.index === 0 })),
+      ...trip.stations.slice(0, j + 1).map((st) => ({ ...st, s: st.s + shift, isTerminal: st.index === 0 && st.isTerminal })),
       ...to.slice(k + 1).map((st) => ({ ...st, schedSec: booked(st) })),
     ]);
     const base = standard(line === 'pink' ? 'pink' : 'return');
-    return { trip: { ...base, stations }, s: s + shift, targetIdx: j };
+    return { trip: { ...base, stations, ends: trip.ends }, s: s + shift, targetIdx: j };
   }
 
   /** What a train that has ended its trip at `code` can do next, if anything. */
@@ -171,7 +263,7 @@ export function createTrips(
     return { trip: { ...standard('pinkReturn'), positioning: true }, s: pink.back.sAt(c - L), targetIdx: 0 };
   }
 
-  return { standard, jlnIndex, lineAtJln, changeLine, trackChangeAt, fromTurnback, crossovers: { fromAluva, fromTripunithura } };
+  return { standard, between, jlnIndex, lineAtJln, changeLine, switchLineNonStop, trackChangeAt, fromTurnback, crossovers: { fromAluva, fromTripunithura, fromYard } };
 }
 
 export type Trips = ReturnType<typeof createTrips>;

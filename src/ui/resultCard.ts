@@ -21,7 +21,7 @@ export class ResultCard {
 
   constructor(container: HTMLElement) {
     this.root.id = 'challenge-result';
-    this.root.className = 'fixed inset-0 z-30 hidden items-center justify-center overflow-y-auto bg-slate-950/70 p-4 text-white';
+    this.root.className = 'pointer-events-auto fixed inset-0 z-30 hidden items-center justify-center overflow-y-auto bg-slate-950/70 p-4 text-white';
     container.appendChild(this.root);
   }
 

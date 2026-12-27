@@ -21,6 +21,7 @@ import {
 import { scoreStationStop } from '../scoring';
 import { TrackSpline, buildReversedStations, buildReversedTrackData } from '../spline';
 import { DWELL_SEC, createTrips, type StartedTrip } from '../trips';
+import { buildYardExit } from '../yardExit';
 import { buildYardRoute } from '../yardRoute';
 import type { Notch, StationData, TrackData } from '../../types';
 
@@ -32,7 +33,8 @@ const blue = new TrackSpline(trackData);
 const reverse = new TrackSpline(buildReversedTrackData(trackData));
 const north = buildReversedStations(south, blue.totalLengthM);
 const pink = buildPinkLine(blue, south);
-const trips = createTrips(blue, reverse, south, north, buildYardRoute(blue, south), pink);
+const yard = buildYardRoute(blue, south);
+const trips = createTrips(blue, reverse, south, north, yard, pink, buildYardExit(blue, south, yard));
 const L = TRAIN_CONSTANTS.lengthM;
 
 type Driver = 'ato' | 'manual';

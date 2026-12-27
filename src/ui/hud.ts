@@ -4,6 +4,7 @@ import type { TrackSpline } from '../sim/spline';
 import type { AnnouncementPayload } from '../audio/announcements';
 import type { OsmCorridorData } from '../world/scenery';
 import type { LiveWeatherInfo } from '../world/weatherApi';
+import { isNight, isRain } from '../sim/weather';
 
 export interface HudCallbacks {
   onSelectNotch: (n: Notch) => void;
@@ -148,10 +149,12 @@ export class HudController {
         </div>
         <div class="glass-pill rounded-full px-3 py-1.5 flex items-center gap-2.5 text-xs font-bold tabular-nums">
           <span id="hud-clock" class="text-slate-200">00:00</span>
-          <span class="w-px h-3 bg-white/20"></span>
-          <span id="hud-score" class="text-teal-300">0 pts</span>
-          <span class="w-px h-3 bg-white/20"></span>
-          <span id="hud-sched" class="text-emerald-300">On time</span>
+          <span id="hud-scored" class="contents">
+            <span class="w-px h-3 bg-white/20"></span>
+            <span id="hud-score" class="text-teal-300">0 pts</span>
+            <span class="w-px h-3 bg-white/20"></span>
+            <span id="hud-sched" class="text-emerald-300">On time</span>
+          </span>
         </div>
       </div>
 
@@ -531,6 +534,13 @@ export class HudController {
     this.root.classList.toggle('hidden', !visible);
   }
 
+  /** Challenges keep their own score, so points and punctuality are hidden there. */
+  setScored(scored: boolean): void {
+    const el = this.root.querySelector('#hud-scored')!;
+    el.classList.toggle('contents', scored);
+    el.classList.toggle('hidden', !scored);
+  }
+
   update(d: HudUpdateData): void {
     const m = d.distToStopM;
     const far = m >= 1000;
@@ -621,7 +631,7 @@ export class HudController {
       this.weatherTextEl.textContent = `Kochi · ${this.liveWeather.temperatureC}°C · ${this.liveWeather.label}`;
       this.weatherSubEl.textContent = `Live · Cloud ${Math.round(this.liveWeather.cloudCoverPct)}% · Open-Meteo`;
     } else {
-      const wLabel = d.weather === 'day' ? '29°C · Day' : d.weather === 'night' ? '25°C · Night' : '24°C · Monsoon';
+      const wLabel = `${isRain(d.weather) ? 24 : isNight(d.weather) ? 25 : 29}°C · ${isNight(d.weather) ? 'Night' : 'Day'}${isRain(d.weather) ? ', rain' : ''}`;
       this.weatherTextEl.textContent = `Kochi · ${wLabel}`;
       this.weatherSubEl.textContent = this.liveWeather ? `Preset (Live: ${this.liveWeather.temperatureC}°C)` : 'Preset conditions';
     }

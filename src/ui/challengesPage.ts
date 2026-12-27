@@ -28,7 +28,7 @@ export class ChallengesPage {
     private readonly cb: ChallengesPageCallbacks
   ) {
     this.root.id = 'challenges-page';
-    this.root.className = 'fixed inset-0 z-30 hidden overflow-y-auto slim-scroll bg-slate-950/72 text-white';
+    this.root.className = 'pointer-events-auto fixed inset-0 z-30 hidden overflow-y-auto slim-scroll bg-slate-950/72 text-white';
     this.root.innerHTML = /* html */ `
       <div class="mx-auto flex min-h-full max-w-[1380px] flex-col gap-3 px-4 pb-24 pt-4 lg:px-6 lg:pb-5">
         <header class="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">

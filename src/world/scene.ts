@@ -5,6 +5,7 @@ import type { TrackSpline } from '../sim/spline';
 import { buildProceduralEnvMap } from './pbrTextures';
 import type { GeoMeta, LoadedGeoLayers, TerrainShape } from './geoLayers';
 import type { LiveWeatherInfo } from './weatherApi';
+import { isNight, isRain } from '../sim/weather';
 
 /** Ground built to its own shape beside another line, in the same material as the terrain. */
 export interface GroundCorridor {
@@ -16,6 +17,8 @@ export interface SceneRig {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
+  /** Draws the scene as the camera sees it. Use this rather than `renderer.render`, or far surfaces flicker. */
+  draw: () => void;
   weather: WeatherMode;
   applyWeather: (mode: WeatherMode) => void;
   applyLiveWeather: (info: LiveWeatherInfo) => void;
@@ -69,6 +72,9 @@ function makeFallbackGroundTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Where the near and far slices of a frame meet, in metres from the camera. */
+const SLICE_M = 25;
+
 export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -115,13 +121,18 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     depthWrite: false,
     fog: false,
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
       varying vec3 vDir;
       void main() {
         vDir = normalize(position);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
       uniform vec3 uSunDir;
       uniform float uTime;
       uniform float uCloudCover;
@@ -198,7 +209,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
         float moonDot = max(dot(dir, normalize(vec3(-0.38, 0.44, -0.45))), 0.0);
         float moonDisc = smoothstep(0.9986, 0.9993, moonDot);
         float moonHalo = pow(moonDot, 16.0) * 0.22;
-        nightCol += cityGlow + vec3(0.75, 0.86, 1.0) * (moonDisc * 1.6 + moonHalo);
+        nightCol += cityGlow + vec3(0.75, 0.86, 1.0) * (moonDisc * 1.6 + moonHalo) * (1.0 - uRainAmt * 0.9);
 
         vec3 skyCol = mix(scat, nightCol, uNightAmt);
 
@@ -232,6 +243,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
         }
 
         gl_FragColor = vec4(skyCol, 1.0);
+        #include <logdepthbuf_fragment>
       }
     `,
   });
@@ -273,7 +285,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   const groundGeo = new THREE.PlaneGeometry(42000, 42000, 120, 120);
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, -1.2, 9500);
+  ground.position.set(0, -2.2, 9500);
   ground.receiveShadow = true;
   scene.add(ground);
 
@@ -417,7 +429,43 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       rainMesh.visible = false;
       renderer.toneMappingExposure = 1.18;
       rebuildEnvMap('#09192b', '#1a3b4e', '#0d161b', '#b8d8ff', sDir);
+    } else if (mode === 'night-rain') {
+      const sDir = new THREE.Vector3(-0.38, 0.44, -0.45).normalize();
+      skyUniforms.uSunDir.value.copy(sDir);
+      skyUniforms.uZenithTint.value.set('#070e18');
+      skyUniforms.uHorizonTint.value.set('#142a36');
+      skyUniforms.uCloudCover.value = 0.9;
+      // The clouds are lit from below by the city, so far less grey than by day
+      skyUniforms.uCloudDark.value = 0.12;
+      skyUniforms.uTurbidity.value = 1.0;
+      skyUniforms.uNightAmt.value = 1.0;
+      skyUniforms.uRainAmt.value = 1.0;
+      skyUniforms.uWindVec.value.set(0.036, 0.015);
+
+      fog.color.set('#11242f');
+      fog.density = 0.0017 / Math.max(0.55, currentDetailScale);
+      hemiLight.color.set('#34586e');
+      hemiLight.groundColor.set('#10191d');
+      hemiLight.intensity = 0.68;
+      sunLight.color.set('#8fb0cc');
+      sunLight.intensity = 0.42;
+      fillLight.color.set('#1e6a72');
+      fillLight.intensity = 0.34;
+      groundMat.color.set('#323f44');
+      groundMat.roughness = 0.36;
+      groundMat.metalness = 0.2;
+      if (terrainHandle) {
+        terrainHandle.material.color.set('#65767f');
+        terrainHandle.material.roughness = 0.5;
+      }
+      stars.visible = false;
+      rainMat.color.set('#7f9aa6');
+      rainMat.opacity = 0.34;
+      rainMesh.visible = true;
+      renderer.toneMappingExposure = 1.18;
+      rebuildEnvMap('#0a151f', '#1a3340', '#0b1317', '#7f9db4', sDir);
     } else {
+      // Rain by day
       const sDir = new THREE.Vector3(0.32, 0.56, -0.25).normalize();
       skyUniforms.uSunDir.value.copy(sDir);
       skyUniforms.uZenithTint.value.set('#2c3e47');
@@ -446,6 +494,8 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
         terrainHandle.material.roughness = 0.55;
       }
       stars.visible = false;
+      rainMat.color.set('#c2e2ea');
+      rainMat.opacity = 0.44;
       rainMesh.visible = true;
       renderer.toneMappingExposure = 1.04;
       rebuildEnvMap('#334750', '#6d858c', '#24332c', '#d0e2e6', sDir);
@@ -474,6 +524,58 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     camera.far = Math.round(4500 * currentDetailScale + 2000);
     camera.updateProjectionMatrix();
     applyWeather(weather);
+  }
+
+  const seeThrough = new Set<THREE.Material>();
+  const solid = new Set<THREE.Material>();
+
+  /**
+   * One depth buffer cannot tell apart a cab desk 30 cm away and two roofs 5 cm apart at 2 km: far
+   * surfaces would flicker. So a frame is drawn in two slices, near and far, each with a depth range
+   * of its own. The solid things nearby come first, because they save the graphics chip from shading
+   * what they hide; glass, rain and the like nearby come last. A logarithmic depth buffer also cures
+   * the flicker, but then every hidden surface is shaded: a frame took more than twice as long.
+   */
+  function draw(): void {
+    const gl = renderer.getContext();
+    const { near, far } = camera;
+    const { background } = scene;
+    const shadows = renderer.shadowMap.autoUpdate;
+    const slice = (from: number, to: number, d0: number, d1: number): void => {
+      camera.near = from;
+      camera.far = to;
+      camera.updateProjectionMatrix();
+      gl.depthRange(d0, d1);
+      renderer.render(scene, camera);
+    };
+    const show = (list: Set<THREE.Material>, on: boolean): void => list.forEach((m) => void (m.visible = on));
+    scene.traverseVisible((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (!m) return;
+      for (const q of Array.isArray(m) ? m : [m]) if (q.visible) (q.transparent ? seeThrough : solid).add(q);
+    });
+
+    // The slices overlap by a hair, so that no gap shows between them
+    show(seeThrough, false);
+    slice(near, SLICE_M + 0.01, 0, 0.5);
+    show(seeThrough, true);
+    scene.background = null; // A background colour would wipe what is there
+    renderer.autoClear = false;
+    renderer.shadowMap.autoUpdate = false;
+    slice(SLICE_M - 0.01, far, 0.5, 1);
+    show(solid, false);
+    slice(near, SLICE_M + 0.01, 0, 0.5);
+    show(solid, true);
+
+    seeThrough.clear();
+    solid.clear();
+    gl.depthRange(0, 1);
+    renderer.autoClear = true;
+    renderer.shadowMap.autoUpdate = shadows;
+    scene.background = background;
+    camera.near = near;
+    camera.far = far;
+    camera.updateProjectionMatrix();
   }
 
   function applyLiveWeather(info: LiveWeatherInfo): void {
@@ -518,9 +620,9 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     skyDome.position.copy(focusPos);
     stars.position.copy(focusPos);
 
-    const sunOffsetX = weather === 'night' ? -60 : 88;
-    const sunOffsetY = weather === 'night' ? 90 : 122;
-    const sunOffsetZ = weather === 'night' ? -55 : -68;
+    const sunOffsetX = isNight(weather) ? -60 : 88;
+    const sunOffsetY = isNight(weather) ? 90 : 122;
+    const sunOffsetZ = isNight(weather) ? -55 : -68;
     // Move the shadow map in whole texels, or every shadow edge crawls while the camera moves
     sunBack.set(sunOffsetX, sunOffsetY, sunOffsetZ).normalize();
     sunRight.crossVectors(UP, sunBack).normalize();
@@ -534,7 +636,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       .addScaledVector(sunUp, Math.round(b / texel) * texel - b);
     sunLight.position.set(target.x + sunOffsetX, target.y + sunOffsetY, target.z + sunOffsetZ);
 
-    if (weather === 'monsoon') {
+    if (isRain(weather)) {
       const posArr = rainGeo.attributes.position.array as Float32Array;
       for (let i = 0; i < rainDrops; i++) {
         let oy = rainBaseOffsets[i * 3 + 1] - rainSpeeds[i] * dt;
@@ -560,8 +662,9 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
         lightningTimer = 11 + Math.random() * 9;
       }
       const flash = lightningTimer < 0.16 ? 1.0 - lightningTimer / 0.16 : 0;
-      hemiLight.intensity = 0.92 + flash * 0.85;
-      fog.color.setHex(flash > 0.2 ? 0x8ea9b2 : 0x5e757c);
+      const night = isNight(weather);
+      hemiLight.intensity = (night ? 0.68 : 0.92) + flash * 0.85;
+      fog.color.setHex(flash > 0.2 ? (night ? 0x3d5563 : 0x8ea9b2) : night ? 0x11242f : 0x5e757c);
     }
   }
 
@@ -671,6 +774,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     renderer,
     scene,
     camera,
+    draw,
     get weather() {
       return weather;
     },

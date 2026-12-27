@@ -4,6 +4,7 @@ import type { TrackSpline } from '../sim/spline';
 import type { TrainsetInfo, WeatherMode } from '../types';
 import { COACH_LAYOUT, HALF_BOGIE_M } from './corridor';
 import { GeoBatch, at, canvasTexture, seededRandom } from './geoKit';
+import { isNight, isRain } from '../sim/weather';
 
 /**
  * Three-coach Kochi Metro train, shared by the player's train and every passing train.
@@ -17,7 +18,7 @@ export interface MetroTrain {
   /** `frontS` is the leading end; `towards` is +1 when running with rising chainage. */
   place: (spline: TrackSpline, frontS: number, towards: 1 | -1, lateral?: (s: number) => number) => void;
   /** Slides the leaves on the platform side: 0 shut, 1 open. */
-  setDoors: (progress: number) => void;
+  setDoors: (progress: number, closing?: boolean, elapsedSec?: number) => void;
   setIdentity: (info: TrainsetInfo, destination: string) => void;
   /** An out-of-service train has nobody aboard. */
   setOccupied: (occupied: boolean) => void;
@@ -523,6 +524,13 @@ function buildCoach(index: 0 | 1 | 2): CoachGeos {
       b.box('paint', 0.09, 0.04, DOOR_HALF * 2, at(side * 1.42, DOOR_TOP, z), 0x23282b);
       b.box('steel', 0.12, 0.05, DOOR_HALF * 2 + 0.1, at(side * 1.42, FLOOR - 0.03, z));
       b.box('amber', 0.03, 0.05, 0.12, at(side * 1.405, 3.2, z));
+      b.box(
+        'intDoorLamp',
+        0.032,
+        0.018,
+        0.16,
+        at(side * 1.07, 3.17, z, 0, 0, side * -0.55).multiply(at(side * 0.16, -0.035, 0))
+      );
     }
     // Lettering
     const flat = (w: number, h: number, key: SignKey, y: number, z: number, out: number) => {
@@ -697,7 +705,7 @@ export function createMetroTrainKit(): MetroTrainKit {
   const strip = std({ color: 0xffffff, emissive: 0xf6faff, emissiveIntensity: 1 });
   const glass = std({ color: 0x0c1519, roughness: 0.06, metalness: 0.4, transparent: true, opacity: 0.62, depthWrite: false });
   const mask = std({ map: maskTex, roughness: 0.24, metalness: 0.12, side: THREE.DoubleSide });
-  const amber = std({ color: 0x6a3d08, emissive: 0xff9a1a, emissiveIntensity: 0.1 });
+  const amber = std({ color: 0x3b2204, emissive: 0xff8c14, emissiveIntensity: 0 });
   const head = new THREE.MeshBasicMaterial({ color: 0xf4f8ff });
   const tail = new THREE.MeshBasicMaterial({ color: 0xc81e1e });
   Object.assign(mats, { steel, paint, dark, inside, strip, glass, mask, amber, head, tail });
@@ -720,10 +728,11 @@ export function createMetroTrainKit(): MetroTrainKit {
     parent: THREE.Object3D,
     set: Map<string, THREE.BufferGeometry>,
     sign: THREE.Material,
-    shadows: boolean
+    shadows: boolean,
+    overrides?: Record<string, THREE.Material>
   ): void {
     for (const [key, g] of set) {
-      const m = new THREE.Mesh(g, key === 'sign' ? sign : mats[key]);
+      const m = new THREE.Mesh(g, key === 'sign' ? sign : (overrides?.[key] ?? mats[key]));
       m.castShadow = shadows && (key === 'steel' || key === 'paint' || key === 'mask' || key === 'dark');
       m.receiveShadow = key === 'steel' || key === 'paint' || key === 'mask';
       if (key === 'glass') m.renderOrder = 2;
@@ -758,6 +767,9 @@ export function createMetroTrainKit(): MetroTrainKit {
     signTex.colorSpace = THREE.SRGBColorSpace;
     signTex.anisotropy = 8;
     const sign = new THREE.MeshBasicMaterial({ map: signTex, transparent: true, alphaTest: 0.05 });
+    const extDoorMat = std({ color: 0x3b2204, emissive: 0xff8c14, emissiveIntensity: 0 });
+    const intDoorLampMat = std({ color: 0x3a0808, emissive: 0xff241c, emissiveIntensity: 0 });
+    const trainMats: Record<string, THREE.Material> = { amber: extDoorMat, intDoorLamp: intDoorLampMat };
 
     const coaches: THREE.Group[] = [];
     const details: THREE.Group[] = [];
@@ -768,7 +780,7 @@ export function createMetroTrainKit(): MetroTrainKit {
       coach.rotation.order = 'YXZ';
       const body = new THREE.Group();
       if (i === 2) body.rotation.y = Math.PI;
-      meshes(body, g.body, sign, true);
+      meshes(body, g.body, sign, true, trainMats);
       const detail = new THREE.Group();
       meshes(detail, g.detail, sign, false);
       details.push(detail);
@@ -822,7 +834,21 @@ export function createMetroTrainKit(): MetroTrainKit {
     }
 
     let doors = -1;
-    function setDoors(progress: number): void {
+    function setDoors(progress: number, closing = false, elapsedSec = 0): void {
+      const sweepClosing = closing || (doors >= 0 && progress < doors - 1e-4);
+      const flash = Math.sin(elapsedSec * 12) >= 0;
+
+      // Interior overhead door warning lamp: off when open or closed & locked; flashes red while closing
+      const intLit = sweepClosing && flash;
+      intDoorLampMat.color.setHex(intLit ? 0xff453a : 0x3a0808);
+      intDoorLampMat.emissiveIntensity = intLit ? 2.4 : 0;
+
+      // Exterior bodyside door indicator: lit when open/releasing, flashes while closing, off when closed & locked
+      const extActive = progress > 0.01 || sweepClosing;
+      const extFlash = !sweepClosing || flash;
+      extDoorMat.color.setHex(extActive ? (sweepClosing && extFlash ? 0xffb340 : 0xcc7a14) : 0x3b2204);
+      extDoorMat.emissiveIntensity = !extActive ? 0 : sweepClosing ? (extFlash ? 2.0 : 0.25) : 1.3;
+
       if (progress === doors) return;
       doors = progress;
       // Leaves plug out of the body side, then slide along it
@@ -850,6 +876,8 @@ export function createMetroTrainKit(): MetroTrainKit {
       dispose: () => {
         signTex.dispose();
         sign.dispose();
+        extDoorMat.dispose();
+        intDoorLampMat.dispose();
       },
     };
   }
@@ -867,7 +895,7 @@ export function createMetroTrainKit(): MetroTrainKit {
         ...[...g.detail].filter(([key]) => key === 'dark' || key === 'paint').map(([key, geo]) => ({ key, geo, small: true })),
       ];
       for (const { key, geo, small } of parts) {
-        if (key === 'sign' || key === 'strip' || key === 'inside') continue;
+        if (key === 'sign' || key === 'strip' || key === 'inside' || key === 'intDoorLamp') continue;
         const mesh = new THREE.InstancedMesh(geo, key === 'head' || key === 'tail' ? unlit : mats[key], frames[i].length);
         own.forEach((f, k) => mesh.setMatrixAt(k, f));
         if (small) {
@@ -895,8 +923,8 @@ export function createMetroTrainKit(): MetroTrainKit {
   }
 
   function setWeather(mode: WeatherMode): void {
-    const night = mode === 'night';
-    const wet = mode === 'monsoon';
+    const night = isNight(mode);
+    const wet = isRain(mode);
     inside.emissiveIntensity = night ? 0.78 : wet ? 0.5 : 0.26;
     strip.emissiveIntensity = night ? 2.4 : wet ? 1.7 : 1;
     glass.opacity = night ? 0.3 : wet ? 0.5 : 0.62;

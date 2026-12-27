@@ -3,6 +3,7 @@
  * Non-blocking Open-Meteo.com live weather client for Kochi (10.0159 N, 76.3419 E).
  * Free, no API key, CORS-enabled, graceful fallback to local preset weather if offline.
  */
+import { weatherOf } from '../sim/weather';
 import type { WeatherMode } from '../types';
 
 export interface LiveWeatherInfo {
@@ -61,7 +62,7 @@ export async function fetchKochiLiveWeather(timeoutMs = 4500): Promise<LiveWeath
     const code = Number(c.weather_code ?? 2);
     const isDay = Number(c.is_day ?? 1) === 1;
     const isWet = precip >= 0.25 || (code >= 51 && code <= 99);
-    const suggestedMode: WeatherMode = isWet ? 'monsoon' : isDay ? 'day' : 'night';
+    const suggestedMode: WeatherMode = weatherOf(!isDay, isWet);
 
     return {
       temperatureC: Math.round(temp),

@@ -5,6 +5,7 @@ import { NOTCH_LABELS } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import { buildCabCockpit, type CabCockpit } from './cabCockpit';
 import type { MetroTrainKit } from './metroTrain';
+import { isNight, isRain } from '../sim/weather';
 
 export interface TrainUpdateInput {
   s: number;
@@ -14,6 +15,7 @@ export interface TrainUpdateInput {
   /** Reverser: +1 forward, -1 reverse. */
   direction: 1 | -1;
   doorsOpen: boolean;
+  doorClosingAnnouncing?: boolean;
   doorProgress: number;
   atpWarning: boolean;
   atoActive: boolean;
@@ -93,6 +95,8 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
       varying float vAhead; varying vec3 vN; varying vec3 vV;
       void main() {
         vAhead = position.z / 38.0;
@@ -100,13 +104,17 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
         vN = normalMatrix * normal;
         vV = -mv.xyz;
         gl_Position = projectionMatrix * mv;
+        #include <logdepthbuf_vertex>
       }`,
     fragmentShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
       uniform float uOpacity; varying float vAhead; varying vec3 vN; varying vec3 vV;
       void main() {
         float along = smoothstep(0.0, 0.03, vAhead) * pow(1.0 - clamp(vAhead, 0.0, 1.0), 2.5);
         float facing = abs(dot(normalize(vN), normalize(vV)));
         gl_FragColor = vec4(vec3(1.0, 0.9, 0.58) * along * facing * facing * uOpacity, 1.0);
+        #include <logdepthbuf_fragment>
       }`,
   });
 
@@ -529,8 +537,8 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
 
   function applyHeadlights(): void {
     const on = switches.headlight;
-    coneMat.uniforms.uOpacity.value = !on ? 0 : weather === 'night' ? 0.22 : weather === 'monsoon' ? 0.15 : 0.03;
-    headlightSpot.intensity = !on ? 0 : weather === 'night' ? 24 : 14;
+    coneMat.uniforms.uOpacity.value = !on ? 0 : isNight(weather) ? 0.22 : isRain(weather) ? 0.15 : 0.03;
+    headlightSpot.intensity = !on ? 0 : isNight(weather) ? 24 : 14;
   }
 
   function toggleSwitch(name: CabSwitch): void {
@@ -541,15 +549,16 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   /** A change of weather resets headlights and wiper; the cab light stays as the driver left it. */
   function setWeather(mode: WeatherMode): void {
     weather = mode;
-    switches.headlight = mode !== 'day';
-    switches.wiper = mode === 'monsoon';
+    switches.headlight = isNight(mode) || isRain(mode);
+    switches.wiper = isRain(mode);
     cab.setWeather(mode);
     applyHeadlights();
   }
 
   function update(input: TrainUpdateInput, spline: TrackSpline): void {
     train.place(spline, input.s, 1);
-    train.setDoors(input.doorProgress);
+    const doorsClosing = Boolean(input.doorClosingAnnouncing) || (!input.doorsOpen && input.doorProgress > 0.01);
+    train.setDoors(input.doorProgress, doorsClosing, input.elapsedSec);
     train.setOccupied(input.inService);
     lampRig.position.copy(lead.position);
     lampRig.rotation.copy(lead.rotation);
@@ -564,6 +573,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
         {
           notch: input.notch,
           doorsOpen: input.doorsOpen,
+          doorClosingAnnouncing: input.doorClosingAnnouncing,
           atoActive: input.atoActive,
           direction: input.direction,
           ...switches,

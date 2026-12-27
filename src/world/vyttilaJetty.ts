@@ -4,6 +4,8 @@
 // aboard. One boat can leave. Built in the hub's own frame: x runs away from the line, z along it
 // towards Thrippunithura.
 import * as THREE from 'three';
+import { BOAT_DOOR_Z, BOAT_L, BOAT_W, waterMetroBoat } from './waterMetroBoat';
+import { isNight, isRain } from '../sim/weather';
 import type { WeatherMode } from '../types';
 
 export interface JettySystem {
@@ -27,8 +29,11 @@ const BOARD_SEC = 7;
 /** Circles, in the hub's frame, that must stay free of houses and trees. */
 export const JETTY_CLEAR: Array<{ x: number; z: number; r: number }> = Array.from({ length: 13 }, (_, i) => ({ x: 44 + i * 28, z: -76, r: 24 }));
 
+/** Where the ferry lies: along the quay beside the hub, bow to the canal. */
+const BERTH = { x: 54, z: BASIN.z1 - BOAT_W / 2 - 0.45 };
+
 const ROUTE = new THREE.CatmullRomCurve3(
-  [[35.6, -70], [35.7, -77], [39, -83.5], [48, -83], [62, -78.5], [90, -75], [150, -75], [390, -75]].map(([x, z]) => new THREE.Vector3(x, 0, z)),
+  [[BERTH.x, BERTH.z], [BERTH.x + 14, BERTH.z - 0.6], [86, -69.5], [112, -74], [150, -75], [390, -75]].map(([x, z]) => new THREE.Vector3(x, 0, z)),
   false, 'centripetal'
 );
 
@@ -77,11 +82,9 @@ export function buildVyttilaJetty(sign: THREE.Material): JettySystem {
   };
   const concrete = std({ color: 0xb9b8b0, roughness: 0.88 });
   const stone = std({ color: 0x77746a, roughness: 0.95 });
-  const white = std({ color: 0xf1f4f3, roughness: 0.42 });
   const teal = std({ color: 0x12909b, roughness: 0.4 });
   const steel = std({ color: 0x8f9aa1, roughness: 0.4, metalness: 0.7 });
   const glass = std({ color: 0x10222b, roughness: 0.12, metalness: 0.5, emissive: 0xffe2ae, emissiveIntensity: 0 });
-  const panel = std({ color: 0x14233f, roughness: 0.25, metalness: 0.4 });
 
   const box = (parent: THREE.Object3D, m: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number): THREE.Mesh => {
     const mesh = new THREE.Mesh(geo(new THREE.BoxGeometry(w, h, d)), m);
@@ -121,48 +124,40 @@ export function buildVyttilaJetty(sign: THREE.Material): JettySystem {
   for (const x of [13.5, 30.5]) for (let z = -88; z <= -58; z += 7.5) box(group, steel, 0.32, 4.8, 0.32, x, 3.8, z);
   // A paved way from the hub to the jetty
   box(group, concrete, 9, 0.5, 14, 20, 0.35, -50);
-  const board = new THREE.Mesh(geo(new THREE.PlaneGeometry(18, 3.2)), sign);
-  board.position.set(11.1, 5.2, -73);
-  board.rotation.y = -Math.PI / 2;
-  group.add(board);
-  const gangway = box(group, steel, 2.6, 0.12, 2.2, 32.4, 1.42, -70);
+  // The name, to be read from the hub and from the water
+  box(group, teal, 0.16, 3.4, 18.3, 11.2, 5.2, -73);
+  for (const k of [-1, 1]) {
+    const board = new THREE.Mesh(geo(new THREE.PlaneGeometry(18, 3.2)), sign);
+    board.position.set(11.2 + k * 0.1, 5.2, -73);
+    board.rotation.y = (k * Math.PI) / 2;
+    group.add(board);
+  }
+  // The quay beside the hub, where the ferry lies
+  box(group, concrete, 38, 0.8, 7.6, BASIN.x0 + 19, 0.58, BASIN.z1 + 4.5);
+  for (let x = 36; x < 70; x += 5.5) box(group, steel, 0.26, 0.5, 0.26, x, 1.2, BASIN.z1 + 1);
+  const doorX = BERTH.x + BOAT_DOOR_Z;
+  const gangway = box(group, steel, 1.7, 0.1, 2.2, doorX, 1.32, BASIN.z1 - 0.1);
 
   // ---- boats ------------------------------------------------------------------------------
-  const hullShape = new THREE.Shape();
-  hullShape.moveTo(-0.75, -8);
-  hullShape.lineTo(0.75, -8);
-  hullShape.lineTo(0.75, 5);
-  hullShape.quadraticCurveTo(0.6, 7.4, 0, 8.6);
-  hullShape.quadraticCurveTo(-0.6, 7.4, -0.75, 5);
-  const hullGeo = geo(new THREE.ExtrudeGeometry(hullShape, { depth: 1.35, bevelEnabled: false, curveSegments: 6 }).rotateX(Math.PI / 2));
-  // The bow points along +z
-  hullGeo.translate(0, 1.15, 0);
+  const shape = waterMetroBoat();
+  geos.push(shape.paint, shape.glass);
+  const livery = std({ color: 0xffffff, vertexColors: true, roughness: 0.42 });
   const makeBoat = (): THREE.Group => {
     const b = new THREE.Group();
-    for (const x of [-1.75, 1.75]) {
-      const h = new THREE.Mesh(hullGeo, white);
-      h.position.x = x;
-      h.castShadow = true;
-      b.add(h);
+    for (const [g, m] of [[shape.paint, livery], [shape.glass, glass]] as const) {
+      const mesh = new THREE.Mesh(g, m);
+      mesh.castShadow = mesh.receiveShadow = true;
+      b.add(mesh);
     }
-    box(b, white, 5, 0.28, 14.6, 0, 1.2, -0.4);
-    box(b, teal, 5.06, 0.22, 14.7, 0, 1.0, -0.4);
-    box(b, white, 4.5, 0.75, 11.2, 0, 1.7, -1.1);
-    box(b, glass, 4.44, 1.15, 11, 0, 2.6, -1.1);
-    for (let z = -6.5; z <= 4.4; z += 2.18) box(b, white, 4.56, 1.15, 0.16, 0, 2.6, z);
-    box(b, white, 4.9, 0.2, 12.2, 0, 3.27, -1);
-    box(b, teal, 3.2, 0.7, 2.2, 0, 3.7, 3.2);
-    for (let z = -5.6; z <= 0.6; z += 2.1) box(b, panel, 3.9, 0.06, 1.9, 0, 3.42, z);
-    for (const x of [-2.4, 2.4]) box(b, steel, 0.05, 0.05, 2.4, x, 2.2, 5.6);
-    box(b, steel, 0.05, 1.5, 0.05, 0, 4.7, 3.2);
     b.rotation.order = 'YXZ';
     group.add(b);
     return b;
   };
   const ferry = makeBoat();
   const other = makeBoat();
-  other.position.set(60, WATER_Y - 0.15, -63.6);
-  other.rotation.y = Math.PI / 2;
+  // Bow towards the flyover, along the jetty
+  other.position.set(BASIN.x0 + BOAT_W / 2 + 0.45, WATER_Y, BASIN.z0 + BOAT_L / 2 + 3);
+  other.rotation.y = Math.PI;
 
   // ---- wake -------------------------------------------------------------------------------
   const foam = document.createElement('canvas');
@@ -184,7 +179,7 @@ export function buildVyttilaJetty(sign: THREE.Material): JettySystem {
   const wakeMat = new THREE.MeshBasicMaterial({ map: foamTex, transparent: true, depthWrite: false, color: 0xe8f4f2 });
   mats.push(wakeMat);
   const wake = new THREE.Mesh(geo(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).rotateY(Math.PI).translate(0, 0, -0.5)), wakeMat);
-  wake.position.set(0, 0.2, -6);
+  wake.position.set(0, 0.05, -11);
   wake.renderOrder = 2;
   ferry.add(wake);
 
@@ -208,7 +203,7 @@ export function buildVyttilaJetty(sign: THREE.Material): JettySystem {
     m.visible = false;
     group.add(m);
   }
-  const PATH = [[20, -44], [20, -58], [24, -67], [31, -70], [36, -70]].map(([x, z]) => new THREE.Vector3(x, 0, z));
+  const PATH = [[-3, -52], [31, -53.5], [doorX - 5, -56], [doorX, -58], [doorX, -61.2]].map(([x, z]) => new THREE.Vector3(x, 0, z));
   const reach = PATH.slice(1).map((p, i) => p.distanceTo(PATH[i]));
   const total = reach.reduce((a, b) => a + b, 0);
 
@@ -237,7 +232,7 @@ export function buildVyttilaJetty(sign: THREE.Material): JettySystem {
       const narrow = k >= 2 ? 0.35 : 1;
       at.x += Math.cos(yaw) * p.side * narrow;
       at.z -= Math.sin(yaw) * p.side * narrow;
-      at.y = at.z > -56 ? 0.6 : 1.4;
+      at.y = at.x < BASIN.x0 ? 0.2 : at.z < BASIN.z1 + 0.6 ? 1.4 : 0.98;
       size.setScalar(aboard ? 0 : p.size);
       q.setFromAxisAngle(up, yaw);
       m4.compose(at, q, size);
@@ -260,12 +255,12 @@ export function buildVyttilaJetty(sign: THREE.Material): JettySystem {
     ROUTE.getPointAt(u, ferry.position);
     const dir = ROUTE.getTangentAt(u);
     ferry.rotation.y = Math.atan2(dir.x, dir.z);
-    ferry.position.y = WATER_Y - 0.15 + Math.sin(now * 1.4) * 0.05;
+    ferry.position.y = WATER_Y + Math.sin(now * 1.4) * 0.05;
     ferry.rotation.x = -Math.min(0.02, speed * 0.004);
     ferry.rotation.z = Math.sin(now * 0.9) * 0.012;
     ferry.visible = u < 0.995;
     wake.visible = speed > 0.3;
-    wake.scale.set(4 + speed * 1.6, 1, 3 + speed * 5);
+    wake.scale.set(6 + speed * 2.2, 1, 4 + speed * 7);
     wakeMat.opacity = Math.min(0.9, speed / 4);
     gangway.visible = t <= -0.4;
   }
@@ -289,12 +284,14 @@ export function buildVyttilaJetty(sign: THREE.Material): JettySystem {
       for (const m of [torso, head, legs]) m.visible = walking;
       if (walking) walk(t + BOARD_SEC);
       sail(t);
-      other.position.y = WATER_Y - 0.15 + Math.sin(elapsedSec * 1.3 + 1.9) * 0.05;
+      other.position.y = WATER_Y + Math.sin(elapsedSec * 1.3 + 1.9) * 0.05;
     },
     setWeather: (mode) => {
-      water.color.setHex(mode === 'night' ? 0x0a1c22 : mode === 'monsoon' ? 0x4a4c3a : 0x23514c);
-      water.roughness = mode === 'monsoon' ? 0.28 : 0.1;
-      glass.emissiveIntensity = mode === 'night' ? 1.1 : mode === 'monsoon' ? 0.25 : 0;
+      const night = isNight(mode);
+      const rain = isRain(mode);
+      water.color.setHex(night ? 0x0a1c22 : rain ? 0x4a4c3a : 0x23514c);
+      water.roughness = rain ? 0.28 : 0.1;
+      glass.emissiveIntensity = night ? 1.1 : rain ? 0.25 : 0;
     },
     dispose: () => {
       geos.forEach((g) => g.dispose());

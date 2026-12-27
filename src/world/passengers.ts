@@ -6,6 +6,7 @@ import type { WeatherMode } from '../types';
 import { GeoBatch, at, frameAt, seededRandom } from './geoKit';
 import type { RiderSpot } from './metroTrain';
 import { ABOARD_M, EXIT_LANE_HALF_M, QUEUE_M, STAND_BACK_M, pointOn, stepWalk, walkPath } from './platformRules';
+import { isNight, isRain } from '../sim/weather';
 
 /**
  * The people are sculpted by tools/people (Blender) and shipped as one small binary and two texture
@@ -210,7 +211,7 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       const d = Math.max(STAND_BACK_M, wanted);
       taken.push({ s, d });
       const m = frameAt(spline, s, lateral(side, s, d), PLATFORM_TOP_M, yaw);
-      b.add('blob', blob, m.clone().multiply(at(0, 0.012, 0)));
+      b.add('blob', blob, m.clone().multiply(at(0, 0.014, 0)));
       add(who, m, s);
     };
     // Figures face +Z of the frame, which points back along the line; turn them to the track
@@ -248,7 +249,7 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
   // surfaces round them, so they never fall to black between the lamps
   const uGlow = { value: 0 };
   function setWeather(mode: WeatherMode): void {
-    uGlow.value = mode === 'night' ? 0.3 : mode === 'monsoon' ? 0.1 : 0.03;
+    uGlow.value = isNight(mode) ? 0.3 : isRain(mode) ? 0.1 : 0.03;
   }
 
   function shade(m: THREE.MeshStandardMaterial, batched: boolean): void {
@@ -416,7 +417,8 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       mesh.bind(skeleton);
       root.add(mesh);
       const shadow = new THREE.Mesh(blob, shadowMaterial);
-      shadow.position.y = 0.014;
+      shadow.position.y = 0.015;
+      shadow.renderOrder = 2;
       root.add(shadow);
       root.visible = false;
       group.add(root);

@@ -31,7 +31,7 @@ export class ChallengeHud {
     this.panel.className = 'pointer-events-none fixed right-4 top-36 z-[9] hidden w-60 max-w-[58vw] rounded-2xl glass-pill px-4 py-3 text-white';
     this.message.className = 'pointer-events-none fixed inset-x-0 top-[34%] z-20 mx-auto hidden w-fit max-w-[88vw] rounded-xl bg-slate-950/90 px-4 py-2.5 text-center text-sm font-bold text-white';
     this.message.setAttribute('role', 'status');
-    this.cardEl.className = 'fixed inset-0 z-30 hidden items-center justify-center overflow-y-auto bg-slate-950/65 p-4 text-white';
+    this.cardEl.className = 'pointer-events-auto fixed inset-0 z-30 hidden items-center justify-center overflow-y-auto bg-slate-950/65 p-4 text-white';
     container.append(this.panel, this.message, this.cardEl);
   }
 

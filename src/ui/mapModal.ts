@@ -58,7 +58,7 @@ export class MapModal {
     this.cb = cb;
 
     this.root = document.createElement('div');
-    this.root.className = 'fixed inset-0 z-50 hidden bg-slate-950/92 backdrop-blur-md flex flex-col';
+    this.root.className = 'pointer-events-auto fixed inset-0 z-50 hidden bg-slate-950/92 backdrop-blur-md flex flex-col';
     this.root.innerHTML = this.template();
     container.appendChild(this.root);
 
@@ -75,7 +75,7 @@ export class MapModal {
         <div class="flex items-center gap-3 min-w-0">
           <span class="w-2.5 h-2.5 rounded-full bg-teal-400 shrink-0"></span>
           <div class="min-w-0">
-            <div class="text-sm font-extrabold text-white tracking-tight truncate">Kochi Metro Blue Line · Interactive Corridor Map</div>
+            <div class="text-sm font-extrabold text-white tracking-tight truncate">Kochi Metro · Interactive Corridor Map</div>
             <div class="text-[11px] text-slate-400 truncate">Click any station to spawn directly there · Drag to pan · Scroll to zoom</div>
           </div>
         </div>

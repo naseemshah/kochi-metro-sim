@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
 import { makeConcretePbrSet } from './pbrTextures';
-import { CANTILEVER_SPAN, TRUSS_BRIDGE, platformZone, type Zone } from './corridor';
+import { BLUE_WALLS, CANTILEVER_SPAN, LONG_SPAN_PIERS, TRUSS_BRIDGE, longSpanDepth, platformZone, type Zone } from './corridor';
 import {
   GeoBatch,
   at,
@@ -27,6 +27,7 @@ import {
   PIER_FIRST_M,
   PIER_SPACING_M,
   THIRD_RAIL_M,
+  pierAt,
   bracketGeometry,
   clipGeometry,
   columnGeometry,
@@ -43,6 +44,8 @@ import {
   tube,
   type TrackMaterials,
 } from './trackShapes';
+import { isNight, isRain } from '../sim/weather';
+import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
 
 /** A track that crosses from one side of the deck to the other, followed by forward chainage. */
 export interface CrossoverPath extends Zone {
@@ -166,6 +169,57 @@ function makePierMuralTexture(): THREE.CanvasTexture {
   }, true);
 }
 
+/** Cobalt-blue wall panels: 1.5 m wide with thin dark joints. One tile is four panels long. */
+function makePanelTexture(): THREE.CanvasTexture {
+  return canvasTexture(128, 512, (ctx) => {
+    const rand = seededRandom(19);
+    ['#1f4fb0', '#2153b6', '#1d4baa', '#2050b2'].forEach((c, i) => {
+      ctx.fillStyle = c;
+      ctx.fillRect(0, i * 128, 128, 128);
+    });
+    ctx.fillStyle = 'rgba(255,255,255,0.05)';
+    for (let i = 0; i < 90; i++) ctx.fillRect(rand() * 128, rand() * 512, 20 + rand() * 60, 1 + rand() * 3);
+    ctx.fillStyle = '#12264f';
+    for (let i = 0; i < 4; i++) ctx.fillRect(0, i * 128, 128, 5);
+    ctx.fillRect(62, 0, 3, 512);
+  }, true);
+}
+
+const inside = (z: Zone, s: number): boolean => s >= z.from && s <= z.to;
+
+export interface PierSpot {
+  s: number;
+  kind: 'round' | 'long';
+  /** Bearing that a pier between railway tracks runs along. */
+  along?: number;
+}
+
+/** Half length of the walls under the long span: across the deck, and between the railway tracks. */
+export const LONG_PIER_HALF = [2.7, 3.6] as const;
+
+/** Every main-line pier. Stations and the steel bridge bring their own. */
+export function pierSpots(spline: TrackSpline, stations: StationData[]): PierSpot[] {
+  const platforms = stations.map((st) => platformZone(st, spline));
+  const out: PierSpot[] = [{ s: 5 - DEAD_END_M, kind: 'round' }];
+  for (let k = PIER_FIRST_M; k < spline.totalLengthM - PIER_FIRST_M; k += PIER_SPACING_M) {
+    const s = pierAt(k);
+    if (s === null) continue;
+    if (platforms.some((z) => inside(z, s))) continue;
+    if ([TRUSS_BRIDGE, CANTILEVER_SPAN].some((z) => s > z.from - 10 && s < z.to + 10)) continue;
+    out.push({ s, kind: 'round' });
+  }
+  for (const s of [TRUSS_BRIDGE.from - 1.2, TRUSS_BRIDGE.to + 1.2]) out.push({ s, kind: 'round' });
+  for (const p of LONG_SPAN_PIERS) out.push({ ...p, kind: 'long' });
+  for (const s of [CANTILEVER_SPAN.from - 1, CANTILEVER_SPAN.to + 1]) out.push({ s, kind: 'round' });
+  return out;
+}
+
+/** Colours of the long span and of the wall on the curve. */
+const PALE = 0xd3d6d4;
+const MINT = 0x86d8ae;
+const YELLOW = 0xe9c63c;
+const WHITE = 0xf3f5f4;
+
 interface Chunk {
   from: number;
   to: number;
@@ -186,11 +240,22 @@ export function stepsOutside(steps: number[], zone: Zone): number[][] {
   return out;
 }
 
-/** Rails of a track that wanders across the deck. */
-export function addCrossoverRails(b: GeoBatch, path: PathLike, from: number, to: number): void {
-  const n = Math.max(1, Math.ceil((to - from) / 3));
+/** Rails of a track that wanders across the deck, trimmed and tapered cleanly into `throughPaths`. */
+export function addCrossoverRails(
+  b: GeoBatch,
+  path: PathLike,
+  from: number,
+  to: number,
+  throughPaths: PathLike[] = []
+): void {
+  const n = Math.max(1, Math.ceil(to - from));
   const steps = Array.from({ length: n + 1 }, (_, i) => from + ((to - from) * i) / n);
-  // A hair lower than the through tracks, so faces that overlap do not flicker
+  if (throughPaths.length > 0) {
+    const refIndex = new TrackProximityIndex(10);
+    throughPaths.forEach((tp, idx) => refIndex.addSampled(idx, (s) => tp.sampleAt(s), from - 4, to + 4, 1));
+    emitMergedMetroTrack(b, path, steps, refIndex);
+    return;
+  }
   const sink = (p: Profile): Profile => p.map(([r, u]) => [r, u - 0.004]);
   for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
     b.ribbon('plinth', path, steps, sink(plinthAt(r)), { closed: true });
@@ -226,6 +291,7 @@ export function buildViaduct(
   }
   const trackBedTex = makeTrackBedTexture();
   const muralTex = makePierMuralTexture();
+  const panelTex = makePanelTexture();
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
   const mats = {
     concrete: std({
@@ -250,22 +316,23 @@ export function buildViaduct(
     clip: std({ color: 0x2c2724, roughness: 0.7, metalness: 0.5 }),
     bridgeSteel: std({ color: 0xc3c6c0, vertexColors: true, roughness: 0.55, metalness: 0.35 }),
     bridgeDeck: std({ color: 0x7b7f7c, roughness: 0.75, metalness: 0.3 }),
+    paint: std({ vertexColors: true, roughness: 0.7, metalness: 0 }),
+    panels: std({ map: panelTex, roughness: 0.42, metalness: 0.1 }),
   };
 
   const platforms = stations.map((st) => platformZone(st, spline));
-  const inZone = (z: Zone, s: number) => s >= z.from && s <= z.to;
   type Kind = 'open' | 'station' | 'truss' | 'cantilever';
   const kindAt = (s: number): Kind =>
-    platforms.some((z) => inZone(z, s))
+    platforms.some((z) => inside(z, s))
       ? 'station'
-      : inZone(TRUSS_BRIDGE, s)
+      : inside(TRUSS_BRIDGE, s)
         ? 'truss'
-        : inZone(CANTILEVER_SPAN, s)
+        : inside(CANTILEVER_SPAN, s)
           ? 'cantilever'
           : 'open';
   /** The cable trough and the third rails leave a gap where a crossover passes between the tracks. */
-  const onCrossover = (s: number) => crossovers.some((z) => inZone(z, s));
-  const zoneEdges = [...platforms, TRUSS_BRIDGE, CANTILEVER_SPAN, ...crossovers].flatMap((z) => [z.from, z.to]);
+  const onCrossover = (s: number) => crossovers.some((z) => inside(z, s));
+  const zoneEdges = [...platforms, TRUSS_BRIDGE, CANTILEVER_SPAN, ...BLUE_WALLS, ...crossovers].flatMap((z) => [z.from, z.to]);
 
   /** Splits a chunk wherever the structure underneath changes. */
   function sections(from: number, to: number): Array<Zone & { kind: Kind }> {
@@ -278,28 +345,26 @@ export function buildViaduct(
   const slab: Profile = [[-4.35, -0.42], [4.35, -0.42], [4.35, -0.7], [-4.35, -0.7]];
 
   /** Box girder that deepens over its piers and is slim at midspan. */
-  const cantDepth = (s: number) => {
-    const { from, to } = CANTILEVER_SPAN;
-    const pierA = from + 30;
-    const pierB = to - 30;
-    const d = Math.min(Math.abs(s - pierA), Math.abs(s - pierB));
-    const t = Math.min(1, d / ((pierB - pierA) / 2));
-    return 1.9 + 3.3 * (1 - t) * (1 - t);
+  const longGirder = (s: number): Profile => {
+    const b = -0.7 - longSpanDepth(s);
+    return [[-3.0, -0.7], [3.0, -0.7], [2.5, b], [-2.5, b]];
   };
-  const cantGirder = (s: number): Profile => {
-    const b = -0.7 - cantDepth(s);
-    return [[-3.0, -0.7], [3.0, -0.7], [2.4, b], [-2.4, b]];
-  };
-
-  const piers: Array<{ s: number; tall: boolean }> = [{ s: 5 - DEAD_END_M, tall: false }];
-  for (let s = PIER_FIRST_M; s < total - PIER_FIRST_M; s += PIER_SPACING_M) {
-    if (kindAt(s) !== 'open') continue;
-    if ([TRUSS_BRIDGE, CANTILEVER_SPAN].some((z) => s > z.from - 10 && s < z.to + 10)) continue;
-    piers.push({ s, tall: false });
+  /** Panels over the outer face and top of the edge wall. */
+  const blueRight: Profile = [[4.44, 1.05], [4.54, 1.05], [4.68, -0.9]];
+  const blueLeft: Profile = [[-4.68, -0.9], [-4.54, 1.05], [-4.44, 1.05]];
+  const blueAt = (side: number, sec: Zone) => BLUE_WALLS.some((z) => z.side === side && inside(z, (sec.from + sec.to) / 2));
+  function addBlueWall(b: GeoBatch, sec: Zone, steps: number[]): void {
+    for (const side of [1, -1]) {
+      if (blueAt(side, sec)) b.ribbon('panels', line, steps, side > 0 ? blueRight : blueLeft, { offset: centre, uv: [1 / 2.05, 1 / 6] });
+    }
   }
-  for (const s of [TRUSS_BRIDGE.from - 1.2, TRUSS_BRIDGE.to + 1.2]) piers.push({ s, tall: false });
-  for (const s of [CANTILEVER_SPAN.from + 30, CANTILEVER_SPAN.to - 30]) piers.push({ s, tall: true });
-  for (const s of [CANTILEVER_SPAN.from - 1, CANTILEVER_SPAN.to + 1]) piers.push({ s, tall: false });
+  function longSteps(from: number, to: number): number[] {
+    const out: number[] = [];
+    for (let s = from; s < to - 0.5; s += 5) out.push(s);
+    return [...out, to];
+  }
+
+  const piers = pierSpots(spline, stations);
 
   const hammerhead = hammerheadGeometry();
   const column = columnGeometry();
@@ -307,23 +372,65 @@ export function buildViaduct(
   const muralRing = muralGeometry();
   const geometries: THREE.BufferGeometry[] = [hammerhead, column, columnFar, muralRing];
 
-  function addPier(b: GeoBatch, s: number, tall: boolean, far: boolean): void {
+  /**
+   * Pier of the long span: two mint-green blades with yellow edges, a gap between them. They rise
+   * beside the girder to the edge wall, on brackets, and only a wall under the girder goes down to
+   * the ground: the road's lanes and the railway tracks pass on both sides of it.
+   */
+  function addLongPier(b: GeoBatch, p: PierSpot): void {
+    const y = line.sampleAt(p.s).y;
+    const m = frameAt(line, p.s, centre(p.s), 0);
+    const under = -0.7 - longSpanDepth(p.s);
+    const block = (M: THREE.Matrix4, r0: number, r1: number, u0: number, u1: number) => {
+      for (const z of [-0.95, 0.95]) {
+        const put = (x: number, u: number, dz: number) => M.clone().multiply(at(x, u, z + dz));
+        b.box('paint', r1 - r0, u1 - u0, 1.1, put((r0 + r1) / 2, (u0 + u1) / 2, 0), 0x9aa39f);
+        for (const [x, dir] of [[r1, 1], [r0, -1]] as const) {
+          b.box('paint', 0.06, u1 - u0, 1.1, put(x + dir * 0.03, (u0 + u1) / 2, 0), MINT);
+          for (const e of [-0.5, 0.5]) b.box('paint', 0.05, u1 - u0, 0.12, put(x + dir * 0.075, (u0 + u1) / 2, e), YELLOW);
+        }
+      }
+      b.box('paint', r1 - r0 - 0.5, u1 - u0 - 0.1, 0.8, M.clone().multiply(at((r0 + r1) / 2, (u0 + u1) / 2, 0)), 0x59625f);
+    };
+    // Beside the girder, outside the edge wall
+    for (const side of [-1, 1]) {
+      block(m, side > 0 ? 4.72 : -5.3, side > 0 ? 5.3 : -4.72, -2.7, 1.0);
+      const [r0, r1] = side > 0 ? [2.6, 4.72] : [-4.72, -2.6];
+      b.box('paint', r1 - r0, 1.7, 2.9, m.clone().multiply(at((r0 + r1) / 2, -1.75, 0)), PALE);
+    }
+    // Under it
+    const c = line.sampleAt(p.s);
+    const o = centre(p.s);
+    const [half, M] = p.along === undefined
+      ? [LONG_PIER_HALF[0], m]
+      : [LONG_PIER_HALF[1], at(c.x + c.rx * o, y, c.z + c.rz * o, 0, -p.along)];
+    block(M, -half, half, -y, under + 0.02);
+  }
+
+  function addPier(b: GeoBatch, spot: PierSpot, far: boolean): void {
+    const { s } = spot;
+    if (spot.kind === 'long') return addLongPier(b, spot);
     const y = line.sampleAt(s).y;
     const m = frameAt(line, s, centre(s), 0);
     const ground = m.clone().multiply(at(0, -y, 0));
-    if (tall) {
-      const h = y - 0.7 - cantDepth(s);
-      b.box('concrete', 4.6, h, 2.4, ground.clone().multiply(at(0, h / 2, 0)));
-      return;
-    }
     const top = GIRDER_BOTTOM;
     b.add('concrete', hammerhead, m.clone().multiply(at(0, top, 0)));
-    const h = y + top - 1.6;
+    const h = y + top - 1.55;
     b.add('concrete', far ? columnFar : column, ground.clone().multiply(new THREE.Matrix4().makeScale(1, h, 1)));
     if (far) return;
     b.add('mural', muralRing, ground);
     b.box('concrete', 3.4, 0.5, 3.4, ground.clone().multiply(at(0, 0.25, 0)));
   }
+
+  const oppositeLine: PathLike = {
+    sampleAt: (s) => {
+      const p = line.sampleAt(s);
+      const o = opposite(s);
+      return { ...p, x: p.x + p.rx * o, z: p.z + p.rz * o };
+    },
+  };
+  const crossoverIndex = new TrackProximityIndex(10);
+  crossovers.forEach((x, idx) => crossoverIndex.addSampled(idx, (s) => x.path.sampleAt(s), x.from, x.to, 1));
 
   // --- Whole-line light version ----------------------------------------------------------------
   function buildFar(from: number, to: number): THREE.Group {
@@ -331,10 +438,13 @@ export function buildViaduct(
     for (const sec of sections(from, to)) {
       const steps = ribbonSteps(spline, sec.from, sec.to, 25);
       if (sec.kind === 'open' || sec.kind === 'cantilever') {
+        const low: Profile = sec.kind === 'open' ? [[3.6, -2.3], [-3.6, -2.3]] : [];
         b.ribbon('concrete', line, steps, [
           [-4.6, -0.85], [-4.5, 1.02], [-4.24, 1.02], [-4.24, -0.42], [4.24, -0.42], [4.24, 1.02],
-          [4.5, 1.02], [4.6, -0.85], [3.6, -2.3], [-3.6, -2.3],
+          [4.5, 1.02], [4.6, -0.85], ...low,
         ], { closed: true, offset: centre });
+        if (sec.kind === 'cantilever') b.ribbon('paint', line, longSteps(sec.from, sec.to), longGirder, { closed: true, caps: true, offset: centre, color: PALE });
+        addBlueWall(b, sec, steps);
       } else {
         b.ribbon('deck', line, steps, slab, { closed: true, offset: centre });
       }
@@ -342,7 +452,7 @@ export function buildViaduct(
         b.ribbon('bedFar', line, steps, [[-1.32, -0.05], [1.32, -0.05]], { offset: off, uv: [1 / 2.64, 0.2] });
       }
     }
-    for (const p of piers) if ((p.s >= from || from === 0) && p.s < to) addPier(b, p.s, p.tall, true);
+    for (const p of piers) if ((p.s >= from || from === 0) && p.s < to) addPier(b, p, true);
     return b.build(mats);
   }
 
@@ -357,12 +467,14 @@ export function buildViaduct(
       if (sec.kind === 'open' || sec.kind === 'cantilever') {
         for (const side of [1, -1] as const) {
           b.ribbon('concrete', line, steps, parapetAt(4.24, side), endCaps);
-          for (const u of HANDRAIL_UPS) b.ribbon('galv', line, steps, tube(side * 4.37, u, 0.045), C);
+          const [rail, color] = blueAt(side, sec) ? ['paint', WHITE] : ['galv', undefined];
+          for (const u of HANDRAIL_UPS) b.ribbon(rail, line, steps, tube(side * 4.37, u, 0.045), { ...C, color });
           for (const u of CABLE_UPS) b.ribbon('cable', line, steps, tube(side * 4.19, u, 0.07), C);
         }
         for (let s = Math.ceil(sec.from / 2) * 2; s < sec.to; s += 2) {
           for (const side of [1, -1]) {
-            b.box('galv', 0.05, 0.86, 0.05, frameAt(line, s, centre(s) + side * 4.37, 1.45));
+            const [post, color] = blueAt(side, sec) ? ['paint', WHITE] : ['galv', undefined];
+            b.box(post, 0.05, 0.86, 0.05, frameAt(line, s, centre(s) + side * 4.37, 1.45), color);
           }
         }
         for (let s = Math.ceil(sec.from / 25) * 25; s < sec.to; s += 25) {
@@ -372,11 +484,9 @@ export function buildViaduct(
       if (sec.kind === 'open') {
         for (const r of [-3.3, -1.1, 1.1, 3.3]) b.ribbon('concrete', line, steps, iGirder(r), sec.from < 0 ? endCaps : C);
       } else if (sec.kind === 'cantilever') {
-        const fine: number[] = [];
-        for (let s = sec.from; s < sec.to; s += 5) fine.push(s);
-        fine.push(sec.to);
-        b.ribbon('concrete', line, fine, cantGirder, endCaps);
+        b.ribbon('paint', line, longSteps(sec.from, sec.to), longGirder, { ...endCaps, color: PALE });
       }
+      if (sec.kind === 'open' || sec.kind === 'cantilever') addBlueWall(b, sec, steps);
       const gap = onCrossover((sec.from + sec.to) / 2);
       if (!gap) b.ribbon('plinth', line, steps, troughAt(0), C);
       for (const [off, inner] of [[undefined, -1], [opposite, 1]] as const) {
@@ -392,11 +502,11 @@ export function buildViaduct(
         b.ribbon('railHead', line, steps, contactRail(inner * THIRD_RAIL_M), { closed: true, offset: off });
       }
     }
-    for (const p of piers) if ((p.s >= from || from === 0) && p.s < to) addPier(b, p.s, p.tall, false);
+    for (const p of piers) if ((p.s >= from || from === 0) && p.s < to) addPier(b, p, false);
     if (TRUSS_BRIDGE.from >= from && TRUSS_BRIDGE.from < to) addTruss(b);
     for (const x of crossovers) {
       const [a, z] = [Math.max(from, x.from), Math.min(to, x.to)];
-      if (z > a) addCrossoverRails(b, x.path, a, z);
+      if (z > a) addCrossoverRails(b, x.path, a, z, [line, oppositeLine]);
     }
     return b.build(mats, ['railHead', 'cable', 'lamp', 'deck']);
   }
@@ -499,8 +609,13 @@ export function buildViaduct(
     let n = 0;
     const s0 = Math.ceil(Math.max(-DEAD_END_M + 1.2, worldS - NEAR_CLIPS_M) / CLIP_SPACING_M) * CLIP_SPACING_M;
     for (let s = s0; s < Math.min(total, worldS + NEAR_CLIPS_M); s += CLIP_SPACING_M) {
+      if (blade && s >= blade.from && s <= blade.to) continue;
       for (const off of [0, opposite(s)]) {
+        const p = line.sampleAt(s);
         for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+          const wx = p.x + p.rx * (off + r);
+          const wz = p.z + p.rz * (off + r);
+          if (nearAnyRail(crossoverIndex, wx, wz, HALF_GAUGE, 0.42)) continue;
           if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, frameAt(line, s, off + r, -0.098));
         }
       }
@@ -560,14 +675,16 @@ export function buildViaduct(
   }
 
   function setWeather(mode: WeatherMode): void {
-    const wet = mode === 'monsoon';
-    mats.lamp.emissiveIntensity = mode === 'night' ? 2.8 : wet ? 1.4 : 0.2;
+    const wet = isRain(mode);
+    mats.lamp.emissiveIntensity = isNight(mode) ? 2.8 : wet ? 1.4 : 0.2;
     mats.concrete.color.setHex(wet ? 0x98978f : 0xc4c1b8);
     mats.concrete.roughness = wet ? 0.6 : 1;
     mats.deck.color.setHex(wet ? 0x74736d : 0xa9a69d);
     mats.deck.roughness = wet ? 0.35 : 0.95;
     mats.plinth.roughness = wet ? 0.45 : 0.92;
     mats.bridgeSteel.roughness = wet ? 0.3 : 0.55;
+    mats.paint.roughness = wet ? 0.45 : 0.7;
+    mats.panels.roughness = wet ? 0.2 : 0.42;
   }
 
   function dispose(): void {
@@ -581,6 +698,7 @@ export function buildViaduct(
     concretePbr.dispose();
     trackBedTex.dispose();
     muralTex.dispose();
+    panelTex.dispose();
     buffer.dispose();
     signs.dispose();
     Object.values(mats).forEach((m) => m.dispose());

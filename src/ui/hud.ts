@@ -104,6 +104,8 @@ export class HudController {
   private speedEl!: HTMLElement;
   private limitCircleEl!: HTMLElement;
   private limitValEl!: HTMLElement;
+  private topLimitEl!: HTMLElement;
+  private topLimitValEl!: HTMLElement;
   private notchFillEl!: HTMLElement;
   private notchLabelEl!: HTMLElement;
   private dirBtnEl!: HTMLButtonElement;
@@ -158,7 +160,7 @@ export class HudController {
 
       <!-- Top-Center Route Progress Pill (Reference Style with Dotted Station Rail!) -->
       <div class="fixed top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 max-w-[460px] w-[92vw] sm:w-auto">
-        <div class="glass-pill rounded-2xl px-4 py-2.5 min-w-[300px] sm:min-w-[420px]">
+        <div class="relative glass-pill rounded-2xl px-4 py-2.5 min-w-[300px] sm:min-w-[420px]">
           <div class="flex items-center justify-between gap-4 text-[11px] font-medium text-slate-300/90 mb-0.5 h-4">
             <span id="hud-top-sub-left" class="truncate">Next station</span>
             <span id="hud-st-action" class="whitespace-nowrap shrink-0"></span>
@@ -171,6 +173,13 @@ export class HudController {
             </span>
           </div>
           <div id="hud-dot-rail" class="flex items-center justify-between gap-1 mt-2.5 px-0.5"></div>
+          <!-- Speed limit sign beside the card, hung outside it so the card stays centred.
+               Narrower desktops get it smaller and higher, clear of the button row the cab view moves up. -->
+          <div class="hidden lg:block absolute left-full top-0 min-[1360px]:top-1/2 min-[1360px]:-translate-y-1/2 ml-2.5">
+            <div id="hud-top-limit" role="img" class="w-12 h-12 min-[1360px]:w-14 min-[1360px]:h-14 rounded-full bg-white border-[5px] border-red-600 flex items-center justify-center shadow-lg">
+              <span id="hud-top-limit-val" class="text-lg min-[1360px]:text-xl font-black text-slate-950 tabular-nums leading-none">80</span>
+            </div>
+          </div>
         </div>
 
         <!-- How far the cab is from the stop board, over the last 45 m -->
@@ -324,6 +333,8 @@ export class HudController {
     this.speedEl = q('#hud-speed');
     this.limitCircleEl = q('#hud-limit-circle');
     this.limitValEl = q('#hud-limit-val');
+    this.topLimitEl = q('#hud-top-limit');
+    this.topLimitValEl = q('#hud-top-limit-val');
     this.notchFillEl = q('#hud-notch-fill');
     this.notchLabelEl = q('#hud-notch-label');
     this.dirBtnEl = q('#hud-dir-btn');
@@ -635,7 +646,13 @@ export class HudController {
         ? 'text-4xl font-extrabold leading-none text-amber-300 tabular-nums tracking-tight'
         : 'text-4xl font-extrabold leading-none text-white tabular-nums tracking-tight';
 
-    this.limitValEl.textContent = String(Math.round(d.permittedKmh));
+    const limitText = String(Math.round(d.permittedKmh));
+    this.limitValEl.textContent = limitText;
+    this.topLimitValEl.textContent = limitText;
+    this.topLimitEl.setAttribute('aria-label', `Speed limit ${limitText} km/h`);
+    this.topLimitEl.classList.toggle('bg-white', !d.interventionActive);
+    this.topLimitEl.classList.toggle('bg-red-100', d.interventionActive);
+    this.topLimitEl.classList.toggle('animate-pulse', d.interventionActive);
     this.limitCircleEl.className = d.interventionActive
       ? 'w-11 h-11 rounded-full bg-red-100 border-[4px] border-red-600 flex items-center justify-center shadow shrink-0 animate-pulse'
       : 'w-11 h-11 rounded-full bg-white border-[4px] border-red-600 flex items-center justify-center shadow shrink-0';

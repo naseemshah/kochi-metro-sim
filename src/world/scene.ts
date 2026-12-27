@@ -74,6 +74,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
+    logarithmicDepthBuffer: true,
     powerPreference: 'high-performance',
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -116,13 +117,18 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     depthWrite: false,
     fog: false,
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
       varying vec3 vDir;
       void main() {
         vDir = normalize(position);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
       uniform vec3 uSunDir;
       uniform float uTime;
       uniform float uCloudCover;
@@ -233,6 +239,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
         }
 
         gl_FragColor = vec4(skyCol, 1.0);
+        #include <logdepthbuf_fragment>
       }
     `,
   });
@@ -274,7 +281,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   const groundGeo = new THREE.PlaneGeometry(42000, 42000, 120, 120);
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, -1.2, 9500);
+  ground.position.set(0, -2.2, 9500);
   ground.receiveShadow = true;
   scene.add(ground);
 

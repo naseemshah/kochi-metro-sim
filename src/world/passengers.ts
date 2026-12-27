@@ -211,7 +211,7 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       const d = Math.max(STAND_BACK_M, wanted);
       taken.push({ s, d });
       const m = frameAt(spline, s, lateral(side, s, d), PLATFORM_TOP_M, yaw);
-      b.add('blob', blob, m.clone().multiply(at(0, 0.012, 0)));
+      b.add('blob', blob, m.clone().multiply(at(0, 0.014, 0)));
       add(who, m, s);
     };
     // Figures face +Z of the frame, which points back along the line; turn them to the track
@@ -417,7 +417,8 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       mesh.bind(skeleton);
       root.add(mesh);
       const shadow = new THREE.Mesh(blob, shadowMaterial);
-      shadow.position.y = 0.014;
+      shadow.position.y = 0.015;
+      shadow.renderOrder = 2;
       root.add(shadow);
       root.visible = false;
       group.add(root);

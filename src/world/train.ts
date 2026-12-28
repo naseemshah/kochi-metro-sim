@@ -6,6 +6,7 @@ import type { TrackSpline } from '../sim/spline';
 import { buildCabCockpit, type CabCockpit } from './cabCockpit';
 import type { MetroTrainKit } from './metroTrain';
 import { isNight, isRain } from '../sim/weather';
+import { layoutTcmsRoute } from './tcmsRoute';
 
 export interface TrainUpdateInput {
   s: number;
@@ -23,7 +24,8 @@ export interface TrainUpdateInput {
   atoActive: boolean;
   cameraMode: CameraMode;
   nextStation: StationData;
-  upcomingStations: StationData[];
+  routeStations: StationData[];
+  stoppingStations: StationData[];
   distToNextM: number;
   /** The board is out of sight in the rain, so no display says how far it is. */
   boardHidden?: boolean;
@@ -133,12 +135,16 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   });
 
   const tcmsCanvas = document.createElement('canvas');
-  tcmsCanvas.width = 512;
-  tcmsCanvas.height = 360;
+  const tcmsScale = 3;
+  tcmsCanvas.width = 512 * tcmsScale;
+  tcmsCanvas.height = 360 * tcmsScale;
   const tcmsCtx = tcmsCanvas.getContext('2d')!;
+  tcmsCtx.setTransform(tcmsScale, 0, 0, tcmsScale, 0, 0);
   const tcmsTex = new THREE.CanvasTexture(tcmsCanvas);
   tcmsTex.colorSpace = THREE.SRGBColorSpace;
   tcmsTex.anisotropy = 4;
+  tcmsTex.minFilter = THREE.LinearMipmapLinearFilter;
+  tcmsTex.magFilter = THREE.LinearFilter;
 
   const speedoCanvas = document.createElement('canvas');
   speedoCanvas.width = 512;
@@ -203,6 +209,15 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   let lastCabSec = 0;
   let lastDestCode = 'TRPT';
 
+  function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+    if (ctx.measureText(text).width <= maxWidth) return text;
+    let shortened = text;
+    while (shortened.length && ctx.measureText(`${shortened}...`).width > maxWidth) {
+      shortened = shortened.slice(0, -1);
+    }
+    return `${shortened.trimEnd()}...`;
+  }
+
   function drawTcmsScreen(input: TrainUpdateInput): void {
     const ctx = tcmsCtx;
     // Crisp light-mode TCMS panel for authentic metro cab contrast against dark dashboard
@@ -213,45 +228,90 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillStyle = '#0f3f4c';
     ctx.fillRect(0, 0, 512, 44);
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 21px Inter, sans-serif';
+    ctx.font = '800 18px Inter, sans-serif';
     ctx.textAlign = 'left';
-    const destName = input.upcomingStations[input.upcomingStations.length - 1]?.name ?? 'Thrippunithura';
-    ctx.fillText(`To ${destName}`, 16, 29, 340);
+    const originName = input.routeStations[0]?.name ?? input.nextStation.name;
+    const destName = input.routeStations[input.routeStations.length - 1]?.name ?? 'Thrippunithura';
+    ctx.fillText(fitText(ctx, `From ${originName} to ${destName}`, 348), 14, 29);
     ctx.textAlign = 'right';
     ctx.fillStyle = input.atoActive ? '#6ee7b7' : '#bae6fd';
     ctx.font = '700 17px Inter, sans-serif';
     ctx.fillText(input.atoActive ? 'ATO On' : 'On time', 494, 29);
 
-    // Left vertical Blue Line route list (up to 6 upcoming stations)
-    const list = input.upcomingStations.slice(0, 6);
-    ctx.strokeStyle = '#0284c7';
-    ctx.lineWidth = 4;
-    if (list.length > 1) {
+    // Keep every station in view by following the train through a bounded itinerary window.
+    const route = layoutTcmsRoute(input.routeStations, input.stoppingStations, input.s, input.speedMs);
+    const firstY = 78;
+    const lastY = 260;
+    const rowGap = route.visibleCount > 1 ? Math.min(32, (lastY - firstY) / (route.visibleCount - 1)) : 32;
+    const markerY = firstY + (route.trainPosition - route.firstVisibleIndex) * rowGap;
+    const visibleRows = route.rows.slice(route.firstVisibleIndex, route.firstVisibleIndex + route.visibleCount);
+
+    if (route.visibleCount > 1) {
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([5, 5]);
       ctx.beginPath();
-      ctx.moveTo(34, 72);
-      ctx.lineTo(34, 72 + (list.length - 1) * 34);
+      ctx.moveTo(34, firstY);
+      ctx.lineTo(34, firstY + (route.visibleCount - 1) * rowGap);
       ctx.stroke();
-    }
-    list.forEach((st, i) => {
-      const y = 72 + i * 34;
-      ctx.fillStyle = i === 0 ? '#0284c7' : '#f8fafc';
+      ctx.setLineDash([]);
+
       ctx.strokeStyle = '#0284c7';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(34, y, 6.5, 0, Math.PI * 2);
+      ctx.moveTo(34, firstY);
+      ctx.lineTo(34, Math.max(firstY, Math.min(firstY + (route.visibleCount - 1) * rowGap, markerY)));
+      ctx.stroke();
+    }
+
+    visibleRows.forEach(({ station, index, action }) => {
+      const y = firstY + (index - route.firstVisibleIndex) * rowGap;
+      const isTrainAtStation = route.stoppedAtIndex === index;
+      const hasPassed = index < route.trainPosition - 0.02;
+      ctx.fillStyle = hasPassed ? '#bfdbfe' : '#f8fafc';
+      ctx.strokeStyle = hasPassed || isTrainAtStation ? '#0284c7' : '#64748b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(34, y, 6, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
       ctx.textAlign = 'left';
-      ctx.fillStyle = i === 0 ? '#0f172a' : '#334155';
-      ctx.font = i === 0 ? '800 19px Inter, sans-serif' : '600 17px Inter, sans-serif';
-      ctx.fillText(st.name, 54, y + 6, 240);
+      ctx.fillStyle = isTrainAtStation ? '#0f172a' : '#334155';
+      ctx.font = isTrainAtStation ? '800 16px Inter, sans-serif' : '600 15px Inter, sans-serif';
+      ctx.fillText(fitText(ctx, station.name, 276), 54, y + 5);
 
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#475569';
-      ctx.font = '600 16px Inter, sans-serif';
-      ctx.fillText(fmtClock(st.schedSec), 372, y + 6);
+      ctx.fillStyle = action === 'STOP' ? '#0f3f4c' : '#64748b';
+      ctx.font = '700 12px Inter, sans-serif';
+      ctx.fillText(action, 382, y + 4);
     });
+
+    if (route.rows.length > route.visibleCount) {
+      const trackTop = firstY;
+      const trackHeight = (route.visibleCount - 1) * rowGap;
+      const thumbHeight = Math.max(18, trackHeight * route.visibleCount / route.rows.length);
+      const thumbTravel = trackHeight - thumbHeight;
+      const startRatio = route.firstVisibleIndex / (route.rows.length - route.visibleCount);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(392, trackTop, 3, trackHeight);
+      ctx.fillStyle = '#0284c7';
+      ctx.fillRect(391, trackTop + thumbTravel * startRatio, 5, thumbHeight);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#475569';
+      ctx.font = '600 10px Inter, sans-serif';
+      ctx.fillText(
+        `${route.firstVisibleIndex + 1}-${route.firstVisibleIndex + route.visibleCount}/${route.rows.length}`,
+        388,
+        68
+      );
+    }
+
+    // The moving train marker is smaller than the station nodes; at a stop it sits inside the node.
+    ctx.fillStyle = '#0284c7';
+    ctx.beginPath();
+    ctx.arc(34, Math.max(firstY - 5, Math.min(lastY + 5, markerY)), 4, 0, Math.PI * 2);
+    ctx.fill();
 
     // Right vertical Power / Brake notch gauge
     ctx.fillStyle = '#cbd5e1';

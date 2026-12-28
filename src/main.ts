@@ -666,6 +666,7 @@ async function bootstrap(): Promise<void> {
     if (!change) return;
     const start = change.start(sim.s);
     if (currentPick.nonStop && start.trip.stations.length > 2) {
+      start.trip.routeStations = start.trip.stations;
       start.trip.stations = toNonStopStations(start.trip.stations, 0);
       start.targetIdx = 1;
     }
@@ -1825,7 +1826,8 @@ async function bootstrap(): Promise<void> {
       atoActive: (currentMode as GameMode) === 'ato',
       cameraMode: inLaunch ? 'chase' : cameraMode,
       nextStation: activeStations[targetStationIdx] ?? allStations[0],
-      upcomingStations: activeStations.slice(targetStationIdx),
+      routeStations: trip.routeStations ?? trip.stations,
+      stoppingStations: activeStations,
       distToNextM: Math.max(0, (activeStations[targetStationIdx]?.s ?? sim.s) - sim.s),
       boardingPct: null,
       inService: true,
@@ -2235,7 +2237,8 @@ async function bootstrap(): Promise<void> {
       atoActive: (currentMode as GameMode) === 'ato',
       cameraMode: (inLaunch && !stageCab) || freeCam ? ('chase' as CameraMode) : cameraMode,
       nextStation: inLaunch ? allStations[0] : curTarget,
-      upcomingStations: activeStations.slice(targetStationIdx),
+      routeStations: trip.routeStations ?? trip.stations,
+      stoppingStations: activeStations,
       distToNextM: Math.max(0, distToStopM),
       boardHidden,
       boardingPct,

@@ -51,6 +51,13 @@ describe('Trips between any two stations', () => {
     }
   });
 
+  it('keeps the complete itinerary for non-stop runs while operational stops stay reduced', () => {
+    const trip = trips.between('ALVA', 'TRPT', true)!;
+
+    expect(trip.stations.map((station) => station.code)).toEqual(['ALVA', 'TRPT']);
+    expect(trip.routeStations?.map((station) => station.code)).toEqual(B.slice(B.indexOf('ALVA'), B.indexOf('TRPT') + 1));
+  });
+
   it('runs to and from the yard only by way of Muttom, empty', () => {
     const into = trips.between('MUTT', 'YARD')!;
     expect(into.stations.map((x) => x.code)).toEqual(['MUTT', 'YARD']);
@@ -87,17 +94,22 @@ describe('Trips between any two stations', () => {
     const full = trips.between('KALR', 'EDAP')!;
     const nonStop = trips.between('KALR', 'EDAP', true)!;
     expect(nonStop.stations.map((x) => x.code)).toEqual(['KALR', 'EDAP']);
+    expect(nonStop.routeStations?.map((x) => x.code)).toEqual(full.stations.map((x) => x.code));
     expect(nonStop.stations[0].schedSec).toBe(0);
     expect(nonStop.stations[1].schedSec).toBeLessThan(full.stations[full.stations.length - 1].schedSec);
 
     const s = full.stations[trips.jlnIndex(full)].s - 30;
     const toPink = trips.switchLineNonStop(nonStop, 'pink', s);
     expect(toPink.trip.stations.map((x) => x.code)).toEqual(['KALR', 'INFO']);
+    expect(toPink.trip.routeStations?.map((x) => x.code)).toContain(P[0]);
+    expect(toPink.trip.routeStations?.[0].code).toBe('KALR');
+    expect(toPink.trip.routeStations?.at(-1)?.code).toBe('INFO');
     const p0 = nonStop.spline.sampleAt(s);
     const p1 = toPink.trip.spline.sampleAt(toPink.s);
     expect(Math.hypot(p1.x - p0.x, p1.z - p0.z)).toBeLessThan(0.4);
     const back = trips.switchLineNonStop(toPink.trip, 'blue', toPink.s);
     expect(back.trip.stations.map((x) => x.code)).toEqual(['KALR', 'EDAP']);
+    expect(back.trip.routeStations?.map((x) => x.code)).toEqual(full.stations.map((x) => x.code));
     expect(back.s).toBeCloseTo(s, 6);
   });
 

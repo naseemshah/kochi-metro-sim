@@ -25,6 +25,8 @@ export interface Trip {
   scope: RouteScope;
   spline: TrackSpline;
   stations: StationData[];
+  /** Full route shown on the cab display when `stations` contains only non-stop endpoints. */
+  routeStations?: StationData[];
   /** Position on the forward Blue Line; held at the junction once a pink train has left it. */
   blueS: (s: number) => number;
   /** Chainage from JLN Stadium on the pink line; null on a Blue Line trip. */
@@ -153,7 +155,7 @@ export function createTrips(
   function between(from: string, to: string, nonStop = false): Trip | null {
     const finish = (trip: Trip | null): Trip | null =>
       trip && nonStop && trip.stations.length > 2
-        ? { ...trip, stations: toNonStopStations(trip.stations, 0) }
+        ? { ...trip, routeStations: trip.routeStations ?? trip.stations, stations: toNonStopStations(trip.stations, 0) }
         : trip;
     if (from === YARD_STATION_CODE) return finish(part(standard('yardOut'), from, to));
     if (to === YARD_STATION_CODE) return from === 'MUTT' ? finish(part(standard('yard'), from, to)) : null;
@@ -188,11 +190,22 @@ export function createTrips(
     const dest = endIdx >= 0 ? all[endIdx] : all[all.length - 1];
     const base = standard(line === 'pink' ? 'pink' : 'return');
     const origin = trip.stations[0];
+    const oldRoute = trip.routeStations ?? trip.stations;
+    const oldJlnIdx = oldRoute.findIndex((st) => st.code === 'JLSD');
+    const newJlnIdx = all.findIndex((st) => st.code === 'JLSD');
+    const routeStations =
+      oldJlnIdx >= 0 && newJlnIdx >= 0
+        ? reindex([
+            ...oldRoute.slice(0, oldJlnIdx).map((st) => ({ ...st, s: st.s + shift })),
+            ...all.slice(newJlnIdx, endIdx >= newJlnIdx ? endIdx + 1 : undefined),
+          ])
+        : oldRoute;
     const destSched = Math.max(60, Math.round((dest.s - (s + shift)) / 12));
     return {
       trip: {
         ...base,
         ends: trip.ends,
+        routeStations,
         stations: [
           { ...origin, index: 0, schedSec: 0, isDemoEnd: false, isTerminal: true },
           { ...dest, index: 1, schedSec: destSched, isTerminal: true },

@@ -470,6 +470,12 @@ function main(): void {
     }
   }
 
+  // Lift Aluva above the NH 544 bridge, then ease back to the mapped profile north of Pulinchodu.
+  for (let i = 0; i < samples.length; i++) {
+    const lift = 1 - smooth01((samples[i].s - 150) / 600);
+    ySmooth[i] += 4.5 * lift;
+  }
+
   // The gradient the train feels is the slope of the track you can see
   const smoothGrades = ySmooth.map((_, i) => {
     const i0 = Math.max(0, i - 1);

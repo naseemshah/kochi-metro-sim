@@ -52,10 +52,22 @@ export interface SceneRig {
     speedMs: number,
     /** Puts the camera at the driver's eye; used in cab mode. */
     placeInCab: (camera: THREE.PerspectiveCamera) => void,
-    towing?: boolean
-  ) => void;
+    towing?: boolean,
+    isUndergroundAt?: (s: number) => boolean
+  ) => number;
   resize: () => void;
   dispose: () => void;
+}
+
+export function exteriorCameraOffsets(
+  mode: Exclude<CameraMode, 'cab'>,
+  underground: boolean,
+  side = 1,
+  towing = false
+): { lateral: number; height: number } {
+  if (underground) return { lateral: 2, height: 3.3 };
+  if (mode === 'chase') return { lateral: towing ? 16 : 11.5, height: 13.5 };
+  return { lateral: side * 24, height: 6.5 };
 }
 
 function makeFallbackGroundTexture(): THREE.CanvasTexture {
@@ -402,6 +414,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   const camLook = new THREE.Vector3();
   let camInitialized = false;
   let tracksideAnchorS = -999;
+  let tracksideUnderground = false;
   const tracksidePos = new THREE.Vector3();
 
   function rebuildEnvMap(top: string, hor: string, gnd: string, sun: string, sDir: THREE.Vector3): void {
@@ -945,8 +958,9 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     midPose: SplinePose,
     speedMs: number,
     placeInCab: (camera: THREE.PerspectiveCamera) => void,
-    towing = false
-  ): void {
+    towing = false,
+    isUndergroundAt?: (s: number) => boolean
+  ): number {
     const modeChanged = mode !== currentCamMode;
     currentCamMode = mode;
     const smooth = Math.min(1, dt * 6.5);
@@ -956,18 +970,18 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       camPos.copy(camera.position);
       camera.getWorldDirection(camLook).multiplyScalar(52).add(camera.position);
       camInitialized = true;
-      return;
+      return leadPose.s;
     }
 
     if (mode === 'chase') {
       const ref = towing ? leadPose : midPose;
       const backDist = towing ? 86 : 42;
-      const sideBias = towing ? 16 : 11.5;
-      const height = towing ? 13.5 : 13.5;
+      const cameraS = Math.max(0, ref.s - backDist);
+      const offsets = exteriorCameraOffsets('chase', isUndergroundAt?.(cameraS) ?? false, 1, towing);
       const targetPos = new THREE.Vector3(
-        ref.x - ref.tx * backDist + ref.rx * sideBias,
-        ref.y + height,
-        ref.z - ref.tz * backDist + ref.rz * sideBias
+        ref.x - ref.tx * backDist + ref.rx * offsets.lateral,
+        ref.y + offsets.height,
+        ref.z - ref.tz * backDist + ref.rz * offsets.lateral
       );
       const lookBack = towing ? 58 : 16;
       const targetLook = new THREE.Vector3(
@@ -989,27 +1003,38 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
         camera.fov = 56;
         camera.updateProjectionMatrix();
       }
-      return;
+      return cameraS;
     }
 
-    if (
+    const reanchor =
       modeChanged ||
       tracksideAnchorS < -100 ||
       leadPose.s - tracksideAnchorS > 115 ||
-      tracksideAnchorS - leadPose.s > 260
-    ) {
+      tracksideAnchorS - leadPose.s > 260;
+    if (reanchor) {
       tracksideAnchorS = leadPose.s + (speedMs > 2 ? 95 : 42);
+    }
+    const underground = isUndergroundAt?.(tracksideAnchorS) ?? false;
+    if (reanchor || underground !== tracksideUnderground) {
+      tracksideUnderground = underground;
       const side = Math.floor(tracksideAnchorS / 200) % 2 === 0 ? 1 : -1;
-      const lateral = side * 24;
+      const offsets = exteriorCameraOffsets('trackside', underground, side);
+      const lateral = offsets.lateral;
+      const distance = tracksideAnchorS - midPose.s;
+      const longitudinal = underground ? Math.max(40, distance) : Math.min(95, Math.max(40, distance));
       tracksidePos.set(
-        midPose.x + leadPose.tx * Math.min(95, Math.max(40, tracksideAnchorS - midPose.s)) + leadPose.rx * lateral,
-        leadPose.y + 6.5,
-        midPose.z + leadPose.tz * Math.min(95, Math.max(40, tracksideAnchorS - midPose.s)) + leadPose.rz * lateral
+        midPose.x + leadPose.tx * longitudinal + leadPose.rx * lateral,
+        leadPose.y + offsets.height,
+        midPose.z + leadPose.tz * longitudinal + leadPose.rz * lateral
       );
+    }
+    const targetLook = new THREE.Vector3(midPose.x, midPose.y + 2.0, midPose.z);
+    if (!camInitialized || modeChanged) {
       camPos.copy(tracksidePos);
-      camLook.set(midPose.x, midPose.y + 2.0, midPose.z);
+      camLook.copy(targetLook);
+      camInitialized = true;
     } else {
-      const targetLook = new THREE.Vector3(midPose.x, midPose.y + 2.0, midPose.z);
+      camPos.lerp(tracksidePos, smooth);
       camLook.lerp(targetLook, Math.min(1, dt * 6.5));
     }
     camera.position.copy(camPos);
@@ -1018,6 +1043,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       camera.fov = 50;
       camera.updateProjectionMatrix();
     }
+    return tracksideAnchorS;
   }
 
   function resize(): void {

@@ -2316,6 +2316,7 @@ async function bootstrap(): Promise<void> {
     airPlanes?.update(elapsedRenderSec);
     street.update(worldS);
 
+    let cameraTrackS = renderS;
     if (director) {
       director(rig.camera, frameDt);
     } else if (inLaunch && !stageCab) {
@@ -2331,7 +2332,16 @@ async function bootstrap(): Promise<void> {
     } else if (diwali && diwaliView && diwaliView !== 'cab') {
       diwali.placeCamera(diwaliView, Math.min(0.1, frameDt));
     } else {
-      rig.updateCamera(cameraMode, frameDt, leadPose, midPose, sim.speedMs, placeInCab, Boolean(trip.tow));
+      cameraTrackS = rig.updateCamera(
+        cameraMode,
+        frameDt,
+        leadPose,
+        midPose,
+        sim.speedMs,
+        placeInCab,
+        Boolean(trip.tow),
+        onAir ? (s) => airLine.railAt(trip.airC!(s)) < -0.75 : undefined
+      );
       raceScene?.shakeCamera(rig.camera, cameraMode === 'cab');
     }
     freeCam?.();
@@ -2359,7 +2369,7 @@ async function bootstrap(): Promise<void> {
     }
     rig.updateEnvironment(frameDt, rig.camera.position, elapsedRenderSec);
     if (onAir) {
-      const eyeAirC = cameraMode === 'cab' || inLaunch || freeCam ? airC : trip.airC!(Math.max(0, renderS - 75));
+      const eyeAirC = inLaunch || freeCam ? airC : trip.airC!(cameraTrackS);
       rig.setTunnelDarkness(darknessAt(airLine, eyeAirC));
     } else {
       rig.setTunnelDarkness(0);

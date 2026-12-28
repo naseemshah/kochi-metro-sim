@@ -25,6 +25,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 - **Challenges:** short runs with a story, checkpoints and medals, on their own tab of the home page. Playable now: **Catch the Boat**, from M. G. Road to Vyttila before the ferry leaves; **The Chaya Test**, with a full glass of tea on the desk from Town Hall to Vyttila; **Diwali Sky**, a ride by night past fireworks and rows of lamps, with nothing to win; **No Power**, where the supply dies between stations and you coast to the platform; **Edavapathi**, five stops as the monsoon breaks, each with its own grip on the rail; **First Train Out**, looking for what a storm left on the line; **Rescue from CUSAT**, where you run non-stop to CUSAT, stop at the signals that are red, couple up to a failed train and tow it to the yard; **Green Corridor**, a heart in a box carried 12 km without a stop, fast but gently, over wet slopes and past crowded platforms; and **Night Race**, from Maharaja's College to Vyttila without speed protection, where fast bends wear the wheels until they sway, slide and lift. More challenges are coming soon. Best results stay in the browser.
 - **Race a friend:** the Night Race also runs between two computers or phones, side by side on the two tracks. On the Multiplayer tab of the home page, one player makes a room and sends the link or its five-letter code; nobody signs in. Alone, you race your own best run.
 - **Home page:** the Periyar bridges at Aluva in the chosen weather (stills taken in the game, with smaller ones for phones), and platform announcements in Malayalam, English and Hindi behind an original chime. Sound starts at the first click or tap and can be switched off there.
+- **Gameplay map:** press `G` during a regular run for an offline Sentinel-2 satellite map of the metro region, rendered from local zoom-level tiles with floating phase legend and controls, Phase 1, Phase 2, and proposed Phase 3 corridors, station markers, and a direction-aware current-train marker. Drag, pinch, or scroll to explore; zoom is limited to the imagery's native detail, and the Train button recenters at a useful scale. The map pauses the run. The separate home-page corridor map remains the trip picker.
 - **Weather:** day or night, each with or without rain.
 - **North of Aluva:** NH 544 continues past the terminus to the Periyar and over the two arched Marthanda Varma bridges (1940 and 2002), with slip roads, crossings, signs, river banks, and the far bank.
 - **Aluva & Muttom Yard:** Extended Aluva dead-end spur on its own pier with buffer stops and the glazed highway footbridge. Drivable Muttom Yard spur over the railway, ramp, drive-through train washer, OSM track centrelines, sheds, solar canopies, and 10 parked trainsets.
@@ -79,6 +80,7 @@ npm run dev
 | `1` / `2` | At JLN Stadium: Blue Line to Aluva / Pink Line to Infopark |
 | `H` | Horn (hold) |
 | `M` | Mute audio |
+| `G` | Open / close the offline satellite map (regular runs) |
 | `Esc` | Pause / resume |
 
 ## Data pipeline
@@ -89,18 +91,20 @@ npm run dev
 - `scripts/build-aluva-north.py` — builds the highway, bridges, and Periyar north of Aluva from OSM.
 - `scripts/build-railway-data.py` — builds Indian Railways lines, platforms, and stations from OSM.
 - `scripts/fetch-geo-layers.py` — bakes Copernicus GLO-30 DEM, ESA WorldCover 10 m, and Microsoft ML building footprints into `public/data/`.
+- `scripts/build-satellite-map.sh` — color-composites Sentinel-2 imagery into an offline Web Mercator tile pyramid (requires GDAL).
 - `tools/people/run.sh` — rebuilds the passenger and guard meshes, and the finer heads for close-ups (requires Blender 5).
 - `scripts/build-platform-pa.py` — makes the home page's chime and platform announcements (needs numpy, ffmpeg and `uvx edge-tts`).
 
 ## Data & licenses
 
-Bundled open datasets in `public/data/` (~1.5 MB total):
+Bundled open datasets in `public/data/`:
 
 - OpenStreetMap (`relation/7752157`: 3,762 buildings, 1,744 roads, 13 waterways, 32 parks; plus railway and yard tracks)
 - © OpenStreetMap contributors, ODbL: surroundings of the Pink Line (`public/data/pink_corridor.json`: 1,861 buildings, 1,192 road pieces, 17 waters, 61 green areas, made by `scripts/build-pink-corridor.ts`)
 - Microsoft Global ML Building Footprints (337 deduplicated footprints)
 - Copernicus GLO-30 DEM (`-2 m` to `79 m`)
 - ESA WorldCover 10 m 2021 v200
+- Sentinel-2C true-color offline tile pyramid of the Kochi region (acquired 2026-11-23; `public/data/kochimetro_satellite_tiles/`)
 - Live weather from [Open-Meteo.com](https://open-meteo.com/)
 
 ### Pink Line sources

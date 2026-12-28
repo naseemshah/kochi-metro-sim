@@ -63,6 +63,7 @@ import { kaniyampuzha } from './world/kaniyampuzha';
 import { LaunchOverlay, properCase } from './ui/launchOverlay';
 import { SettingsDrawer } from './ui/settingsDrawer';
 import { MapModal } from './ui/mapModal';
+import { SatelliteMapModal } from './ui/satelliteMapModal';
 import { RouteCard, type RouteCardState } from './ui/routeCard';
 import { YardGuide } from './ui/yardGuide';
 import { buildAirportLine, type AirportLine } from './sim/airportLine';
@@ -815,7 +816,18 @@ async function bootstrap(): Promise<void> {
 
   function openMap(): void {
     if (challenges.playing) return challenges.say('The map is closed during a challenge.');
-    mapModal.open(activeSpline.sampleAt(sim.s));
+    const pose = activeSpline.sampleAt(sim.s);
+    if (inLaunch) mapModal.open(pose);
+    else satelliteMap.open(pose);
+  }
+
+  function toggleGameMap(): void {
+    if (!satelliteMap.root.classList.contains('hidden')) {
+      satelliteMap.close();
+      setPaused(false);
+    } else {
+      openMap();
+    }
   }
 
   function hornDown(): void {
@@ -929,6 +941,36 @@ async function bootstrap(): Promise<void> {
       },
     },
     { path: airMapPath, stations: airStations, dataUrl: `${import.meta.env.BASE_URL}data/airport_corridor.json` }
+  );
+  const satelliteMap = new SatelliteMapModal(
+    uiRoot,
+    `${import.meta.env.BASE_URL}data/kochimetro_satellite_tiles/`,
+    { xMin: -14164.1, xMax: 43854.1, zMin: -6090.2, zMax: 25600.4 },
+    [
+      {
+        phase: 'Phase 1',
+        status: 'Operational',
+        color: '#f8fafc',
+        path: forwardSpline.samples.map(({ x, z }) => ({ x, z })),
+        stations: allStations,
+      },
+      {
+        phase: 'Phase 2',
+        status: 'Under construction',
+        color: '#e879a9',
+        dash: [9, 6],
+        path: PINK_CENTRE.filter((_, i) => i >= 150 && i % 20 === 0),
+        stations: pinkStations,
+      },
+      {
+        phase: 'Phase 3',
+        status: 'Proposed airport link',
+        color: '#f59e0b',
+        dash: [9, 6],
+        path: airMapPath,
+        stations: airStations,
+      },
+    ]
   );
 
   /** From the first screen, or from the map, into the cab. */
@@ -1658,7 +1700,8 @@ async function bootstrap(): Promise<void> {
         e.code === 'KeyH' ||
         e.code === 'KeyC' ||
         e.code === 'KeyA' ||
-        e.code === 'KeyM')
+        e.code === 'KeyM' ||
+        e.code === 'KeyG')
     ) {
       return;
     }
@@ -1728,8 +1771,14 @@ async function bootstrap(): Promise<void> {
         sound.setMuted(!sound.isMuted);
         if (sound.isMuted) finishDoorClosing?.();
         break;
+      case 'KeyG':
+        toggleGameMap();
+        break;
       case 'Escape':
-        if (!mapModal.root.classList.contains('hidden')) {
+        if (!satelliteMap.root.classList.contains('hidden')) {
+          satelliteMap.close();
+          setPaused(false);
+        } else if (!mapModal.root.classList.contains('hidden')) {
           mapModal.close();
           setPaused(false);
         } else {
@@ -1902,7 +1951,10 @@ async function bootstrap(): Promise<void> {
 
     // Auto-sync pause state with open Settings / Map overlays (Esc toggles cleanly!)
     const overlayOpen =
-      !settings.root.classList.contains('hidden') || !mapModal.root.classList.contains('hidden') || !!touch?.menuOpen;
+      !settings.root.classList.contains('hidden') ||
+      !mapModal.root.classList.contains('hidden') ||
+      !satelliteMap.root.classList.contains('hidden') ||
+      !!touch?.menuOpen;
     // A friend's train does not wait
     const pause = overlayOpen && !challenges.live;
     if (isPaused !== pause && !inLaunch) {

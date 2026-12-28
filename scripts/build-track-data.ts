@@ -407,6 +407,13 @@ function main(): void {
     rawRadius[i] = dTheta < ds / 10000 ? 10000 : Math.max(90, ds / dTheta);
   }
 
+  // The bridge over the railway at Ernakulam South was built on a 152 m radius (Onmanorama, 22 July
+  // 2019). The map draws the bend a little tighter in places than that.
+  const crossing = projectToLocal(76.29238, 9.96569);
+  for (let i = 0; i < samples.length; i++) {
+    if (Math.hypot(samples[i].x - crossing.x, samples[i].z - crossing.z) < 105) rawRadius[i] = Math.max(152, rawRadius[i]);
+  }
+
   // One speed board per curve: each unbroken restricted stretch runs at its tightest limit,
   // instead of stepping 70/55/45/40 within a few metres as the radius estimate tapers.
   const limitArr = Float64Array.from(rawRadius, speedLimitFromRadius);

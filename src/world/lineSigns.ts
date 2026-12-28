@@ -8,6 +8,13 @@ import type { StationData } from '../types';
 import { platformZone } from './corridor';
 import { GeoBatch, at, canvasTexture, frameAt } from './geoKit';
 
+/** What a signal shows: amber only counts down to the start of a race. */
+export interface SignalLights {
+  red: boolean;
+  amber: boolean;
+  green: boolean;
+}
+
 export interface LineSigns {
   group: THREE.Group;
   update: (
@@ -16,7 +23,8 @@ export interface LineSigns {
     holdRedSignal: boolean,
     scoredIndices: ReadonlySet<number>,
     reversed: boolean,
-    held?: ReadonlySet<string>
+    held?: ReadonlySet<string>,
+    race?: SignalLights
   ) => void;
   dispose: () => void;
 }
@@ -58,8 +66,15 @@ interface StarterSignal {
   reversed: boolean;
   green: THREE.MeshBasicMaterial;
   red: THREE.MeshBasicMaterial;
+  amber: THREE.MeshBasicMaterial;
   group: THREE.Group;
+  /** Where it stands, and where it stands for a race: further on, so that a waiting driver sees all of it. */
+  home: THREE.Vector3;
+  raceAt: THREE.Vector3;
 }
+
+/** How much further on the start signal of a race stands. */
+const RACE_FURTHER_M = 8;
 
 export function buildLineSigns(
   spline: TrackSpline,
@@ -88,7 +103,27 @@ export function buildLineSigns(
   sigMats.push(sigBody, mMat);
   const lensGeo = new THREE.CircleGeometry(0.13, 18);
   geometries.push(lensGeo);
-  const textures: THREE.Texture[] = [mTex];
+  // The glow of the start signal in a race, moved to the signal the train waits at
+  const haloTex = canvasTexture(64, 64, (ctx) => {
+    const blur = ctx.createRadialGradient(32, 32, 4, 32, 32, 32);
+    blur.addColorStop(0, 'rgba(255,255,255,.8)');
+    blur.addColorStop(0.35, 'rgba(255,255,255,.25)');
+    blur.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.clearRect(0, 0, 64, 64);
+    ctx.fillStyle = blur;
+    ctx.fillRect(0, 0, 64, 64);
+  });
+  const haloGeo = new THREE.PlaneGeometry(1.1, 1.1);
+  geometries.push(haloGeo);
+  const halos = ([['green', 3.62, 0x2bff8a], ['amber', 3.25, 0xffb020], ['red', 2.88, 0xff3626]] as const).map(([key, y, color]) => {
+    const mat = new THREE.MeshBasicMaterial({ map: haloTex, color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+    sigMats.push(mat);
+    const mesh = new THREE.Mesh(haloGeo, mat);
+    mesh.position.set(0, y, 0.36);
+    mesh.visible = false;
+    return { key, mesh };
+  });
+  const textures: THREE.Texture[] = [mTex, haloTex];
   const sigShell = (() => {
     const b = new GeoBatch();
     b.box('galv', 0.12, 4.0, 0.12, at(0, 1.6, 0));
@@ -113,14 +148,19 @@ export function buildLineSigns(
       }
       const green = new THREE.MeshBasicMaterial({ color: 0x22c55e });
       const red = new THREE.MeshBasicMaterial({ color: 0x450a0a });
-      sigMats.push(green, red);
+      const amber = new THREE.MeshBasicMaterial({ color: 0x2a1c04 });
+      sigMats.push(green, red, amber);
       const gl = new THREE.Mesh(lensGeo, green);
       gl.position.set(0, 3.62, 0.14);
       const rl = new THREE.Mesh(lensGeo, red);
       rl.position.set(0, 2.88, 0.14);
-      g.add(gl, rl);
+      const al = new THREE.Mesh(lensGeo, amber);
+      al.position.set(0, 3.25, 0.14);
+      g.add(gl, rl, al);
       group.add(g);
-      signals.push({ s, stationIdx: i, reversed, green, red, group: g });
+      const on = s + (reversed ? -1 : 1) * RACE_FURTHER_M;
+      const raceAt = new THREE.Vector3().setFromMatrixPosition(frameAt(spline, on, centre(on), -0.1, 0));
+      signals.push({ s, stationIdx: i, reversed, green, red, amber, group: g, home: g.position.clone(), raceAt });
     }
   });
 
@@ -167,17 +207,23 @@ export function buildLineSigns(
     scoredIndices: ReadonlySet<number>,
     reversed: boolean,
     /** For a train on neither line's timetable: the stations whose signal in its direction is red. */
-    held?: ReadonlySet<string>
+    held?: ReadonlySet<string>,
+    /** In a race the signal ahead of the train shows these, and the rest are green. */
+    race?: SignalLights
   ): void {
     const n = stations.length;
+    for (const { mesh } of halos) mesh.visible = false;
     for (const sig of signals) {
       const near = Math.abs(sig.s - worldS) < 1500;
       sig.group.visible = near;
       if (!near) continue;
+      sig.group.position.copy(race && sig.reversed === reversed ? sig.raceAt : sig.home);
       // The yard run has its own signal at Muttom, drawn with the depot
       if (targetStationIdx < 0 && sig.reversed && stations[sig.stationIdx].name === 'Muttom') sig.group.visible = false;
       // Those for the other direction would only mislead a driver who has the line to themself
       if (held && sig.reversed !== reversed) sig.group.visible = false;
+      let showAmber = false;
+      let showGreen: boolean | null = null;
       let showRed = !!held?.has(stations[sig.stationIdx].code);
       if (!held && sig.reversed === reversed) {
         // Red on the approach to a booked stop, while berthed, and until the route is set again
@@ -186,8 +232,21 @@ export function buildLineSigns(
         showRed =
           (idx === targetStationIdx && !scoredIndices.has(idx)) ||
           (holdRedSignal && ahead > -8 && ahead < 80);
+        if (race) {
+          const mine = ahead > -8 && ahead < 80 && !holdRedSignal;
+          showRed = mine ? race.red : holdRedSignal && ahead > -8 && ahead < 80;
+          showAmber = mine && race.amber;
+          showGreen = mine ? race.green : !showRed;
+          if (mine) {
+            for (const { key, mesh } of halos) {
+              if (mesh.parent !== sig.group) sig.group.add(mesh);
+              mesh.visible = race[key];
+            }
+          }
+        }
       }
-      sig.green.color.setHex(showRed ? 0x05281a : 0x2bff8a);
+      sig.green.color.setHex(showGreen ?? !showRed ? 0x2bff8a : 0x05281a);
+      sig.amber.color.setHex(showAmber ? 0xffb020 : 0x2a1c04);
       sig.red.color.setHex(showRed ? 0xff3626 : 0x2a0606);
     }
     for (const b of boards) b.group.visible = Math.abs(b.s - worldS) < 700;

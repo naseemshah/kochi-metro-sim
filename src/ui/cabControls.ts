@@ -38,6 +38,8 @@ export class CabControls {
   private readonly centreBtn: HTMLButtonElement;
   private readonly hint: HTMLDivElement;
   private hintDone = PHONE;
+  /** Keeps the first tip away while there is no time to read it. */
+  noTip = false;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -102,7 +104,7 @@ export class CabControls {
     this.release();
     this.keys.clear();
     this.showTip(null);
-    this.hint.classList.toggle('hidden', !on || this.hintDone);
+    this.hint.classList.toggle('hidden', !on || this.hintDone || this.noTip);
     if (!on) this.centreBtn.classList.add('hidden');
     if (mode === 'off') {
       this.recentre();

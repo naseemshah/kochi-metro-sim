@@ -36,7 +36,11 @@ import { buildRescueScene, type RescueScene } from './world/rescueScene';
 import { FAILED_AT, buildRescueTrack } from './sim/rescueTrack';
 import { buildTeaStall, type TeaStall } from './world/teaStall';
 import { buildFirstTrainScene, type FirstTrainScene } from './world/firstTrainScene';
+import type { FaceKit } from './world/passengers';
+import { buildPowerCutScene, emergencyLight, type PowerCutScene } from './world/powerCutScene';
 import { VIEWS, buildDiwaliScene, type DiwaliScene, type DiwaliView } from './world/diwaliScene';
+import { buildRaceScene, type RaceScene } from './world/raceScene';
+import { buildCorridorScene, type CorridorScene } from './world/corridorScene';
 import { buildStreetscape } from './world/streetscape';
 import { createMetroTrainKit } from './world/metroTrain';
 import { buildTrain } from './world/train';
@@ -46,6 +50,7 @@ import { loadGeoLayers } from './world/geoLayers';
 import { fetchKochiLiveWeather, type LiveWeatherInfo } from './world/weatherApi';
 import { SoundEngine } from './audio/soundEngine';
 import { createFireworkSound } from './audio/fireworkSound';
+import { createRaceSound } from './audio/raceSound';
 import type { AnnouncementLangMode } from './audio/announcements';
 import { CabControls } from './ui/cabControls';
 import { HudController, type HudCallbacks, type HudUpdateData } from './ui/hud';
@@ -55,7 +60,7 @@ import { buildNorthRoad, loadNorthData } from './world/northRoad';
 import { buildPeriyar } from './world/periyar';
 import { buildApproachPlanes, type ApproachPlanesSystem } from './world/approachPlanes';
 import { kaniyampuzha } from './world/kaniyampuzha';
-import { LaunchOverlay } from './ui/launchOverlay';
+import { LaunchOverlay, properCase } from './ui/launchOverlay';
 import { SettingsDrawer } from './ui/settingsDrawer';
 import { MapModal } from './ui/mapModal';
 import { RouteCard, type RouteCardState } from './ui/routeCard';
@@ -72,12 +77,19 @@ import { blueDistance } from './world/pinkPlan';
 import { PINK_FLYOVER_C } from './world/pinkRoad';
 import { BLADE_M } from './world/switchPoints';
 import { ChallengeController } from './challenges/controller';
+import { CorridorRules } from './challenges/rules/corridor';
 import { DIWALI } from './challenges/rules/diwali';
 import { FirstTrainRules } from './challenges/rules/firsttrain';
+import { FriendRace } from './challenges/friendRace';
+import { GhostBook } from './challenges/ghost';
+import { NoPowerRules } from './challenges/rules/nopower';
+import { RaceRules, bendsOf, startLights } from './challenges/rules/race';
 import { TeaRules } from './challenges/rules/tea';
-import type { RulesContext, StoryShot } from './challenges/types';
+import type { RulesContext, SkyState, StoryShot, TrainTrouble } from './challenges/types';
+import { challenge } from './challenges/registry';
 import { reducedMotion } from './ui/challengeKit';
 import { DiwaliBar } from './ui/diwaliBar';
+import { multiplayerTab } from './ui/multiplayerTab';
 import { challengesTab, medalNote } from './ui/challengesTab';
 import { YardInterlocking, buildYardRoute, smooth01 } from './sim/yardRoute';
 import { buildYardExit, muttomCrossover } from './sim/yardExit';
@@ -110,6 +122,8 @@ const LINKED_TRIPS: Record<string, TripPick> = {
   airport: { from: 'ALVA', to: 'AIRP' },
   airportReturn: { from: 'AIRP', to: 'ALVA' },
 };
+/** Two trains standing side by side, before a race. */
+const STILL = { push: 0, liftAt: 3, shake: 0, flats: 0, sliding: false, lifting: false, sway: 0 };
 const FRESH_TEA = { tea: 100, along: 0, across: 0, spilling: false, heat: 1 };
 const FIRST_TRIP: TripPick = { from: 'ALVA', to: 'KLMT' };
 
@@ -776,12 +790,18 @@ async function bootstrap(): Promise<void> {
     return kmh ? { ...c, permittedSpeedKmh: Math.min(c.permittedSpeedKmh, kmh + 3.2) } : c;
   }
 
+  /** With the protection switched off only the boards at the track are left. */
+  function protection(c: CbtcStatus): CbtcStatus {
+    if (!challenges.unprotected) return c;
+    return { ...c, permittedSpeedKmh: c.staticLimitKmh, overspeedWarning: false, brakeSoon: false, interventionActive: false };
+  }
+
   /** The run as the rules of a challenge see it. */
   function rulesContext(): RulesContext {
     return {
       sim, stations: activeStations, targetIdx: targetStationIdx,
       called: scoredStationIndices.has(targetStationIdx), waiting: awaitingSignalGreen, protecting,
-      bendM: activeSpline.bendAt(sim.s),
+      bendM: activeSpline.bendAt(sim.s), limitKmh: activeSpline.limitAt(sim.s),
     };
   }
 
@@ -940,6 +960,7 @@ async function bootstrap(): Promise<void> {
     if (airScenery) airScenery.group.visible = false;
     landmarks.jetty.reset();
     stageMs = 0;
+    endCloseUp();
     endDiwali();
     launch.setTabNote('challenges', medalNote(challenges.store.medalCount()));
     trip = trips.standard('demo');
@@ -1117,22 +1138,49 @@ async function bootstrap(): Promise<void> {
     viaduct.update(toWorldS(s), 8);
   }
 
+  let closeUpToken = 0;
+  /** Heads to put on the riders round a story camera, once the train stands in its place. */
+  let closeUpWaiting: { kit: FaceKit | null; at: THREE.Vector3 } | null = null;
+
+  function endCloseUp(): void {
+    closeUpToken++;
+    closeUpWaiting = null;
+    trainKit.setCloseUp(null);
+  }
+
   /** A place beside the line, in the world. */
   function spotAt([s, right, up]: [number, number, number]): THREE.Vector3 {
     const p = forwardSpline.sampleAt(s);
     return new THREE.Vector3(p.x + p.rx * right, up, p.z + p.rz * right);
   }
 
+  /** The grip of the rail, and what the protection counts on, where a challenge sets them. */
+  function gripNow(): TrainTrouble | null {
+    const t = challenges.trouble(rulesContext());
+    return t?.grip || t?.atpShare ? t : null;
+  }
+
   function stageShot(shot: StoryShot): void {
     if (shot.weather !== currentWeather) showWeather(shot.weather);
     shotSightM = shot.sightM ?? null;
-    const on = shot.on === 'rescueOut' ? rescueTrack.out : shot.on === 'rescueTow' ? rescueTrack.tow : null;
+    shotSky = shot.sky ?? null;
+    skyAtOnce = true;
+    const on = shot.on === 'rescueOut' ? rescueTrack.out : shot.on === 'rescueTow' ? rescueTrack.tow : shot.on === 'return' ? returnTrip : null;
     if (Math.abs(sim.s - shot.trainS) > 1 || !inLaunch || (on ? trip !== on : trip.scope !== 'full')) stageTrain(shot.trainS, on ?? trips.standard('full'));
+    endCloseUp();
+    const token = closeUpToken;
+    if (shot.aboard) {
+      void stations3d.loadFaces().then((kit) => {
+        if (token === closeUpToken) closeUpWaiting = { kit, at: spotAt(shot.from) };
+      });
+    }
     stageCab = !!shot.cab;
     cameraMode = shot.cab ? 'cab' : 'chase';
     if (shot.cue === 'ferry-leaves') landmarks.jetty.depart();
     else landmarks.jetty.reset();
     stageTea = shot.cue === 'tea-glass';
+    stageCut = shot.cue === 'lights-out' ? -2 : shot.cue === 'dark-station' ? 60 : null;
+    stageDark = shot.cue === 'dark-station';
     if (shot.cue === 'tea-stall') teaStallWorld();
     stageMs = shot.trainMs ?? 0;
     if (shot.cue === 'lamp-balcony') {
@@ -1141,6 +1189,10 @@ async function bootstrap(): Promise<void> {
     } else endDiwali();
     if (shot.cab) {
       director = stageTea ? towardsTheTea(shot.sec) : null;
+      return;
+    }
+    if (shot.cue === 'heart-box') {
+      director = towardsTheBox(shot.sec);
       return;
     }
     const [from, to, look, lookTo] = [shot.from, shot.to, shot.look, shot.lookTo ?? shot.look].map(spotAt);
@@ -1181,6 +1233,63 @@ async function bootstrap(): Promise<void> {
     };
   }
 
+  /** Along the middle coach to the box on its seat, with the doctor beside it. */
+  function towardsTheBox(sec: number): (camera: THREE.PerspectiveCamera, dt: number) => void {
+    const still = reducedMotion();
+    const near = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    let t = 0;
+    return (camera, dt) => {
+      t += dt;
+      const k = still ? 1 : smooth01(Math.min(1, t / sec));
+      const w = corridorWorld();
+      w.inCoach(camera.position.set(0.75 - 0.35 * k, 2.62 - 0.42 * k, -1.7 + 0.85 * k));
+      camera.lookAt(w.boxAt(near).lerp(w.inCoach(look.set(-1.05, 2, 0.5)), 0.45 - 0.2 * k));
+      if (camera.fov !== 50) {
+        camera.fov = 50;
+        camera.updateProjectionMatrix();
+      }
+    };
+  }
+
+  /** The line towards Aluva, for a story that is told there. */
+  const returnTrip = trips.standard('return');
+  let corridorScene: CorridorScene | null = null;
+  /** The wet slopes, the work zone and the box, made when Green Corridor first needs them. */
+  function corridorWorld(): CorridorScene {
+    if (!corridorScene) {
+      corridorScene = buildCorridorScene(reverseSpline, reversedStations, stations3d.riders(), train3d.coaches[1]);
+      rig.scene.add(corridorScene.group);
+    }
+    return corridorScene;
+  }
+
+  /** No Power: seconds since the lights went in a story shot, and whether the station in it is dark. */
+  let stageCut: number | null = null;
+  let stageDark = false;
+  let powerCut: PowerCutScene | null = null;
+  let coachLight = 1;
+  /** Beyond this the lights of M. G. Road come into sight. */
+  const DARK_TO_S = 16_420;
+  /** The lights, and the staff who come out to a train that stands between stations. */
+  function updatePowerCut(simDt: number, worldS: number): void {
+    const rules = !inLaunch && challenges.rules instanceof NoPowerRules ? challenges.rules : null;
+    if (inLaunch && stageCut !== null) stageCut += simDt;
+    const since = rules ? sim.elapsedSec : inLaunch ? stageCut : null;
+    const light = since === null ? 1 : emergencyLight(since);
+    if (inLaunch && stageCut !== null) trainKit.setLookUp(smooth01(Math.min(1, Math.max(0, (stageCut - 0.4) / 1.3))));
+    if (light !== coachLight) {
+      coachLight = light;
+      trainKit.setCabinLight(light);
+    }
+    stations3d.setPower((rules?.darkTownHall && worldS < DARK_TO_S) || (inLaunch && stageDark) ? 0 : 1);
+    if (rules && !powerCut) {
+      powerCut = buildPowerCutScene(forwardSpline, stations3d.riders());
+      rig.scene.add(powerCut.group);
+    }
+    powerCut?.update(rules?.helpers ?? null, worldS, elapsedRenderSec);
+  }
+
   let teaStall: TeaStall | null = null;
   function teaStallWorld(): TeaStall {
     if (!teaStall) {
@@ -1195,6 +1304,7 @@ async function bootstrap(): Promise<void> {
     phoneStage?.enter();
     touch?.closeMenu();
     director = null;
+    endCloseUp();
     stageCab = false;
     stageTea = false;
     stageMs = 0;
@@ -1323,6 +1433,22 @@ async function bootstrap(): Promise<void> {
     return rescueScene;
   }
 
+  let raceScene: RaceScene | null = null;
+  /** The other train of a race, made when a race first needs it. */
+  function raceWorld(): RaceScene {
+    if (!raceScene) {
+      raceScene = buildRaceScene({
+        kit: trainKit, spline: forwardSpline, bends: bendsOf(forwardSpline), coaches: train3d.coaches, reducedMotion,
+        rival: trainsets.find((t) => t.id !== currentTrainset.id) ?? currentTrainset,
+      });
+      rig.scene.add(raceScene.group);
+    }
+    return raceScene;
+  }
+  /** Lights of the start signal that the player last saw change. */
+  let lastLights = '';
+  const raceSound = createRaceSound(() => sound.mixer);
+
   let firstTrainScene: FirstTrainScene | null = null;
   /** Where the mouse is on the picture, or what a finger last tapped: a finger cannot stay on a thing and tap Horn. */
   let mouseAt: { x: number; y: number } | null = null;
@@ -1357,6 +1483,9 @@ async function bootstrap(): Promise<void> {
   let challengeEmpty = false;
   let challengeBrakeFactor: number | undefined;
   let shotSightM: number | null = null;
+  let shotSky: SkyState | null = null;
+  /** The next sky is there at once, as a new scene or run begins. */
+  let skyAtOnce = false;
   function firstTrainWorld(): FirstTrainScene {
     if (!firstTrainScene) {
       firstTrainScene = buildFirstTrainScene(forwardSpline);
@@ -1365,9 +1494,33 @@ async function bootstrap(): Promise<void> {
     return firstTrainScene;
   }
 
-  const challenges = new ChallengeController(uiRoot, allStations, {
-    world: { rescue: rescueTrack },
+  const ghosts = new GhostBook();
+  const raceStations = trips.between('MACE', 'VYTL')!.stations;
+  const friendRace: FriendRace = new FriendRace(uiRoot, {
+    trains: trainsets.map((t) => properCase(t.name)),
+    myTrain: () => trainsets.findIndex((t) => t.id === currentTrainset.id),
+    rules: challenge('race').play!.briefing.rules,
+    startS: raceStations[0].s,
+    openLobby: () => challenges.openLobby('race'),
+    leave: () => toMultiplayer(),
+    wrongCode: (text) => {
+      launch.showTab('multiplayer');
+      multiplayer.wrong(text);
+    },
+    start: (rival, mine, friendTrain) => {
+      const rules = new RaceRules(bendsOf(forwardSpline), null, ghosts, rival);
+      raceWorld().setRival(trainsets[friendTrain] ?? currentTrainset);
+      challenges.startMatch('race', rules, { over: () => friendRace.finished(rules), quit: () => friendRace.close() });
+      currentTrainset = trainsets[mine] ?? currentTrainset;
+      train3d.setTrainset(currentTrainset);
+      return rules;
+    },
+  });
+  const challenges: ChallengeController = new ChallengeController(uiRoot, allStations, {
+    world: { rescue: rescueTrack, trip: (from, to, nonStop) => trips.between(from, to, nonStop)!, blue: forwardSpline, stations: raceStations, ghosts },
+    raceFriend: () => toMultiplayer(),
     openStage,
+    fetchFaces: () => void stations3d.loadFaces(),
     stageShot,
     stageIdle: () => {
       shotSightM = null;
@@ -1379,6 +1532,7 @@ async function bootstrap(): Promise<void> {
       });
     },
     startRun: (setup, startIdx, doorsOpen) => {
+      skyAtOnce = true;
       const next = trips.between(setup.from, setup.to, Boolean(setup.nonStop))!;
       challengeEmpty = Boolean(setup.empty);
       challengeBrakeFactor = setup.brakeFactor;
@@ -1394,12 +1548,14 @@ async function bootstrap(): Promise<void> {
       }
       settings.syncState(currentWeather, cameraMode, currentTrainset);
     },
-    startPart: (part) => {
-      challengeEmpty = false;
+    startPart: (part, setup) => {
+      skyAtOnce = true;
+      challengeEmpty = Boolean(setup?.empty);
       challengeBrakeFactor = undefined;
       openRun();
       endDiwali();
       beginTrip(part);
+      sim.speedMs = part.speedMs ?? 0;
       if (part.waits) {
         clockFromGreen = true;
         holdForPoints();
@@ -1434,6 +1590,13 @@ async function bootstrap(): Promise<void> {
     pictures: () => pictures,
   });
   launch.addTab(challengesTab(challenges.store.medalCount(), () => challenges.openPage()));
+  const multiplayer = multiplayerTab({ make: () => friendRace.make(), join: (code) => friendRace.join(code) });
+  launch.addTab(multiplayer.tab);
+  /** The first screen, open at the way into a race between friends. */
+  function toMultiplayer(): void {
+    challenges.leave();
+    launch.showTab('multiplayer', true);
+  }
 
   applyWeatherAll(currentWeather);
   sound.onCaption = (payload) => hud.showPaCaption(payload);
@@ -1593,7 +1756,9 @@ async function bootstrap(): Promise<void> {
   const qp = new URLSearchParams(window.location.search);
   const explicitWeather = parseWeather(qp.get('weather'));
   if (explicitWeather) applyWeatherAll(explicitWeather);
-  if (qp.get('start') === '1') {
+  const roomLink = /^#race=(.+)$/.exec(window.location.hash);
+  if (roomLink) friendRace.join(roomLink[1]);
+  else if (qp.get('start') === '1') {
     const linked = { from: qp.get('from') ?? '', to: qp.get('to') ?? '' };
     const basePick = trips.between(linked.from, linked.to) ? linked : (LINKED_TRIPS[qp.get('route') ?? ''] ?? FIRST_TRIP);
     startTrip(
@@ -1736,10 +1901,13 @@ async function bootstrap(): Promise<void> {
     // Auto-sync pause state with open Settings / Map overlays (Esc toggles cleanly!)
     const overlayOpen =
       !settings.root.classList.contains('hidden') || !mapModal.root.classList.contains('hidden') || !!touch?.menuOpen;
-    if (isPaused !== overlayOpen && !inLaunch) {
-      setPaused(overlayOpen);
+    // A friend's train does not wait
+    const pause = overlayOpen && !challenges.live;
+    if (isPaused !== pause && !inLaunch) {
+      setPaused(pause);
     }
 
+    friendRace.frame(sim);
     const simDt = isPaused ? 0 : frameDt;
     elapsedRenderSec += simDt;
     if (inLaunch && stageMs) {
@@ -1762,18 +1930,24 @@ async function bootstrap(): Promise<void> {
     }
 
     const targetSt = activeStations[targetStationIdx] ?? activeStations[activeStations.length - 1];
+    if (challenges.playing && challenges.rules!.spline) activeSpline = challenges.rules!.spline();
+    // A challenge that sets the grip of the rail replaces the ordinary wet rail
+    let railGrip = gripNow();
     const isFinalSt = targetStationIdx >= activeStations.length - 1;
     const atpTargetS = (stationS: number): number =>
       yardLocking()?.atpTargetS(sim.s, stationS) ?? challenges.atpTargetS(rulesContext(), stationS);
-    let latestCbtc = cbtc.update(sim.s, sim.speedMs, atpTargetS(targetSt.s), activeSpline, isRain(currentWeather), trip.tow?.share ?? challengeBrakeFactor);
+    let latestCbtc = protection(cbtc.update(sim.s, sim.speedMs, atpTargetS(targetSt.s), activeSpline, !railGrip && isRain(currentWeather), trip.tow?.share ?? railGrip?.atpShare ?? challengeBrakeFactor));
 
     if (!inLaunch && !runFinished && !isPaused) {
-      accumulator += simDt;
+      // Against a friend both trains keep to one clock, also after a slow frame or a hidden tab
+      if (challenges.live) accumulator = Math.max(0, Math.min(3, friendRace.now - (challenges.rules as RaceRules).t));
+      else accumulator += simDt;
       while (accumulator >= FIXED_DT) {
         const st = activeStations[targetStationIdx];
         const under = activeSpline.profileUnderTrain(sim.s, trip.tow?.lengthM ?? TRAIN_CONSTANTS.lengthM);
         yardLocking()?.update(FIXED_DT, sim.s);
-        latestCbtc = cbtc.update(sim.s, sim.speedMs, atpTargetS(st.s), activeSpline, isRain(currentWeather), trip.tow?.share ?? challengeBrakeFactor);
+        railGrip = gripNow();
+        latestCbtc = protection(cbtc.update(sim.s, sim.speedMs, atpTargetS(st.s), activeSpline, !railGrip && isRain(currentWeather), trip.tow?.share ?? railGrip?.atpShare ?? challengeBrakeFactor));
 
         let commandNotch: Notch = manualNotch;
         let commandDemand: number | undefined;
@@ -1819,7 +1993,7 @@ async function bootstrap(): Promise<void> {
         // The whole train is past the platform and nobody stopped: count it as missed and carry on
         if (
           distToSt < -(TRAIN_CONSTANTS.lengthM + 10) && !st.isYard && !yardLocking() && sim.doorTarget === 0 &&
-          challenges.playing
+          challenges.playing && !challenges.rules!.runsThrough
         ) {
           challenges.missed(rulesContext(), st);
           if (runFinished) break;
@@ -1827,7 +2001,7 @@ async function bootstrap(): Promise<void> {
           distToSt < -(TRAIN_CONSTANTS.lengthM + 10) && !st.isYard && !yardLocking() && sim.doorTarget === 0 &&
           targetStationIdx < activeStations.length - 1
         ) {
-          if (!scoredStationIndices.has(st.index)) {
+          if (!challenges.playing && !scoredStationIndices.has(st.index)) {
             scoredStationIndices.add(st.index);
             const missed = scoreMissedStop(st, sim.elapsedSec);
             stationScores.push(missed);
@@ -1846,7 +2020,7 @@ async function bootstrap(): Promise<void> {
 
         // The guard stands at the head end of the platform: two short blasts to
         // clear the edge as the train runs in
-        if (distToSt < 135 && distToSt > 40 && sim.speedMs > 4 && trip.scope !== 'rescue' && whistledArrivalIdx !== st.index) {
+        if (distToSt < 135 && distToSt > 40 && sim.speedMs > 4 && trip.scope !== 'rescue' && !challenges.rules?.runsThrough && whistledArrivalIdx !== st.index) {
           whistledArrivalIdx = st.index;
           sound.playGuardWhistle('arrival', distToSt * 0.6, 0.35);
         }
@@ -1888,7 +2062,7 @@ async function bootstrap(): Promise<void> {
             if (clockFromGreen) sim.elapsedSec = 0;
             clockFromGreen = false;
             sound.playNotchClick();
-            if (!runFinished && trip.scope !== 'rescue') sound.playGuardWhistle('departure', 14, 0.75);
+            if (!runFinished && trip.scope !== 'rescue' && !challenges.rules?.runsThrough) sound.playGuardWhistle('departure', 14, 0.75);
             challenges.doorsShut(rulesContext());
           }
         }
@@ -1900,7 +2074,14 @@ async function bootstrap(): Promise<void> {
           sim.doorsOpen ||
           pendingDoorOpenTimer > 0 ||
           pendingDoorCloseTimer > 0;
-        const effectiveNotch: Notch = signalHold && commandNotch > 0 ? 0 : commandNotch;
+        const trouble = challenges.trouble(rulesContext());
+        if (trouble?.dead && commandNotch > 0) {
+          commandNotch = manualNotch = 0;
+          challenges.say('Nothing happens. The motors have no power.');
+        }
+        const effects = challenges.playing ? challenges.rules!.drive?.(rulesContext()) : undefined;
+        const effectiveNotch: Notch = trouble?.notch
+          ?? (effects?.stop ? -4 : (signalHold || effects?.hold) && commandNotch > 0 ? 0 : commandNotch);
 
         if (signalHold && commandDemand !== undefined) commandDemand = Math.min(0, commandDemand);
 
@@ -1914,10 +2095,14 @@ async function bootstrap(): Promise<void> {
             grade: under.grade,
             radiusM: under.radius,
             atpIntervention: latestCbtc.interventionActive,
-            monsoon: isRain(currentWeather),
+            monsoon: !railGrip && isRain(currentWeather),
+            grip: railGrip?.grip,
             maxS: activeSpline.totalLengthM,
             towShare: trip.tow?.share,
-            brakeFactor: challengeBrakeFactor,
+            brakeFactor: effects?.brakeFactor ?? challengeBrakeFactor,
+            tractionShare: effects?.tractionShare,
+            dragMs2: effects?.dragMs2,
+            dead: trouble?.dead,
           },
           FIXED_DT
         );
@@ -1940,6 +2125,8 @@ async function bootstrap(): Promise<void> {
     const worldS = toWorldS(renderS);
     const curTarget = activeStations[targetStationIdx] ?? activeStations[activeStations.length - 1];
     const distToStopM = curTarget.s - sim.s;
+    const sky = inLaunch ? shotSky : challenges.sky(rulesContext());
+    const boardHidden = !inLaunch && !!sky?.sightM && distToStopM > sky.sightM;
 
     const holdRedSignal = sim.doorsOpen || awaitingSignalGreen;
     // The run to the yard has its own northbound starter signal, drawn with the depot
@@ -1970,7 +2157,8 @@ async function bootstrap(): Promise<void> {
       holdRedSignal && !toYard && !onRescue && !onAir && pinkC < 150,
       called ? new Set([blueIdx]) : new Set(),
       trip.north,
-      onRescue ? new Set(['KLMT'].filter((code) => !challenges.signalClear(code))) : undefined
+      onRescue ? new Set(['KLMT'].filter((code) => !challenges.signalClear(code))) : undefined,
+      challenges.rules instanceof RaceRules && challenges.playing ? startLights(challenges.rules.t) : undefined
     );
     pinkViaduct.signs.update(pinkS, pinkIdx, holdRedSignal && !!trip.pinkC, called ? new Set([pinkIdx]) : new Set(), !pinkUp);
     if (onAir) {
@@ -2012,7 +2200,8 @@ async function bootstrap(): Promise<void> {
           }
         : null
     );
-    const service = inLaunch && !onRescue ? { riders: true, boarding: true } : tripService();
+    const onCorridor = challenges.showing === 'corridor';
+    const service = { ...(inLaunch && !onRescue ? { riders: !onCorridor, boarding: true } : tripService()), closed: challenges.closed };
     stations3d.updateLights(worldS, currentWeather);
     pinkStations3d.updateLights(pinkS, currentWeather);
     airWorld?.stations.updateLights(airS, currentWeather);
@@ -2042,11 +2231,13 @@ async function bootstrap(): Promise<void> {
       doorClosingAnnouncing,
       doorProgress: sim.doorProgress,
       atpWarning: latestCbtc.overspeedWarning || latestCbtc.interventionActive,
+      unprotected: challenges.unprotected,
       atoActive: (currentMode as GameMode) === 'ato',
       cameraMode: (inLaunch && !stageCab) || freeCam ? ('chase' as CameraMode) : cameraMode,
       nextStation: inLaunch ? allStations[0] : curTarget,
       upcomingStations: activeStations.slice(targetStationIdx),
       distToNextM: Math.max(0, distToStopM),
+      boardHidden,
       boardingPct,
       inService: service.riders,
       dwellRemainingSec: Number.isFinite(dwellCountdown) ? dwellCountdown : null,
@@ -2054,6 +2245,8 @@ async function bootstrap(): Promise<void> {
       elapsedSec: elapsedRenderSec,
       runElapsedSec: sim.elapsedSec,
       camera: onRescue && !trip.tow && distToStopM < 62 ? couplerCamera : undefined,
+      markKmh: inLaunch ? null : challenges.markKmh(rulesContext()),
+      dark: coachLight < 0.5,
     };
     if (onRescue) rescueWorld().update({ trip, s: renderS, clear: (id) => (id !== 'RS1' || !awaitingSignalGreen) && challenges.signalClear(id), elapsedSec: elapsedRenderSec });
     else rescueScene?.update(null);
@@ -2064,17 +2257,53 @@ async function bootstrap(): Promise<void> {
       firstTrainScene?.update(null, elapsedRenderSec);
       rig.setDawnSight(inLaunch ? shotSightM : null);
     }
+    if (onCorridor) {
+      corridorWorld().update(true, challenges.rules instanceof CorridorRules ? challenges.rules : null, simDt, elapsedRenderSec);
+    } else corridorScene?.update(false, null, 0, 0);
+    if (!inLaunch && sky && sky.rain > 0 !== isRain(currentWeather)) showWeather(sky.rain > 0 ? 'day-rain' : 'day');
+    const rainK = rig.setStorm(sky, simDt, skyAtOnce);
+    skyAtOnce = false;
+    train3d.cab.setRain(rainK);
     if (trainUpdatePayload.camera) rescueWorld().couplerView(couplerCamera.from, couplerCamera.look);
 
+    cabControls.noTip = challenges.unprotected;
     cabControls.setMode(
       trainUpdatePayload.cameraMode !== 'cab' || inLaunch ? 'off' : isPaused || runFinished ? 'paused' : 'on'
     );
     cabControls.update(frameDt);
     train3d.update(trainUpdatePayload, activeSpline);
+    if (closeUpWaiting) {
+      trainKit.setCloseUp(closeUpWaiting.kit, closeUpWaiting.at);
+      closeUpWaiting = null;
+    }
     // After a run the story shows the glass as it was brought
     const tea = inLaunch && !stageTea ? null : challenges.rules instanceof TeaRules ? challenges.rules.glass : stageTea ? FRESH_TEA : null;
     train3d.cab.setTea(tea, Math.min(0.1, simDt));
     if (teaStall) teaStall.update(worldS, elapsedRenderSec);
+    updatePowerCut(simDt, worldS);
+
+    const race = challenges.rules instanceof RaceRules ? challenges.rules : null;
+    const racing = race && challenges.playing ? race : null;
+    if (racing) {
+      raceWorld().update(isPaused ? 0 : simDt, {
+        feel: racing.feel(rulesContext()), playerS: renderS, speedMs: sim.speedMs, ghost: racing.ghostNow((alpha - 1) * FIXED_DT),
+      });
+    } else if (inLaunch && challenges.showing === 'race') {
+      raceWorld().update(simDt, { feel: STILL, playerS: renderS, speedMs: 0, ghost: { s: renderS, speedMs: 0, flags: 0 } });
+    } else {
+      raceScene?.update(0, null);
+    }
+    const lights = racing && racing.t < 1 ? JSON.stringify(startLights(racing.t)) : '';
+    if (lights && !isPaused && lights !== lastLights) raceSound.beat(racing!.t >= 0);
+    if (!isPaused) lastLights = lights;
+    if (racing && !isPaused) {
+      const feel = racing.feel(rulesContext());
+      raceSound.update({
+        speedMs: sim.speedMs, push: feel.push / feel.liftAt, sliding: feel.sliding, lifting: feel.lifting, stopping: racing.wear.check !== null,
+        flats: feel.flats, heat: racing.wear.heat, sway: feel.sway, brake: Math.min(1, Math.max(0, -sim.demandMs2)),
+        rival: raceWorld().rivalNear(), rivalStrain: raceWorld().rivalStrain(),
+      });
+    } else raceSound.update(null);
 
     scenery.setOtherTrains(!challenges.alone);
     scenery.update(worldS, simDt, elapsedRenderSec, trip.north);
@@ -2100,6 +2329,7 @@ async function bootstrap(): Promise<void> {
       diwali.placeCamera(diwaliView, Math.min(0.1, frameDt));
     } else {
       rig.updateCamera(cameraMode, frameDt, leadPose, midPose, sim.speedMs, placeInCab, Boolean(trip.tow));
+      raceScene?.shakeCamera(rig.camera, cameraMode === 'cab');
     }
     freeCam?.();
     train3d.cab.syncLight(rig.camera);
@@ -2147,8 +2377,9 @@ async function bootstrap(): Promise<void> {
         regenMs2: (sim.regenKn * 1000) / sim.massKg,
         brakeBar: sim.brakeCylinderBar,
       },
-      isRain(currentWeather),
-      !inLaunch && (latestCbtc.overspeedWarning || latestCbtc.interventionActive)
+      rainK,
+      !inLaunch && (latestCbtc.overspeedWarning || latestCbtc.interventionActive),
+      !inLaunch && !isPaused && !runFinished && sim.sliding
     );
 
     // Update HUD at ~20 Hz to keep DOM ultra-light
@@ -2181,6 +2412,7 @@ async function bootstrap(): Promise<void> {
         nextStation: curTarget,
         stations: activeStations,
         distToStopM,
+        boardHidden,
         routeProgress,
         stationIdx: targetStationIdx,
         totalStations: activeStations.length,

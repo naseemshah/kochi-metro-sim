@@ -318,7 +318,7 @@
 #home-rain[aria-checked='true'] i::after {
   left: 23px;
 }
-#home-start {
+#home .home-go {
   flex: 1 1 170px;
   min-height: 80px;
   padding: 8px 20px 0;
@@ -327,7 +327,7 @@
   color: #ffffff;
   font-size: 30px;
 }
-#home-start:hover {
+#home .home-go:hover {
   background: #00585c;
 }
 #home-trip-meta {
@@ -362,19 +362,7 @@
 #home-nonstop-wrap span {
   padding-top: 4px;
 }
-#home-open-challenges {
-  flex: 1 1 170px;
-  min-height: 80px;
-  padding: 8px 20px 0;
-  border-radius: 10px;
-  background: var(--teal);
-  color: #ffffff;
-  font-size: 30px;
-}
-#home-open-challenges:hover {
-  background: #00585c;
-}
-#home-challenges-about {
+p.home-about {
   flex: 10 1 210px;
   min-width: 0;
   min-height: 122px;
@@ -384,6 +372,46 @@
   background: #eef5f5;
   font-size: 19px;
   line-height: 1.4;
+}
+/* A code to type, in the shape of the station fields */
+.home-code {
+  flex: 4 1 300px;
+}
+.home-code input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 0 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: clamp(23px, 1.8vw, 26px);
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+.home-code input::placeholder {
+  color: #7d9599;
+  opacity: 1;
+}
+.home-code button {
+  flex: none;
+  min-width: 84px;
+  min-height: 54px;
+  padding: 6px 18px 0;
+  border-radius: 10px;
+  background: var(--ink);
+  color: #ffffff;
+  font-size: 19px;
+}
+.home-code.wrong {
+  border-color: #a3301f;
+}
+.home-code.wrong .home-sub {
+  font-weight: 700;
+  color: #a3301f;
 }
 .home-foot {
   align-self: flex-start;
@@ -464,16 +492,38 @@
   #home-swap {
     margin-block: -4px;
   }
-  #home-challenges-about {
+  p.home-about {
     flex-basis: 100%;
     min-height: 0;
   }
-  #home-start,
-  #home-open-challenges {
+  #home .home-go {
     flex-basis: 100%;
     min-height: 64px;
   }
   .home-foot {
+    font-size: 12px;
+  }
+  /* Three tabs side by side need the room that the pictures take */
+  #home-tabs {
+    gap: 5px;
+  }
+  #home .home-tab {
+    padding-inline: 12px;
+    font-size: 18px;
+  }
+  .home-tab svg {
+    display: none;
+  }
+  .home-tab small {
+    font-size: 14px;
+  }
+}
+@media (max-width: 370px) {
+  #home .home-tab {
+    padding-inline: 9px;
+    font-size: 16px;
+  }
+  .home-tab small {
     font-size: 12px;
   }
 }

@@ -2,13 +2,45 @@
 //
 // What a challenge shows while it is played: a small panel, short messages, and the cards before a
 // run and after a mistake.
-import type { ChallengeHudState, ChallengeInfo } from '../challenges/types';
+import type { ChallengeHudState, ChallengeInfo, StripMark } from '../challenges/types';
 import { PHONE, phoneWords } from '../phone';
 import { BTN_MAIN, BTN_QUIET, KeyTrap } from './challengeKit';
 
 const words = (text: string): string => (PHONE ? phoneWords(text) : text);
 
 const TONE = { good: 'text-emerald-300', warn: 'text-amber-200', bad: 'text-red-300' };
+
+const FILL = { good: 'bg-emerald-400', warn: 'bg-amber-300', bad: 'bg-red-400' };
+const pct = (k: number): number => Math.round(Math.max(0, Math.min(1, k)) * 100);
+function bar({ fill, mark }: { fill: number; mark?: number }, tone?: keyof typeof FILL): string {
+  const at = mark === undefined ? '' : `<span class="absolute -top-1 h-3.5 w-[3px] -translate-x-1/2 rounded bg-white" style="left:${pct(mark)}%"></span>`;
+  return `<div aria-hidden="true" class="relative mb-1.5 mt-0.5 h-1.5 rounded-full bg-white/20"><span class="absolute inset-y-0 left-0 rounded-full ${tone ? FILL[tone] : 'bg-teal-300'}" style="width:${pct(fill)}%"></span>${at}</div>`;
+}
+
+/** What each mark on the strip looks like: its row from the top, its height, and its colour. */
+const MARK: Record<StripMark['kind'], string> = {
+  turn: 'top-0 h-4 rounded-sm bg-slate-100 text-slate-900',
+  work: 'top-0 h-4 rounded-sm bg-amber-400 text-slate-900',
+  stop: 'top-0 h-8 rounded-sm bg-emerald-400 text-slate-900',
+  wet: 'top-[1.2rem] h-[0.45rem] rounded-full bg-sky-400',
+  horn: 'top-[1.75rem] h-[0.3rem] rounded-full bg-fuchsia-300',
+};
+const MARK_NAME: Record<StripMark['kind'], string> = { turn: 'Limit', work: 'Work zone', stop: 'Stop', wet: 'Wet', horn: 'Horn' };
+
+/** The line ahead from the cab, on the left, as far as the strip goes. */
+function strip({ spanM, marks }: NonNullable<ChallengeHudState['strip']>): string {
+  const x = (m: number): string => ((m / spanM) * 100).toFixed(1);
+  const drawn = marks.map((m) => {
+    const wide = Math.max(m.text ? 7.5 : 1.2, ((m.to - m.from) / spanM) * 100);
+    // Two short limits one after the other would hide each other's figures
+    return `<span class="absolute ${MARK[m.kind]} overflow-hidden text-center text-[10px] font-black leading-4" style="left:${x(m.from)}%;width:${wide.toFixed(1)}%">${m.text ?? ''}</span>`;
+  });
+  const seen = (['wet', 'horn', 'work'] as const).filter((k) => marks.some((m) => m.kind === k));
+  const key = seen.map((k) => `<span class="flex items-center gap-1"><span class="inline-block h-1.5 w-3 rounded-full ${MARK[k].split(' ').find((c) => c.startsWith('bg-'))}"></span>${MARK_NAME[k]}</span>`).join('');
+  return `<div class="strip mt-2" aria-hidden="true"><div class="relative h-9 overflow-hidden border-b border-white/40">${drawn.join('')}</div>
+    <div class="mt-0.5 flex justify-between text-[10px] font-semibold tabular-nums text-slate-200"><span>Here</span><span>${spanM / 1000} km</span></div>
+    <div class="flex min-h-4 gap-2.5 text-[10px] font-semibold text-slate-200">${key}</div></div>`;
+}
 
 export interface CardButton {
   label: string;
@@ -49,8 +81,10 @@ export class ChallengeHud {
     this.panel.innerHTML = /* html */ `
       <div class="text-xs font-bold text-teal-200">${name}</div>
       <dl class="mt-1 space-y-0.5">${state.rows
-        .map((r) => `<div class="flex items-baseline justify-between gap-3"><dt class="text-xs text-slate-200">${r.label}</dt><dd class="m-0 text-base font-extrabold tabular-nums ${r.tone ? TONE[r.tone] : ''}">${r.value}</dd></div>`)
-        .join('')}</dl>
+        .map((r) => (typeof r.bar !== 'number'
+          ? `<div class="flex items-baseline justify-between gap-3"><dt class="text-xs text-slate-200">${r.label}</dt><dd class="m-0 whitespace-nowrap text-base font-extrabold tabular-nums ${r.tone ? TONE[r.tone] : ''}">${r.value}</dd></div>${r.bar ? bar(r.bar, r.tone) : ''}`
+          : `<div class="gauge flex items-center gap-2 py-0.5"><dt class="w-[4.6rem] shrink-0 text-xs text-slate-200">${r.label}</dt><dd class="m-0 flex flex-1 items-center gap-2"><span class="h-2 flex-1 overflow-hidden rounded-full bg-white/15"><span class="block h-full rounded-full ${FILL[r.tone ?? 'good']}" style="width:${Math.round(r.bar * 100)}%"></span></span>${r.value ? `<span class="w-9 text-right text-xs font-bold tabular-nums">${r.value}</span>` : ''}</dd></div>`))
+        .join('')}</dl>${state.strip ? strip(state.strip) : ''}
       ${state.note ? `<p class="mt-2 border-t border-white/15 pt-2 text-[13px] font-semibold leading-snug text-amber-100">${words(state.note)}</p>` : ''}`;
   }
 

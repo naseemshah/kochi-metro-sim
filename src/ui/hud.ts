@@ -40,6 +40,8 @@ export interface HudUpdateData {
   nextStation: StationData;
   stations: StationData[];
   distToStopM: number;
+  /** The board is beyond what the driver can see, so its distance is not given. */
+  boardHidden?: boolean;
   routeProgress: number;
   stationIdx: number;
   totalStations: number;
@@ -559,15 +561,15 @@ export class HudController {
     const m = d.distToStopM;
     const far = m >= 1000;
     // Tens of metres while running, single metres for the last stretch, tenths at the board
-    this.distValEl.textContent = far
+    this.distValEl.textContent = d.boardHidden ? '' : far
       ? (m / 1000).toFixed(2)
       : m >= 200
         ? String(Math.round(m / 10) * 10)
         : m > 10
           ? String(Math.round(m))
           : Math.abs(m).toFixed(1);
-    this.distUnitEl.textContent = far ? 'km' : m < -0.05 ? 'm over' : 'm';
-    this.distValEl.style.color = m < -1 ? '#fca5a5' : m <= 180 ? '#fde68a' : '#ffffff';
+    this.distUnitEl.textContent = d.boardHidden ? 'Out of sight' : far ? 'km' : m < -0.05 ? 'm over' : 'm';
+    this.distValEl.style.color = m < -1 ? '#fca5a5' : m <= 180 && !d.boardHidden ? '#fde68a' : '#ffffff';
 
     this.stationNameEl.textContent = d.nextStation.name;
     this.lineEl.textContent = d.line;
@@ -587,7 +589,7 @@ export class HudController {
         action = `Boarding ${Math.round(d.boardingPct)}%`;
         tone = 'text-white font-bold tabular-nums';
       } else {
-        action = d.atoEnabled ? 'Closing doors' : 'Shut the doors (E)';
+        action = d.atoEnabled ? 'Closing doors' : d.hint ?? 'Shut the doors (E)';
         tone = 'text-amber-300 font-bold';
       }
     } else if (d.signalState === 'red') {
@@ -609,7 +611,7 @@ export class HudController {
     } else if (d.brakeSoon && d.notch >= 0) {
       action = 'Brake now';
       tone = 'text-amber-300 font-bold';
-    } else if (m <= 180 && m >= -15) {
+    } else if (m <= 180 && m >= -15 && !d.boardHidden) {
       action = d.nextStation.isTurnback ? 'Stop past the crossover' : 'Stop at the 3C board';
       tone = 'text-amber-200 font-bold';
     } else if (d.nextRestriction && d.nextRestriction.limitKmh < 80) {

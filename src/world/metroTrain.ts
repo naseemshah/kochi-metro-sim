@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import type { TrainsetInfo, WeatherMode } from '../types';
+import type { FaceKit } from './passengers';
 import { COACH_LAYOUT, HALF_BOGIE_M } from './corridor';
 import { GeoBatch, at, canvasTexture, seededRandom } from './geoKit';
 import { isNight, isRain } from '../sim/weather';
@@ -43,6 +44,10 @@ export interface MetroTrainKit {
   /** Seats people in every train, those already made and those still to come. */
   setRiders: (make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry, material: THREE.Material) => void;
   setWeather: (mode: WeatherMode) => void;
+  /** Riders near `eye`, a place in the world inside some coach, get heads fit for a close-up; null puts the plain ones back. */
+  setCloseUp: (kit: FaceKit | null, eye?: THREE.Vector3) => void;
+  /** How far the riders in a close-up have raised their heads, 0 to 1. */
+  setLookUp: (k: number) => void;
   /** The lights in the coaches: 1 as usual, less so that people can see out. */
   setCabinLight: (k: number) => void;
   dispose: () => void;
@@ -466,6 +471,9 @@ function addSeatRow(b: GeoBatch, z0: number, z1: number, side: 1 | -1, priority:
 }
 
 /** Someone on board: where they stand, or where their hips rest when seated. */
+/** Riders this near a close-up camera are drawn in full. */
+const CLOSE_M = 5.5;
+
 export interface RiderSpot {
   matrix: THREE.Matrix4;
   seated: boolean;
@@ -748,6 +756,43 @@ export function createMetroTrainKit(): MetroTrainKit {
 
   const parkedMats: THREE.Material[] = [];
   let riders: { geos: THREE.BufferGeometry[]; material: THREE.Material } | null = null;
+  /** How far the riders of a close-up have raised their heads, 0 to 1. */
+  function setLookUp(k: number): void {
+    const f = closeUp?.shown[1].morphTargetInfluences;
+    if (f?.length) f[0] = k;
+  }
+
+  let closeUp: { hidden: THREE.Object3D; shown: THREE.Mesh[] } | null = null;
+  function setCloseUp(kit: FaceKit | null, eye?: THREE.Vector3): void {
+    if (closeUp) {
+      closeUp.hidden.visible = true;
+      for (const m of closeUp.shown) {
+        m.removeFromParent();
+        m.geometry.dispose();
+      }
+      closeUp = null;
+    }
+    if (!kit || !eye || !riders) return;
+    const plain = riders;
+    const local = new THREE.Vector3();
+    cabins.forEach((list, coach) => list.forEach((detail) => {
+      if (closeUp) return;
+      detail.updateWorldMatrix(true, false);
+      detail.worldToLocal(local.copy(eye));
+      if (Math.abs(local.x) > 1.5 || Math.abs(local.z) > 11 || local.y < 0 || local.y > 4) return;
+      const hidden = detail.children.find((c) => c instanceof THREE.Mesh && c.geometry === plain.geos[coach]);
+      if (!hidden) return;
+      const made = kit.make(geos[coach].riders, 71 + coach, (p) => Math.hypot(p.x - local.x, p.z - local.z) < CLOSE_M);
+      const shown = [new THREE.Mesh(made.people, plain.material), new THREE.Mesh(made.faces, kit.material)];
+      for (const m of shown) {
+        m.matrixAutoUpdate = false;
+        detail.add(m);
+      }
+      hidden.visible = false;
+      closeUp = { hidden, shown };
+    }));
+  }
+
   /** Holds the riders of each coach in every train. */
   const cabins: THREE.Group[][] = [[], [], []];
   const seat = (detail: THREE.Group, coach: number) => {
@@ -959,5 +1004,5 @@ export function createMetroTrainKit(): MetroTrainKit {
     for (const t of [maskTex, steelTex, haloTex]) t.dispose();
   }
 
-  return { createTrain, createParked, setRiders, setWeather, setCabinLight, dispose };
+  return { createTrain, createParked, setRiders, setCloseUp, setLookUp, setWeather, setCabinLight, dispose };
 }

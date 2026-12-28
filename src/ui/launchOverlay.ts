@@ -76,7 +76,7 @@ const icon = (d: string, size = 22, width = 2.8): string =>
   `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"></path></svg>`;
 
 /** Train names are stored in capitals, as painted on the coaches. */
-const properCase = (s: string): string => s.toLowerCase().replace(/(^|[\s-])\p{L}/gu, (c) => c.toUpperCase());
+export const properCase = (s: string): string => s.toLowerCase().replace(/(^|[\s-])\p{L}/gu, (c) => c.toUpperCase());
 
 const CITY_NAMES: ReadonlyArray<{ text: string; lang: string }> = [
   { text: 'കൊച്ചി', lang: 'ml' },
@@ -182,12 +182,13 @@ export class LaunchOverlay {
     if (tab) tab.button.querySelector('[data-note]')!.textContent = note;
   }
 
-  showTab(id: string): void {
+  showTab(id: string, focus = false): void {
     for (const t of this.tabs) {
       const on = t.id === id;
       t.button.setAttribute('aria-selected', String(on));
       t.button.tabIndex = on ? 0 : -1;
       t.panel.hidden = !on;
+      if (on && focus) t.button.focus();
     }
   }
 
@@ -270,7 +271,7 @@ export class LaunchOverlay {
                 <button type="button" id="home-rain" role="switch"><span>Rain</span><i aria-hidden="true"></i></button>
               </div>
             </div>
-            <button type="button" id="home-start">Start</button>
+            <button type="button" id="home-start" class="home-go">Start</button>
           </div>
           <div id="home-trip-meta">
             <div id="home-facts" aria-live="polite"><span data-facts></span> Your train is <span data-train></span>, <span lang="ml" data-train-ml></span>.</div>

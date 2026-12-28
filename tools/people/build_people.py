@@ -3,9 +3,13 @@
 
     Blender -b --python build_people.py -- <out_dir> figure <name> [<name> ...]
     Blender -b --python build_people.py -- <out_dir> pack <public_dir>
+    Blender -b --python build_people.py -- <out_dir> face <public_dir> <name> [<name> ...]
+    Blender -b --python build_people.py -- <out_dir> packfaces <public_dir>
 
 `figure` writes one .npz plus its baked images; `pack` joins them into people.bin, people.json and
-the two texture sheets the game loads. `run.sh` does the lot.
+the two texture sheets the game loads. `face` bakes a head and its hair alone, finely enough to fill the
+screen, and works out which triangles of the packed figure it stands in for; `packfaces` joins those into
+faces.bin, faces.json and two more sheets, which the game fetches only for a close-up. `run.sh` does the lot.
 """
 import json
 import os
@@ -67,7 +71,25 @@ def reduce_to(o, tris):
     bpy.ops.object.modifier_apply(modifier="d")
 
 
-def unwrap(o, name, fig):
+def face_first(t, y):
+    """Layout for a close-up: most of the sheet goes to the front of the face, little to the neck and the back."""
+    u = np.sign(t) * np.where(np.abs(t) < 1, np.abs(t) * 2.1, 2.1 + (np.abs(t) - 1) * 0.45)
+    v = np.interp(y, [-1, -0.115, 0.06, 1], [-0.885 * 0.4, 0, 0.175 * 2.1, 0.175 * 2.1 + 0.94 * 0.5])
+    return u, v
+
+
+def drop_neck_end(o, fig):
+    """Takes off the underside of the neck, which stands in the collar."""
+    import bmesh
+    end = (fig.neck[1] - 0.012) * fig.scale
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z < -0.6 and f.calc_center_median().z < end + 0.004], context="FACES")
+    bm.to_mesh(o.data)
+    bm.free()
+
+
+def unwrap(o, name, fig, close=False):
     """Heads get one cylindrical island with the seam at the back; everything else is split by angle."""
     me = o.data
     if name == "head":
@@ -82,7 +104,11 @@ def unwrap(o, name, fig):
             if ang.max() - ang.min() > np.pi:
                 ang = np.where(ang < 0, ang + 2 * np.pi, ang)
             for li, v, t in zip(poly.loop_indices, poly.vertices, ang):
-                uv.data[li].uv = (t * 0.078, q[v, 1])
+                if close:
+                    u, w = face_first(t, q[v, 1])
+                    uv.data[li].uv = (u * 0.078, w)
+                else:
+                    uv.data[li].uv = (t * 0.078, q[v, 1])
         return
     select([o], o)
     bpy.ops.object.mode_set(mode="EDIT")
@@ -211,6 +237,54 @@ def bake_setup():
     s.render.bake.use_pass_color = True
 
 
+def bake(hi, low):
+    """Colour, normals and shade of the sculpt, laid out on the reduced mesh."""
+    m = bpy.data.materials.new("low")
+    m.use_nodes = True
+    node = m.node_tree.nodes.new("ShaderNodeTexImage")
+    m.node_tree.nodes.active = node
+    low.data.materials.clear()
+    low.data.materials.append(m)
+    bake_setup()
+    bpy.context.scene.world = bpy.data.worlds.new("w")
+    img = {}
+    for kind, samples in (("DIFFUSE", 2), ("NORMAL", 2), ("AO", 20)):
+        im = bpy.data.images.new(kind, TILE, TILE, alpha=False, float_buffer=True)
+        im.colorspace_settings.name = "Non-Color"
+        node.image = im
+        bpy.context.scene.cycles.samples = samples
+        select(hi + [low], low)
+        bpy.ops.object.bake(type=kind)
+        px = np.empty(TILE * TILE * 4, "f4")
+        im.pixels.foreach_get(px)
+        img[kind] = px.reshape(TILE, TILE, 4)[..., :3].copy()
+    return img
+
+
+def vertex_rows(o, extra):
+    """Position, normal, uv and the `extra` values of every distinct vertex, and the triangles over them."""
+    me = o.data
+    me.calc_loop_triangles()
+    n = len(me.loops)
+    vi = np.empty(n, "i4")
+    me.loops.foreach_get("vertex_index", vi)
+    co = np.empty(len(me.vertices) * 3, "f4")
+    me.vertices.foreach_get("co", co)
+    no = np.empty(n * 3, "f4")
+    me.corner_normals.foreach_get("vector", no)
+    uv = np.empty(n * 2, "f4")
+    me.uv_layers.active.data.foreach_get("uv", uv)
+    cols = [from_blender(co.reshape(-1, 3))[vi], from_blender(no.reshape(-1, 3)), uv.reshape(-1, 2)]
+    for k in extra:
+        a = np.empty(len(me.vertices), "f4")
+        me.attributes[k].data.foreach_get("value", a)
+        cols.append(a[vi, None])
+    rows = np.concatenate(cols, 1).astype("f4")
+    key = np.round(rows * np.array([2e4] * 3 + [60] * 3 + [4096] * 2 + [1] * len(extra))).astype("i8")
+    _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    return rows[first], inv.reshape(-1)[np.array([lt.loops for lt in me.loop_triangles])]
+
+
 def build(name, out):
     t0 = time.time()
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -257,25 +331,7 @@ def build(name, out):
     low.data.shade_smooth()
     t1 = time.time()
 
-    m = bpy.data.materials.new("low")
-    m.use_nodes = True
-    node = m.node_tree.nodes.new("ShaderNodeTexImage")
-    m.node_tree.nodes.active = node
-    low.data.materials.clear()
-    low.data.materials.append(m)
-    bake_setup()
-    bpy.context.scene.world = bpy.data.worlds.new("w")
-    img = {}
-    for kind, samples in (("DIFFUSE", 2), ("NORMAL", 2), ("AO", 20)):
-        im = bpy.data.images.new(kind, TILE, TILE, alpha=False, float_buffer=True)
-        im.colorspace_settings.name = "Non-Color"
-        node.image = im
-        bpy.context.scene.cycles.samples = samples
-        select(hi + [low], low)
-        bpy.ops.object.bake(type=kind)
-        px = np.empty(TILE * TILE * 4, "f4")
-        im.pixels.foreach_get(px)
-        img[kind] = px.reshape(TILE, TILE, 4)[..., :3].copy()
+    img = bake(hi, low)
 
     lods = []
     for ratio in (1.0, 0.17):
@@ -285,28 +341,7 @@ def build(name, out):
             o.data = low.data.copy()
             bpy.context.collection.objects.link(o)
             reduce_to(o, int(sum(len(p.vertices) - 2 for p in low.data.polygons) * ratio))
-        me = o.data
-        me.calc_loop_triangles()
-        n = len(me.loops)
-        vi = np.empty(n, "i4")
-        me.loops.foreach_get("vertex_index", vi)
-        co = np.empty(len(me.vertices) * 3, "f4")
-        me.vertices.foreach_get("co", co)
-        no = np.empty(n * 3, "f4")
-        me.corner_normals.foreach_get("vector", no)
-        uv = np.empty(n * 2, "f4")
-        me.uv_layers.active.data.foreach_get("uv", uv)
-        ti = np.empty(len(me.vertices), "f4")
-        me.attributes["tint"].data.foreach_get("value", ti)
-        gl = np.empty(len(me.vertices), "f4")
-        me.attributes["gloss"].data.foreach_get("value", gl)
-        P = from_blender(co.reshape(-1, 3))[vi]
-        N = from_blender(no.reshape(-1, 3))
-        rows = np.concatenate([P, N, uv.reshape(-1, 2), ti[vi, None], gl[vi, None]], 1).astype("f4")
-        key = np.round(rows * np.array([2e4] * 3 + [60] * 3 + [4096] * 2 + [1, 1])).astype("i8")
-        _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
-        tri = inv.reshape(-1)[np.array([lt.loops for lt in me.loop_triangles])]
-        lods.append((rows[first], tri))
+        lods.append(vertex_rows(o, ("tint", "gloss")))
     bones = {}
     for (kind, s), v in fig.limbs.items():
         bones[f"{kind}{'L' if s == 1 else 'R'}"] = [list(map(float, np.array(j) * fig.scale)) for j in v[:3]]
@@ -316,33 +351,161 @@ def build(name, out):
     print(f"BUILT {name} tears {holes} hi {len(lods[0][1])} tris lo {len(lods[1][1])} sculpt {t1 - t0:.0f}s bake {time.time() - t1:.0f}s", flush=True)
 
 
+FACES = [n for n in CAST if n != "guard" and not n.startswith("walk")]
+FACE_TRIS = {"head": 4200, "hair": 2400}
+
+
+def figure_without_head(public, name, near):
+    """Triangles of the packed figure that are left once its own head and hair are taken off."""
+    entry = next(p for p in json.load(open(os.path.join(public, "people.json")))["people"] if p["name"] == name)
+    raw, l = open(os.path.join(public, "people.bin"), "rb").read(), entry["lod"][0]
+    pos = np.frombuffer(raw, "<i2", l["count"] * 3, l["pos"]).reshape(-1, 3) / 32767 * 2
+    tri = np.frombuffer(raw, "<u2", l["tris"] * 3, l["idx"]).reshape(-1, 3).astype("i8")
+    # Pieces joined by position, since vertices are split along texture seams
+    _, weld = np.unique(np.round(pos * 2e4).astype("i8"), axis=0, return_inverse=True)
+    w = weld.reshape(-1)[tri]
+    root = np.arange(w.max() + 1)
+    while True:
+        low = root[w].min(1)
+        new = root.copy()
+        for k in range(3):
+            np.minimum.at(new, w[:, k], low)
+        new = new[new]
+        if (new == root).all():
+            break
+        root = new
+    piece = root[w[:, 0]]
+    keep = np.ones(len(tri), bool)
+    d = near(pos.astype("f4"))
+    for c in np.unique(piece):
+        of = piece == c
+        if np.median(d[np.unique(tri[of])]) < 0.006:
+            keep[of] = False
+    return tri[keep]
+
+
+def build_face(name, out, public):
+    t0 = time.time()
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    fig, garments = make(name)
+    src = bpy.data.materials.new("src")
+    src.use_nodes = True
+    v = src.node_tree.nodes.new("ShaderNodeVertexColor")
+    v.layer_name = "Col"
+    src.node_tree.links.new(v.outputs[0], src.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+    hi, lo, fields = [], [], []
+    for pname, fn, bb, step, paint, tint, tris in parts(fig, garments):
+        if pname not in FACE_TRIS:
+            continue
+        fields.append(fn)
+        pts, quads = mesh(fn, bb[0], bb[1], 0.0013 if pname == "head" else 0.0018)
+        h = make_obj("hi_" + pname, pts * fig.scale, quads, np.clip(paint(pts.astype("f4"), fig), 0, 1))
+        h.data.materials.append(src)
+        hi.append(h)
+        l = make_obj("lo_" + pname, pts * fig.scale, quads)
+        reduce_to(l, FACE_TRIS[pname])
+        g = l.data.attributes.new("gloss", "FLOAT", "POINT")
+        g.data.foreach_set("value", np.full(len(l.data.vertices), 1.0 if pname == "hair" else 0.0, "f4"))
+        lo.append(l)
+    drop_neck_end(lo[0], fig)
+    drop_hidden(lo)
+    for l in lo:
+        unwrap(l, l.name[3:], fig, True)
+        l.data.uv_layers.active.name = "UVMap"
+        uv_scale(l, {"head": 5.0, "hair": 1.4}[l.name[3:]])
+    select(lo, lo[0])
+    bpy.ops.object.join()
+    low = bpy.context.view_layer.objects.active
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.select_all(action="SELECT")
+    bpy.ops.uv.pack_islands(rotate=True, scale=True, margin=0.006, shape_method="AABB")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    low.data.shade_smooth()
+    img = bake(hi, low)
+    rows, tri = vertex_rows(low, ("gloss",))
+    body = figure_without_head(public, name, lambda p: np.abs(np.minimum(*(f(p / fig.scale) for f in fields))) * fig.scale)
+    np.savez_compressed(os.path.join(out, name + "_face.npz"), v=rows, t=tri, body=body, diff=img["DIFFUSE"].astype("f2"),
+                        norm=img["NORMAL"].astype("f2"), ao=img["AO"][..., 0].astype("f2"))
+    print(f"FACE {name} {len(rows)} points {len(tri)} tris, body {len(body)} tris, {time.time() - t0:.0f}s", flush=True)
+
+
+def pack_faces(out, public):
+    n, rows = 5, 3
+    colour, normal = blank_sheets(n, rows)
+    blob, index = bytearray(), {"faces": []}
+    for i, name in enumerate(FACES):
+        d = np.load(os.path.join(out, name + "_face.npz"))
+        cx, cy = i % n, i // n
+        lay_tile(d, colour, normal, cx, cy)
+        v, t = d["v"], d["t"]
+        uv = (v[:, 6:8] + [cx, cy]) / [n, rows]
+        put = lambda a: append(blob, a)
+        index["faces"].append({
+            "name": name, "count": len(v), "tris": len(t), "bodyTris": len(d["body"]),
+            "pos": put(np.round(v[:, :3] / 2 * 32767).astype("<i2")),
+            "nor": put(np.concatenate([np.round(v[:, 3:6] * 127), np.zeros((len(v), 1))], 1).astype("i1")),
+            "uv": put(np.round(np.clip(uv, 0, 1) * 65535).astype("<u2")),
+            "mask": put(np.stack([np.zeros(len(v)), np.round(v[:, 8] * 255)], 1).astype("u1")),
+            "idx": put(t.astype("<u2")),
+            "body": put(d["body"].astype("<u2")),
+        })
+    open(os.path.join(public, "faces.bin"), "wb").write(bytes(blob))
+    json.dump(index, open(os.path.join(public, "faces.json"), "w"), separators=(",", ":"))
+    save_sheet("faces_colour.webp", colour, 86, public)
+    save_sheet("faces_normal.webp", normal, 82, public)
+    print("PACKED faces", len(blob) // 1024, "kB")
+
+
 def srgb(x):
     return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.maximum(x, 1e-9) ** (1 / 2.4) - 0.055)
+
+
+def blank_sheets(n, rows):
+    colour = np.zeros((rows * TILE, n * TILE, 4), "f4")
+    normal = np.zeros((rows * TILE, n * TILE, 4), "f4")
+    colour[..., 3] = normal[..., 3] = 1
+    normal[..., :3] = (0.5, 0.5, 1)
+    return colour, normal
+
+
+def lay_tile(d, colour, normal, cx, cy):
+    s = (slice(cy * TILE, (cy + 1) * TILE), slice(cx * TILE, (cx + 1) * TILE))
+    ao = np.clip(d["ao"].astype("f4"), 0, 1)
+    colour[s][..., :3] = srgb(np.clip(d["diff"].astype("f4") * (0.30 + 0.70 * ao[..., None] ** 1.15), 0, 1))
+    normal[s][..., :3] = np.clip(d["norm"].astype("f4"), 0, 1)
+
+
+def append(blob, a):
+    while len(blob) % 4:
+        blob.append(0)
+    at = len(blob)
+    blob.extend(a.tobytes())
+    return at
+
+
+def save_sheet(fname, a, quality, public):
+    im = bpy.data.images.new(fname, a.shape[1], a.shape[0], alpha=False)
+    im.colorspace_settings.name = "Non-Color"
+    im.pixels.foreach_set(a.ravel())
+    im.filepath_raw = os.path.join(public, fname)
+    im.file_format = "WEBP"
+    im.save(quality=quality)
 
 
 def pack(out, public):
     n = 5
     rows = (len(CAST) + n - 1) // n
-    colour = np.zeros((rows * TILE, n * TILE, 4), "f4")
-    normal = np.zeros((rows * TILE, n * TILE, 4), "f4")
-    colour[..., 3] = normal[..., 3] = 1
-    normal[..., :3] = (0.5, 0.5, 1)
+    colour, normal = blank_sheets(n, rows)
     blob, index = bytearray(), {"people": []}
 
     def put(a):
-        while len(blob) % 4:
-            blob.append(0)
-        at = len(blob)
-        blob.extend(a.tobytes())
-        return at
+        return append(blob, a)
 
     for i, name in enumerate(CAST):
         d = np.load(os.path.join(out, name + ".npz"))
         cx, cy = i % n, i // n
-        s = (slice(cy * TILE, (cy + 1) * TILE), slice(cx * TILE, (cx + 1) * TILE))
-        ao = np.clip(d["ao"].astype("f4"), 0, 1)
-        colour[s][..., :3] = srgb(np.clip(d["diff"].astype("f4") * (0.30 + 0.70 * ao[..., None] ** 1.15), 0, 1))
-        normal[s][..., :3] = np.clip(d["norm"].astype("f4"), 0, 1)
+        lay_tile(d, colour, normal, cx, cy)
         meta = json.loads(str(d["meta"]))
         entry = {"name": name, **meta, "lod": []}
         for k in (0, 1):
@@ -360,13 +523,8 @@ def pack(out, public):
     os.makedirs(public, exist_ok=True)
     open(os.path.join(public, "people.bin"), "wb").write(bytes(blob))
     json.dump(index, open(os.path.join(public, "people.json"), "w"), separators=(",", ":"))
-    for fname, a, q in (("people_colour.webp", colour, 88), ("people_normal.webp", normal, 86)):
-        im = bpy.data.images.new(fname, n * TILE, rows * TILE, alpha=False)
-        im.colorspace_settings.name = "Non-Color"
-        im.pixels.foreach_set(a.ravel())
-        im.filepath_raw = os.path.join(public, fname)
-        im.file_format = "WEBP"
-        im.save(quality=q)
+    save_sheet("people_colour.webp", colour, 88, public)
+    save_sheet("people_normal.webp", normal, 86, public)
     print("PACKED", len(blob) // 1024, "kB")
 
 
@@ -374,5 +532,10 @@ args = sys.argv[sys.argv.index("--") + 1:]
 if args[1] == "figure":
     for who in args[2:]:
         build(who, args[0])
+elif args[1] == "face":
+    for who in args[3:]:
+        build_face(who, args[0], args[2])
+elif args[1] == "packfaces":
+    pack_faces(args[0], args[2])
 else:
     pack(args[0], args[2])

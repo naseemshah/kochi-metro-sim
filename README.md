@@ -22,7 +22,8 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 - **Trips:** choose From and To on the home page and drive between any two stations, in either direction. Muttom Yard is in both lists: yard trains run to and from Muttom only, either into the yard over the washer or out of it by the second ramp and a crossover. Pink Line stations are listed as a preview of a line under construction. Includes a zoomable corridor map, with Roads, Waterways, Parks, and Speed Limits toggles, that can also start a trip. A trip can be linked with `?from=ALVA&to=EDAP`.
 - **Pink Line preview:** the Phase 2 line under construction, JLN Stadium to Infopark (11 stations, about 10 km), driven by hand or in ATO. Trains leave from platform 1 at JLN Stadium onto the line's own viaduct; trains towards JLN Stadium cross above both Blue Line tracks and stop at platform 2. Roads, buildings, water and greenery along it come from OpenStreetMap, with the well-known places drawn by hand from Palarivattom to Infopark; heights, and the sizes of a few buildings missing from the map, are estimates. Unofficial, and details may differ from the line that is built.
 - **Choosing the line and changing tracks:** at JLN Stadium pick the Blue Line to Aluva or the Pink Line to Infopark; the points slide across while the starter signal stays red. At Aluva, Thrippunithura, and Infopark the train can change tracks and go back the other way.
-- **Challenges:** short runs with a story, checkpoints and medals, on their own tab of the home page. Playable now: **Catch the Boat**, from M. G. Road to Vyttila before the ferry leaves; **The Chaya Test**, with a full glass of tea on the desk from Town Hall to Vyttila; **Diwali Sky**, a ride by night past fireworks and rows of lamps, with nothing to win; **First Train Out**, looking for what a storm left on the line; and **Rescue from CUSAT**, where you run non-stop to CUSAT, stop at the signals that are red, couple up to a failed train and tow it to the yard. More challenges are coming soon. Best results stay in the browser.
+- **Challenges:** short runs with a story, checkpoints and medals, on their own tab of the home page. Playable now: **Catch the Boat**, from M. G. Road to Vyttila before the ferry leaves; **The Chaya Test**, with a full glass of tea on the desk from Town Hall to Vyttila; **Diwali Sky**, a ride by night past fireworks and rows of lamps, with nothing to win; **No Power**, where the supply dies between stations and you coast to the platform; **Edavapathi**, five stops as the monsoon breaks, each with its own grip on the rail; **First Train Out**, looking for what a storm left on the line; **Rescue from CUSAT**, where you run non-stop to CUSAT, stop at the signals that are red, couple up to a failed train and tow it to the yard; **Green Corridor**, a heart in a box carried 12 km without a stop, fast but gently, over wet slopes and past crowded platforms; and **Night Race**, from Maharaja's College to Vyttila without speed protection, where fast bends wear the wheels until they sway, slide and lift. More challenges are coming soon. Best results stay in the browser.
+- **Race a friend:** the Night Race also runs between two computers or phones, side by side on the two tracks. On the Multiplayer tab of the home page, one player makes a room and sends the link or its five-letter code; nobody signs in. Alone, you race your own best run.
 - **Home page:** the Periyar bridges at Aluva in the chosen weather (stills taken in the game, with smaller ones for phones), and platform announcements in Malayalam, English and Hindi behind an original chime. Sound starts at the first click or tap and can be switched off there.
 - **Weather:** day or night, each with or without rain.
 - **North of Aluva:** NH 544 continues past the terminus to the Periyar and over the two arched Marthanda Varma bridges (1940 and 2002), with slip roads, crossings, signs, river banks, and the far bank.
@@ -36,7 +37,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 ```bash
 npm install
-npm test      # Vitest suite (18 files, 116 tests)
+npm test      # Vitest suite (39 files, 303 tests)
 npm run build # TypeScript check + production bundle
 npm run dev   # Local dev server
 ```
@@ -47,6 +48,18 @@ npm run dev   # Local dev server
 
 ```bash
 npm run build && npx wrangler deploy
+```
+
+A small Worker ([worker/index.ts](worker/index.ts)) passes messages between two friends in a race, with one Durable Object for each room. It knows players only by a random number and forgets the room two minutes after both have left. Everything else is served as plain files.
+
+To try a race on one computer, run the Worker beside the game and open two windows:
+
+```bash
+npx wrangler dev --port 8787 --compatibility-date 2026-10-19
+```
+
+```bash
+npm run dev
 ```
 
 ## Controls
@@ -76,7 +89,7 @@ npm run build && npx wrangler deploy
 - `scripts/build-aluva-north.py` — builds the highway, bridges, and Periyar north of Aluva from OSM.
 - `scripts/build-railway-data.py` — builds Indian Railways lines, platforms, and stations from OSM.
 - `scripts/fetch-geo-layers.py` — bakes Copernicus GLO-30 DEM, ESA WorldCover 10 m, and Microsoft ML building footprints into `public/data/`.
-- `tools/people/run.sh` — rebuilds the passenger and guard meshes (requires Blender 5).
+- `tools/people/run.sh` — rebuilds the passenger and guard meshes, and the finer heads for close-ups (requires Blender 5).
 - `scripts/build-platform-pa.py` — makes the home page's chime and platform announcements (needs numpy, ffmpeg and `uvx edge-tts`).
 
 ## Data & licenses

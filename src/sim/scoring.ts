@@ -10,6 +10,10 @@ export interface ScoreStopInput {
   ebCountThisSeg: number;
 }
 
+/** Metres from the 3C board, and what a stop within them is worth. */
+const STOP_BANDS = [[0.5, 25], [1, 23], [2, 20], [4, 16], [7, 11], [12, 6], [20, 2]];
+export const stopPoints = (absErrM: number): number => STOP_BANDS.find(([m]) => absErrM <= m)?.[1] ?? 0;
+
 /**
  * 4-part Kochi Metro scoring (100 points per station):
  * - Stop Accuracy (25 pts): distance from 3C STOP marker
@@ -21,14 +25,7 @@ export function scoreStationStop(input: ScoreStopInput): StationScore {
   const stopErrorM = input.stopPosM - input.station.s; // + = overshot, - = short
   const absErr = Math.abs(stopErrorM);
 
-  let stopPts = 0;
-  if (absErr <= 0.5) stopPts = 25;
-  else if (absErr <= 1.0) stopPts = 23;
-  else if (absErr <= 2.0) stopPts = 20;
-  else if (absErr <= 4.0) stopPts = 16;
-  else if (absErr <= 7.0) stopPts = 11;
-  else if (absErr <= 12.0) stopPts = 6;
-  else if (absErr <= 20.0) stopPts = 2;
+  const stopPts = stopPoints(absErr);
 
   const scheduleDeltaSec = Math.round(input.arrivalSec - input.station.schedSec);
   const absLate = Math.abs(scheduleDeltaSec);

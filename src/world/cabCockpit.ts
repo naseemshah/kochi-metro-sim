@@ -5,6 +5,7 @@ import type { Notch, WeatherMode } from '../types';
 import { createCabLight } from './cabLight';
 import { GeoBatch, at, canvasTexture, disposeGroup, seededRandom } from './geoKit';
 import { buildTeaGlass, type TeaGlass, type TeaGlassState } from './teaGlass';
+import { buildWindscreenRain } from './windscreenRain';
 import { FLOOR, NOSE_Z, halfWidth, noseReach, noseZ } from './metroTrain';
 import { isNight, isRain } from '../sim/weather';
 
@@ -70,6 +71,8 @@ export interface CabCockpit {
   /** Call once the camera is final, just before drawing. */
   syncLight: (camera: THREE.Camera) => void;
   setWeather: (mode: WeatherMode) => void;
+  /** Rain on the windscreen, 0 to 1. */
+  setRain: (k: number) => void;
   update: (state: CabState, dt: number) => void;
   /** Stands a glass of tea on the desk, or takes it away. */
   setTea: (tea: TeaGlassState | null, dt: number) => void;
@@ -762,10 +765,13 @@ function buildStatic(b: GeoBatch): void {
   b.box('trim', 0.135, 0.02, 0.09, at(-1.12, FLOOR + 0.68, back - 0.3), 0x1a1f22);
 }
 
+/** Where the blades turn, how long they are, and how they sweep. */
+const WIPER = { pivots: [-0.72, 0.02] as [number, number], baseY: 2.07, from: 0.04, to: 0.7, rest: 0.06, turn: 1.62, periodSec: 1.5 };
+
 /** One blade: a strip kept on the outside of the curved glass at any angle. */
 function makeWiper(px: number, mat: THREE.Material): { mesh: THREE.Mesh; set: (angle: number) => void } {
   const N = 14;
-  const base = 2.07;
+  const base = WIPER.baseY;
   const g = new THREE.BufferGeometry();
   const pos = new THREE.BufferAttribute(new Float32Array((N + 1) * 2 * 3), 3);
   pos.setUsage(THREE.DynamicDrawUsage);
@@ -785,7 +791,7 @@ function makeWiper(px: number, mat: THREE.Material): { mesh: THREE.Mesh; set: (a
       const cy = Math.sin(angle);
       for (let i = 0; i <= N; i++) {
         const t = i / N;
-        const l = 0.04 + t * 0.66;
+        const l = WIPER.from + t * (WIPER.to - WIPER.from);
         // The arm is slim; the blade over its outer half is wider
         const w = t < 0.42 ? 0.008 : 0.013;
         for (const k of [0, 1]) {
@@ -1020,13 +1026,13 @@ export function buildCabCockpit(
   // Glass
   const glassMat = std({ color: 0xffffff, map: keep(screenTintTexture()), transparent: true, roughness: 0.05, metalness: 0, depthWrite: false, envMapIntensity: 0.6 });
   const sideGlassMat = std({ color: 0x18302f, opacity: 0.12, transparent: true, roughness: 0.05, metalness: 0, depthWrite: false, envMapIntensity: 0.6 });
+  const paneSheet = (o: Opening, inset: number) => sheet(
+    steps(o.y0, o.y1, 8).map((y) => steps(o.u0, o.u1, 24).map((u) => wall(u, y, inset))),
+    EYE,
+    { unitUv: true }
+  );
   const pane = (o: Opening, mat: THREE.Material) => {
-    const g = sheet(
-      steps(o.y0, o.y1, 8).map((y) => steps(o.u0, o.u1, 24).map((u) => wall(u, y, 0.04))),
-      EYE,
-      { unitUv: true }
-    );
-    mesh(g, mat).renderOrder = 4;
+    mesh(paneSheet(o, 0.04), mat).renderOrder = 4;
   };
   pane(SCREEN, glassMat);
   for (const s of [1, -1] as const) {
@@ -1037,8 +1043,10 @@ export function buildCabCockpit(
   lens.renderOrder = 5;
 
   const wiperMat = basic({ color: 0x0c0f11, side: THREE.DoubleSide });
-  const wipers = [makeWiper(-0.72, wiperMat), makeWiper(0.02, wiperMat)];
+  const wipers = WIPER.pivots.map((px) => makeWiper(px, wiperMat));
   for (const w of wipers) cab.add(w.mesh);
+  const rainOnGlass = buildWindscreenRain(paneSheet(SCREEN, 0), WIPER);
+  cab.add(rainOnGlass.mesh);
 
   // --- Behaviour ---
   let weather: WeatherMode = 'day';
@@ -1097,11 +1105,12 @@ export function buildCabCockpit(
 
     // Blades finish their sweep before parking
     if (st.wiper || wipePhase > 0) {
-      wipePhase += dt / 1.5;
+      wipePhase += dt / WIPER.periodSec;
       if (wipePhase >= 1) wipePhase = st.wiper ? wipePhase % 1 : 0;
     }
-    const sweep = 0.06 + (0.5 - 0.5 * Math.cos(wipePhase * Math.PI * 2)) * 1.62;
+    const sweep = WIPER.rest + (0.5 - 0.5 * Math.cos(wipePhase * Math.PI * 2)) * WIPER.turn;
     for (const w of wipers) w.set(sweep);
+    rainOnGlass.update(wipePhase, dt);
   }
 
   let tea: TeaGlass | null = null;
@@ -1160,6 +1169,7 @@ export function buildCabCockpit(
       for (const m of [tcmsMat, speedoMat, cctvMat]) m.color.setScalar(night ? 0.72 : 1);
       pointerMat.color.setHex(night ? 0x9aa4a6 : 0xe8edee);
     },
+    setRain: (k) => rainOnGlass.set(k, isNight(weather)),
     update,
     setTea: (st, dt) => {
       if (st && !tea) {

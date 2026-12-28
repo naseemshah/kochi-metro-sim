@@ -786,8 +786,29 @@
   95% { opacity: 1; }
   100% { opacity: 0; }
 }
+.phone #challenge-panel {
+  width: 440px;
+}
 .phone #challenge-panel > div {
   display: none;
+}
+/* What lies ahead stays, without its scale */
+.phone #challenge-panel > .strip {
+  display: block;
+  width: 300px;
+  margin: 4px auto 0;
+}
+.phone #challenge-panel > .strip > div:first-child {
+  text-shadow: none;
+}
+.phone #challenge-panel > .strip > div:nth-child(2) {
+  display: none;
+}
+.phone #challenge-panel > .strip > div:last-child {
+  justify-content: center;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #fff;
 }
 .phone #challenge-panel dl {
   display: flex;
@@ -799,9 +820,33 @@
   margin: 0;
   gap: 7px;
 }
+/* A bar stands beside its figure, not under it */
+.phone #challenge-panel dl > [aria-hidden] {
+  align-self: center;
+  width: 40px;
+  margin: 0 0 0 -10px;
+}
 .phone #challenge-panel dt {
   font-size: 14px;
   color: #fff;
+}
+.phone #challenge-panel:has(.gauge) {
+  width: 520px;
+}
+.phone #challenge-panel:has(.gauge) dl {
+  gap: 0 14px;
+}
+.phone #challenge-panel .gauge dt {
+  width: auto;
+  white-space: nowrap;
+}
+.phone #challenge-panel .gauge dd > span:first-child {
+  flex: none;
+  width: 34px;
+}
+/* The bar says enough, and four of them then fit on one line */
+.phone #challenge-panel .gauge dd > span + span {
+  display: none;
 }
 .phone #challenge-panel p {
   margin-top: 2px;

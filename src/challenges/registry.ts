@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The ten challenges, as data, from the simplest to the most complex.
+// The eleven challenges, as data, from the simplest to the most complex.
 import { BOAT, BoatRules } from './rules/boat';
 import { FIRST_TRAIN, FirstTrainRules } from './rules/firsttrain';
 import { RESCUE, RescueRules } from './rules/rescue';
+import { EDAVAPATHI, EdavapathiRules, MAX_POINTS } from './rules/edavapathi';
+import { NO_POWER, NoPowerRules } from './rules/nopower';
 import { DIWALI, DiwaliRules } from './rules/diwali';
+import { paceGhost } from './rules/paceTrain';
+import { RACE, RaceRules, bendsOf, raceClock } from './rules/race';
 import { TEA, TeaRules } from './rules/tea';
-import { clock, type ChallengeGroup, type ChallengeId, type ChallengeInfo } from './types';
+import { CORRIDOR, CorridorRules, WORK } from './rules/corridor';
+import { clock, type ChallengeGroup, type ChallengeId, type ChallengeInfo, type Medal } from './types';
 
 export const GROUPS: Array<{ id: ChallengeGroup; name: string }> = [
   { id: 'easy', name: 'Easy' },
   { id: 'medium', name: 'Medium' },
   { id: 'hard', name: 'Hard' },
 ];
+
+const corridorMedal = (m: Medal): string => `${clock(CORRIDOR.medals[m].sec)}, box at ${CORRIDOR.medals[m].box}`;
 
 export const CHALLENGES: ChallengeInfo[] = [
   {
@@ -151,7 +158,74 @@ export const CHALLENGES: ChallengeInfo[] = [
     hard: ['No motors at all', 'Every touch of the brake costs you', 'The last climb decides it'],
     tale: 'The supply is gone and the fans stop. You are still moving. That is all you have.',
     stretch: ['MUTT', 'MGRD'],
-    medals: { bronze: '30 points', silver: '60 points', gold: '95 points' }, sources: [15],
+    medals: { bronze: `${NO_POWER.medals.bronze} points`, silver: `${NO_POWER.medals.silver} points`, gold: `${NO_POWER.medals.gold} points` }, sources: [15],
+    play: {
+      story: [
+        {
+          lines: ['The supply is gone. The fans stop.', 'Everyone looks up.'],
+          weather: 'night', trainS: 5702, sec: 13, aboard: true, cue: 'lights-out',
+          from: [5674.5, 0.45, 11.44], to: [5673.75, 0.22, 11.36], look: [5672.5, -0.75, 11.2], lookTo: [5672.75, -1.03, 11.24],
+        },
+        {
+          lines: ['You are still moving.', 'That is all you have.'],
+          weather: 'night', trainS: 5702, trainMs: 12, sec: 12, cab: true, cue: 'lights-out',
+          from: [5690, 10, 14], to: [5700, 7, 13], look: [5800, 0, 12],
+        },
+        {
+          lines: ['Every station here is at the top of a climb.', 'Reach the platform, and nobody has to walk.'],
+          weather: 'night', trainS: 5702, sec: 13,
+          from: [6560, 17, 13], to: [6610, 14, 16.5], look: [6800, 0, 13.5],
+        },
+      ],
+      briefing: {
+        goal: 'The supply dies three times between stations. Each time, roll to the next platform and stop at the board.',
+        rules: [
+          'No motors. You cannot speed up again, and every platform is at the top of a climb.',
+          'The brakes use stored air, and harder braking uses it faster. When it is gone they come on by themselves.',
+          `Within 3 m of the board is 30 points, within 10 m is 20. Never below ${NO_POWER.airGold} air is ${NO_POWER.airPoints} more. Over a limit by more than ${NO_POWER.slackKmh} km/h costs ${NO_POWER.overCost}.`,
+        ],
+        keys: [['S', 'Brake'], ['X', 'Let go of the brake'], ['E', 'Doors']],
+      },
+      setup: { from: 'MUTT', to: 'KLMT', north: false, weather: 'night', doorsOpen: false, alone: true },
+      createRules: ({ trip }) => new NoPowerRules(trip),
+      parts: ['the power cut after Muttom', 'the power cut after Town Hall', 'the power cut after Kaloor'],
+      scenes: {
+        part2: [
+          {
+            lines: ['Kalamassery Town.', 'The supply comes back. For a while.'],
+            weather: 'night', trainS: 6863.06, sec: 10,
+            from: [6872, 5.6, 15.1], to: [6852, 4.8, 14.9], look: [6862, 2.6, 14],
+          },
+          {
+            lines: ['Past Town Hall it goes again.', 'A 40 km/h turn, and the climb starts right behind it.'],
+            weather: 'night', trainS: 16361, sec: 13,
+            from: [16790, -15, 27], to: [16760, -13, 22], look: [16660, 0, 9.5],
+          },
+        ],
+        part3: [
+          {
+            lines: ['Once more, and sooner. Town Hall has no lights.', 'It is closed. You cannot stop there.'],
+            weather: 'night', trainS: 15555, sec: 13, cue: 'dark-station',
+            from: [15690, 17, 23], to: [15720, 14, 19.5], look: [15830, 0, 13.5],
+          },
+          {
+            lines: ['Through the dark, over the top, round the turn and up again.', 'You know the speed by now.'],
+            weather: 'night', trainS: 15555, trainMs: 8, sec: 12, cab: true, cue: 'dark-station',
+            from: [15540, 10, 14], to: [15550, 7, 13], look: [15650, 0, 12],
+          },
+        ],
+      },
+      outro: (r) => [
+        {
+          lines: [
+            'M. G. Road. The doors open.',
+            r.medal === 'gold' ? 'Nobody had to walk. Most of them never knew.' : 'People step out, look back at the dark train, and go home.',
+          ],
+          weather: 'night', trainS: 17048.58, sec: 14,
+          from: [17058, 5.6, 15.1], to: [17036, 4.8, 14.9], look: [17046, 2.6, 14],
+        },
+      ],
+    },
   },
   {
     id: 'edavapathi', name: 'Edavapathi', group: 'medium',
@@ -160,7 +234,48 @@ export const CHALLENGES: ChallengeInfo[] = [
     hard: ['The first drizzle is the slipperiest', 'Full brake makes the wheels slide', 'The stop board hides in the rain'],
     tale: 'First week of June. Everyone is looking up. The first drizzle turns the dust on the rail to paste.',
     stretch: ['EDAP', 'LSSE'],
-    medals: { bronze: '60% of the points', silver: '75%', gold: '90%' }, sources: [1, 2],
+    medals: { bronze: `${Math.ceil(EDAVAPATHI.medals.bronze * MAX_POINTS)} of ${MAX_POINTS} points`, silver: `${Math.ceil(EDAVAPATHI.medals.silver * MAX_POINTS)} points`, gold: `${Math.ceil(EDAVAPATHI.medals.gold * MAX_POINTS)} points` }, sources: [1, 2],
+    play: {
+      story: [
+        {
+          lines: ['Edappally. First week of June.', 'Everyone is looking up.'],
+          weather: 'day', trainS: 10866.87, sec: 13, sky: { rain: 0, sightM: null },
+          from: [10985, 13, 22], to: [10950, 10, 18], look: [10890, 0, 17], lookTo: [10890, -1, 29],
+        },
+        {
+          lines: ['The first drizzle is the worst.', 'It turns the dust on the rail to paste.'],
+          weather: 'day', trainS: 12330, trainMs: 9, sec: 13, cab: true, sky: { rain: 0.3, sightM: 500 },
+          from: [12330, 10, 14], to: [12340, 7, 13], look: [12440, 0, 12],
+        },
+        {
+          lines: ['Heavy rain washes the rail.', 'It also hides the platform.'],
+          weather: 'day-rain', trainS: 15672, trainMs: 9, sec: 13, sky: { rain: 1, sightM: 78 },
+          from: [15655, 11, 17.5], to: [15672, 8.5, 16], look: [15740, 0, 13],
+        },
+      ],
+      briefing: {
+        goal: 'Five stops, five kinds of rain. Stop at the board each time. The last stop counts five times as much as the first.',
+        rules: [
+          'The grip bar shows what the rail will hold. Ask for more, power or brake, and the wheels slide.',
+          'A sliding train brakes worse, not better. Ease the lever until the wheels hold.',
+          'You will not see the platform. Stay under the ATP speed on the dial: it knows the grip, and brings you in.',
+        ],
+        keys: [['W / S', 'Power and brake'], ['X', 'Lever to 0'], ['E', 'Doors']],
+      },
+      setup: { from: 'EDAP', to: 'LSSE', north: false, weather: 'day', doorsOpen: true },
+      createRules: () => new EdavapathiRules(),
+      outro: (r) => [
+        {
+          lines: [
+            'Town Hall. Everyone runs for the stairs.',
+            r.medal === 'gold' ? '“Was it raining?” asks the last one off.'
+              : r.medal ? 'It will rain until September. You will get better at this.' : 'It will rain again tomorrow.',
+          ],
+          weather: 'day-rain', trainS: 15844.03, sec: 11, sky: { rain: 0.8, sightM: 160 },
+          from: [15872, 5.8, 15.3], to: [15854, 5, 14.9], look: [15838, 2.6, 13.9],
+        },
+      ],
+    },
   },
   {
     id: 'firsttrain', name: 'First Train Out', group: 'medium',
@@ -235,10 +350,50 @@ export const CHALLENGES: ChallengeInfo[] = [
     id: 'corridor', name: 'Green Corridor', group: 'hard',
     line: 'Carry a heart 12 km without a stop.',
     place: 'Thrippunithura to Town Hall', minutes: '14 min', skill: 'Speed and care',
-    hard: ['Ten turns at 40 km/h', 'Five slippery slopes', 'A box that must not be shaken'],
+    hard: ['Eleven turns at 40 or 45 km/h', 'Five slippery slopes', 'A box that must not be shaken'],
     tale: 'What if the road were full, and the hospital 12 km away? Go fast. Keep the box still.',
     stretch: ['LSSE', 'TRPT'],
-    medals: { bronze: '16:30, box at 40', silver: '15:20, box at 60', gold: '14:20, box at 75' }, sources: [9, 10],
+    medals: { bronze: corridorMedal('bronze'), silver: corridorMedal('silver'), gold: corridorMedal('gold') }, sources: [9, 10],
+    play: {
+      story: [
+        {
+          lines: ['What if a heart had come this far by road?', 'Thrippunithura, after rain. The roads into town are full.'],
+          weather: 'day', on: 'return', trainS: 127.5, sec: 13, sky: { rain: 0, sightM: null },
+          from: [27694, -8, 17], to: [27712, -5.5, 15.5], look: [27765, -1.5, 14],
+        },
+        {
+          lines: ['Lisie Hospital is near Town Hall. Twelve kilometres.', 'Every signal is being cleared for you.'],
+          weather: 'day', on: 'return', trainS: 127.5, sec: 12, sky: { rain: 0, sightM: null }, cue: 'heart-box',
+          from: [27700, 0, 15], to: [27700, 0, 15], look: [27710, 0, 14],
+        },
+        {
+          lines: ['Go fast. Keep the box still.', 'You will want to do both.'],
+          weather: 'day', on: 'return', trainS: 4130, trainMs: 6, sec: 12, cab: true, sky: { rain: 0, sightM: null },
+          from: [23700, 0, 15], to: [23700, 0, 15], look: [23600, 0, 13],
+        },
+      ],
+      briefing: {
+        goal: `Twelve kilometres to Town Hall without a stop. Gold needs ${clock(CORRIDOR.medals.gold.sec)} with the box at ${CORRIDOR.medals.gold.box} or more.`,
+        rules: [
+          `Five slopes are wet, and only B1 and P1 hold there. The box loses ${CORRIDOR.slideCost} for each second of wheel slide, ${CORRIDOR.fullBrakeCost} for each B3 and ${CORRIDOR.joltCost} for each automatic or emergency braking.`,
+          `People stand near the edge at Vyttila, Kadavanthra and M. G. Road. Press H when you are told to, or it is ${CORRIDOR.platformKmh} km/h past the platform.`,
+          `After Maharaja\u2019s College people work beside the track: ${WORK.kmh} km/h. The strip shows everything on the next ${CORRIDOR.stripM / 1000} km.`,
+        ],
+        keys: [['W / S', 'Power and brake'], ['X', 'Lever to 0'], ['H', 'Horn'], ['E', 'Doors, at Town Hall']],
+      },
+      setup: { from: 'TRPT', to: 'LSSE', north: true, weather: 'day', doorsOpen: false, nonStop: true, empty: true, alone: true },
+      createRules: ({ trip }) => new CorridorRules(trip),
+      parts: ['Thrippunithura', 'Vyttila'],
+      outro: (r) => [
+        {
+          lines: r.medal
+            ? ['Town Hall. The crew is already running.', r.medal === 'gold' ? 'Lisie Hospital is just past the platform, with time to spare.' : 'Lisie Hospital is just past the platform.']
+            : ['Town Hall. A road ambulance is standing by.', 'The box goes on. You know this line better now.'],
+          weather: 'day', on: 'return', trainS: 12158.5, sec: 13, sky: { rain: 0, sightM: null },
+          from: [15700, -24, 30], to: [15740, -20, 26], look: [16090, 40, 16],
+        },
+      ],
+    },
   },
   {
     id: 'nightshift', name: 'Night Shift at Muttom', group: 'hard',
@@ -309,6 +464,40 @@ export const CHALLENGES: ChallengeInfo[] = [
       ],
     },
   },
+  {
+    id: 'race', name: 'Night Race', group: 'hard',
+    line: 'Race your own best run.',
+    place: 'Maharaja\u2019s College to Vyttila', minutes: '5 min', skill: 'Speed and wear',
+    hard: ['No speed protection, and stronger motors', 'Worn wheels sway, slide and lift', 'One stop for repairs, and you choose where'],
+    tale: 'The line is closed for the night. Two test trains, two tracks, five tight bends. The other train drives as you did on your best night.',
+    stretch: ['MACE', 'VYTL'],
+    medals: { bronze: raceClock(RACE.medals.bronze), silver: raceClock(RACE.medals.silver), gold: raceClock(RACE.medals.gold) }, sources: [16], friend: true,
+    play: {
+      story: [
+        {
+          lines: ['1.30 am. The last passengers are home.', 'Two test trains stand at Maharaja\u2019s College.'],
+          weather: 'night', trainS: 18220.93, sec: 13,
+          from: [18268, -15, 17.5], to: [18252, -9, 15.2], look: [18214, -1.8, 13.6],
+        },
+        {
+          lines: ['The speed protection is switched off.', 'The bends are not.'],
+          weather: 'night', trainS: 18220.93, sec: 12, cab: true,
+          from: [18225, 0, 15], to: [18225, 0, 15], look: [18300, 0, 13],
+        },
+      ],
+      briefing: {
+        goal: 'Be first past Vyttila. The first rival is a careful pace train; after that you race your own best run.',
+        rules: [
+          'Fast bends wear the wheels. Worn wheels pull less, brake less and sway at speed, even on the straight. If they lift off the rail, the train stops itself.',
+          'Brake before a bend, not in it: sliding wheels get flat spots and thump. Brakes that get hot fade.',
+          `Make one stop for repairs, at Ernakulam South (${RACE.repairSec.ERNS} s), Kadavanthra (${RACE.repairSec.KDVN} s) or Elamkulam (${RACE.repairSec.ELMK} s). The closer to the mark, the more is put right. No stop adds ${RACE.noStopSec} s.`,
+        ],
+        keys: [['W / S', 'Power and brake'], ['E', 'Doors open: repairs']],
+      },
+      setup: { from: 'MACE', to: 'VYTL', north: false, weather: 'night', doorsOpen: false, empty: true, alone: true, closed: true, unprotected: true },
+      createRules: ({ blue, stations, ghosts }) => new RaceRules(bendsOf(blue), ghosts.best ?? paceGhost(blue, stations), ghosts),
+    },
+  },
 ];
 
 /** Medals that can be won in all, each silver counting as two and each gold as three. */
@@ -344,4 +533,5 @@ export const SOURCES: Source[] = [
   { n: 13, title: 'Onmanorama, cracker hours, 23 October 2024', url: 'https://www.onmanorama.com/news/kerala/2024/10/23/kerala-diwali-firecrackers-restriction-green.html' },
   { n: 14, title: 'Onmanorama, Deepavali in Kerala', url: 'https://onmanorama.com/travel/essential-kerala/celebrating-deepavali-in-kerala.html' },
   { n: 15, title: 'Free Press Journal, Chennai Metro, 2 December 2025', url: 'https://www.freepressjournal.in/india/chennai-metro-train-halts-in-tunnel-on-blue-line-amid-rain-due-to-cyclone-ditwah-passengers-walk-to-reach-nearest-station-video' },
+  { n: 16, title: 'Onmanorama, the railway crossing at Ernakulam South, 22 July 2019', url: 'https://www.onmanorama.com/news/kerala/2019/07/22/kochi-metro-complete-trial-run-canteliver-bridge.html' },
 ];

@@ -10,6 +10,13 @@ export interface BogiePose {
   pitch: number;
 }
 
+/** A stretch with a limit of its own. */
+export interface SlowZone {
+  from: number;
+  to: number;
+  kmh: number;
+}
+
 /**
  * Track spacing is 3.7 m, widening to 4.0 m on tight curves (DPR Ch. 5). The change is eased
  * over ~120 m of track: a step here would knock trains on the far track sideways.
@@ -55,6 +62,16 @@ export class TrackSpline {
     this.trackCentres = trackCentreM
       ? new Float32Array(this.samples.length).fill(trackCentreM)
       : smoothTrackCentres(this.samples, this.stepM);
+  }
+
+  /** The same track, with lower limits over some stretches of it. */
+  withLimits(zones: readonly SlowZone[]): TrackSpline {
+    const samples = this.samples.map((p) => {
+      let limitKmh = p.limitKmh;
+      for (const z of zones) if (p.s >= z.from && p.s <= z.to) limitKmh = Math.min(limitKmh, z.kmh);
+      return limitKmh === p.limitKmh ? p : { ...p, limitKmh };
+    });
+    return Object.assign(Object.create(TrackSpline.prototype) as TrackSpline, this, { samples });
   }
 
   sampleAt(sInput: number): SplinePose {

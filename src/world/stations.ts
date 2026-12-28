@@ -525,6 +525,8 @@ export function buildStations(
     underground?: (code: string) => boolean;
     /** Platform lights of another line, borrowed while the train is on this one. */
     lamps?: THREE.PointLight[];
+    /** Stations whose platforms include a standing traveler with a suitcase. */
+    luggageStations?: ReadonlySet<string>;
   } = {}
 ): StationsSystem {
   const group = new THREE.Group();
@@ -747,6 +749,7 @@ export function buildStations(
         }
       };
       const along = (f: number) => from + (to - from) * f;
+      const planterS = [0.055, 0.29, 0.66, 0.955].map(along);
       for (const f of [0.1, 0.5, 0.9]) hang(no === 1 ? 'plat1' : 'plat2', 0.62, 1.12, along(f), 1.7, 3.55);
       // LED train describers with a navy hood above
       for (const f of [0.24, 0.76]) {
@@ -813,11 +816,20 @@ export function buildStations(
         const b = spot(side, along(f), W - 0.62, T);
         detail.box('stainless', 0.46, 0.04, 1.9, b.clone().multiply(at(0, 0.45, 0)));
         detail.box('stainless', 0.04, 0.42, 1.9, b.clone().multiply(at(side * 0.24, 0.72, 0, 0, 0, side * -0.12)));
-        for (const z of [-0.7, -0.23, 0.23, 0.7]) seats.push(b.clone().multiply(at(-side * 0.06, 0, z, 0, -side * (Math.PI / 2))));
+        for (const z of [-0.7, -0.23, 0.23, 0.7]) {
+          const seatS = along(f) + z;
+          const intersectsSupport = frames.some((s) => Math.abs(s - seatS) < 1.1);
+          const intersectsPlanter = planterS.some((s) => Math.abs(s - seatS) < 1.1);
+          const intersectsStairRail = Math.abs(stairS - seatS) < 4.2;
+          if (!intersectsSupport && !intersectsPlanter && !intersectsStairRail) {
+            seats.push(b.clone().multiply(at(-side * 0.06, 0, z, 0, -side * (Math.PI / 2))));
+          }
+        }
         for (const z of [-0.7, 0.7]) detail.box('black', 0.4, 0.44, 0.06, b.clone().multiply(at(0, 0.22, z)));
       }
-      for (const f of [0.055, 0.29, 0.66, 0.955]) {
-        const b = spot(side, along(f), W - 0.55, T, f * 40);
+      for (const s of planterS) {
+        const f = (s - from) / (to - from);
+        const b = spot(side, s, W - 0.55, T, f * 40);
         detail.add('stainless', planterGeo, b.clone().multiply(at(0, 0.31, 0)));
         detail.add('leaf', palmGeo, b.clone().multiply(at(0, 0.6, 0)));
       }
@@ -849,7 +861,7 @@ export function buildStations(
       detail.box('steel', 0.05, 1.3, 0.05, stop.clone().multiply(at(0, 0.92, 0)));
       detail.box('tactile', 0.62, 0.01, 0.3, spot(side, stopS, 0.32, T + 0.014));
 
-      people.addCrowd(detail, from, to, side, (i + 1) * 977 + side, seats, doors);
+      people.addCrowd(detail, from, to, side, (i + 1) * 977 + side, seats, doors, opts.luggageStations?.has(st.code));
     }
 
     if (under) {

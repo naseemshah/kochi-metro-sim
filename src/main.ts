@@ -53,6 +53,7 @@ import { TouchControls } from './ui/touchControls';
 import { PHONE, PhoneStage, viewPoint, viewSize } from './phone';
 import { buildNorthRoad, loadNorthData } from './world/northRoad';
 import { buildPeriyar } from './world/periyar';
+import { buildApproachPlanes, type ApproachPlanesSystem } from './world/approachPlanes';
 import { kaniyampuzha } from './world/kaniyampuzha';
 import { LaunchOverlay } from './ui/launchOverlay';
 import { SettingsDrawer } from './ui/settingsDrawer';
@@ -382,10 +383,14 @@ async function bootstrap(): Promise<void> {
   );
 
   let airWorld: AirportWorld | null = null;
+  let airPlanes: ApproachPlanesSystem | null = null;
   function airportWorld(): AirportWorld {
     if (!airWorld) {
       airWorld = buildAirportWorld(airLine, viaduct.materials, stations3d.lamps, northRoad);
       airWorld.setWeather(currentWeather);
+      airPlanes = buildApproachPlanes();
+      airPlanes.setWeather(currentWeather);
+      rig.scene.add(airPlanes.group);
       void airWorld.stations.loadPassengers().catch((err) => console.warn('Airport passengers skipped', err));
       rig.scene.add(airWorld.group);
     }
@@ -466,6 +471,7 @@ async function bootstrap(): Promise<void> {
     rescueScene?.setWeather(w);
     street.setWeather(w);
     periyar?.setWeather(w);
+    airPlanes?.setWeather(w);
     trainKit.setWeather(w);
     train3d.setWeather(w);
     scenery.setWeather(w);
@@ -2075,6 +2081,7 @@ async function bootstrap(): Promise<void> {
     railway?.update(worldS);
     landmarks.update(elapsedRenderSec, rig.camera.position);
     periyar?.update(elapsedRenderSec);
+    airPlanes?.update(elapsedRenderSec);
     street.update(worldS);
 
     if (director) {

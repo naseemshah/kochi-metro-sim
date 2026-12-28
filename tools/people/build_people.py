@@ -321,7 +321,8 @@ def srgb(x):
 
 
 def pack(out, public):
-    n, rows = 5, 4
+    n = 5
+    rows = (len(CAST) + n - 1) // n
     colour = np.zeros((rows * TILE, n * TILE, 4), "f4")
     normal = np.zeros((rows * TILE, n * TILE, 4), "f4")
     colour[..., 3] = normal[..., 3] = 1

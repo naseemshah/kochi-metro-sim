@@ -354,6 +354,27 @@ class Figure:
         strap = np.where((p[..., 2] > -0.11) & (y > 1.08), strap, 1.0)
         return smin(d, strap, 0.006)
 
+    def suitcase_shell(self, p, side=1):
+        centre = self.sway + side * 0.285
+        return box(p, V(centre, 0.295, 0.015), (0.135, 0.225, 0.09), 0.028)
+
+    def suitcase_hardware(self, p, side=1):
+        centre = self.sway + side * 0.285
+        rails = chain(
+            p,
+            [V(centre - side * 0.043, 0.505, 0.015), V(centre - side * 0.043, 0.85, 0.015),
+             V(centre + side * 0.043, 0.85, 0.015), V(centre + side * 0.043, 0.505, 0.015)],
+            [0.008, 0.008, 0.008, 0.008],
+            0.002,
+        )
+        grip = box(p, V(centre, 0.86, 0.015), (0.065, 0.021, 0.027), 0.011)
+        wheels = np.minimum(
+            sphere(p, V(centre - side * 0.108, 0.035, 0.11), 0.035),
+            sphere(p, V(centre + side * 0.108, 0.035, 0.11), 0.035),
+        )
+        side_handle = box(p, V(centre + side * 0.137, 0.29, 0.015), (0.012, 0.055, 0.028), 0.01)
+        return np.minimum.reduce([rails, grip, wheels, side_handle])
+
     def sling(self, p, side=1, colour=None):
         """Bag at the hip with its strap over the opposite shoulder."""
         y = p[..., 1]

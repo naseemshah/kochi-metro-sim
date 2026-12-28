@@ -573,6 +573,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     ends: { up: stops[stops.length - 1], down: line.out.stations[0] },
     lamps,
     underground: line.isUnderground,
+    luggageStations: new Set(['ARLY', 'AIRP']),
   });
   group.add(stations.group);
   // With Aluva, whose platform had no signal towards the north

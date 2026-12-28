@@ -43,6 +43,8 @@ export class MapModal {
   private dragCenterX = 0;
   private dragCenterZ = 0;
   private hoveredStation: StationData | null = null;
+  private airOsm: { roads: Array<[number, number, number, number[]]>; waters: Array<[number, number[]]>; canals: Array<[number, number, number[]]>; greens: Array<[number, number, number[]]> } | null = null;
+  private airOsmLoaded = false;
 
   constructor(
     container: HTMLElement,
@@ -51,7 +53,8 @@ export class MapModal {
     osm: OsmCorridorData | null,
     /** The pink line and its stations, drawn for reference. */
     private readonly pink: { path: readonly MapPoint[]; stations: ReadonlyArray<MapPoint & { name: string }> },
-    cb: MapModalCallbacks
+    cb: MapModalCallbacks,
+    private readonly air?: { path: readonly MapPoint[]; stations: ReadonlyArray<MapPoint & { name: string }>; dataUrl?: string }
   ) {
     this.spline = spline;
     this.stations = stations;
@@ -112,7 +115,7 @@ export class MapModal {
       </div>
 
       <div class="h-6 bg-slate-950/90 border-t border-white/10 flex items-center justify-center text-[10px] text-white/55 px-3">
-        © OpenStreetMap contributors (ODbL) · 25 stations · 27.92 km Phase I Blue Line · Pink Line (dashed): under construction, unofficial
+        © OpenStreetMap contributors (ODbL) · Blue Line · Pink Line (dashed): under construction · Airport link (amber dashed): proposal, unofficial
       </div>
     `;
   }
@@ -122,7 +125,7 @@ export class MapModal {
     let maxX = -1e9;
     let minZ = 1e9;
     let maxZ = -1e9;
-    for (const s of this.stations) {
+    for (const s of [...this.stations, ...(this.pink?.stations ?? []), ...(this.air?.stations ?? [])]) {
       if (s.x < minX) minX = s.x;
       if (s.x > maxX) maxX = s.x;
       if (s.z < minZ) minZ = s.z;
@@ -346,6 +349,66 @@ export class MapModal {
       }
     }
 
+    if (this.airOsm) {
+      if (this.layers.parks) {
+        ctx.fillStyle = 'rgba(34, 110, 62, 0.42)';
+        for (const [, kind, flat] of this.airOsm.greens) {
+          if (kind === 4 || flat.length < 6) continue;
+          ctx.beginPath();
+          for (let i = 0; i < flat.length; i += 2) {
+            const [sx, sy] = this.worldToScreen(flat[i], flat[i + 1]);
+            if (i === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      if (this.layers.water) {
+        ctx.fillStyle = 'rgba(14, 116, 144, 0.65)';
+        for (const [, flat] of this.airOsm.waters) {
+          if (flat.length < 6) continue;
+          ctx.beginPath();
+          for (let i = 0; i < flat.length; i += 2) {
+            const [sx, sy] = this.worldToScreen(flat[i], flat[i + 1]);
+            if (i === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.strokeStyle = 'rgba(14, 116, 144, 0.75)';
+        ctx.lineCap = 'round';
+        for (const [, width, flat] of this.airOsm.canals) {
+          if (flat.length < 4) continue;
+          ctx.lineWidth = Math.max(1, width * this.pxPerM);
+          ctx.beginPath();
+          for (let i = 0; i < flat.length; i += 2) {
+            const [sx, sy] = this.worldToScreen(flat[i], flat[i + 1]);
+            if (i === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          ctx.stroke();
+        }
+      }
+      if (this.layers.roads) {
+        ctx.lineCap = 'round';
+        for (const [, , cls, flat] of this.airOsm.roads) {
+          if (flat.length < 4) continue;
+          if (!cls && this.pxPerM < 0.05) continue;
+          ctx.strokeStyle = cls ? 'rgba(148, 163, 184, 0.34)' : 'rgba(100, 116, 139, 0.16)';
+          ctx.lineWidth = cls ? Math.max(1.2, 10 * this.pxPerM) : 0.9;
+          ctx.beginPath();
+          for (let i = 0; i < flat.length; i += 2) {
+            const [sx, sy] = this.worldToScreen(flat[i], flat[i + 1]);
+            if (i === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          ctx.stroke();
+        }
+      }
+    }
+
     // Pink Line, under construction
     ctx.strokeStyle = '#f472b6';
     ctx.lineWidth = 3.5;
@@ -376,6 +439,37 @@ export class MapModal {
         ctx.fillText(st.name, sx + 9, sy);
       }
     });
+
+    // Proposed Airport extension (Phase 3 concept, Aluva → Airport)
+    if (this.air && this.air.path.length > 1) {
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 3.5;
+      ctx.lineJoin = 'round';
+      ctx.setLineDash([8, 5]);
+      ctx.beginPath();
+      this.air.path.forEach((p, i) => {
+        const [sx, sy] = this.worldToScreen(p.x, p.z);
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+      this.air.stations.forEach((st, i) => {
+        const [sx, sy] = this.worldToScreen(st.x, st.z);
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = '#fcd34d';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (this.pxPerM >= 0.06 || i === this.air!.stations.length - 1 || st.name === 'Kariyad') {
+          ctx.font = '600 10.5px Inter, sans-serif';
+          ctx.fillStyle = 'rgba(253, 230, 138, 0.95)';
+          ctx.fillText(st.name, sx + 9, sy);
+        }
+      });
+    }
 
     // Blue Line track alignment (optionally color-coded by DPR curve speed limit!)
     const step = 4;
@@ -445,6 +539,18 @@ export class MapModal {
     this.train = train;
     this.isOpen = true;
     this.root.classList.remove('hidden');
+    if (this.air?.dataUrl && !this.airOsmLoaded) {
+      this.airOsmLoaded = true;
+      void fetch(this.air.dataUrl)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d) {
+            this.airOsm = d;
+            this.render();
+          }
+        })
+        .catch(() => {});
+    }
     requestAnimationFrame(() => {
       this.resetBounds();
       this.render();

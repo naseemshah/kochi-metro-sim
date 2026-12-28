@@ -44,7 +44,7 @@ interface PersonInfo {
 interface Placement {
   matrix: THREE.Matrix4;
   s: number;
-  who: 'guard' | 'stand' | 'sit';
+  who: 'guard' | 'stand' | 'sit' | 'luggage';
   pick: number;
   tint: number;
 }
@@ -82,7 +82,16 @@ export interface FaceKit {
 export interface PassengerSystem {
   shadowMaterial: THREE.MeshBasicMaterial;
   /** Crowd and guard for one platform. `seats` are where a seated person's hips go. */
-  addCrowd: (b: GeoBatch, from: number, to: number, side: 1 | -1, seed: number, seats: THREE.Matrix4[], doors: number[]) => void;
+  addCrowd: (
+    b: GeoBatch,
+    from: number,
+    to: number,
+    side: 1 | -1,
+    seed: number,
+    seats: THREE.Matrix4[],
+    doors: number[],
+    luggage?: boolean
+  ) => void;
   /** Loads the people; the platforms are usable, just empty, until it finishes. */
   load: () => Promise<void>;
   /** One mesh of low-detail people for the inside of a coach; null until loaded. */
@@ -263,7 +272,16 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
   const lateral = (side: 1 | -1, s: number, d: number) =>
     side === 1 ? platformEdgeAt(spline, s) + d : -spline.getTrackCentreAt(s) - platformEdgeAt(spline, s) - d;
 
-  function addCrowd(b: GeoBatch, from: number, to: number, side: 1 | -1, seed: number, seats: THREE.Matrix4[], doors: number[]): void {
+  function addCrowd(
+    b: GeoBatch,
+    from: number,
+    to: number,
+    side: 1 | -1,
+    seed: number,
+    seats: THREE.Matrix4[],
+    doors: number[],
+    luggage = false
+  ): void {
     const r = seededRandom(seed);
     const taken: { s: number; d: number }[] = [];
     const add = (who: Placement['who'], m: THREE.Matrix4, s: number) =>
@@ -301,6 +319,18 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       } else {
         // Most watch the track; some look up the line for the train
         stand('stand', s, d, toTrack + (r() - 0.5) * (r() < 0.3 ? 2.4 : 0.9));
+      }
+    }
+    if (luggage) {
+      const luggagePeople = 4;
+      for (let i = 0; i < luggagePeople; i++) {
+        for (let attempt = 0; attempt < 24; attempt++) {
+          const s = berthFrom + ((i + r()) / luggagePeople) * Math.max(0, berthTo - berthFrom);
+          const d = 2.1 + r() * 0.25;
+          if (!free(s, d) || taken.some((t) => Math.hypot(t.s - s, t.d - d) < 1.15)) continue;
+          stand('luggage', s, d, toTrack + (r() - 0.5) * 0.6);
+          break;
+        }
       }
     }
     for (const seat of seats) if (r() < 0.42) add('sit', seat, (from + to) / 2);
@@ -385,7 +415,9 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
     batch.frustumCulled = false;
     geoIds = geos.map((g) => [batch!.addGeometry(g[0]), batch!.addGeometry(g[1])]);
     const seated = posed.map(({ p }, k) => ({ p, g: geos[k][1], full: geos[k][0] })).filter(({ p }) => p.sit);
-    const upright = posed.map(({ p }, k) => ({ p, g: geos[k][1], full: geos[k][0] })).filter(({ p }) => !p.sit && p.name !== 'guard');
+    const upright = posed
+      .map(({ p }, k) => ({ p, g: geos[k][1], full: geos[k][0] }))
+      .filter(({ p }) => !p.sit && p.name !== 'guard' && !p.name.endsWith('_suitcase'));
     disposables.push(...geos.flat());
     const lit = (m: THREE.MeshStandardMaterial, glow = 0.16): THREE.MeshStandardMaterial => {
       m.onBeforeCompile = (sh) => {
@@ -487,8 +519,12 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
     const pools = {
       guard: of((p) => p.name === 'guard'),
       sit: of((p) => p.sit),
-      stand: of((p) => !p.sit && p.name !== 'guard'),
+      stand: of((p) => !p.sit && p.name !== 'guard' && !p.name.endsWith('_suitcase')),
+      luggage: of((p) => p.name.endsWith('_suitcase')),
     };
+    if (placements.some((pl) => pl.who === 'luggage') && pools.luggage.length === 0) {
+      throw new Error('Airport platform luggage passengers are configured, but suitcase figures are missing from people.json');
+    }
     let last = -1;
     personOf = placements.map((pl) => {
       const pool = pools[pl.who];

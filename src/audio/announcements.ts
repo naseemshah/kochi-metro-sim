@@ -64,6 +64,16 @@ const STATION_LANDMARKS: Record<string, { en: string; ml: string; hi: string }> 
     ml: 'എം ജി റോഡ് വാണിജ്യ മേഖല.',
     hi: 'मुख्य व्यावसायिक क्षेत्र।',
   },
+  ARLY: {
+    en: 'Alight for Nedumbassery Airport Railway Station.',
+    ml: 'നെടുമ്പാശ്ശേരി എയർപോർട്ട് റെയിൽവേ സ്റ്റേഷനിലേക്ക് ഇവിടെ ഇറങ്ങുക.',
+    hi: 'नेडुम्बाश्शेरी एयरपोर्ट रेलवे स्टेशन के लिए यहां उतरें।',
+  },
+  AIRP: {
+    en: 'Cochin International Airport. Terminals 1, 2 and 3.',
+    ml: 'കൊച്ചിൻ അന്താരാഷ്ട്ര വിമാനത്താവളം.',
+    hi: 'कोचीन अंतर्राष्ट्रीय हवाई अड्डा।',
+  },
 };
 
 /**

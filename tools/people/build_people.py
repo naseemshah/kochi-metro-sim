@@ -494,7 +494,8 @@ def save_sheet(fname, a, quality, public):
 
 
 def pack(out, public):
-    n, rows = 5, 4
+    n = 5
+    rows = (len(CAST) + n - 1) // n
     colour, normal = blank_sheets(n, rows)
     blob, index = bytearray(), {"people": []}
 

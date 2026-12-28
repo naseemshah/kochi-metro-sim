@@ -81,6 +81,24 @@ def flat(col, k=0.03):
     return lambda p, fig: np.clip(np.array(col, dtype=np.float32) * (1 + k * noise(p, 200, 2))[..., None], 0, 1)
 
 
+def suitcase_paint(base, side):
+    base = np.array(lin(base), dtype=np.float32)
+    detail = np.array(lin(0x77919a), dtype=np.float32)
+    seam = np.array(lin(0x182b35), dtype=np.float32)
+
+    def paint(p, fig):
+        c = np.broadcast_to(base, p.shape).copy()
+        centre = fig.sway + side * 0.285
+        x = np.abs(p[..., 0] - centre)
+        front = p[..., 2] > 0.015
+        ribs = front & (np.abs(x - 0.075) < 0.008)
+        c[ribs] = detail
+        c[front & (np.abs(p[..., 1] - 0.47) < 0.006)] = seam
+        return c
+
+    return paint
+
+
 def guard_shirt(p, fig):
     c = cloth(lin(0x86b4d8), 0.04)(p, fig)
     y, x, z = p[..., 1], p[..., 0] - fig.at_x(p[..., 1]), p[..., 2]
@@ -258,6 +276,24 @@ def make(name):
         return f, [G("saree", f.saree, SKIRT, saree_paint((.72, .70, .64), L(0x8a5a1e), (.48, .52, .46)), 1, True, 2100),
                    G("blouse", lambda p: f.shirt(p, "short", True, .010, .9, False), TOP, cloth(L(0x2c4a3a)), 0, True, 650),
                    G("tote", lambda p: f.tote(p, -1), ([-.36, .3, -.2], [-.08, .95, .26]), flat(L(0x8a6b45), .12), 0, False, 330, .004)] + feet(f, "sandal", ((.03, .016, .012),))
+    if name == "man_suitcase":
+        f = Figure(name, Head(moustache=.2, beard=.15, age=.25, skin=MID, seed=20), sway=.008, arms=("carry", "hang"),
+                   look=(-8, 3), feet={1: (.11, .01, 13), -1: (.10, -.01, 9)})
+        return f, [G("shirt", lambda p: f.shirt(p, "long", False, .014), TOP, cloth(L(0xd7d8d1), .04), 1, True, 1050),
+                   G("trousers", lambda p: f.trousers(p), LEGS, denim(L(0x26374a)), 0, True, 850),
+                   G("case_shell", lambda p: f.suitcase_shell(p, 1), ([.13, .04, -.09], [.44, .55, .12]),
+                     suitcase_paint(0x1d526c, 1), 0, False, 650, .003),
+                   G("case_hardware", lambda p: f.suitcase_hardware(p, 1), ([.12, -.005, -.02], [.44, .90, .16]),
+                     flat(L(0x343e43), .025), 0, False, 280, .0028)] + feet(f, "shoe", ((.06, .028, .014), (.02, .012, .008)))
+    if name == "woman_suitcase":
+        f = Figure(name, Head(True, hair="bun", age=.55, skin=DARK, bindi=(.28, .008, .015), seed=21), True,
+                   sway=-.008, arms=("hang", "carry"), look=(12, 3), feet={1: (.09, .01, 12), -1: (.10, -.01, 10)})
+        return f, [G("saree", f.saree, SKIRT, saree_paint((.72, .70, .64), L(0x784c35), (.52, .48, .34)), 1, True, 2100),
+                   G("blouse", lambda p: f.shirt(p, "short", True, .010, .9, False), TOP, cloth(L(0x35584a)), 0, True, 650),
+                   G("case_shell", lambda p: f.suitcase_shell(p, -1), ([-.44, .04, -.09], [-.13, .55, .12]),
+                     suitcase_paint(0x71404f, -1), 0, False, 650, .003),
+                   G("case_hardware", lambda p: f.suitcase_hardware(p, -1), ([-.44, -.005, -.02], [-.12, .90, .16]),
+                     flat(L(0x343e43), .025), 0, False, 280, .0028)] + feet(f, "sandal", ((.05, .025, .014),))
     if name == "woman_kurta":
         f = Figure(name, Head(True, hair="braid", age=.15, skin=FAIR, seed=9), True, sway=.02, arms=("hang", "phone"), look=(-8, 24),
                    feet={1: (.12, .04, 18), -1: (.08, -.01, 8)})
@@ -324,4 +360,4 @@ def make(name):
 
 CAST = ["guard", "man_phone", "man_backpack", "man_mundu", "man_office", "man_checks", "man_tee", "woman_saree", "woman_saree_bag", "woman_kurta",
         "woman_jeans", "woman_churidar", "walk_man", "walk_student", "walk_kurta", "walk_jeans",
-        "sit_man", "sit_phone", "sit_woman"]
+        "sit_man", "sit_phone", "sit_woman", "man_suitcase", "woman_suitcase"]

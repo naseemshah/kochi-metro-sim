@@ -243,6 +243,13 @@ export async function loadGeoLayers(): Promise<LoadedGeoLayers | null> {
 
       const posAttr = geo.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < posAttr.count; i++) {
+        const px = i % (segX + 1);
+        const pz = Math.floor(i / (segX + 1));
+        if (px === 0 || px === segX || pz === 0 || pz === segZ) {
+          // Tuck the outer DEM rim cleanly under the fallback ground plane so distant hills never float
+          posAttr.setY(i, -2.5);
+          continue;
+        }
         const vx = posAttr.getX(i);
         const vz = posAttr.getZ(i);
         let minD2 = 1e18;

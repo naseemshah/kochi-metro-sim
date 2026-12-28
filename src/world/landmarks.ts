@@ -25,6 +25,7 @@ export interface LandmarkSystem {
   jetty: JettySystem;
   exclusionZones: Array<{ x: number; z: number; r: number }>;
   setWeather: (mode: WeatherMode) => void;
+  setAluvaOpen: (open: boolean) => void;
   update: (elapsedSec: number, eye: THREE.Vector3) => void;
   addDiners: JlnRound['addDiners'];
   dispose: () => void;
@@ -889,8 +890,13 @@ export function buildCorridorLandmarks(
     return { o, x: c.x, z: c.z, d: 800 + size.y * 14 + Math.max(size.x, size.z) / 2 };
   });
 
+  let aluvaOpen = false;
+  const aluvaDeadEnd = aluva.groups.find((o) => o.name === 'aluva-dead-end') ?? aluva.groups[0];
+
   function update(elapsedSec: number, eye: THREE.Vector3): void {
-    for (const r of reach) r.o.visible = Math.hypot(eye.x - r.x, eye.z - r.z) < r.d;
+    for (const r of reach) {
+      r.o.visible = !(aluvaOpen && r.o === aluvaDeadEnd) && Math.hypot(eye.x - r.x, eye.z - r.z) < r.d;
+    }
     jlnRound.update(eye);
     blue.update(elapsedSec);
     flyover.update(elapsedSec, eye);
@@ -913,5 +919,17 @@ export function buildCorridorLandmarks(
     textures.forEach((t) => t.dispose());
   }
 
-  return { group, jetty, exclusionZones, setWeather, update, addDiners: jlnRound.addDiners, dispose };
+  return {
+    group,
+    jetty,
+    exclusionZones,
+    setWeather,
+    setAluvaOpen: (open) => {
+      aluvaOpen = open;
+      if (aluvaDeadEnd) aluvaDeadEnd.visible = !open;
+    },
+    update,
+    addDiners: jlnRound.addDiners,
+    dispose,
+  };
 }

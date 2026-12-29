@@ -300,7 +300,7 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
     // Figures face +Z of the frame, which points back along the line; turn them to the track
     const toTrack = side === 1 ? -Math.PI / 2 : Math.PI / 2;
     // The guard watches the train in from just behind the yellow line, at the head end
-    stand('guard', side === 1 ? to - 3.2 : from + 3.2, STAND_BACK_M, side === 1 ? -0.35 : Math.PI + 0.35);
+    stand('guard', side === 1 ? from + 3.2 : to - 3.2, STAND_BACK_M, side === 1 ? Math.PI + 0.35 : 0.35);
 
     /** Not in front of a door, where people get off and those boarding with the train queue. */
     const clear = (s: number, d: number) =>
@@ -690,7 +690,7 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       }
     }
     if (doorProgress > 0.85) openFor += dt;
-    const back = berth.side === 1 ? -1 : 1;
+    const back = berth.side;
     for (const a of walkers) {
       const doorS = berth.frontS + back * a.door;
       const path = walkPath({ ...a, drift: a.drift * -back }, doorS);

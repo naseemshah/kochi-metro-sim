@@ -856,7 +856,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     };
   };
   const muttomS = route.stations[1].s;
-  const setStarter = makeSignal(muttomS + NOSE_TO_PLATFORM_END_M + SIGNAL_PAST_PLATFORM_M, -1.85, 'MT2', 0.2);
+  const setStarter = makeSignal(muttomS + NOSE_TO_PLATFORM_END_M + SIGNAL_PAST_PLATFORM_M, 1.85, 'MT2', 0.2);
   // The ramp foot signal stands on the ground outside the ramp wall
   const wash = buildTrainWash(spline, route.washS, steelMat, washPanelMat);
   spurGroup.add(wash.group);

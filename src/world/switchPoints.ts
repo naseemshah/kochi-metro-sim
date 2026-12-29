@@ -14,13 +14,13 @@ const THROW_M = 0.28;
 
 export interface SwitchPoints {
   group: THREE.Group;
-  /** 0 is the through route, 1 the route that leaves to the right. */
+  /** 0 is the through route, 1 the one that leaves it. */
   set: (position: number) => void;
   dispose: () => void;
 }
 
-/** Both paths start at the tips and look the way a train meets the points; the second one leaves to the right. */
-export function buildSwitchPoints(through: PathLike, leaving: PathLike, mats: TrackMaterials): SwitchPoints {
+/** Both paths start at the tips and look the way a train meets the points; `hand` is the side the second one leaves to, 1 for the right. */
+export function buildSwitchPoints(through: PathLike, leaving: PathLike, mats: TrackMaterials, hand: 1 | -1 = 1): SwitchPoints {
   const steps = Array.from({ length: BLADE_M / 2 + 1 }, (_, i) => i * 2);
   const travel = (d: number): number => THROW_M * (1 - d / BLADE_M);
   // A hair above the fixed rails, which the blades touch at the tips
@@ -32,12 +32,13 @@ export function buildSwitchPoints(through: PathLike, leaving: PathLike, mats: Tr
       b.ribbon('railWeb', path, steps, lift(railWeb(r)), { closed: true, caps: true, offset: shift });
       b.ribbon('railHead', path, steps, lift(railTop(r)), { offset: shift });
     };
-    // The leaving route's left blade closes on the left rail, or the through route's right blade on the right one
-    const left = (d: number): number => travel(d) * (1 - position);
-    const right = (d: number): number => -travel(d) * position;
-    blade(leaving, -HALF_GAUGE, left);
-    blade(through, HALF_GAUGE, right);
-    for (const d of [0.7, 4.2, 8.4]) b.box('galv', 2 * HALF_GAUGE - THROW_M, 0.05, 0.09, frameAt(through, d, left(d) - travel(d) / 2, -0.05));
+    // Leaving to the right, that route's left blade closes on the left rail, or the through route's right
+    // blade on the right one; to the left it is the other way about
+    const far = (d: number): number => hand * travel(d) * (1 - position);
+    const near = (d: number): number => -hand * travel(d) * position;
+    blade(leaving, -hand * HALF_GAUGE, far);
+    blade(through, hand * HALF_GAUGE, near);
+    for (const d of [0.7, 4.2, 8.4]) b.box('galv', 2 * HALF_GAUGE - THROW_M, 0.05, 0.09, frameAt(through, d, far(d) - (hand * travel(d)) / 2, -0.05));
     return new Map(b.geometries(true));
   };
 
@@ -60,8 +61,8 @@ export function buildSwitchPoints(through: PathLike, leaving: PathLike, mats: Tr
   for (let d = 0.4; d < BLADE_M * 0.75; d += 1.2) {
     for (const r of [-HALF_GAUGE, HALF_GAUGE]) fixed.box('galv', 0.75, 0.02, 0.22, frameAt(through, d, r - Math.sign(r) * 0.1, -0.112));
   }
-  fixed.box('galv', 0.5, 0.3, 1.5, frameAt(through, 0.9, HALF_GAUGE + 0.75, -0.22));
-  fixed.box('galv', 0.7, 0.06, 0.08, frameAt(through, 0.7, HALF_GAUGE + 0.3, -0.06));
+  fixed.box('galv', 0.5, 0.3, 1.5, frameAt(through, 0.9, hand * (HALF_GAUGE + 0.75), -0.22));
+  fixed.box('galv', 0.7, 0.06, 0.08, frameAt(through, 0.7, hand * (HALF_GAUGE + 0.3), -0.06));
   const bed = fixed.build(mats as unknown as Record<string, THREE.Material>, ['galv']);
   bed.traverse((o) => ((o as THREE.Mesh).receiveShadow = true));
   group.add(bed);

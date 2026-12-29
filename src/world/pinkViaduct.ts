@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Viaduct of the pink line: each track lies in its own concrete U-girder, two side by side on single
-// round piers about every 25 m. Near JLN Stadium the two part company: one leaves the Blue Line on its
-// outer side and stays low, the other climbs over both Blue Line tracks on portal frames.
+// round piers about every 25 m. Near JLN Stadium the two part company: one joins the Blue Line on its
+// outer side and stays low, the other leaves it and climbs over both Blue Line tracks on portal frames.
 import * as THREE from 'three';
 import {
   INFOPARK_CROSSOVER,
@@ -65,7 +65,7 @@ const BLUE_WALL_M = 4.62;
 const BLUE_SLAB_M = 4.35;
 /** Columns beside the Blue Line stand past the edge of the road below it. */
 const ROAD_EDGE_M = 13.5;
-/** The far leg of the frame over it stands closer in, between the footpath and the track to Infopark. */
+/** The far leg of the frame over it stands closer in, between the footpath and the low track. */
 const FRAME_LEG_M = -12.3;
 const CHUNK_M = 250;
 const NEAR_M = 480;
@@ -90,17 +90,18 @@ const halfTrough = (inner: number, side: 1 | -1): Profile => {
   return side === 1 ? p : p.map(([r, u]) => [-r, u] as [number, number]).reverse();
 };
 
-/** Piers of the track from Infopark while it is on its own. */
-export const PINK_BACK_PIERS = [184, 208, 232, 256, 280, 304, 328, 352, 376, 400, 422, 444, 490, 512, 531, 551, 575];
+/** Piers of the track over the flyover while it is on its own. */
+export const PINK_OVER_PIERS = [184, 208, 232, 256, 280, 304, 328, 352, 376, 400, 422, 444, 490, 512, 531, 551, 575];
 
 /**
  * How a pink track that is `lat` metres from the middle of the Blue Line's deck is carried: its columns
  * and the ends of their beam, measured the same way. The road below keeps all its lanes, so columns stand
- * past its kerbs only; the median belongs to the Blue Line's own piers. `out` is the track to Infopark.
+ * past its kerbs only; the median belongs to the Blue Line's own piers. `low` is the track that stays
+ * beside the Blue Line, for trains to JLN Stadium.
  */
-export function columnsBesideBlue(lat: number, out: boolean): { columns: number[]; from: number; to: number } {
+export function columnsBesideBlue(lat: number, low: boolean): { columns: number[]; from: number; to: number } {
   // A frame over the road where the Blue Line passes underneath
-  if (!out && Math.abs(lat) <= 5.4) return { columns: [ROAD_EDGE_M, FRAME_LEG_M], from: FRAME_LEG_M - 1.1, to: ROAD_EDGE_M + 1.1 };
+  if (!low && Math.abs(lat) <= 5.4) return { columns: [ROAD_EDGE_M, FRAME_LEG_M], from: FRAME_LEG_M - 1.1, to: ROAD_EDGE_M + 1.1 };
   // Else one column, its crosshead reaching back under the girder
   const [near, far] = [Math.abs(lat) - 2.6, ROAD_EDGE_M + 1.2];
   return lat > 0 ? { columns: [ROAD_EDGE_M], from: near, to: far } : { columns: [-ROAD_EDGE_M], from: -far, to: -near };
@@ -109,19 +110,19 @@ export function columnsBesideBlue(lat: number, out: boolean): { columns: number[
 export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: StationData[], mats: TrackMaterials): PinkViaduct {
   const group = new THREE.Group();
   group.name = 'pink-viaduct';
-  const { out, back } = pink;
-  const toeC = out.cAt(out.sAt(0)) + (out.blueS(out.sAt(0)) - pink.toeS);
+  const { axis, out: over } = pink;
+  const toeC = axis.cAt(axis.sAt(0)) + (axis.blueS(axis.sAt(0)) - pink.toeS);
 
-  // Both tracks are followed by chainage, looking towards Infopark
-  const O: PathLike = { sampleAt: (c) => out.spline.sampleAt(out.sAt(c)) };
+  // Both tracks are followed by chainage, looking towards Infopark: the low one that trains to JLN Stadium
+  // take, and the one over the flyover for trains to Infopark
+  const O: PathLike = { sampleAt: (c) => axis.spline.sampleAt(axis.sAt(c)) };
   const B: PathLike = {
     sampleAt: (c) => {
       if (c >= PINK_PAIRED_C) {
-        const p = out.spline.sampleAt(out.sAt(c));
+        const p = axis.spline.sampleAt(axis.sAt(c));
         return { ...p, x: p.x - p.rx * PINK_TRACK_CENTRE_M, z: p.z - p.rz * PINK_TRACK_CENTRE_M };
       }
-      const p = back.spline.sampleAt(back.sAt(c));
-      return { ...p, rx: -p.rx, rz: -p.rz };
+      return over.spline.sampleAt(over.sAt(c));
     },
   };
   const M: PathLike = {
@@ -184,15 +185,15 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
 
   const near0 = (c: number, z: { from: number; to: number }): boolean => c > z.from && c < z.to;
   const zones = stations.map((st) => {
-    const z = platformZone(st, out.spline);
-    return { from: out.cAt(z.from), to: out.cAt(z.to) };
+    const z = platformZone(st, axis.spline);
+    return { from: axis.cAt(z.from), to: axis.cAt(z.to) };
   });
 
   const steps = (from: number, to: number, max: number): number[] => {
     const cs = [from];
     let c = from;
     while (c < to - 0.01) {
-      const r = out.spline.sampleAt(out.sAt(c)).radius;
+      const r = axis.spline.sampleAt(axis.sAt(c)).radius;
       c = Math.min(to, c + (c < PINK_PAIRED_C ? Math.min(max, 5) : Math.min(max, r < 260 ? 4 : r < 900 ? 6 : max)));
       cs.push(c);
     }
@@ -302,8 +303,8 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
   };
   for (let c = 172; c < 600; c += 24) single(O, c);
   // A long span over the Blue Line: from 446 to 488 a frame would have no room for its leg between the road
-  // and the track to Infopark
-  for (const c of PINK_BACK_PIERS) single(B, c);
+  // and the low track
+  for (const c of PINK_OVER_PIERS) single(B, c);
   for (let c = 606; c < PINK_END_C - 4; c += PIER_M) {
     if (zones.some((z) => near0(c, z))) continue;
     const at0 = O.sampleAt(c);
@@ -336,7 +337,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     far: THREE.Group;
     near: THREE.Group | null;
   }
-  const crossRails: PathLike = { sampleAt: (c) => pink.turn.spline.sampleAt(out.sAt(c)) };
+  const crossRails: PathLike = { sampleAt: (c) => pink.turn.spline.sampleAt(pink.turn.sAt(c)) };
   const juncMergeEndC = Math.ceil(toeC + 75);
   const blueRefIndex = new TrackProximityIndex(10);
   const blueMainPath: PathLike = { sampleAt: (s) => blue.sampleAt(s) };
@@ -372,16 +373,16 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
         const jTo = Math.min(to, juncMergeEndC);
         const jN = Math.max(1, Math.ceil(jTo - c0));
         const jSteps = Array.from({ length: jN + 1 }, (_, i) => c0 + ((jTo - c0) * i) / jN);
-        const skipZones = side === 1 ? [{ r: -HALF_GAUGE, from: toeC, to: toeC + BLADE_M }] : [];
+        const skipZones = side === -1 ? [{ r: HALF_GAUGE, from: toeC, to: toeC + BLADE_M }] : [];
         emitMergedMetroTrack(b, path, jSteps, blueRefIndex, { skipZones });
-        // Slide plates under the JLN-bound merge switch (B)
-        if (side === -1 && c0 <= toeC + 18 && jTo >= toeC) {
+        // Slide plates under the JLN-bound merge switch (O)
+        if (side === 1 && c0 <= toeC + 18 && jTo >= toeC) {
           for (let d = 0.4; d < BLADE_M * 0.75; d += 1.2) {
             const c = toeC + d;
             if (c < c0 || c > jTo) continue;
             const s = pink.toeS - d;
             for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
-              b.box('galv', 0.75, 0.02, 0.22, frameAt(blueMainPath, s, r - Math.sign(r) * 0.1, -0.112));
+              b.box('galv', 0.75, 0.02, 0.22, frameAt(blueOppPath, s, r - Math.sign(r) * 0.1, -0.112));
             }
           }
         }
@@ -486,7 +487,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     clips.instanceMatrix.needsUpdate = brackets.instanceMatrix.needsUpdate = true;
   }
 
-  const signs = buildLineSigns(out.spline, stations, mats.galv, { boardLateralM: 4.68, boardsFrom: out.sAt(PINK_PAIRED_C), turnback: true });
+  const signs = buildLineSigns(axis.spline, stations, mats.galv, { boardLateralM: 4.68, boardsFrom: axis.sAt(PINK_PAIRED_C), turnback: true });
   group.add(signs.group);
 
   function update(c0: number, budget = 1): void {
@@ -511,7 +512,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
   // --- The Blue Line's edge walls ---------------------------------------------------------------------
   const cutRange: [number, number] = [pink.toeS - 130, pink.toeS + 20];
   const cutLines: Line[] = [O, B].map((path, i) => ({
-    name: i ? 'pink-back' : 'pink-out',
+    name: i ? 'pink-over' : 'pink-low',
     lengthM: 130,
     at: (d) => {
       const p = path.sampleAt(toeC + d);
@@ -525,12 +526,12 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
       sampleAt: (d) => {
         const s = pink.toeS - d;
         const p = blue.sampleAt(s);
-        const off = -blue.getTrackCentreAt(s);
-        return { ...p, x: p.x + p.rx * off, z: p.z + p.rz * off, rx: -p.rx, rz: -p.rz };
+        return { ...p, rx: -p.rx, rz: -p.rz };
       },
     },
-    { sampleAt: (d) => O.sampleAt(toeC + d) },
-    mats
+    { sampleAt: (d) => B.sampleAt(toeC + d) },
+    mats,
+    -1
   );
   group.add(points.group);
 

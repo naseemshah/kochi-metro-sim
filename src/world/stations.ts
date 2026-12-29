@@ -415,8 +415,9 @@ function makeSignSheet(st: StationData, ends: { up: StationData; down: StationDa
       for (let k = 0; k < 130; k += 4) ctx.fillRect(0, y + k, 640, 1.3);
       ctx.textAlign = 'center';
     };
-    led(200, ends.up, '2');
-    led(330, ends.down, '5');
+    // Trains keep left, so those on the right-hand track, at platform 1, are bound for the start of the line
+    led(200, ends.down, '2');
+    led(330, ends.up, '5');
 
     // Navy name board on posts
     ctx.fillStyle = NAVY;
@@ -699,8 +700,8 @@ export function buildStations(
     for (const side of [1, -1] as const) {
       // Floor, flamed edge with a shadow gap underneath, yellow line
       const no = side === 1 ? 1 : 2;
-      const stopS = noseStopS(st, side === -1);
-      const doors = DOOR_OFFSETS_M.map((o) => stopS - side * o);
+      const stopS = noseStopS(st, side === 1);
+      const doors = DOOR_OFFSETS_M.map((o) => stopS + side * o);
       const ways = access[side];
       const wells = [ways.lift, ...ways.flights.map((f) => f.taken)];
       const openings = under ? [] : wells;
@@ -819,9 +820,8 @@ export function buildStations(
         detail.box('navy', 2.3, 0.4, 0.12, hood);
         for (const z of [1, -1]) detail.add('sign', quads.hood, hood.clone().multiply(at(0, 0, z * 0.072, 0, z === 1 ? 0 : Math.PI)));
       }
-      const head = side === 1 ? to : from;
-      const inward = side === 1 ? -1 : 1;
-      hang('clock', 0.8, 0.28, head + inward * 4, 1.5, 3.3);
+      const head = side === 1 ? from : to;
+      hang('clock', 0.8, 0.28, head + side * 4, 1.5, 3.3);
 
       // Navy name boards on black posts, turned to the train
       for (const f of [0.17, 0.4, 0.62, 0.85]) {
@@ -932,7 +932,7 @@ export function buildStations(
         hang(no === 1 ? 'flag1' : 'flag2', 0.24, 0.44, s + dir * 0.6, 1.55, 3.05);
       }
       // Stop board at the berthing point of trains on this track, hung clear of the coaches
-      const stop = spot(side, stopS, 0.34, 2.95, side === 1 ? 0 : Math.PI);
+      const stop = spot(side, stopS, 0.34, 2.95, side === 1 ? Math.PI : 0);
       detail.box('black', 0.54, 0.63, 0.05, stop);
       detail.add('sign', quads.stop, stop.clone().multiply(at(0, 0, 0.036)));
       detail.box('steel', 0.05, 1.3, 0.05, stop.clone().multiply(at(0, 0.92, 0)));
@@ -1176,7 +1176,7 @@ export function buildStations(
       if (ahead > -130 && ahead < 450) {
         // People head for the doors where the train really stopped, not where it should have
         const stopped = doorProgress > 0 && Math.abs(ahead) < 12;
-        berth = { frontS: stopped ? worldS : frontS, key: st.index * 2 + (reversed ? 1 : 0), side: reversed ? -1 : 1 };
+        berth = { frontS: stopped ? worldS : frontS, key: st.index * 2 + (reversed ? 1 : 0), side: reversed ? 1 : -1 };
         break;
       }
     }

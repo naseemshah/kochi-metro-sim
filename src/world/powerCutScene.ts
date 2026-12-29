@@ -22,7 +22,7 @@ export function emergencyLight(sec: number): number {
 
 type People = { make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry; material: THREE.Material } | null;
 
-/** The covered cable trough between the tracks is the way along the viaduct: metres right of the driving track, and up. */
+/** The covered cable trough between the tracks is the way along the viaduct: metres right of the surveyed track, and up. */
 const WAY = { right: -1.85, up: -0.08 };
 const FAR_M = 62;
 const NEAR_M = 9;

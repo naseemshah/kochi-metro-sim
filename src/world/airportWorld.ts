@@ -175,7 +175,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     ([[from, Math.min(to, X.from - 2)], [Math.max(from, X.to + 2), to]] as Array<[number, number]>).filter(([a, z]) => z - a > 0.5);
   const crossingRails = new TrackProximityIndex(10);
   crossingRails.addSampled(0, (c) => crossing.sampleAt(c), X.from, X.to, 1);
-  const stops = line.out.stations.slice(1);
+  const stops = line.axis.stations.slice(1);
   const zones = stops.map((st) => {
     const c = line.stationC(st.code);
     return { from: c - PLATFORM_LENGTH_M / 2, to: c + PLATFORM_LENGTH_M / 2, under: line.isUnderground(st.code) };
@@ -264,7 +264,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     const out = [from];
     let c = from;
     while (c < to - 0.01) {
-      const r = line.out.spline.sampleAt(line.out.sAt(c)).radius;
+      const r = line.axis.spline.sampleAt(line.axis.sAt(c)).radius;
       c = Math.min(to, c + Math.min(max, r < 260 ? 4 : r < 900 ? 6 : max));
       out.push(c);
     }
@@ -575,9 +575,9 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   }
 
   // --- Stations and signs --------------------------------------------------------------------------------------------
-  const spline = line.out.spline;
+  const spline = line.axis.spline;
   const stations = buildStations(spline, stops, {
-    ends: { up: stops[stops.length - 1], down: line.out.stations[0] },
+    ends: { up: stops[stops.length - 1], down: line.axis.stations[0] },
     lamps,
     underground: line.isUnderground,
     surfaceHalls: (code) => hallsOf(line, code),
@@ -585,7 +585,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   });
   group.add(stations.group);
   // With Aluva, whose platform had no signal towards the north
-  const signs = buildLineSigns(spline, line.out.stations, track.galv, { boardsFrom: line.out.sAt(startC), turnback: true });
+  const signs = buildLineSigns(spline, line.axis.stations, track.galv, { boardsFrom: line.axis.sAt(startC), turnback: true });
   group.add(signs.group);
 
   function update(c0: number, budget = 1): void {

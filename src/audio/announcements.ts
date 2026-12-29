@@ -83,7 +83,7 @@ const STATION_LANDMARKS: Record<string, { en: string; ml: string; hi: string }> 
 export function buildAnnouncement(
   kind: AnnouncementKind,
   station?: StationData,
-  side: 'left' | 'right' = 'right'
+  side: 'left' | 'right' = 'left'
 ): AnnouncementPayload {
   const sideEn = side === 'left' ? 'left' : 'right';
   const sideMl = side === 'left' ? 'ഇടതുവശത്ത്' : 'വലതുവശത്ത്';

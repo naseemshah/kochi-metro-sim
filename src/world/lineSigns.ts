@@ -30,7 +30,7 @@ export interface LineSigns {
 }
 
 export interface LineSignOptions {
-  /** Speed boards stand this far from the middle of the deck. */
+  /** Speed boards stand this far from the middle of the deck, on the driver's left. */
   boardLateralM?: number;
   /** Chainage where the line's own speed boards begin. */
   boardsFrom?: number;
@@ -181,7 +181,7 @@ export function buildLineSigns(
       boardMats.set(limit, m);
       sigMats.push(m);
     }
-    const lateral = reversed ? centre(s) - boardLateralM : centre(s) + boardLateralM;
+    const lateral = centre(s) + (reversed ? boardLateralM : -boardLateralM);
     const g = new THREE.Group();
     g.applyMatrix4(frameAt(spline, s, lateral, 0, reversed ? Math.PI : 0));
     const pole = new THREE.Mesh(boardPole, galv);

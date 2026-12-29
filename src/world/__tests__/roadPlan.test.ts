@@ -9,7 +9,7 @@ import { DEAD_END_M, extendedLine } from '../aluva';
 import { COLUMN_R, planAirportPiers } from '../airportPiers';
 import { platformZone } from '../corridor';
 import { buildNorthRoad, type NorthData } from '../northRoad';
-import { PINK_BACK_PIERS, columnsBesideBlue } from '../pinkViaduct';
+import { PINK_OVER_PIERS, columnsBesideBlue } from '../pinkViaduct';
 import {
   FOUR_LANE_HALF_M, INNER_LANE_M, LANES_FROM_M, LANE_M, ROAD_CENTRE_M, TWO_LANE, TWO_LANE_HALF_M, isTwoLane, outerLaneLeft, roadHalfAt, spreadAt,
 } from '../roadPlan';
@@ -81,31 +81,31 @@ describe('metro pillars and the lanes', () => {
   });
 
   it('stands the Pink Line past the kerbs of the road by JLN Stadium', () => {
-    const { out, back } = buildPinkLine(blue, stations);
+    const { axis: low, out: over } = buildPinkLine(blue, stations);
     const deck = Array.from({ length: 700 }, (_, i) => {
       const s = 13500 + i;
       return { s, p: blue.sampleAt(s) };
     });
     const nearest = (x: number, z: number) => deck.reduce((a, b) => (Math.hypot(b.p.x - x, b.p.z - z) < Math.hypot(a.p.x - x, a.p.z - z) ? b : a));
-    const outAt = Array.from({ length: 700 }, (_, c) => out.spline.sampleAt(out.sAt(c)));
+    const lowAt = Array.from({ length: 700 }, (_, c) => low.spline.sampleAt(low.sAt(c)));
     let seen = 0;
-    const check = (isOut: boolean, c: number): void => {
-      const p = isOut ? outAt[c] : back.spline.sampleAt(back.sAt(c));
+    const check = (isLow: boolean, c: number): void => {
+      const p = isLow ? lowAt[c] : over.spline.sampleAt(over.sAt(c));
       const { s, p: q } = nearest(p.x, p.z);
       const mid = -blue.getTrackCentreAt(s) / 2;
       const lat = (p.x - q.x) * q.rx + (p.z - q.z) * q.rz - mid;
-      const columns = Math.abs(lat) >= 13.5 ? [lat] : columnsBesideBlue(lat, isOut).columns;
+      const columns = Math.abs(lat) >= 13.5 ? [lat] : columnsBesideBlue(lat, isLow).columns;
       for (const r of columns) {
         seen++;
         expect(Math.abs(r + mid - ROAD_CENTRE_M) - COLUMN_R, `column at ${c}`).toBeGreaterThan(roadHalfAt(s) + 0.15);
-        // The track to Infopark runs below the other one here; no column passes through its girder
-        if (isOut) continue;
+        // The low track runs below the other one here; no column passes through its girder
+        if (isLow) continue;
         const [x, z] = [q.x + q.rx * (r + mid), q.z + q.rz * (r + mid)];
-        expect(Math.min(...outAt.map((o) => Math.hypot(o.x - x, o.z - z))) - COLUMN_R, `column at ${c} and the other track`).toBeGreaterThan(2.9);
+        expect(Math.min(...lowAt.map((o) => Math.hypot(o.x - x, o.z - z))) - COLUMN_R, `column at ${c} and the other track`).toBeGreaterThan(2.9);
       }
     };
     for (let c = 172; c < 600; c += 24) check(true, c);
-    for (const c of PINK_BACK_PIERS) check(false, c);
+    for (const c of PINK_OVER_PIERS) check(false, c);
     expect(seen).toBeGreaterThan(34);
   });
 

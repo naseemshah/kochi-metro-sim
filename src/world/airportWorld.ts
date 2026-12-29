@@ -254,6 +254,8 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     const top = cuttingTop(c);
     return mirrored([[WALL_M, top], [WALL_M + WALL_THICK_M, top], [WALL_M + WALL_THICK_M, -0.85], [WALL_M, -0.85]], side);
   };
+  /** Lowers what hangs on the walls where the cutting is still too shallow to carry it at tunnel height. */
+  const hung = (c: number, u: number, below: number): number => (c < line.mouthC ? Math.min(u, cuttingTop(c) - below) : u);
   const cuttingRail = (side: 1 | -1, lift: number) => (c: number): Profile =>
     tube(side * (WALL_M + WALL_THICK_M / 2), cuttingTop(c) + lift, 0.04);
   const farDeck: Profile = [
@@ -349,10 +351,10 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
         b.ribbon('deck', M, cs, [[-WALL_M, -0.41], [-4.35, -0.41]]);
         if (far) continue;
         b.ribbon('concrete', M, cs, [[3.85, 0.3], [WALL_M, 0.3], [WALL_M, -0.42], [3.85, -0.42]], { closed: true });
-        for (const u of [0.95, 1.2, 1.45]) b.ribbon('cable', M, cs, tube(-WALL_M + 0.1, u, 0.09), { closed: true });
-        b.ribbon('galv', M, cs, tube(WALL_M - 0.1, 1.3, 0.05), { closed: true });
+        for (const k of [0, 1, 2]) b.ribbon('cable', M, cs, (c) => tube(-WALL_M + 0.1, hung(c, 1.45, 0.2) - k * 0.25, 0.09), { closed: true });
+        b.ribbon('galv', M, cs, (c) => tube(WALL_M - 0.1, hung(c, 1.3, 0.15), 0.05), { closed: true });
         for (let c = Math.ceil(sec.from / LAMP_SPACING_M) * LAMP_SPACING_M; c < sec.to; c += LAMP_SPACING_M) {
-          for (const side of [1, -1]) b.box(kind === 'tunnel' ? 'tunnelLamp' : 'lamp', 0.1, 0.14, 1.1, frameAt(M, c, side * (WALL_M - 0.14), SPRING_M + 0.45));
+          for (const side of [1, -1]) b.box(kind === 'tunnel' ? 'tunnelLamp' : 'lamp', 0.1, 0.14, 1.1, frameAt(M, c, side * (WALL_M - 0.14), hung(c, SPRING_M + 0.45, 0.2)));
         }
         if (kind === 'tunnel') {
           // NFPA 130 green illuminated emergency exit signs along the evacuation walkway
@@ -381,11 +383,12 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
       b.add('concrete', portal, pm);
       if (!far) {
         // Automatic CIAL flood-portal bulkhead lintel, gate guides & high-water warning beacons
-        b.box('galv', 10.4, 0.68, 1.05, pm.clone().multiply(at(0, CROWN_M + 0.46, 0)));
-        b.box('buffer', 10.46, 0.18, 1.08, pm.clone().multiply(at(0, CROWN_M + 0.34, 0)));
+        // (on the side trains come from: behind the wall it is all under the street)
+        b.box('galv', 10.4, 0.68, 1.05, pm.clone().multiply(at(0, CROWN_M + 0.46, 0.15)));
+        b.box('buffer', 10.46, 0.18, 1.08, pm.clone().multiply(at(0, CROWN_M + 0.34, 0.15)));
         for (const side of [-1, 1]) {
           b.box('galv', 0.24, CROWN_M + 0.7, 0.92, pm.clone().multiply(at(side * (WALL_M + 0.14), (CROWN_M - 0.2) / 2, 0)));
-          b.box('floodAmber', 0.22, 0.22, 0.22, pm.clone().multiply(at(side * 4.85, CROWN_M + 0.46, -0.58)));
+          b.box('floodAmber', 0.22, 0.22, 0.22, pm.clone().multiply(at(side * 4.3, CROWN_M + 0.46, 0.76)));
         }
       }
     }

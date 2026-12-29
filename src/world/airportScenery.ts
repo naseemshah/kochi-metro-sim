@@ -9,6 +9,7 @@ import type { TrackSpline } from '../sim/spline';
 import type { WeatherMode } from '../types';
 import { buildAirportLandmarks, type AirportLandmarks } from './airportLandmarks';
 import { planAirportLineSteps, type AirportCorridorData, type AirportPlan } from './airportPlan';
+import { cutTrench, trenchOf } from './airportWorld';
 import { buildInfillBuildings, type InfillSystem } from './infillBuildings';
 import { planInfillSteps } from './infillPlan';
 import { buildFlatPolygons, buildProceduralBuildings, type GeomBucket, type SceneryKit } from './scenery';
@@ -77,7 +78,13 @@ export function buildAirportScenery(opts: AirportSceneryOptions): AirportScenery
   const wallMats = kit.walls.map(painted);
   const terraceMat = painted(kit.terrace);
   const lawnMat = new THREE.MeshStandardMaterial({ color: 0x3b7a3d, roughness: 0.96 });
-  opts.cutGround?.(lawnMat);
+  /** Opens the ground over the river, and over the cutting that leads down to the tunnel. */
+  const trench = trenchOf(opts.line);
+  const cutGround = (material: THREE.Material): void => {
+    opts.cutGround?.(material);
+    cutTrench(material, trench);
+  };
+  cutGround(lawnMat);
   const apronMat = new THREE.MeshStandardMaterial({ color: 0x8e9396, roughness: 0.88 });
   const runwayStripeMat = new THREE.MeshStandardMaterial({ color: 0xf2f4f0, roughness: 0.7 });
 
@@ -120,7 +127,7 @@ export function buildAirportScenery(opts: AirportSceneryOptions): AirportScenery
       spline: plan.land,
       sampleLandCover: plan.plantCover,
       isBlocked: plan.isBlocked,
-      cutGround: opts.cutGround,
+      cutGround,
       groundReach: 440,
       groundY: 0.02,
       lush: () => 1.35,

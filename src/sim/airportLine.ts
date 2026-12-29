@@ -151,6 +151,12 @@ export interface AirportLine {
 }
 
 const RAIL_M = 12.5;
+/**
+ * The line leaves Aluva at the Blue Line's height, which clears the arches of the Periyar bridge. The
+ * next station is too close behind the bridge to come down before it, so the easing starts after it.
+ */
+const TOP_AFTER_TKKA_M = 110;
+const EASE_DOWN = 0.02;
 /** The descent past Kariyad, and the depths it leads to. */
 const DESCENT = 0.035;
 const TOP_AFTER_KARIYAD_M = 340;
@@ -239,8 +245,10 @@ export function buildAirportLine(blue: TrackSpline, blueStations: StationData[])
   const [rail, air] = [stationC('ARLY'), stationC('AIRP')];
   const endC = air + PLATFORM_LENGTH_M / 2 + OVERRUN_M;
   const top = stationC('KRYD') + TOP_AFTER_KARIYAD_M;
+  const aluvaRailM = blue.sampleAt(0).y;
+  const high = stationC('TKKA') + TOP_AFTER_TKKA_M;
   const knots = [
-    [0, RAIL_M], [top, RAIL_M], [top + (RAIL_M + PLATFORM_DEPTH_M) / DESCENT, -PLATFORM_DEPTH_M], [rail + 75, -PLATFORM_DEPTH_M],
+    [0, aluvaRailM], [high, aluvaRailM], [high + Math.max(1, Math.abs(aluvaRailM - RAIL_M) / EASE_DOWN), RAIL_M], [top, RAIL_M], [top + (RAIL_M + PLATFORM_DEPTH_M) / DESCENT, -PLATFORM_DEPTH_M], [rail + 75, -PLATFORM_DEPTH_M],
     [(rail + air) / 2, -LOW_POINT_M], [air - 75, -PLATFORM_DEPTH_M], [endC + 50, -PLATFORM_DEPTH_M],
   ] as const;
   const railAt = (c: number): number => (c <= joinC ? blue.sampleAt(joinC - c).y : gradeProfile(knots, c));

@@ -15,6 +15,7 @@ import { DWELL_SEC, createTrips, type StartedTrip } from '../trips';
 import { buildYardExit } from '../yardExit';
 import { buildYardRoute } from '../yardRoute';
 import type { Notch, StationData, TrackData } from '../../types';
+import { BRIDGE_ENDS, DECK_Y, buildNorthRoad, type NorthData } from '../../world/northRoad';
 
 const read = <T>(f: string): T =>
   JSON.parse(fs.readFileSync(path.join(process.cwd(), 'data/processed', f), 'utf8')) as T;
@@ -28,6 +29,7 @@ const yard = buildYardRoute(blue, south);
 const air = buildAirportLine(blue, south);
 const trips = createTrips(blue, reverse, south, north, yard, pink, buildYardExit(blue, south, yard), air);
 const L = TRAIN_CONSTANTS.lengthM;
+const north544 = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'public/data/aluva_north.json'), 'utf8')) as NorthData;
 
 type Driver = 'ato' | 'manual';
 
@@ -121,6 +123,23 @@ describe('airport line track', () => {
     }
   });
 
+  it('stays above the arches of the Periyar bridge', () => {
+    const south = buildNorthRoad(blue, north544).carriageway('south');
+    const archTop = DECK_Y + 9.4 + 0.625;
+    let crossed = 0;
+    for (let c = air.joinC; c < air.stationC('TKKA'); c += 2) {
+      const p = air.pointAt(c);
+      for (let a = BRIDGE_ENDS.south[0]; a <= BRIDGE_ENDS.south[1]; a += 2) {
+        const q = south.sampleAt(a);
+        if (Math.hypot(p.x - q.x, p.z - q.z) > 12) continue;
+        crossed++;
+        // The deck reaches 2.3 m below the rails
+        expect(air.railAt(c) - 2.3 - archTop).toBeGreaterThan(2.9);
+      }
+    }
+    expect(crossed).toBeGreaterThan(0);
+  });
+
   it('keeps the two tracks the same distance apart', () => {
     for (let c = 0; c < air.endC - 10; c += 25) {
       const a = air.out.spline.sampleAt(air.out.sAt(c));
@@ -137,7 +156,9 @@ describe('airport line track', () => {
       expect(air.isUnderground(p.code)).toBe(under);
       for (const d of [-60, 0, 60]) {
         expect(air.structureAt(c + d), p.code).toBe(under ? 'tunnel' : 'viaduct');
-        expect(air.railAt(c + d)).toBeCloseTo(under ? -15 : 12.5, 0);
+        // The first two stations are as high as the Blue Line at Aluva, either side of the Periyar bridge
+        const high = p.code === 'ALVA' || p.code === 'TKKA';
+        expect(air.railAt(c + d), p.code).toBeCloseTo(under ? -15 : high ? blue.sampleAt(0).y : 12.5, 0);
         // Level, and straight enough for a platform
         expect(air.out.spline.sampleAt(air.out.sAt(c + d)).radius, p.code).toBeGreaterThan(400);
         expect(Math.abs(air.out.spline.sampleAt(air.out.sAt(c + d)).grade)).toBeLessThan(0.004);

@@ -18,6 +18,7 @@ import {
 import type { Line } from './yardGeometry';
 import { CANTILEVER_SPAN, longSpanDepth } from './corridor';
 import { GIRDER_BOTTOM } from './trackShapes';
+import { ROAD_CENTRE_M, roadHalfAt } from './roadPlan';
 
 /**
  * The Indian Railways main line that keeps the metro company: beside it from Pulinchodu to
@@ -591,14 +592,22 @@ export function buildRailway(
     const last = offsets[offsets.length - 1];
     slabs.push({ path: main, s0, s1, a: last + PLATFORM_GAP, b: last + PLATFORM_GAP + 6 });
     slabs.push({ path: main, s0, s1, a: offsets[0] - PLATFORM_GAP - 6, b: offsets[0] - PLATFORM_GAP });
-    // Side platforms may not run into tracks that peel away further along
+    // The road under the metro, where it passes the station
+    const street: Array<{ x: number; z: number; half: number }> = [];
+    for (let s = 0; s < metro.totalLengthM; s += 5) {
+      const p = metro.sampleAt(s);
+      if (Math.hypot(p.x - at0.x, p.z - at0.z) > half + 60) continue;
+      street.push({ x: p.x + p.rx * ROAD_CENTRE_M, z: p.z + p.rz * ROAD_CENTRE_M, half: roadHalfAt(s) });
+    }
+    // Side platforms may not run into that road, nor into tracks that peel away further along
     const usable = slabs.filter((sl) => {
       for (let s = sl.s0; s <= sl.s1; s += 20) {
         const p = main.sampleAt(s);
         const m = (sl.a + sl.b) / 2;
         const x = p.x + p.rx * m;
         const z = p.z + p.rz * m;
-        if (through.some((l) => l.path !== main && l.path.project(x, z).d < (sl.b - sl.a) / 2 + 1.2)) {
+        const w = (sl.b - sl.a) / 2;
+        if (through.some((l) => l.path !== main && l.path.project(x, z).d < w + 1.2) || street.some((q) => Math.hypot(q.x - x, q.z - z) < w + q.half + 0.5)) {
           if (Math.abs(s - c.s) < 60) return false;
           if (s < c.s) sl.s0 = s + 20;
           else {

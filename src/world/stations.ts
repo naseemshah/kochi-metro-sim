@@ -501,6 +501,8 @@ function signQuad(w: number, h: number, region: keyof typeof REGION): THREE.Buff
 
 const BAY_M = 7.5;
 
+/** Half the width of the piers under a station, which stand in the median of the road. */
+export const STATION_PIER_HALF_M = 1.1;
 /** Ceiling of the underground stations: over the platforms, and over the tracks. */
 export const STATION_CEILING = { side: 5.6, middle: 6.3, middleHalf: 4.7 } as const;
 
@@ -946,21 +948,21 @@ export function buildStations(
     if (open) for (const x of [-7.6, 7.6]) shell.box('concrete', 1.3, 1.5, 27, frameAt(spline, mid, centre(mid) + x, -6.75));
     for (let s = cFrom + 4; s <= cTo - 3; s += 13.3) {
       if (open && Math.abs(s - mid) < 6) continue;
-      for (const x of [-7.6, 7.6]) {
-        const m = frameAt(spline, s, centre(s) + x, 0);
-        shell.box('concrete', 1.3, y - 6, 1.3, m.clone().multiply(at(0, -(y + 6) / 2, 0)));
-        if (Math.round((s - cFrom) / 13.3) % 2 === 0) {
-          shell.box('garden', 1.5, 3.6, 1.5, m.clone().multiply(at(0, -y + 2.2, 0)));
-        }
+      // One pier in the median with arms to both sides, so that the lanes below stay free
+      const m = frameAt(spline, s, centre(s), 0);
+      shell.box('concrete', 2 * STATION_PIER_HALF_M, y - 6, 1.8, m.clone().multiply(at(0, -(y + 6) / 2, 0)));
+      if (Math.round((s - cFrom) / 13.3) % 2 === 0) {
+        shell.box('garden', 2 * STATION_PIER_HALF_M + 0.2, 3.6, 2, m.clone().multiply(at(0, -y + 2.2, 0)));
       }
-      shell.box('concrete', 16.6, 1.1, 1.5, frameAt(spline, s, centre(s), -6.5));
+      shell.box('concrete', 4.4, 0.9, 1.8, m.clone().multiply(at(0, -7.45, 0)));
+      shell.box('concrete', 16.6, 1.1, 1.8, m.clone().multiply(at(0, -6.5, 0)));
     }
     // Open platform ends stand on hammerhead piers
     for (const [a, b] of [[from, cFrom], [cTo, to]]) {
       for (let s = a + 6; s < b - 2; s += 12) {
         const m = frameAt(spline, s, centre(s), 0);
         shell.box('concrete', 15.6, 1.3, 1.8, m.clone().multiply(at(0, -1.45, 0)));
-        shell.box('concrete', 2.2, y - 2, 1.8, m.clone().multiply(at(0, -(y + 2) / 2, 0)));
+        shell.box('concrete', 2 * STATION_PIER_HALF_M, y - 2, 1.8, m.clone().multiply(at(0, -(y + 2) / 2, 0)));
       }
     }
     // Street entrances: a glazed stair and escalator hall on each side

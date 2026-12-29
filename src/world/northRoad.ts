@@ -7,6 +7,7 @@ import type { TrackSpline } from '../sim/spline';
 import type { SplinePose } from '../types';
 import type { PathLike } from './geoKit';
 import type { OsmCorridorData } from './scenery';
+import { INNER_LANE_M, LANE_M, ROAD_CENTRE_M } from './roadPlan';
 import { smoothstep } from './vegRandom';
 
 export interface NorthData {
@@ -21,12 +22,14 @@ export interface NorthData {
 
 /** Where the highway's own drawing stops and the mapped road along the viaduct takes over. */
 export const HIGHWAY_END = 260;
+/** Middle between the two lanes of one direction, from the middle of the road under the viaduct. */
+export const WAY_MID_M = INNER_LANE_M + LANE_M / 2;
 /** Half of a two-lane carriageway, kerb to kerb. */
 export const CARRIAGEWAY_HALF = 4.6;
 /** The road under the station swings over to the highway between these distances. */
 const SWING = [-24, -130] as const;
 /** Its two slip roads reach the carriageways between these, before the climb to the bridges. */
-const SLIP = [-1, -70] as const;
+const SLIP = [-11, -80] as const;
 
 /** Hotel Periyar: along and right of the first stretch of track. */
 export const HOTEL = [-94, 94] as const;
@@ -143,7 +146,7 @@ export function buildNorthRoad(spline: TrackSpline, data: NorthData): NorthRoad 
     carriageway,
     halfGap,
     lane: (dir, underViaduct) => {
-      const outer = Math.abs(underViaduct + 1.85) - 6.55;
+      const outer = Math.abs(underViaduct - ROAD_CENTRE_M) - WAY_MID_M;
       const r = (a: number): number => {
         const k = smoothstep(0, 1, (a - SLIP[0]) / (SLIP[1] - SLIP[0]));
         return underViaduct * (1 - k) + (right(a, 'mid') - dir * (halfGap(a) + outer)) * k;

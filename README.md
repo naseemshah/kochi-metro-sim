@@ -30,7 +30,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 - **North of Aluva:** NH 544 continues past the terminus to the Periyar and over the two arched Marthanda Varma bridges (1940 and 2002), with slip roads, crossings, signs, river banks, and the far bank.
 - **Aluva & Muttom Yard:** Extended Aluva dead-end spur on its own pier with buffer stops and the glazed highway footbridge. Drivable Muttom Yard spur over the railway, ramp, drive-through train washer, OSM track centrelines, sheds, solar canopies, and 10 parked trainsets.
 - **Landmarks along the line:** LuLu Mall, Kochi Marriott, and the Edappally metro-coach skywalk; Ginger hotel and Njalakam Juma Masjid (Kalamassery); Kinder Hospital (Pathadipalam); Pothys (Kaloor); Seematti; ibis hotel and Centre Square Mall (MG Road); The Chennai Silks; Malayala Manorama (Manorama Junction); Choice Paradise; Changampuzha Park, CUSAT gate, JLN Stadium (at its mapped place and size, with its ring of eateries, parked cars and autos, the Stadium Road arch, and the golden football), Lisie Hospital, Maharaja's College, GCDA and Rajiv Gandhi Indoor Stadium, Vyttila Mobility Hub with Water Metro jetty, and Kaniyampuzha River bridge.
-- **Track & surroundings:** Steel truss bridge before Thrippunithura, the Ernakulam South cantilever curve, 750 V DC third-rail hood, M-headed starter signals, and the mapped Indian Railways main line alongside and under the viaduct with electrification, stations, and parked trains. Kerbs, footpaths, shopfronts, power lines, billboards, infill houses/shops/sheds, and procedural grass, bushes, and trees keep clear of buildings, stations, and tracks.
+- **Track & surroundings:** Steel truss bridge before Thrippunithura, the Ernakulam South cantilever curve, 750 V DC third-rail hood, M-headed starter signals, and the mapped Indian Railways main line alongside and under the viaduct with electrification, stations, and parked trains. The first line of buildings, walls, trees and ground on both sides of the Blue Line follows notes made by eye ([docs/front-row.md](docs/front-row.md)); landmarks keep their names and ordinary shops have invented ones. Behind it, infill houses/shops/sheds and procedural grass, bushes, and trees keep clear of buildings, stations, and tracks.
 - **Stations & people:** Platforms with LED train boards, louvred walls, signage, and Blender-sculpted passengers and guards who wait near the train berth, sit, and board.
 - **Simulation & cab:** 60 Hz 1D spline physics, CBTC/ATP curves, starter signal interlock, ATO autopilot, and missed-stop scoring if you run past a station without opening doors. Randomly assigned river trainset per run (25 total), interactive 3D cab desk with drag-to-look controls, 3-screen console (TCMS, ATP speedometer, platform cameras), trilingual PA queue (`ML → EN → HI`), day or night with or without rain, live Open-Meteo weather sync, and tabbed graphics settings.
 
@@ -38,7 +38,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 ```bash
 npm install
-npm test      # Vitest suite (39 files, 303 tests)
+npm test      # Vitest suite (57 files, 405 tests)
 npm run build # TypeScript check + production bundle
 npm run dev   # Local dev server
 ```

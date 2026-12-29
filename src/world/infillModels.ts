@@ -16,7 +16,6 @@ export const LAYER = {
 const SIGN_LAYERS = 4;
 const SIGNS_PER_LAYER = 4;
 export const SIGN_COUNT = SIGN_LAYERS * SIGNS_PER_LAYER;
-const LAYER_COUNT = LAYER.sign + SIGN_LAYERS;
 /** Metres covered by one repeat of the tiling layers; the others fit their panel exactly. */
 const REPEAT: Record<number, number> = { [LAYER.plaster]: 4, [LAYER.tile]: 2.6, [LAYER.terrace]: 5, [LAYER.sheet]: 2.4, [LAYER.paving]: 6 };
 
@@ -402,7 +401,9 @@ export function buildForecourt(): THREE.BufferGeometry {
 
 // --- Textures -------------------------------------------------------------------------------
 
-const SIZE = 256;
+/** Pixels along each side of a layer. */
+export const LAYER_PX = 256;
+const SIZE = LAYER_PX;
 
 /** Generic trades only, so that no real business appears. */
 const SIGNS: ReadonlyArray<readonly [string, string, string, string]> = [
@@ -417,9 +418,9 @@ const SIGNS: ReadonlyArray<readonly [string, string, string, string]> = [
 ];
 
 /** Draws one layer: colour on `c`, light and gloss mask in white on `m`. Canvas y runs downwards. */
-type Painter = (c: CanvasRenderingContext2D, m: CanvasRenderingContext2D, rnd: () => number) => void;
+export type Painter = (c: CanvasRenderingContext2D, m: CanvasRenderingContext2D, rnd: () => number) => void;
 
-function speckle(c: CanvasRenderingContext2D, rnd: () => number, n: number, size: number, strength: number): void {
+export function speckle(c: CanvasRenderingContext2D, rnd: () => number, n: number, size: number, strength: number): void {
   for (let i = 0; i < n; i++) {
     const a = strength * rnd();
     c.fillStyle = rnd() > 0.5 ? `rgba(255,255,255,${a})` : `rgba(30,28,24,${a})`;
@@ -428,12 +429,13 @@ function speckle(c: CanvasRenderingContext2D, rnd: () => number, n: number, size
   }
 }
 
-function fill(c: CanvasRenderingContext2D, colour: string, x = 0, y = 0, w = SIZE, h = SIZE): void {
+export function fill(c: CanvasRenderingContext2D, colour: string, x = 0, y = 0, w = SIZE, h = SIZE): void {
   c.fillStyle = colour;
   c.fillRect(x, y, w, h);
 }
 
-const PAINT: Painter[] = [];
+/** One painter for each layer; the surveyed front row borrows some of them. */
+export const PAINT: Painter[] = [];
 PAINT[LAYER.plaster] = (c, _m, rnd) => {
   fill(c, '#f1efe9');
   speckle(c, rnd, 900, 5, 0.05);
@@ -589,16 +591,21 @@ for (let l = 0; l < SIGN_LAYERS; l++) {
 
 /** All layers in one array texture; alpha marks glass and whatever glows at night. */
 export function makeInfillTexture(): THREE.DataArrayTexture {
-  const data = new Uint8Array(SIZE * SIZE * 4 * LAYER_COUNT);
+  return makeLayerTexture(PAINT, 4200);
+}
+
+export function makeLayerTexture(painters: readonly Painter[], seed: number): THREE.DataArrayTexture {
+  const count = painters.length;
+  const data = new Uint8Array(SIZE * SIZE * 4 * count);
   const canvas = (): CanvasRenderingContext2D => {
     const el = document.createElement('canvas');
     el.width = el.height = SIZE;
     return el.getContext('2d', { willReadFrequently: true })!;
   };
   const [colour, mask] = [canvas(), canvas()];
-  for (let l = 0; l < LAYER_COUNT; l++) {
+  for (let l = 0; l < count; l++) {
     fill(mask, '#000000');
-    PAINT[l](colour, mask, seededRandom(4200 + l));
+    painters[l](colour, mask, seededRandom(seed + l));
     const c = colour.getImageData(0, 0, SIZE, SIZE).data;
     const m = mask.getImageData(0, 0, SIZE, SIZE).data;
     for (let y = 0; y < SIZE; y++) {
@@ -613,7 +620,7 @@ export function makeInfillTexture(): THREE.DataArrayTexture {
       }
     }
   }
-  const tex = new THREE.DataArrayTexture(data, SIZE, SIZE, LAYER_COUNT);
+  const tex = new THREE.DataArrayTexture(data, SIZE, SIZE, count);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.magFilter = THREE.LinearFilter;

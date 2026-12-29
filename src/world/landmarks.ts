@@ -474,25 +474,9 @@ export function buildCorridorLandmarks(
   group.add(...aluva.groups);
 
   // =========================================================================
-  // #2 Highway board & Private Bus Stand (s = 220m)
+  // #2 Highway board (s = 205m)
   // =========================================================================
-  {
-    addHighwayBoard(205, -1, 'NH 544  ↑ ANGAMALY');
-    const { g } = placeAlongSpline(spline, 235, -34, 0);
-    const roof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(26, 0.5, 58)), tealMat);
-    roof.position.y = 5.4;
-    const base = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(28, 0.3, 62)), asphaltMat);
-    base.position.y = 0.15;
-    const sMat = makeSignMat({ bg: '#0c363e', fg: '#ffffff', accent: '#00a8a8', title: 'ALUVA BUS STAND', subtitle: 'ആലുവാ ബസ് സ്റ്റാൻഡ്', w: 768, h: 160 });
-    const sign = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(18, 3.2)), sMat);
-    sign.position.set(-13.2, 5.2, 0);
-    sign.rotation.y = -Math.PI / 2;
-    g.add(base, roof, sign);
-    for (let bi = -2; bi <= 2; bi++) {
-      addBus(g, -4 + (bi % 2) * 8, 0.25, bi * 11, 0.2, bi % 2 === 0 ? ksrtcRedMat : privGreenMat);
-    }
-    group.add(g);
-  }
+  addHighwayBoard(205, -1, 'NH 544  ↑ ANGAMALY');
 
   // #3 Muttom Yard & Depot is built by src/world/depot.ts (mounted in main.ts)
 

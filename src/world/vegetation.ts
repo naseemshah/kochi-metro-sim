@@ -50,6 +50,9 @@ export interface VegetationOptions {
   groundReach?: number;
   /** Plant growth by chainage. */
   lush?: (s: number) => number;
+  /** Ground whose plants and grass were noted by eye; see `PlacementSource`. */
+  isNoted?: PlacementSource['isNoted'];
+  notedGreen?: PlacementSource['notedGreen'];
   /** Reused foliage textures from another VegetationSystem so they are only drawn once. */
   textures?: FoliageTextures;
 }
@@ -275,6 +278,8 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
     isBlocked: opts.isBlocked,
     seed: opts.seed ?? 1,
     fixed: opts.fixed,
+    isNoted: opts.isNoted,
+    notedGreen: opts.notedGreen,
     heightAt: opts.relief?.heightAt,
     lush: opts.lush,
   };

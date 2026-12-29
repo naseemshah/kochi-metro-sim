@@ -85,9 +85,9 @@ LANDMARKS = {
         "hi": "आलुवा रेलवे स्टेशन और बस स्टैंड।",
     },
     "CCUV": {
-        "en": "Cochin University of Science and Technology.",
-        "ml": "കൊച്ചിൻ യൂണിവേഴ്സിറ്റി ഓഫ് സയൻസ് ആൻഡ് ടെക്നോളജി.",
-        "hi": "कोचीन विज्ञान एवं प्रौद्योगिकी विश्वविद्यालय।",
+        "en": "Alight here for Cochin University of Science and Technology.",
+        "ml": "കൊച്ചി ശാസ്ത്ര സാങ്കേതിക സർവ്വകലാശാലയിലേക്ക് ഇവിടെ ഇറങ്ങുക.",
+        "hi": "कोचीन विज्ञान एवं प्रौद्योगिकी विश्वविद्यालय के लिए यहां उतरें।",
     },
     "EDAP": {
         "en": "Change here for major shopping and bus interchange.",
@@ -123,10 +123,11 @@ LANDMARKS = {
 
 NEXT = {"ml": ["അടുത്ത സ്റ്റേഷൻ NAME."], "en": ["Next station is NAME."], "hi": ["अगला स्टेशन NAME है।"]}
 ARRIVE = {"ml": ["അടുത്ത സ്റ്റേഷൻ NAME."], "en": ["Arriving at NAME."], "hi": ["अगला स्टेशन NAME है।"]}
-DOORS_RIGHT = {
-    "ml": "വാതിലുകൾ വലതുവശത്ത് തുറക്കുന്നു.",
-    "en": "Doors will open on the right.",
-    "hi": "दरवाजे दाईं ओर खुलेंगे।",
+# Trains keep left and every platform is on the outside, so the doors are always on the left
+DOORS_LEFT = {
+    "ml": "വാതിലുകൾ ഇടതുവശത്ത് തുറക്കുന്നു.",
+    "en": "Doors will open on the left.",
+    "hi": "दरवाजे बाईं ओर खुलेंगे।",
 }
 TERMINAL = {
     "ml": ["ഇത് അവസാന സ്റ്റേഷനാണ്. എല്ലാ യാത്രക്കാരും ഇവിടെ ഇറങ്ങുക."],
@@ -135,7 +136,7 @@ TERMINAL = {
 }
 # The game asks for the door messages in English only
 DOORS = {
-    "doors_open_en": "Doors are opening on the right. Please mind the gap between the train and the platform.",
+    "doors_open_en": "Doors are opening on the left. Please mind the gap between the train and the platform.",
     "doors_closing_en": "Doors are closing. Please stand clear of the doors.",
 }
 
@@ -269,7 +270,7 @@ async def main(only: list[str]) -> None:
             continue
         name = dict(zip(("ml", "en", "hi"), names))
         fill = lambda texts: {k: [with_name(t, name[k]) for t in v] for k, v in texts.items()}
-        arrive = {k: [*v, *([LANDMARKS[code][k]] if code in LANDMARKS else []), DOORS_RIGHT[k]] for k, v in fill(ARRIVE).items()}
+        arrive = {k: [*v, *([LANDMARKS[code][k]] if code in LANDMARKS else []), DOORS_LEFT[k]] for k, v in fill(ARRIVE).items()}
         jobs.append(announcement(sp, f"stations/{code}_next", fill(NEXT), chime))
         jobs.append(announcement(sp, f"stations/{code}_arrive", arrive, chime))
     if not only:

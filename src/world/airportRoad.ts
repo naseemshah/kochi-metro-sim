@@ -7,6 +7,9 @@ import { AIRPORT_STOPS, type AirportLine } from '../sim/airportLine';
 /** From the middle of the line to the outer edge of either carriageway of the plain highway. */
 export const HIGHWAY_HALF_M = 10.4;
 
+/** The highway has no footpath: forecourts, railings and walls start this far from its edge. */
+export const ROAD_EDGE_M = 0.4;
+
 /** Where the highway goes once the line has left it past Kariyad, as [x, z]. */
 export const HIGHWAY_ON: ReadonlyArray<readonly [number, number]> = [
   [2050, -5795], [2085, -5797], [2115, -5804], [2150, -5820], [2182, -5840], [2206, -5860], [2227, -5884], [2243, -5906],

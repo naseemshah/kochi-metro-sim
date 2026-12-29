@@ -145,9 +145,10 @@ export interface FrontageSource {
   spline: TrackSpline;
   /**
    * Middle of the road, to the right of the spline, and half its width by chainage, on one side (1 right, -1 left)
-   * where the two differ. The Blue Line's without it.
+   * where the two differ. `path` is the footpath's width, which walls and forecourts keep off. The Blue Line's
+   * without it.
    */
-  road?: { centre: number; halfAt: (s: number, side: 1 | -1) => number };
+  road?: { centre: number; halfAt: (s: number, side: 1 | -1) => number; path?: number };
   data: FrontageData;
   /** Outlines of mapped buildings. */
   outlines: ReadonlyArray<ArrayLike<number>>;
@@ -259,6 +260,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
 export function* planFrontageSteps(src: FrontageSource): Generator<void, FrontagePlan> {
   const { spline, data, obstacles } = src;
   const { centre, halfAt }: NonNullable<FrontageSource['road']> = src.road ?? { centre: ROAD_CENTRE_M, halfAt: roadHalfAt };
+  const path = src.road?.path ?? FOOTPATH_M;
   const end = spline.totalLengthM;
   const clampS = (s: number): number => Math.max(0, Math.min(end, s));
   /** A spot `r` metres from the middle of the road. */
@@ -535,7 +537,7 @@ export function* planFrontageSteps(src: FrontageSource): Generator<void, Frontag
       const t = kindOf[side][c];
       if (!t) continue;
       const s = c * CELL_M;
-      const r0 = halfAt(s, side) + FOOTPATH_M - 0.1;
+      const r0 = halfAt(s, side) + path - 0.1;
       const front = Math.min(near[side][c], near[side][Math.max(0, c - 1)], near[side][Math.min(cells - 1, c + 1)]);
       const openPlot = !Number.isFinite(front);
       const r1 = openPlot ? Math.max(OPEN_DEPTH_M - 5, r0 + 3) : front + 1.2;
@@ -573,7 +575,7 @@ export function* planFrontageSteps(src: FrontageSource): Generator<void, Frontag
     for (let i = 0; i <= n; i++) {
       const s = e.a + ((e.b - e.a) * i) / n;
       if (s < 2 || s > end - 2) continue;
-      const [x, z] = spot(s, side, Math.max(e.r, halfAt(s, side) + FOOTPATH_M + 0.15));
+      const [x, z] = spot(s, side, Math.max(e.r, halfAt(s, side) + path + 0.15));
       if (obstacles.isBlocked(x, z, 0.3) || solid.isBlocked(x, z, 0.05)) {
         flush();
         continue;

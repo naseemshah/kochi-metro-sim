@@ -5,7 +5,7 @@
 import { AIRPORT_STOPS, type AirportLine } from '../sim/airportLine';
 import { TrackSpline } from '../sim/spline';
 import type { TrackSample } from '../types';
-import { HIGHWAY_HALF_M, HIGHWAY_ON, airportRoadHalf, airportStationHalf, leavesHighwayC } from './airportRoad';
+import { HIGHWAY_HALF_M, HIGHWAY_ON, ROAD_EDGE_M, airportRoadHalf, airportStationHalf, leavesHighwayC } from './airportRoad';
 import { AIRPORT_SITES, type AirportSite } from './airportSites';
 import { createFootprintIndex, type FootprintIndex } from './footprints';
 import { planFrontageSteps, type FrontageData, type FrontagePlan } from './frontagePlan';
@@ -215,7 +215,7 @@ export function* planAirportLineSteps(src: AirportPlanSource): Generator<void, A
     yield;
     front = yield* planFrontageSteps({
       spline: land,
-      road: { centre: 0, halfAt: (c, side) => airportRoadHalf(line, c, side) },
+      road: { centre: 0, halfAt: (c, side) => airportRoadHalf(line, c, side), path: ROAD_EDGE_M },
       data: src.frontage,
       outlines: buildings.map((b) => b[3]),
       obstacles: { ...obstacles, isBlocked: (x, z, margin) => isTown(x, z) || obstacles.isBlocked(x, z, margin) },

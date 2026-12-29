@@ -21,6 +21,7 @@ upstream license as documented below:
 | `public/data/ms_buildings.json` | [Microsoft Global ML Building Footprints](https://github.com/microsoft/GlobalMLBuildingFootprints) | **ODbL 1.0** | **Separate database license**; keep `Microsoft footprints (ODbL)` attribution & share-alike on derivative databases |
 | `public/data/frontage.json` | Notes made by eye for this project on the buildings, walls, plants and ground beside the Blue Line; the `at` points were taken from OpenStreetMap and Microsoft building outlines | **ODbL 1.0** for those points | Keep the `© OpenStreetMap contributors` and `Microsoft footprints (ODbL)` attribution & share-alike |
 | `public/data/pink_frontage.json` | The same kind of notes, made by eye for this project, for the Pink Line; the `at` points were taken from OpenStreetMap building outlines | **ODbL 1.0** for those points | Keep the `© OpenStreetMap contributors` attribution & share-alike |
+| `public/data/airport_frontage.json` | The same kind of notes, made by eye for this project, for the planned airport line; the `at` points were taken from OpenStreetMap building outlines | **ODbL 1.0** for those points | Keep the `© OpenStreetMap contributors` attribution & share-alike |
 | `public/data/dem_kochi.bin`, `public/data/geo_meta.json` | [Copernicus GLO-30 DEM](https://registry.opendata.aws/copernicus-dem/) | **Copernicus DEM License** | Free, full, open; attribute `© DLR and Airbus` (not relicensed as GPL) |
 | `public/data/worldcover_kochi.bin` | [ESA WorldCover 10 m 2021 v200](https://esa-worldcover.org/) | **CC BY 4.0** | One-way compatible with GPL-3.0; attribution required |
 | `public/data/kochimetro_satellite_tiles/` | Copernicus Sentinel-2C L2A, tiles 43PFL and 43PFM, acquired 2026-11-23; processed into an offline tile pyramid with `scripts/build-satellite-map.sh` | [Copernicus Sentinel Data Legal Notice](https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice) | Free, full, open use; attribution shown in-game: `Contains modified Copernicus Sentinel data 2026` |
@@ -39,7 +40,7 @@ names, river trainset names, and corridor landmark names (such as `LuLu Mall`,
 `Vyttila Mobility Hub`, `Choice Paradise`, `ibis`, `Ginger`, `Kinder Hospital`,
 `Malayala Manorama` / `THE WEEK`, `Njalakam Juma Masjid`, `Hotel Periyar`,
 `Marthanda Varma Bridge`, and Indian Railways station names), and the hospitals, hotels, schools, places of worship and
-public buildings named in `public/data/frontage.json` and `public/data/pink_frontage.json` (such as `Radisson Blu`, `Gokulam Park Hotel`, `Lotus Eye Hospital`,
+public buildings named in `public/data/frontage.json`, `public/data/pink_frontage.json` and `public/data/airport_frontage.json` (such as `Radisson Blu`, `Gokulam Park Hotel`, `Lotus Eye Hospital`,
 `St. George's Forane Church`, `Kerala Media Academy`, `Pathadipalam Juma Masjid` and `Reserve Bank of India`),
 are depicted solely as nominative geographic/architectural references using
 original procedural 3D geometry and typography. No affiliation or endorsement is

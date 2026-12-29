@@ -13,6 +13,7 @@ import { DEAD_END_M } from './aluva';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
 import { buildLineSigns, type LineSigns } from './lineSigns';
 import { PLAIN_ROAD_FROM_C, planAirportPiers, type AirportPier } from './airportPiers';
+import { HIGHWAY_ON, leavesHighwayC } from './airportRoad';
 import { CARRIAGEWAY_HALF, type NorthRoad } from './northRoad';
 import { PIT } from './stationAccess';
 import { STATION_CEILING, buildStations, type StationsSystem } from './stations';
@@ -60,12 +61,6 @@ const NEAR_M = 560;
 const FAR_M = 3200;
 const DETAIL_M = 140;
 const SLAB: Profile = [[-4.35, -0.42], [4.35, -0.42], [4.35, -0.7], [-4.35, -0.7]];
-/** The mapped highway leaves the line here [x, z] and turns north at Kariyad. */
-const HIGHWAY_ON: ReadonlyArray<readonly [number, number]> = [
-  [2050, -5795], [2085, -5797], [2115, -5804], [2150, -5820], [2182, -5840], [2206, -5860], [2227, -5884], [2243, -5906],
-  [2256, -5932], [2262, -5966], [2262, -5984], [2260, -6031], [2260, -6052], [2262, -6080], [2268, -6106], [2281, -6140],
-  [2292, -6164], [2306, -6188], [2314, -6206],
-];
 
 /** Upper half of the tunnel, from the foot of the right wall over the top to the foot of the left one. */
 export function vaultProfile(grow = 0): Profile {
@@ -549,7 +544,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
       ground.push(g);
       group.add(g);
     };
-    const leavesC = line.stationC('KRYD') + 66;
+    const leavesC = leavesHighwayC(line);
     for (let c = PLAIN_ROAD_FROM_C; c < leavesC; c += 500) lay(G, steps(c, Math.min(leavesC, c + 500), 20));
     lay(north, lens);
   }

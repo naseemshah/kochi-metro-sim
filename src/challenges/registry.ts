@@ -141,7 +141,7 @@ export const CHALLENGES: ChallengeInfo[] = [
       briefing: {
         goal: 'Eight kilometres to Ernakulam South, with no stops. There is nothing to win. Look out.',
         rules: [
-          'Drag to look around. Click or tap the sky to send up a firework of your own.',
+          'Fireworks go up all the way, and drones draw in the sky. Drag to look around, or tap the sky to add a firework.',
           'Press P for a picture. The album at the end holds six.',
           `The driver keeps to ${DIWALI.autoKmh} km/h. You can take the lever at any time, and give it back.`,
         ],

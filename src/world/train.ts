@@ -7,6 +7,7 @@ import { buildCabCockpit, type CabCockpit } from './cabCockpit';
 import type { MetroTrainKit } from './metroTrain';
 import { isNight, isRain } from '../sim/weather';
 import { layoutTcmsRoute } from './tcmsRoute';
+import { cameraAtPlatform, platformCameraShot } from './platformCamera';
 
 export interface TrainUpdateInput {
   s: number;
@@ -26,6 +27,7 @@ export interface TrainUpdateInput {
   nextStation: StationData;
   routeStations: StationData[];
   stoppingStations: StationData[];
+  /** To the next stop; below zero once the nose has passed it. */
   distToNextM: number;
   /** The board is out of sight in the rain, so no display says how far it is. */
   boardHidden?: boolean;
@@ -551,23 +553,9 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   }
 
   function aimCctvCam(spline: TrackSpline, s: number, override?: { from: THREE.Vector3; look: THREE.Vector3 }): void {
-    const camPose = spline.sampleAt(Math.max(12, s - 2.0));
-    const lookPose = spline.sampleAt(Math.max(0, s - 42.0));
-    // Mount CCTV on the overhang of the platform, to the left, looking back down the flank of the train + commuters!
-    cctvCam.position.set(
-      camPose.x - camPose.rx * 2.55,
-      camPose.y + 3.15,
-      camPose.z - camPose.rz * 2.55
-    );
-    cctvCam.lookAt(
-      lookPose.x - lookPose.rx * 1.9,
-      lookPose.y + 1.85,
-      lookPose.z - lookPose.rz * 1.9
-    );
-    if (override) {
-      cctvCam.position.copy(override.from);
-      cctvCam.lookAt(override.look);
-    }
+    const shot = override ?? platformCameraShot(spline, s);
+    cctvCam.position.copy(shot.from);
+    cctvCam.lookAt(shot.look);
   }
 
   function renderToCctvTarget(renderer: THREE.WebGLRenderer, scene: THREE.Scene, compileFirst = false): void {
@@ -582,12 +570,15 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     renderer.shadowMap.autoUpdate = false;
     renderer.setRenderTarget(cctvRT);
     if (compileFirst) renderer.compile(scene, cctvCam);
-    // The sky is beyond the camera's reach, and its place would stay black
+    // The sky is beyond the camera's reach: haze takes its place, once the scene's own dark background is out of the way
+    const { background } = scene;
+    scene.background = null;
     renderer.getClearColor(prevClear);
     const prevAlpha = renderer.getClearAlpha();
     if (scene.fog) renderer.setClearColor(scene.fog.color, 1);
     renderer.clear();
     renderer.render(scene, cctvCam);
+    scene.background = background;
     renderer.setRenderTarget(prevTarget);
     renderer.setClearColor(prevClear, prevAlpha);
     renderer.shadowMap.autoUpdate = prevShadow;
@@ -608,7 +599,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     spline: TrackSpline
   ): void {
     const inCab = input.cameraMode === 'cab';
-    const atStation = Math.abs(input.distToNextM) <= 55 || input.doorsOpen;
+    const atStation = cameraAtPlatform(input.distToNextM) || input.doorsOpen;
     if (!inCab || !(atStation || input.camera)) {
       if (cctvScreenMat.map !== cctvTex) {
         cctvScreenMat.map = cctvTex;
@@ -720,7 +711,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
       lastDrawTime = input.elapsedSec;
       drawTcmsScreen(input);
       drawSpeedoScreen(input);
-      if (Math.abs(input.distToNextM) > 55 && !input.doorsOpen && !input.camera) {
+      if (!cameraAtPlatform(input.distToNextM) && !input.doorsOpen && !input.camera) {
         drawCctvStandby();
       }
     }

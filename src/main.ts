@@ -2568,4 +2568,14 @@ async function bootstrap(): Promise<void> {
   requestAnimationFrame(frame);
 }
 
+// A sideways trackpad swipe on a Mac goes back a page and loses the trip. The page's overscroll-behavior
+// stops most of it; this also covers browsers that ignore that rule. Nothing in the game scrolls sideways.
+window.addEventListener(
+  'wheel',
+  (e) => {
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) e.preventDefault();
+  },
+  { passive: false }
+);
+
 void bootstrap();

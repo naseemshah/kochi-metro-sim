@@ -6,6 +6,7 @@ import { platformZone } from '../corridor';
 import { buildCorridorFootprints, createFootprintIndex } from '../footprints';
 import { Batch, buildFrontBuilding, buildFrontEdge, buildFrontThing, type FrontBatches } from '../frontageModels';
 import { planFrontage, wallHeight, type FrontageData } from '../frontagePlan';
+import { boardText } from '../frontageTextures';
 import { getLandmarkExclusionZones } from '../landmarks';
 import { ROAD_CENTRE_M, roadHalfAt } from '../roadPlan';
 
@@ -120,5 +121,15 @@ describe('front row of the Blue Line', () => {
     for (const t of plan.things) buildFrontThing(out, t);
     expect([...out.mass.pos, ...out.trim.pos].every(Number.isFinite)).toBe(true);
     console.log('triangles per building', Math.round(triangles / plan.buildings.length));
+  });
+
+  it('puts a board on each shop that fits what it sells', () => {
+    const boards = (trade: string): Set<string> => new Set([0, 0.13, 0.27, 0.41, 0.58, 0.73, 0.86].map((roll) => boardText(trade, 0, roll)));
+    expect(boards('textiles')).toContain('TEXTILES');
+    expect(boards('textiles')).not.toContain('TILES & SANITARY');
+    expect(boards('fuel station')).toEqual(new Set(['PETROL · DIESEL']));
+    expect(boards('tiles')).toContain('TILES & SANITARY');
+    expect(boards('office space')).toContain('OFFICES');
+    expect(boards('water treatment')).not.toContain('BANK · ATM');
   });
 });

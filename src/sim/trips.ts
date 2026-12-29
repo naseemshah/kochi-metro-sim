@@ -297,13 +297,28 @@ export function createTrips(
         }),
       };
     }
+    if (code === 'AIRP' && air) {
+      return {
+        label: 'Change track and drive to Aluva',
+        start: (s) => ({
+          s,
+          targetIdx: 1,
+          trip: {
+            ...onAir('airport', air.turn, true),
+            crossing: { text: 'Crossing in the turnback beyond the airport', clearS: air.turn.stations[1].s },
+          },
+        }),
+      };
+    }
     return null;
   }
 
-  /** Back from the Infopark turnback, once the driver has changed cabs. `s` is where the old nose stood. */
-  function fromTurnback(s: number): StartedTrip {
-    const c = pink.turn.cAt(s);
-    return { trip: { ...standard('pinkReturn'), positioning: true }, s: pink.back.sAt(c - L), targetIdx: 0 };
+  /** Back from the turnback a trip has ended in, once the driver has changed cabs. `s` is where the old nose stood. */
+  function fromTurnback(trip: Trip, s: number): StartedTrip {
+    const [turn, back, scope] = trip.airC && air
+      ? ([air.turn, air.back, 'airportReturn'] as const)
+      : ([pink.turn, pink.back, 'pinkReturn'] as const);
+    return { trip: { ...standard(scope), positioning: true }, s: back.sAt(turn.cAt(s) - L), targetIdx: 0 };
   }
 
   return { standard, between, jlnIndex, lineAtJln, changeLine, switchLineNonStop, trackChangeAt, fromTurnback, crossovers: { fromAluva, fromTripunithura, muttom } };

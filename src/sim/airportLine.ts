@@ -8,7 +8,8 @@
 // left: the airport-bound track carries on from the platform where Blue Line trains end their trip,
 // and the Aluva-bound one runs into the platform where they begin it.
 import { NOSE_TO_PLATFORM_END_M, PLATFORM_LENGTH_M, platformEnds } from './berth';
-import { gradeProfile, withGeometry } from './pinkLine';
+import { TRAIN_CONSTANTS } from './physics';
+import { TURNBACK_CODE, buildCrossoverTrack, gradeProfile, withGeometry } from './pinkLine';
 import { TrackSpline } from './spline';
 import type { StationData, TrackSample } from '../types';
 import { gaussian, type PathPoint } from './yardRoute';
@@ -36,8 +37,8 @@ const BENDS: ReadonlyArray<readonly [number, number, number]> = [
   [977.9, -5450.2, 255], [1218.8, -5519, 333], [1381.5, -5644, 351], [1863.8, -5787.1, 500], [2358.9, -5789.1, 300],
   [3154, -5431.1, 300], [3674.1, -5429.1, 800], [4044.2, -5464.1, 300], [4284.2, -5371.1, 300],
 ];
-/** End of the last straight, past the airport platforms. */
-const LAST: readonly [number, number] = [4674.3, -5371.1];
+/** End of the last straight, past the turnback beyond the airport platforms. */
+const LAST: readonly [number, number] = [4740, -5371.1];
 
 interface AirportStop {
   code: string;
@@ -132,6 +133,10 @@ export interface AirportLine {
   out: AirportRoute;
   /** The airport to Aluva. */
   back: AirportRoute;
+  /** The outbound track, crossing to the other one in the turnback beyond the airport. */
+  turn: AirportRoute;
+  /** Where it crosses over, as chainages. */
+  crossover: { from: number; to: number };
   /** Between the two tracks. */
   trackCentreM: number;
   /** Chainage where the Blue Line's own track ends. */
@@ -169,7 +174,13 @@ const MOUTH_DEPTH_M = 6.5;
 const RAMP_FROM_M = 4.2;
 /** Below this the track lies in a cutting: its slab is under the street. */
 const CUTTING_FROM_M = 0.75;
-const OVERRUN_M = 130;
+/** The crossover lies this far past the middle of the airport platforms, as the one at Infopark does. */
+const CROSSOVER_FROM_M = 80;
+const CROSSOVER_LENGTH_M = 66;
+/** Between the crossover and the last coach of a train that stands in the turnback. */
+const CLEAR_OF_POINTS_M = 12;
+/** From the platforms to the end of the track: the crossover, a whole train, and room before the buffers. */
+const OVERRUN_M = 182;
 /** The world along the Blue Line reaches this far past Aluva. */
 const BLUE_LAND_M = -560;
 
@@ -319,8 +330,28 @@ export function buildAirportLine(blue: TrackSpline, blueStations: StationData[])
     return { spline, stations, cAt, sAt, blueS: (s) => Math.max(BLUE_LAND_M, joinC - cAt(s)) };
   };
 
+  const out = layTrack(-1, true);
+  const crossover = { from: air + CROSSOVER_FROM_M, to: air + CROSSOVER_FROM_M + CROSSOVER_LENGTH_M };
+  const turn = ((): AirportRoute => {
+    const spline = buildCrossoverTrack(out.spline, out.sAt(crossover.from), out.sAt(crossover.to), 'leave');
+    const last = out.stations[out.stations.length - 1];
+    const s = out.sAt(crossover.to + TRAIN_CONSTANTS.lengthM + CLEAR_OF_POINTS_M);
+    const q = spline.sampleAt(s);
+    return {
+      ...out,
+      spline,
+      stations: [
+        { ...last, index: 0, schedSec: 0 },
+        {
+          ...last, index: 1, name: 'Airport turnback', nameMl: 'എയർപോർട്ട് ടേൺബാക്ക്', nameHi: 'एयरपोर्ट टर्नबैक', code: TURNBACK_CODE,
+          s, x: q.x, y: q.y, z: q.z, tx: q.tx, tz: q.tz, schedSec: 90, isYard: true, isTurnback: true,
+        },
+      ],
+    };
+  })();
+
   return {
-    axis: layTrack(1, true), out: layTrack(-1, true), back: layTrack(1, false), trackCentreM, joinC, endC, pointAt, railAt, structureAt,
+    axis: layTrack(1, true), out, back: layTrack(1, false), turn, crossover, trackCentreM, joinC, endC, pointAt, railAt, structureAt,
     rampC, cuttingC, mouthC, stationC,
     isUnderground: (code) => !!AIRPORT_STOPS.find((p) => p.code === code)?.underground,
   };

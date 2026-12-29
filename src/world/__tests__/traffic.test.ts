@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
+import { TWO_LANE, outerLaneLeft } from '../roadPlan';
 import { createTrafficFlow, pickLooks, type TrafficCar } from '../traffic';
 import { seededRandom } from '../vegRandom';
 
@@ -61,6 +62,30 @@ describe('road traffic', () => {
       }
     }
   );
+
+  it.each(TWO_LANE.map((z) => [z.from, z.to]))('runs into one lane where the road narrows from %i to %i', (from, to) => {
+    for (const at of [from - 60, to + 60]) {
+      for (const seed of SEEDS.slice(0, 3)) {
+        const flow = createTrafficFlow(40, -600, seededRandom(seed));
+        let worst = Infinity;
+        let out = 0;
+        const moving: number[] = [];
+        for (let n = 0; n < 240 * 20; n++) {
+          flow.update(at, 1 / 20);
+          worst = Math.min(worst, closest(flow.cars));
+          for (const c of flow.cars) {
+            if (Math.abs(c.s) > 1e6) continue;
+            // The nose is what gets there first
+            if (c.side > out && outerLaneLeft(c.s + (c.dir * c.length) / 2, c.dir) === 0) out = c.side;
+          }
+          if (n % 100 === 0) moving.push(flow.cars.filter((c) => c.nowMs > 3 && Math.abs(c.s) < 1e6).length);
+        }
+        expect(worst).toBeGreaterThan(0.3);
+        expect(out).toBeLessThan(0.1);
+        expect(moving.reduce((a, b) => a + b, 0) / moving.length).toBeGreaterThan(26);
+      }
+    }
+  });
 
   it('passes slower vehicles', () => {
     const flow = createTrafficFlow(40, -600, seededRandom(9));

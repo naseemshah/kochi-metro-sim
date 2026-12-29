@@ -9,6 +9,7 @@ import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
 import { SOUTH_TURN, TRUSS_BRIDGE, platformZone } from './corridor';
 import { GeoBatch, at, canvasTexture, frameAt, ribbonSteps, seededRandom, type PathLike, type Profile } from './geoKit';
+import { roadHalfAt } from './roadPlan';
 import { isNight, isRain } from '../sim/weather';
 
 /**
@@ -40,8 +41,6 @@ export interface Circle {
   r: number;
 }
 
-/** Half the carriageway under the viaduct, from the middle of the deck. */
-const BLUE_HALF_M = 12.6;
 const ATLAS_W = 2048;
 const ATLAS_H = 1024;
 
@@ -300,12 +299,17 @@ const FLYOVER = { x: -24.5, z: 17218.5, dx: 0.9735, dz: -0.2284, length: 420, de
 function flyoverPoint(s: number): { x: number; y: number; z: number; rx: number; rz: number } {
   const d = s - FLYOVER.length / 2;
   const k = Math.min(1, Math.max(0, (FLYOVER.length / 2 - 8 - Math.abs(d)) / 120));
+  // The western ramp bends away from the road under the viaduct, to come down beside its kerb
+  const t = Math.min(1, Math.max(0, (-80 - d) / 130));
+  const aside = 8.5 * t * t * (3 - 2 * t);
+  const turn = (-8.5 * 6 * t * (1 - t)) / 130;
+  const l = Math.hypot(1, turn);
   return {
-    x: FLYOVER.x + FLYOVER.dx * d,
+    x: FLYOVER.x + FLYOVER.dx * d - FLYOVER.dz * aside,
     y: 0.2 + (FLYOVER.deckM - 0.2) * k * k * (3 - 2 * k),
-    z: FLYOVER.z + FLYOVER.dz * d,
-    rx: -FLYOVER.dz,
-    rz: FLYOVER.dx,
+    z: FLYOVER.z + FLYOVER.dz * d + FLYOVER.dx * aside,
+    rx: (-FLYOVER.dz - FLYOVER.dx * turn) / l,
+    rz: (FLYOVER.dx - FLYOVER.dz * turn) / l,
   };
 }
 
@@ -343,7 +347,7 @@ export interface StreetOptions {
 }
 
 export function buildStreetscape(spline: TrackSpline, stations: StationData[], opts: StreetOptions = {}): Streetscape {
-  const ROAD_HALF_M = opts.roadHalf ?? BLUE_HALF_M;
+  const roadHalf = opts.roadHalf === undefined ? roadHalfAt : (): number => opts.roadHalf!;
   const ground = opts.heightAt ?? (() => 0);
   const atlas = makeAtlas();
   const kerbTex = canvasTexture(32, 64, (ctx) => {
@@ -453,10 +457,11 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
       const flush = () => {
         if (run.length > 1) {
           const o = (p: Profile): Profile => (side === 1 ? p : p.map(([x, y]) => [-x, y] as [number, number]).reverse());
-          b.ribbon('kerb', road, run, o([[ROAD_HALF_M - 0.1, 0.1], [ROAD_HALF_M - 0.1, 0.34], [ROAD_HALF_M + 0.15, 0.34]]), {
+          const from0 = (list: Profile) => (s: number): Profile => o(list.map(([x, y]) => [roadHalf(s) + x, y] as [number, number]));
+          b.ribbon('kerb', road, run, from0([[-0.1, 0.1], [-0.1, 0.34], [0.15, 0.34]]), {
             uv: [1, 0.5],
           });
-          b.ribbon('paving', road, run, o([[ROAD_HALF_M + 0.15, 0.32], [ROAD_HALF_M + 2.35, 0.32], [ROAD_HALF_M + 2.35, 0]]), {
+          b.ribbon('paving', road, run, from0([[0.15, 0.32], [2.35, 0.32], [2.35, 0]]), {
             uv: [0.45, 0.5],
           });
         }
@@ -464,7 +469,7 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
       };
       for (const s of ribbonSteps(spline, from, to, 10)) {
         const p = road.sampleAt(s);
-        const d = side * (ROAD_HALF_M + 1.2);
+        const d = side * (roadHalf(s) + 1.2);
         if (blocked(p.x + p.rx * d, p.z + p.rz * d, 0.4)) flush();
         else run.push(s);
       }
@@ -476,7 +481,7 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
     let last: THREE.Matrix4 | null = null;
     for (let s = from + 8; s < to; s += 34) {
       const p = road.sampleAt(s);
-      const d = poleSide * (ROAD_HALF_M + 1.95);
+      const d = poleSide * (roadHalf(s) + 1.95);
       if (atStation(s, 24) || blocked(p.x + p.rx * d, p.z + p.rz * d, 0.3)) {
         last = null;
         continue;
@@ -586,18 +591,20 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
     }
     const { from, to } = SOUTH_TURN;
     const steps = ribbonSteps(spline, from, to, 5);
+    /** Beside the footings of the piers, short of the edge line. */
+    const RAILING_M = 1.95;
     // Purple and green railing along the median, black double-arm lamps
     for (const side of [1, -1]) {
       for (const [u, c] of [[0.75, 0x5b2f86], [1.15, 0x2f8f57]] as const) {
-        b.ribbon('paint', road, steps, [[side * 2.6 - 0.03, u + 0.03], [side * 2.6 + 0.03, u + 0.03], [side * 2.6 + 0.03, u - 0.03], [side * 2.6 - 0.03, u - 0.03]], { closed: true, color: c });
+        b.ribbon('paint', road, steps, [[side * RAILING_M - 0.03, u + 0.03], [side * RAILING_M + 0.03, u + 0.03], [side * RAILING_M + 0.03, u - 0.03], [side * RAILING_M - 0.03, u - 0.03]], { closed: true, color: c });
       }
       for (let s = from; s < to; s += 2.5) {
-        b.box('paint', 0.06, 1.1, 0.06, frameAt(road, s, side * 2.6, 0.65), Math.round(s / 2.5) % 2 ? 0x5b2f86 : 0x2f8f57);
+        b.box('paint', 0.06, 1.1, 0.06, frameAt(road, s, side * RAILING_M, 0.65), Math.round(s / 2.5) % 2 ? 0x5b2f86 : 0x2f8f57);
       }
     }
     for (let s = from + 12; s < to; s += 27) {
       for (const side of [1, -1]) {
-        const m = frameAt(road, s, side * (ROAD_HALF_M + 0.7), 0);
+        const m = frameAt(road, s, side * (roadHalf(s) + 0.7), 0);
         b.box('paint', 0.15, 7.2, 0.15, m.clone().multiply(at(0, 3.6, 0)), 0x16181b);
         for (const e of [1, -1]) {
           b.box('paint', 1.5, 0.08, 0.08, m.clone().multiply(at(e * 0.75, 7.1, 0, 0, 0, e * 0.15)), 0x16181b);

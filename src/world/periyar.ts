@@ -10,14 +10,15 @@ import type { WeatherMode } from '../types';
 import { GeoBatch, at, frameAt, type PathLike, type Profile } from './geoKit';
 import type { MallSystem } from './malls';
 import type { OsmCorridorData } from './scenery';
-import { APPROACH_M, BRIDGE_ENDS, BRIDGE_HALF, CARRIAGEWAY_HALF, DECK_Y, HIGHWAY_END, ROAD_Y, deckHeight, type NorthRoad, type Side } from './northRoad';
+import { APPROACH_M, BRIDGE_ENDS, BRIDGE_HALF, CARRIAGEWAY_HALF, DECK_Y, HIGHWAY_END, ROAD_Y, WAY_MID_M, deckHeight, type NorthRoad, type Side } from './northRoad';
 import { heightCanvasToNormalMap } from './pbrTextures';
 import { SiteMaterials, grain, word, type Ctx } from './siteKit';
+import { MEDIAN_HALF_M, ROAD_CENTRE_M, roadHalfAt } from './roadPlan';
 import { hashCell, smoothstep, valueNoise } from './vegRandom';
 import { isNight, isRain } from '../sim/weather';
 
 const WATER_Y = -4.6;
-const HIGHWAY_START = -625;
+export const HIGHWAY_START = -625;
 
 interface Bridge {
   side: Side;
@@ -515,10 +516,13 @@ export function buildPeriyar(road: NorthRoad, metro: TrackSpline, map: OsmCorrid
 
     // Slip roads between the road under the station and the carriageways
     for (const dir of [1, -1] as const) {
-      const lane = road.lane(dir, -1.85 - dir * 6.55);
-      b.ribbon('slip', lane, steps(-74, 0.5, 4), (a) => {
-        const h = 5.6 - 1 * smoothstep(0, 1, -a / 40);
-        return [[-h, -0.02], [h, -0.02]];
+      // From the one lane each way under the station to the full width of a carriageway
+      const lane = road.lane(dir, ROAD_CENTRE_M - dir * WAY_MID_M);
+      b.ribbon('slip', lane, steps(-84, 0.5, 4), (a) => {
+        const t = smoothstep(0, 1, -a / 40);
+        const inner = MEDIAN_HALF_M - WAY_MID_M + (WAY_MID_M - MEDIAN_HALF_M - W) * t;
+        const outer = roadHalfAt(0) - WAY_MID_M + (W + WAY_MID_M - roadHalfAt(0)) * t;
+        return dir === 1 ? [[-outer, -0.02], [-inner, -0.02]] : [[inner, -0.02], [outer, -0.02]];
       });
     }
 

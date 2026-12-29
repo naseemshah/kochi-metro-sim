@@ -6,6 +6,7 @@
 // malls.ts are redrawn in code to resemble the real ones.
 
 import * as THREE from 'three';
+import { ROAD_CENTRE_M, roadHalfAt } from './roadPlan';
 import type { WeatherMode } from '../types';
 import { buildMalls, mallZones } from './malls';
 import { aluvaZones, buildAluva } from './aluva';
@@ -419,43 +420,27 @@ export function buildCorridorLandmarks(
     parent.add(bg);
   };
 
-  // Helper: 4-lane concrete highway flyover passing cleanly beneath the metro viaduct
-  const addFlyoverUnder = (sCenter: number, lengthM: number, label: string, widthM = 17.5) => {
-    const pose = spline.sampleAt(sCenter);
-    const deckY = Math.min(4.4, pose.y - 4.3);
-    const { g } = placeAlongSpline(spline, sCenter, -1.85, 0);
-    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(widthM, 0.9, lengthM)), concreteMat);
-    deck.position.y = deckY;
-    const road = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(widthM - 1.6, 0.12, lengthM)), asphaltMat);
-    road.position.y = deckY + 0.51;
-    g.add(deck, road);
-
-    // Parapet barriers + piers
-    const barGeo = trackGeo(new THREE.BoxGeometry(0.55, 1.05, lengthM));
-    const pierGeo = trackGeo(new THREE.BoxGeometry(1.9, Math.max(0.5, deckY), 2.2));
-    for (const bx of [-widthM / 2 + 0.3, widthM / 2 - 0.3]) {
-      const b = new THREE.Mesh(barGeo, concreteMat);
-      b.position.set(bx, deckY + 0.95, 0);
-      g.add(b);
-    }
-    for (let pz = -lengthM / 2 + 18; pz <= lengthM / 2 - 18; pz += 36) {
-      for (const px of [-widthM * 0.28, widthM * 0.28]) {
-        const p = new THREE.Mesh(pierGeo, concreteDarkMat);
-        p.position.set(px, deckY * 0.5, pz);
-        g.add(p);
-      }
-    }
-    // Green NH highway overhead gantry board
-    const gSign = makeSignMat({ bg: '#0b6623', fg: '#ffffff', title: label, w: 768, h: 128, border: '#f8fafc' }, 0.08, 0.85);
-    gSign.side = THREE.FrontSide;
-    const gPlane = trackGeo(new THREE.PlaneGeometry(11.5, 1.9));
-    const gBoard = new THREE.Mesh(gPlane, gSign);
-    gBoard.position.set(0, deckY + 4.0, -lengthM / 2 + 14 - 0.015);
-    gBoard.rotation.y = Math.PI;
+  // Helper: green highway board on a mast past the kerb, over the lanes of those who drive towards `dir`
+  const addHighwayBoard = (s: number, dir: 1 | -1, label: string) => {
+    const { g } = placeAlongSpline(spline, s, ROAD_CENTRE_M, 0, dir === 1 ? 0 : Math.PI);
+    // Vehicles keep left, which is +X here once the group looks their way
+    const half = roadHalfAt(s);
+    const w = Math.min(7.4, half - 1.4);
+    const [x, y, mast] = [1.8 + w / 2, 6.3, half + 1.1];
+    const sign = makeSignMat({ bg: '#0b6623', fg: '#ffffff', title: label, w: 768, h: 128, border: '#f8fafc' }, 0.08, 0.85);
+    sign.side = THREE.FrontSide;
+    const plane = trackGeo(new THREE.PlaneGeometry(w, w / 6));
+    const board = new THREE.Mesh(plane, sign);
+    board.position.set(x, y, -0.12);
+    board.rotation.y = Math.PI;
     // Bare metal behind, so that traffic the other way does not see mirrored text
-    const gBack = new THREE.Mesh(gPlane, steelMat);
-    gBack.position.set(0, deckY + 4.0, -lengthM / 2 + 14 + 0.015);
-    g.add(gBoard, gBack);
+    const back = new THREE.Mesh(plane, steelMat);
+    back.position.set(x, y, -0.09);
+    const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, y + 0.4, 0.28)), steelMat);
+    post.position.set(mast, (y + 0.4) / 2, 0.06);
+    const arm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(mast - 1.8, 0.2, 0.16)), steelMat);
+    arm.position.set((mast + 1.8) / 2, y, 0.06);
+    g.add(board, back, post, arm);
     group.add(g);
   };
 
@@ -489,10 +474,10 @@ export function buildCorridorLandmarks(
   group.add(...aluva.groups);
 
   // =========================================================================
-  // #2 Aluva Flyover & Private Bus Stand (s = 220m)
+  // #2 Highway board & Private Bus Stand (s = 220m)
   // =========================================================================
   {
-    addFlyoverUnder(265, 140, 'NH 544  ↑ ANGAMALY  ·  ALUVA BYPASS');
+    addHighwayBoard(205, -1, 'NH 544  ↑ ANGAMALY');
     const { g } = placeAlongSpline(spline, 235, -34, 0);
     const roof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(26, 0.5, 58)), tealMat);
     roof.position.y = 5.4;
@@ -570,9 +555,9 @@ export function buildCorridorLandmarks(
   group.add(...blue.groups, ...flyover.groups);
 
   // =========================================================================
-  // #7 Edappally Flyover & NH 66 / NH 544 Interchange (s = 10920m)
+  // #7 Edappally: NH 66 / NH 544 Interchange (s = 10920m)
   // =========================================================================
-  addFlyoverUnder(11005, 190, 'NH 66 / NH 544  EDAPPALLY JUNCTION');
+  addHighwayBoard(10925, 1, 'NH 544  EDAPPALLY');
 
   // =========================================================================
   // #8 Changampuzha Park & Cultural Complex (s = 12160m, west/right)
@@ -611,10 +596,10 @@ export function buildCorridorLandmarks(
   }
 
   // =========================================================================
-  // #9 Palarivattom Flyover (s = 13000m)
+  // #9 Palarivattom: board for the flyover of NH 66 (s = 13000m)
   // =========================================================================
   {
-    addFlyoverUnder(12965, 175, 'NH 66  PALARIVATTOM FLYOVER');
+    addHighwayBoard(12890, 1, 'NH 66  PALARIVATTOM');
   }
 
   // =========================================================================
@@ -735,14 +720,7 @@ export function buildCorridorLandmarks(
   // #19 Kaniyampuzha River Bridge & Pettah Crossing (s = 24840m)
   // =========================================================================
   {
-    const { g, poseY } = placeAlongSpline(spline, 24830, -1.85, 0);
-    // Flanking riverfront parapet trim & pier abutments framing the backwater view
-    const abGeo = trackGeo(new THREE.BoxGeometry(11.8, Math.max(1, poseY), 4.2));
-    for (const pz of [-46, 46]) {
-      const ab = new THREE.Mesh(abGeo, concreteMat);
-      ab.position.set(0, poseY * 0.5, pz);
-      g.add(ab);
-    }
+    const { g, poseY } = placeAlongSpline(spline, 24830, ROAD_CENTRE_M, 0);
     const rSign = makeSignMat({ bg: '#0f4c5c', fg: '#e0f2fe', title: 'KANIYAMPUZHA RIVER', subtitle: 'കണിയാമ്പുഴ പുഴ', w: 768, h: 140 });
     const rs = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(10, 1.8)), rSign);
     rs.position.set(-6.2, poseY - 0.6, 0);

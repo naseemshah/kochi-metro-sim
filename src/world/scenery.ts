@@ -28,7 +28,9 @@ import type { Streetscape } from './streetscape';
 import { buildCorridorFootprints } from './footprints';
 import type { PathLike } from './geoKit';
 import type { NorthRoad } from './northRoad';
-import { INNER_LANE_M, LANE_GAP_M, createTrafficFlow } from './traffic';
+import { INNER_LANE_M, LANE_M, MEDIAN_HALF_M, ROAD_CENTRE_M, roadHalfAt, spreadAt } from './roadPlan';
+import { createRoadSurface } from './roadSurface';
+import { createTrafficFlow } from './traffic';
 import type { PeriyarSystem } from './periyar';
 import { buildInfillBuildings } from './infillBuildings';
 import type { InfillBuilding } from './infillPlan';
@@ -404,10 +406,10 @@ export function buildScenery(
   const platforms = stations.map((st) => platformZone(st, spline));
   for (let s = Math.ceil(land.startM / 8) * 8; s <= spline.totalLengthM; s += 8) {
     const p = land.sampleAt(s);
-    // Middle of the deck, and how much room it needs; stations are three times as wide
+    // Middle of the deck, and how much room it and the road below need; stations are three times as wide
     const mid = s < 0 ? 0 : -spline.getTrackCentreAt(s) / 2;
     const inStation = platforms.some((z) => s > z.from - 6 && s < z.to + 6);
-    line.push({ x: p.x + p.rx * mid, z: p.z + p.rz * mid, s, clear: inStation ? 15 : 8.5 });
+    line.push({ x: p.x + p.rx * mid, z: p.z + p.rz * mid, s, clear: inStation ? 15 : s < 0 ? 8.5 : roadHalfAt(s) + 0.4 });
   }
 
   /** Files a footprint under the stretch of line it stands beside, unless it stands in the way. */
@@ -488,6 +490,8 @@ export function buildScenery(
     metalness: 0.05,
     side: THREE.DoubleSide,
   });
+  /** The road under the viaduct, with its own lanes; `mainRoadMat` is the Pink Line's. */
+  const roadSurface = createRoadSurface(spline);
   const osmMinorRoadMat = new THREE.MeshStandardMaterial({
     color: 0x3b4248,
     normalMap: asphaltPbr.normalMap,
@@ -625,7 +629,10 @@ export function buildScenery(
     sampleLandCover: landCover,
     isBlocked: footprints.isBlocked,
     cutGround: north?.periyar.cut,
-    median: { centreOffset: -1.85, halfWidth: 1.5, topY: 0.32, isClear: (s) => clearOfPier(s) && Math.abs(s - STALL.s) > 5 },
+    median: {
+      centreOffset: ROAD_CENTRE_M, halfWidth: MEDIAN_HALF_M, topY: 0.32,
+      isClear: (s) => clearOfPier(s) && Math.abs(s - STALL.s) > 5 && !platforms.some((z) => s > z.from && s < z.to),
+    },
     fixed: blueTrees(spline),
   });
   group.add(vegetation.group);
@@ -642,7 +649,7 @@ export function buildScenery(
     return rig;
   });
   /** Way over the river for each direction, by lane. */
-  const northLane = (dir: 1 | -1): PathLike[] => [0, 1].map((k) => north!.road.lane(dir, -1.85 - dir * (INNER_LANE_M + LANE_GAP_M * k)));
+  const northLane = (dir: 1 | -1): PathLike[] => [0, 1].map((k) => north!.road.lane(dir, ROAD_CENTRE_M - dir * (INNER_LANE_M + LANE_M * k)));
   const northLanes = north ? { south: northLane(1), north: northLane(-1) } : null;
 
   // Trains on the other track, calling at every station
@@ -739,38 +746,14 @@ export function buildScenery(
     const sStart = chunkIdx * CHUNK_SIZE_M;
     const sEnd = Math.min(spline.totalLengthM, sStart + CHUNK_SIZE_M);
 
-    // 1. Corridor arterial road right underneath the viaduct (normal-mapped wet/dry asphalt PBR!)
-    const segStep = 25;
-    const rPos: number[] = [];
-    const rUv: number[] = [];
-    const rIdx: number[] = [];
-    const steps = Math.max(2, Math.ceil((sEnd - sStart) / segStep) + 1);
-    const halfW = 12.6;
-    // Past Aluva the highway is drawn with the river
+    // 1. The road under the viaduct. Past Aluva the highway is drawn with the river.
     const northern = chunkIdx < 0;
-    for (let i = 0; i < steps && !northern; i++) {
-      const s = Math.min(sEnd, sStart + i * segStep);
-      const pose = spline.sampleAt(s);
-      const cx = pose.x - pose.rx * 1.85;
-      const cz = pose.z - pose.rz * 1.85;
-      rPos.push(cx - pose.rx * halfW, 0.14, cz - pose.rz * halfW);
-      rUv.push(0, (s - sStart) * 0.065);
-      rPos.push(cx + pose.rx * halfW, 0.14, cz + pose.rz * halfW);
-      rUv.push(1, (s - sStart) * 0.065);
-      if (i < steps - 1) {
-        const b = i * 2;
-        rIdx.push(b, b + 3, b + 2, b, b + 1, b + 3);
+    if (!northern) {
+      for (const mesh of roadSurface.build(sStart, sEnd)) {
+        cg.add(mesh);
+        disposables.push(mesh.geometry);
       }
     }
-    const roadGeo = new THREE.BufferGeometry();
-    roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
-    roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(rUv, 2));
-    roadGeo.setIndex(rIdx);
-    roadGeo.computeVertexNormals();
-    const roadMesh = new THREE.Mesh(roadGeo, mainRoadMat);
-    roadMesh.receiveShadow = true;
-    cg.add(roadMesh);
-    disposables.push(roadGeo);
 
     yield;
     // 2. REAL OpenStreetMap Parks & Greenery
@@ -925,8 +908,9 @@ export function buildScenery(
       const s = sStart + (i + 0.5) * (CHUNK_SIZE_M / lampCount);
       const pose = spline.sampleAt(Math.min(sEnd, s));
       const side = i % 2 === 0 ? 1 : -1;
-      const lx = pose.x + pose.rx * (side * 12.8 - 1.85);
-      const lz = pose.z + pose.rz * (side * 12.8 - 1.85);
+      const out = side * (roadHalfAt(Math.min(sEnd, s)) + 0.4) + ROAD_CENTRE_M;
+      const lx = pose.x + pose.rx * out;
+      const lz = pose.z + pose.rz * out;
       dummy.position.set(lx, 0, lz);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
@@ -952,20 +936,20 @@ export function buildScenery(
       const body = rigs[i].group;
       body.visible = s > land.startM + 5 && s < spline.totalLengthM - 5;
       if (!body.visible) return;
-      const out = car.side * LANE_GAP_M + car.drift;
+      const out = car.side * LANE_M + car.drift;
       // The outer lane is on the driver's left both ways, so moving out turns left
-      const turn = (dir === 1 ? 0 : Math.PI) + Math.atan2(car.steer * LANE_GAP_M, Math.max(4, car.nowMs));
+      const turn = (dir === 1 ? 0 : Math.PI) + Math.atan2(car.steer * LANE_M, Math.max(4, car.nowMs));
       if (s < 0 && north && northLanes) {
         const a = north.road.alongAt(s);
         const [inner, outer] = (dir === 1 ? northLanes.south : northLanes.north).map((l) => l.sampleAt(a));
         const path = (dir === 1 ? northLanes.south : northLanes.north)[0];
         const climb = path.sampleAt(a + 2).y - path.sampleAt(a - 2).y;
-        const k = out / LANE_GAP_M;
+        const k = out / LANE_M;
         body.position.set(inner.x + (outer.x - inner.x) * k, inner.y, inner.z + (outer.z - inner.z) * k);
         body.rotation.set(-Math.atan2(climb * dir, 4), Math.atan2(inner.rz, -inner.rx) + turn, 0, 'YXZ');
       } else {
         const pose = land.sampleAt(s);
-        const right = -1.85 - dir * (INNER_LANE_M + out);
+        const right = ROAD_CENTRE_M - dir * (INNER_LANE_M + out + spreadAt(s));
         body.position.set(pose.x + pose.rx * right, 0.14, pose.z + pose.rz * right);
         body.rotation.set(0, pose.yaw + turn, 0, 'YXZ');
       }
@@ -1061,6 +1045,7 @@ export function buildScenery(
     });
     mainRoadMat.roughness = wet ? 0.24 : night ? 0.56 : 1.0;
     mainRoadMat.metalness = wet ? 0.26 : night ? 0.12 : 0.05;
+    roadSurface.setWeather(night, wet);
     waterMat.color.setHex(night ? 0x0b2a36 : wet ? 0x234c58 : 0x156572);
     setTrafficHeadlightIntensity(night ? 0.45 : wet ? 0.32 : 0);
   }
@@ -1074,6 +1059,7 @@ export function buildScenery(
     vegetation.dispose();
     asphaltPbr.dispose();
     mainRoadMat.dispose();
+    roadSurface.dispose();
     osmMajorRoadMat.dispose();
     osmMinorRoadMat.dispose();
     parkMat.dispose();

@@ -65,6 +65,8 @@ const BLUE_WALL_M = 4.62;
 const BLUE_SLAB_M = 4.35;
 /** Columns beside the Blue Line stand past the edge of the road below it. */
 const ROAD_EDGE_M = 13.5;
+/** The far leg of the frame over it stands closer in, between the footpath and the track to Infopark. */
+const FRAME_LEG_M = -12.3;
 const CHUNK_M = 250;
 const NEAR_M = 480;
 const FAR_M = 3600;
@@ -87,6 +89,22 @@ const halfTrough = (inner: number, side: 1 | -1): Profile => {
   ];
   return side === 1 ? p : p.map(([r, u]) => [-r, u] as [number, number]).reverse();
 };
+
+/** Piers of the track from Infopark while it is on its own. */
+export const PINK_BACK_PIERS = [184, 208, 232, 256, 280, 304, 328, 352, 376, 400, 422, 444, 490, 512, 531, 551, 575];
+
+/**
+ * How a pink track that is `lat` metres from the middle of the Blue Line's deck is carried: its columns
+ * and the ends of their beam, measured the same way. The road below keeps all its lanes, so columns stand
+ * past its kerbs only; the median belongs to the Blue Line's own piers. `out` is the track to Infopark.
+ */
+export function columnsBesideBlue(lat: number, out: boolean): { columns: number[]; from: number; to: number } {
+  // A frame over the road where the Blue Line passes underneath
+  if (!out && Math.abs(lat) <= 5.4) return { columns: [ROAD_EDGE_M, FRAME_LEG_M], from: FRAME_LEG_M - 1.1, to: ROAD_EDGE_M + 1.1 };
+  // Else one column, its crosshead reaching back under the girder
+  const [near, far] = [Math.abs(lat) - 2.6, ROAD_EDGE_M + 1.2];
+  return lat > 0 ? { columns: [ROAD_EDGE_M], from: near, to: far } : { columns: [-ROAD_EDGE_M], from: -far, to: -near };
+}
 
 export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: StationData[], mats: TrackMaterials): PinkViaduct {
   const group = new THREE.Group();
@@ -270,44 +288,22 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
           addColumn(b, m, top - 1.5, 0, far);
         },
       });
-    } else if (path === O || a.lat > 5.4) {
-      // One column past the road, its crosshead reaching back under the girder
-      const s = Math.sign(a.lat);
-      const [r0, r1] = [Math.abs(a.lat) - 2.6, ROAD_EDGE_M + 1.2];
-      stand(s * ROAD_EDGE_M);
-      piers.push({
-        c,
-        build: (b, far) => {
-          beam(s > 0 ? r0 : -r1, s > 0 ? r1 : -r0)(b);
-          addColumn(b, across(s * ROAD_EDGE_M, 0), top - 1.2, 0, far);
-        },
-      });
-    } else if (a.lat > -4.2) {
-      // Portal frame: the Blue Line passes underneath
-      stand(ROAD_EDGE_M);
-      stand(-6.45);
-      piers.push({
-        c,
-        build: (b, far) => {
-          beam(-7.5, ROAD_EDGE_M + 1.1)(b);
-          for (const r of [ROAD_EDGE_M, -6.45]) addColumn(b, across(r, 0), top - 1.2, 0, far);
-        },
-      });
     } else {
-      // Just past the crossing the only room in the road is between the two lanes
-      const r = Math.abs(a.lat + 6.45) < 3 ? -6.45 : a.lat;
-      stand(r);
+      const { columns, from, to } = columnsBesideBlue(a.lat, path === O);
+      columns.forEach(stand);
       piers.push({
         c,
         build: (b, far) => {
-          beam(Math.min(a.lat, r) - 2.2, Math.max(a.lat, r) + 2.2)(b);
-          addColumn(b, across(r, 0), top - 1.2, 0, far);
+          beam(from, to)(b);
+          for (const r of columns) addColumn(b, across(r, 0), top - 1.2, 0, far);
         },
       });
     }
   };
   for (let c = 172; c < 600; c += 24) single(O, c);
-  for (const c of [184, 208, 232, 256, 280, 304, 328, 352, 376, 400, 420, 438, 457, 481, 503, 527, 551, 575]) single(B, c);
+  // A long span over the Blue Line: from 446 to 488 a frame would have no room for its leg between the road
+  // and the track to Infopark
+  for (const c of PINK_BACK_PIERS) single(B, c);
   for (let c = 606; c < PINK_END_C - 4; c += PIER_M) {
     if (zones.some((z) => near0(c, z))) continue;
     const at0 = O.sampleAt(c);

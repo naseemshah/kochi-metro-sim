@@ -5,8 +5,10 @@
 import { AIRPORT_STOPS, type AirportLine } from '../sim/airportLine';
 import { TrackSpline } from '../sim/spline';
 import type { TrackSample } from '../types';
+import { HIGHWAY_HALF_M, HIGHWAY_ON, airportRoadHalf, airportStationHalf, leavesHighwayC } from './airportRoad';
 import { AIRPORT_SITES, type AirportSite } from './airportSites';
 import { createFootprintIndex, type FootprintIndex } from './footprints';
+import { planFrontageSteps, type FrontageData, type FrontagePlan } from './frontagePlan';
 import type { InfillProfile, InfillSource } from './infillPlan';
 import { blueDistance, boxCorners, boxOf, overlap } from './pinkPlan';
 import { valueNoise } from './vegRandom';
@@ -45,6 +47,8 @@ export interface AirportPlan {
   footprints: FootprintIndex;
   buildings: AirportCorridorData['buildings'];
   sites: AirportSiteBox[];
+  /** The first line of buildings, walls and plants beside the highway, as noted by eye. */
+  front: FrontagePlan | null;
   infill: InfillSource;
   cover?: (x: number, z: number) => number;
   plantCover?: (x: number, z: number) => number;
@@ -56,6 +60,8 @@ export interface AirportPlanSource {
   line: AirportLine;
   blue: TrackSpline;
   sampleLandCover?: (x: number, z: number) => number;
+  /** Notes on the first line of buildings, `public/data/airport_frontage.json`. */
+  frontage?: FrontageData | null;
 }
 
 export const AIRPORT_INFILL: InfillProfile = {
@@ -105,7 +111,7 @@ function inside(p: readonly number[], x: number, z: number): boolean {
 
 function planAirportSites(line: AirportLine, rawBuildings: AirportCorridorData['buildings']): AirportSiteBox[] {
   const outline = new Map(rawBuildings.map((b) => [b[4], b[3]]));
-  const krydEnd = line.stationC('KRYD') + 66;
+  const krydEnd = leavesHighwayC(line);
   const stops = AIRPORT_STOPS.slice(1).map((st) => ({ c: line.stationC(st.code), under: Boolean(st.underground) }));
 
   return AIRPORT_SITES.map((site) => {
@@ -156,46 +162,82 @@ export function* planAirportLineSteps(src: AirportPlanSource): Generator<void, A
     ...(data.airfield?.terminals.map((t) => t.id) ?? []),
   ].filter(Boolean));
   const plots = sites.map((b) => boxCorners(b, 2));
-  const buildings: AirportCorridorData['buildings'] = [];
-  const footprints = createFootprintIndex();
-
+  let buildings: AirportCorridorData['buildings'] = [];
   for (let i = 0; i < data.buildings.length; i++) {
     const b = data.buildings[i];
-    if (!takenWays.has(b[4]) && !plots.some((p) => overlap(p, b[3]))) {
-      buildings.push(b);
-      footprints.addPolygon(b[3], 0.5);
-    }
+    if (!takenWays.has(b[4]) && !plots.some((p) => overlap(p, b[3]))) buildings.push(b);
     if (i % 150 === 149) yield;
   }
-  for (const b of sites) footprints.addPolygon(boxCorners(b), b.site.pad ?? 2);
-  for (const r of data.roads) footprints.addPolyline(r[3], r[1] / 2);
-  for (const w of data.waters) footprints.addPolygon(w[1], 0.8);
-  for (const c of data.canals) footprints.addPolyline(c[2], c[1] / 2 + 0.5);
-  yield;
 
-  const krydEnd = line.stationC('KRYD') + 66;
-  // Reserve viaduct, dual highway up to Kariyad, open cutting trench and station boxes
-  footprints.addTrackStrip(land, 0, krydEnd, 0, 14.5);
-  footprints.addTrackStrip(land, krydEnd, line.cuttingC - 10, 0, 7.5);
-  footprints.addTrackStrip(land, line.cuttingC - 12, line.mouthC + 14, 0, 12.5);
-  for (const st of AIRPORT_STOPS.slice(1)) {
-    const c = line.stationC(st.code);
-    if (st.underground) {
+  const leavesC = leavesHighwayC(line);
+  /** Everything solid but the buildings and the street: landmarks, side roads, water, open cutting, station halls, airfield. */
+  const reserve = (): FootprintIndex => {
+    const index = createFootprintIndex();
+    for (const b of sites) index.addPolygon(boxCorners(b), b.site.pad ?? 2);
+    for (const r of data.roads) index.addPolyline(r[3], r[1] / 2);
+    for (const w of data.waters) index.addPolygon(w[1], 0.8);
+    for (const c of data.canals) index.addPolyline(c[2], c[1] / 2 + 0.5);
+    index.addTrackStrip(land, leavesC, line.cuttingC - 10, 0, 7.5);
+    index.addTrackStrip(land, line.cuttingC - 12, line.mouthC + 14, 0, 12.5);
+    for (const st of AIRPORT_STOPS.slice(1)) {
+      if (!st.underground) continue;
+      const c = line.stationC(st.code);
       // Reserve surface entrance glazed halls at ARLY and AIRP
       for (const side of [1, -1]) {
-        footprints.addTrackStrip(land, c + side * 26 - 9, c + side * 26 + 9, side * 13, 6.5);
+        index.addTrackStrip(land, c + side * 26 - 9, c + side * 26 + 9, side * 13, 6.5);
       }
-    } else {
-      footprints.addTrackStrip(land, c - 64, c + 64, 0, 16);
     }
+    if (data.airfield) {
+      for (const a of data.airfield.aprons) index.addPolygon(a);
+      for (const [w, linePts] of data.airfield.runways) index.addPolyline(linePts, w / 2 + 4);
+      for (const t of data.airfield.terminals) index.addPolygon(t.g, 2);
+      for (const s of data.airfield.solars) index.addPolygon(s, 1);
+    }
+    return index;
+  };
+  /** Aluva town and the Periyar's north bank, left to the Blue Line's own scenery there. */
+  const isTown = (x: number, z: number): boolean => z > -460 && x > -760 && x < 480;
+
+  let front: FrontagePlan | null = null;
+  if (src.frontage) {
+    // Low walls and trees may stand right beside the road, so only the road and the stations themselves count here
+    const obstacles = reserve();
+    for (let c = 0; c < line.cuttingC; c += 20) {
+      const l = airportRoadHalf(line, c + 10, -1);
+      const r = airportRoadHalf(line, c + 10, 1);
+      obstacles.addTrackStrip(land, c, c + 20, (r - l) / 2, (r + l) / 2 + 0.2);
+      for (const side of [-1, 1] as const) {
+        const half = airportStationHalf(line, c + 10, side);
+        if (half) obstacles.addTrackStrip(land, c, c + 20, (side * half) / 2, half / 2);
+      }
+    }
+    obstacles.addPolyline(HIGHWAY_ON.flat(), HIGHWAY_HALF_M + 0.2);
+    yield;
+    front = yield* planFrontageSteps({
+      spline: land,
+      road: { centre: 0, halfAt: (c, side) => airportRoadHalf(line, c, side) },
+      data: src.frontage,
+      outlines: buildings.map((b) => b[3]),
+      obstacles: { ...obstacles, isBlocked: (x, z, margin) => isTown(x, z) || obstacles.isBlocked(x, z, margin) },
+      stationHalfAt: (c, side) => airportStationHalf(line, c, side),
+    });
+    const { takesOutline } = front;
+    buildings = buildings.filter((b) => !takesOutline(b[3]));
+  }
+
+  const footprints = reserve();
+  for (const b of buildings) footprints.addPolygon(b[3], 0.5);
+  // Reserve the viaduct and dual highway up to Kariyad, and the stations over it
+  footprints.addTrackStrip(land, 0, leavesC, 0, 14.5);
+  for (const st of AIRPORT_STOPS.slice(1)) {
+    const c = line.stationC(st.code);
+    if (!st.underground) footprints.addTrackStrip(land, c - 64, c + 64, 0, 16);
   }
   for (const g of data.greens) if (g[1] === 4) footprints.addPolygon(g[2]);
-  if (data.airfield) {
-    for (const a of data.airfield.aprons) footprints.addPolygon(a);
-    for (const [w, linePts] of data.airfield.runways) footprints.addPolyline(linePts, w / 2 + 4);
-    for (const t of data.airfield.terminals) footprints.addPolygon(t.g, 2);
-    for (const s of data.airfield.solars) footprints.addPolygon(s, 1);
-  }
+  for (const b of front?.buildings ?? []) footprints.addPolygon(b.flat, 0.5);
+  for (const e of front?.edges ?? []) footprints.addPolyline(e.line, 0.25);
+  for (const g of front?.grounds ?? []) footprints.addPolygon(g.quad);
+  yield;
 
   const greenBoxes = data.greens.map((g) => {
     const xs = g[2].filter((_, i) => i % 2 === 0);
@@ -232,8 +274,7 @@ export function* planAirportLineSteps(src: AirportPlanSource): Generator<void, A
 
   const isBlocked = (x: number, z: number, margin: number): boolean => {
     if (footprints.isBlocked(x, z, margin)) return true;
-    // Leave Aluva town & Periyar north bank to Aluva / aluva_north
-    if (z > -460 && x > -760 && x < 480) return true;
+    if (isTown(x, z)) return true;
     return distToBlue(x, z) < 360 + margin;
   };
 
@@ -242,15 +283,19 @@ export function* planAirportLineSteps(src: AirportPlanSource): Generator<void, A
     sampleLandCover: cover,
     footprints: { ...footprints, isBlocked },
     osm: {
-      buildings: buildings.map((b) => [b[0], b[1], b[2], b[3]] as const),
+      buildings: [
+        ...buildings.map((b) => [b[0], b[1], b[2], b[3]] as const),
+        ...(front?.buildings ?? []).map((b) => [b.s, b.h, 0, b.flat] as const),
+      ],
       roads: data.roads.map((r) => [r[0], r[1], r[2] ? 1 : 0, r[3]] as [number, number, number, number[]]),
       waters: data.waters,
       parks: data.greens.map((g) => [g[0], g[2]] as const),
     },
     heightAt: () => 0,
+    isNoted: front?.isFront,
     profile: AIRPORT_INFILL,
     seed: 17,
   };
 
-  return { land, footprints, buildings, sites, infill, cover, plantCover, isBlocked };
+  return { land, footprints, buildings, sites, front, infill, cover, plantCover, isBlocked };
 }

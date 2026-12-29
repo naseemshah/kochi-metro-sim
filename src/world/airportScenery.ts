@@ -10,6 +10,8 @@ import type { WeatherMode } from '../types';
 import { buildAirportLandmarks, type AirportLandmarks } from './airportLandmarks';
 import { planAirportLineSteps, type AirportCorridorData, type AirportPlan } from './airportPlan';
 import { cutTrenches, groundOpenings } from './airportWorld';
+import { buildFrontage, type Frontage } from './frontage';
+import type { FrontageData } from './frontagePlan';
 import { buildInfillBuildings, type InfillSystem } from './infillBuildings';
 import { planInfillSteps } from './infillPlan';
 import { buildFlatPolygons, buildProceduralBuildings, type GeomBucket, type SceneryKit } from './scenery';
@@ -33,6 +35,7 @@ export interface AirportSceneryOptions {
   cutGround?: (material: THREE.Material) => void;
   kit: SceneryKit;
   dataUrl: string;
+  frontageUrl: string;
 }
 
 const CHUNK_M = 500;
@@ -60,6 +63,7 @@ interface Chunk {
 interface World {
   plan: AirportPlan;
   data: AirportCorridorData;
+  front: Frontage | null;
   infill: InfillSystem;
   vegetation: VegetationSystem;
   landmarks: AirportLandmarks;
@@ -97,13 +101,18 @@ export function buildAirportScenery(opts: AirportSceneryOptions): AirportScenery
   let building: { index: number; work: Generator<void, void> } | null = null;
 
   function load(): Promise<void> {
-    loading ??= fetch(opts.dataUrl)
-      .then((r) => {
+    // The notes on the front row are an extra: without them the mapped and invented buildings stand alone
+    const notes = (): Promise<FrontageData | null> =>
+      fetch(opts.frontageUrl).then((r) => (r.ok ? (r.json() as Promise<FrontageData>) : null)).catch(() => null);
+    loading ??= Promise.all([
+      fetch(opts.dataUrl).then((r) => {
         if (!r.ok) throw new Error(`${opts.dataUrl}: ${r.status}`);
         return r.json() as Promise<AirportCorridorData>;
-      })
-      .then((data) => {
-        if (!world && !prepareWork) prepareWork = prepareSteps(data);
+      }),
+      notes(),
+    ])
+      .then(([data, frontage]) => {
+        if (!world && !prepareWork) prepareWork = prepareSteps(data, frontage);
       })
       .catch((err) => {
         console.warn('Surroundings of the Airport line could not be loaded', err);
@@ -112,16 +121,19 @@ export function buildAirportScenery(opts: AirportSceneryOptions): AirportScenery
     return loading;
   }
 
-  function* prepareSteps(data: AirportCorridorData): Generator<void, void> {
+  function* prepareSteps(data: AirportCorridorData, frontage: FrontageData | null): Generator<void, void> {
     const plan = yield* planAirportLineSteps({
       data,
       line: opts.line,
       blue: opts.blue,
       sampleLandCover: opts.sampleLandCover,
+      frontage,
     });
     const plannedInfill = yield* planInfillSteps(plan.infill);
     yield;
     const infill = buildInfillBuildings(plan.infill, plannedInfill);
+    yield;
+    const front = frontage && plan.front ? buildFrontage(frontage, plan.front, { layers: kit.front }) : null;
     yield;
     const vegetation = buildVegetation({
       spline: plan.land,
@@ -133,11 +145,14 @@ export function buildAirportScenery(opts: AirportSceneryOptions): AirportScenery
       lush: () => 1.35,
       seed: 17,
       textures: kit.foliage,
+      fixed: plan.front?.trees,
+      isNoted: plan.front?.isFront,
+      notedGreen: plan.front?.greenAt,
     });
     yield;
     const landmarks = buildAirportLandmarks(plan, data.airfield);
     group.add(infill.group, vegetation.group, landmarks.group);
-    world = { plan, data, infill, vegetation, landmarks };
+    world = { plan, data, front, infill, vegetation, landmarks };
     setWeather(weather);
   }
 
@@ -308,10 +323,16 @@ export function buildAirportScenery(opts: AirportSceneryOptions): AirportScenery
       add(inst);
     }
 
-    // 4. Infill houses & shops
+    // 4. The noted front row
+    if (w.front) {
+      yield;
+      yield* w.front.build(from, to, cg, []);
+    }
+
+    // 5. Infill houses & shops
     w.infill.buildChunk(from, to);
     yield;
-    // 5. Lush trees, bushes & grass tufts
+    // 6. Lush trees, bushes & grass tufts
     chunk.veg = w.vegetation.buildChunk(from, to);
     add(chunk.veg);
   }
@@ -398,6 +419,7 @@ export function buildAirportScenery(opts: AirportSceneryOptions): AirportScenery
   function setWeather(mode: WeatherMode): void {
     weather = mode;
     world?.landmarks.setWeather(mode);
+    world?.front?.setWeather(mode);
     world?.vegetation.setWeather(mode);
   }
 
@@ -413,6 +435,7 @@ export function buildAirportScenery(opts: AirportSceneryOptions): AirportScenery
     wallMats.forEach((m) => m.dispose());
     terraceMat.dispose();
     world?.infill.dispose();
+    world?.front?.dispose();
     world?.vegetation.dispose();
     world?.landmarks.dispose();
     prepareWork = null;

@@ -436,6 +436,7 @@ async function bootstrap(): Promise<void> {
         cutGround: periyar?.cut,
         kit: scenery.kit,
         dataUrl: `${import.meta.env.BASE_URL}data/airport_corridor.json`,
+        frontageUrl: `${import.meta.env.BASE_URL}data/airport_frontage.json`,
       });
       airScenery.setWeather(currentWeather);
       rig.scene.add(airScenery.group);

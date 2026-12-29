@@ -143,8 +143,11 @@ export interface FrontageSource {
   /** Whether a building here is drawn by hand elsewhere already. */
   isDrawn?: (x: number, z: number) => boolean;
   spline: TrackSpline;
-  /** Middle of the road, to the right of the spline, and half its width by chainage. The Blue Line's without it. */
-  road?: { centre: number; halfAt: (s: number) => number };
+  /**
+   * Middle of the road, to the right of the spline, and half its width by chainage, on one side (1 right, -1 left)
+   * where the two differ. The Blue Line's without it.
+   */
+  road?: { centre: number; halfAt: (s: number, side: 1 | -1) => number };
   data: FrontageData;
   /** Outlines of mapped buildings. */
   outlines: ReadonlyArray<ArrayLike<number>>;
@@ -255,7 +258,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
 /** The same, yielding often enough that it can run between frames. */
 export function* planFrontageSteps(src: FrontageSource): Generator<void, FrontagePlan> {
   const { spline, data, obstacles } = src;
-  const { centre, halfAt } = src.road ?? { centre: ROAD_CENTRE_M, halfAt: roadHalfAt };
+  const { centre, halfAt }: NonNullable<FrontageSource['road']> = src.road ?? { centre: ROAD_CENTRE_M, halfAt: roadHalfAt };
   const end = spline.totalLengthM;
   const clampS = (s: number): number => Math.max(0, Math.min(end, s));
   /** A spot `r` metres from the middle of the road. */
@@ -352,7 +355,7 @@ export function* planFrontageSteps(src: FrontageSource): Generator<void, Frontag
     for (let n = 0; n < f.length * 2; n += 2) {
       const k = n % f.length;
       const { s, r: at } = locate(f[k], f[k + 1]);
-      const short = Math.max(halfAt(s) + 0.5, src.stationHalfAt?.(s, side) ?? 0) - at * side;
+      const short = Math.max(halfAt(s, side < 0 ? -1 : 1) + 0.5, src.stationHalfAt?.(s, side) ?? 0) - at * side;
       if (short <= 0) continue;
       if (short > 9 || side === 0) return null;
       const p = spline.sampleAt(s);
@@ -430,7 +433,7 @@ export function* planFrontageSteps(src: FrontageSource): Generator<void, Frontag
     const side = sideOf(note.d);
     const a0 = Math.max(4, Math.min(note.a, note.b));
     const b0 = Math.min(end - 4, Math.max(note.a, note.b));
-    const nearest = Math.max(halfAt(a0), halfAt(b0)) + FOOTPATH_M + 0.2;
+    const nearest = Math.max(halfAt(a0, side), halfAt(b0, side)) + FOOTPATH_M + 0.2;
     const want = Math.max(nearest, note.r);
     const depth = Math.max(MIN_DEPTH_M, Math.min(34, note.dep || 10));
     const quad = (a: number, b: number, r: number, dep: number): number[] => {
@@ -510,7 +513,7 @@ export function* planFrontageSteps(src: FrontageSource): Generator<void, Frontag
   for (const side of [-1, 1] as const) {
     for (let c = 0; c < cells; c++) {
       if (!noted[side][c]) continue;
-      strip.addPolygon(cellQuad(c, side, halfAt(c * CELL_M), Math.max(OPEN_DEPTH_M, far[side][c] + 0.5)));
+      strip.addPolygon(cellQuad(c, side, halfAt(c * CELL_M, side), Math.max(OPEN_DEPTH_M, far[side][c] + 0.5)));
     }
   }
 
@@ -532,7 +535,7 @@ export function* planFrontageSteps(src: FrontageSource): Generator<void, Frontag
       const t = kindOf[side][c];
       if (!t) continue;
       const s = c * CELL_M;
-      const r0 = halfAt(s) + FOOTPATH_M - 0.1;
+      const r0 = halfAt(s, side) + FOOTPATH_M - 0.1;
       const front = Math.min(near[side][c], near[side][Math.max(0, c - 1)], near[side][Math.min(cells - 1, c + 1)]);
       const openPlot = !Number.isFinite(front);
       const r1 = openPlot ? Math.max(OPEN_DEPTH_M - 5, r0 + 3) : front + 1.2;
@@ -570,7 +573,7 @@ export function* planFrontageSteps(src: FrontageSource): Generator<void, Frontag
     for (let i = 0; i <= n; i++) {
       const s = e.a + ((e.b - e.a) * i) / n;
       if (s < 2 || s > end - 2) continue;
-      const [x, z] = spot(s, side, Math.max(e.r, halfAt(s) + FOOTPATH_M + 0.15));
+      const [x, z] = spot(s, side, Math.max(e.r, halfAt(s, side) + FOOTPATH_M + 0.15));
       if (obstacles.isBlocked(x, z, 0.3) || solid.isBlocked(x, z, 0.05)) {
         flush();
         continue;
@@ -591,7 +594,7 @@ export function* planFrontageSteps(src: FrontageSource): Generator<void, Frontag
     for (let c = 1; c < cells - 1; c++) {
       if (kindOf[side][c] !== 'parking') continue;
       const s = c * CELL_M;
-      const r0 = halfAt(s) + FOOTPATH_M;
+      const r0 = halfAt(s, side) + FOOTPATH_M;
       const front = Math.min(near[side][c - 1], near[side][c], near[side][c + 1]);
       const r1 = Number.isFinite(front) ? front : OPEN_DEPTH_M - 5;
       const rows = r1 - r0 > 15 ? [r1 - 3.2, r0 + 2.8] : r1 - r0 > 5.2 ? [r1 - 3] : [];
@@ -618,7 +621,7 @@ export function* planFrontageSteps(src: FrontageSource): Generator<void, Frontag
   const plant = (note: TreeNote, s: number, r: number, jitter: number): void => {
     const look = TREES[note.t] ?? TREES.mango;
     const side = sideOf(note.d);
-    const base = halfAt(s);
+    const base = halfAt(s, side);
     let out = Math.max(base + 0.7, r);
     let [x, z] = spot(s, side, out);
     // A tree noted inside a plot stands before the building
@@ -651,7 +654,7 @@ export function* planFrontageSteps(src: FrontageSource): Generator<void, Frontag
   for (const note of data.things) {
     const side = sideOf(note.d);
     const p = spline.sampleAt(clampS(note.s));
-    const low = note.t === 'bus' ? halfAt(note.s) + 1.5 : halfAt(note.s) + 1.2;
+    const low = halfAt(note.s, side) + (note.t === 'bus' ? 1.5 : 1.2);
     const w = note.w ?? 4;
     const pad = note.t === 'hoarding' ? Math.min(1, w / 6) : 0.6;
     let placed = false;

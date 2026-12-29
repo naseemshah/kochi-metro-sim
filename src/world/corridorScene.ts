@@ -74,7 +74,7 @@ export function buildCorridorScene(
     const b = new GeoBatch();
     const steps = ribbonSteps(spline, w.from, w.to);
     const uv: [number, number] = [0.25, 0.045];
-    b.ribbon('water', spline, steps, [[-1.4, DECK_TOP + 0.012], [2.2, DECK_TOP + 0.012]], { uv });
+    b.ribbon('water', spline, steps, [[-2.2, DECK_TOP + 0.012], [1.4, DECK_TOP + 0.012]], { uv });
     for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
       const [[l, top], [rr]] = plinthAt(r);
       b.ribbon('water', spline, steps, [[l, top + 0.006], [rr, top + 0.006]], { uv });
@@ -113,13 +113,13 @@ export function buildCorridorScene(
   const paint = std({ vertexColors: true, roughness: 0.65 });
   const lampMat = keep(new THREE.MeshBasicMaterial({ color: 0xffa51f }));
   const board = (key: keyof typeof boardMats, s: number): void => {
-    work.box('paint', 0.07, 2.2, 0.07, frameAt(spline, s, 2.2, 0.6), 0x6b7280);
-    work.add(key, new THREE.PlaneGeometry(0.85, 0.85), frameAt(spline, s, 2.2, 1.95).multiply(at(0, 0, 0.05)));
+    work.box('paint', 0.07, 2.2, 0.07, frameAt(spline, s, -2.2, 0.6), 0x6b7280);
+    work.add(key, new THREE.PlaneGeometry(0.85, 0.85), frameAt(spline, s, -2.2, 1.95).multiply(at(0, 0, 0.05)));
   };
   board('ahead', WORK.from - 300);
   board('start', WORK.from);
   board('end', WORK.to);
-  const other = (s: number): number => -spline.getTrackCentreAt(s);
+  const other = (s: number): number => spline.getTrackCentreAt(s);
   const lampGeo = new THREE.SphereGeometry(0.075, 12, 8);
   const cone = new THREE.ConeGeometry(0.15, 0.5, 14);
   const lamps: Array<{ m: THREE.Matrix4; i: number }> = [];
@@ -133,11 +133,11 @@ export function buildCorridorScene(
       const c = new THREE.Vector3(0, 0.82, 0).applyMatrix4(frameAt(spline, s + 12.5, other(s + 12.5) / 2, -0.08));
       for (let k = 0; k < 10; k++) work.beam('paint', a.clone().lerp(c, k / 10), a.clone().lerp(c, (k + 1) / 10), 0.012, 0.075, k % 2 ? 0xffffff : 0xdc2626);
     }
-    if (i % 2) work.add('paint', cone, frameAt(spline, s, other(s) + 1.1, DECK_TOP + 0.25), 0xf97316);
+    if (i % 2) work.add('paint', cone, frameAt(spline, s, other(s) - 1.1, DECK_TOP + 0.25), 0xf97316);
   }
   // A trolley on the closed track, with tools and lengths of rail
   const trolley = (s: number, x: number, y: number, z: number, w: number, h: number, d: number, color: number): void =>
-    void work.box('paint', w, h, d, frameAt(spline, s, other(s) + x, y).multiply(at(0, 0, z)), color);
+    void work.box('paint', w, h, d, frameAt(spline, s, other(s) - x, y).multiply(at(0, 0, z)), color);
   for (const s of [9948, 10042]) {
     trolley(s, 0, 0.42, 0, 1.7, 0.1, 3.2, 0xf59e0b);
     for (const x of [-0.75, 0.75]) for (const z of [-1.1, 1.1]) trolley(s, x, 0.2, z, 0.12, 0.34, 0.34, 0x1f2937);
@@ -162,7 +162,7 @@ export function buildCorridorScene(
     const vests = new GeoBatch();
     const vest = new THREE.CylinderGeometry(0.2, 0.215, 0.5, 14, 1, true).scale(1.15, 1, 0.82);
     for (const [s, x, yaw] of [[9925, 0.55, 0.4], [9944, 1.15, 2.6], [9952, -0.2, 0.2], [9990, 0.7, 1.9], [9992, -0.6, -1.2], [10038, 1.1, 2.9], [10046, 1.05, 0.3], [10080, 0.4, 1.2]]) {
-      const m = facing(s, other(s) + x, DECK_TOP + 0.02, yaw);
+      const m = facing(s, other(s) - x, DECK_TOP + 0.02, -yaw);
       crew.push({ matrix: m, seated: false });
       vests.add('vest', vest, m.clone().multiply(at(0, 1.2, 0)), 0xff7a1a);
       vests.box('band', 0.475, 0.05, 0.36, m.clone().multiply(at(0, 1.12, 0)), 0xf4f7d0);
@@ -179,23 +179,23 @@ export function buildCorridorScene(
       const { from, to } = platformEnds(stations.find((st) => st.code === code)!);
       const spots: RiderSpot[] = [];
       for (let s = from + 6; s < to - 8; s += 3 + r() * 4.5) {
-        const m = facing(s, platformEdgeAt(spline, s) + EDGE_M.near + r() * 0.12, PLATFORM_TOP_M, -Math.PI / 2 + (r() - 0.5) * 1.1);
+        const m = facing(s, -(platformEdgeAt(spline, s) + EDGE_M.near + r() * 0.12), PLATFORM_TOP_M, Math.PI / 2 + (r() - 0.5) * 1.1);
         spots.push({ matrix: m, seated: false });
       }
       const root = new THREE.Group();
       root.add(new THREE.Mesh(people.make(spots, 500 + i), people.material));
       const mid = spline.sampleAt((from + to) / 2);
-      crowds.push({ root, away: new THREE.Vector3(mid.rx, 0, mid.rz), k: 0 });
+      crowds.push({ root, away: new THREE.Vector3(-mid.rx, 0, -mid.rz), k: 0 });
       group.add(root);
     });
 
     // The ambulance crew, by the door of the middle coach, with a trolley
     const end = stations.find((st) => st.code === 'LSSE')!.s - 33;
     const edge = platformEdgeAt(spline, end) + 1.5;
-    const waiting = [[end - 1.5, 0.2], [end + 1.4, 0.35]].map(([s, x]) => ({ matrix: facing(s, edge + x, PLATFORM_TOP_M, -Math.PI / 2), seated: false }));
+    const waiting = [[end - 1.5, 0.2], [end + 1.4, 0.35]].map(([s, x]) => ({ matrix: facing(s, -(edge + x), PLATFORM_TOP_M, Math.PI / 2), seated: false }));
     group.add(new THREE.Mesh(people.make(waiting, 77), people.material));
     const cot = new GeoBatch();
-    const c = facing(end, edge + 0.7, PLATFORM_TOP_M, 0);
+    const c = facing(end, -(edge + 0.7), PLATFORM_TOP_M, 0);
     cot.box('paint', 0.6, 0.09, 1.8, c.clone().multiply(at(0, 0.82, 0)), 0xf1f5f9);
     cot.box('paint', 0.62, 0.04, 1.82, c.clone().multiply(at(0, 0.75, 0)), 0xdc2626);
     for (const x of [-0.25, 0.25]) for (const z of [-0.75, 0.75]) cot.box('paint', 0.035, 0.74, 0.035, c.clone().multiply(at(x, 0.37, z)), 0x94a3b8);

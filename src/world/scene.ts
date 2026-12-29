@@ -65,8 +65,9 @@ export function exteriorCameraOffsets(
   side = 1,
   towing = false
 ): { lateral: number; height: number } {
-  if (underground) return { lateral: 2, height: 3.3 };
-  if (mode === 'chase') return { lateral: towing ? 16 : 11.5, height: 13.5 };
+  // The other track is on the right of the train, so the view is from the left
+  if (underground) return { lateral: -2, height: 3.3 };
+  if (mode === 'chase') return { lateral: towing ? -16 : -11.5, height: 13.5 };
   return { lateral: side * 24, height: 6.5 };
 }
 

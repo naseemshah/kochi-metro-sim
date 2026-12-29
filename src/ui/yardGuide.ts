@@ -74,6 +74,7 @@ export class YardGuide {
     if (red && red.s - d.s < (d.s < r.washClearS ? 60 : 230)) {
       return [`Signal ${red.id} is red`, 'Slow down. It clears once the points ahead are set.'];
     }
+    if (d.s < r.crossoverClearS) return ['Crossing over', `The points take you to the other track, then onto the spur. Keep to ${CROSSOVER_KMH} km/h.`];
     if (d.s < r.turnoutS + 66) return ['Yard turnout', `The points are set for the yard. Keep to ${YARD_LIMITS.spur} km/h.`];
     if (d.s < r.rampTopS) return ['Yard spur', 'The viaduct crosses over the Indian Railways main line.'];
     if (d.s < r.washS - 30) return ['Ramp down', `About 3% downhill. Slow to ${YARD_LIMITS.yard}, then ${YARD_LIMITS.wash} km/h for the train washer.`];
@@ -93,7 +94,7 @@ export class YardGuide {
     if (d.s < x.rampFootS) return ['Yard throat', `Keep to ${YARD_LIMITS.yard} km/h, and take the ramp beside the train washer.`];
     if (d.s < x.rampTopS) return ['Ramp up', `About 3% uphill, so it needs power. ${YARD_LIMITS.spur} km/h once the last coach is on the ramp.`];
     if (d.s < x.turnoutS - 40) return ['Yard spur', 'The viaduct crosses over the Indian Railways main line.'];
-    if (d.s < x.crossoverClearS) return ['Crossing over', `The points take you to the track towards Thrippunithura. Keep to ${CROSSOVER_KMH} km/h.`];
+    if (d.s < x.turnoutClearS) return ['Joining the main line', `The points take you onto the track towards Thrippunithura. Keep to ${YARD_LIMITS.spur} km/h.`];
     return ['Muttom', 'Stop at the 3C board, then open the doors.'];
   }
 }

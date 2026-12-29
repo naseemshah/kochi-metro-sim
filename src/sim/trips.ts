@@ -13,8 +13,8 @@ import {
 } from './pinkLine';
 import { TRAIN_CONSTANTS } from './physics';
 import type { TrackSpline } from './spline';
-import { muttomCrossover, type YardExit } from './yardExit';
-import { YARD_STATION_CODE, type YardRoute } from './yardRoute';
+import type { YardExit } from './yardExit';
+import { YARD_STATION_CODE, muttomCrossover, type YardRoute } from './yardRoute';
 import type { RouteScope, StationData } from '../types';
 
 export const POINTS_SEC = 5;
@@ -37,8 +37,8 @@ export interface Trip {
   north: boolean;
   /** The first stop is where the trip begins to count: the train arrives there empty. */
   positioning?: boolean;
-  /** The other track is closed to trains over this stretch of the Blue Line until the points are clear. */
-  keepOut?: { from: number; to: number };
+  /** The other track is closed to trains over this stretch of the Blue Line, until the nose has passed `openS`. */
+  keepOut?: { from: number; to: number; openS?: number };
   /** What the driver is told about a track change at the start of the trip. */
   crossing?: { text: string; clearS: number };
   /** A dead train is coupled on behind: length of the two together, and what is left of each notch. */
@@ -75,9 +75,10 @@ export function toNonStopStations(stations: StationData[], startIdx = 0): Statio
   ];
 }
 
+/** `southbound` and `northbound` are the tracks of the Blue Line, each in the direction its trains run. */
 export function createTrips(
-  forward: TrackSpline,
-  reverse: TrackSpline,
+  southbound: TrackSpline,
+  northbound: TrackSpline,
   south: StationData[],
   north: StationData[],
   yard: YardRoute,
@@ -85,7 +86,7 @@ export function createTrips(
   yardOut: YardExit,
   air?: AirportLine
 ) {
-  const total = forward.totalLengthM;
+  const total = southbound.totalLengthM;
   const L = TRAIN_CONSTANTS.lengthM;
   const flip = (s: number): number => total - s;
   const same = (s: number): number => s;
@@ -98,25 +99,24 @@ export function createTrips(
   });
 
   /** From the arrival platform at Aluva across to the other track. */
-  const fromAluva = buildCrossoverTrack(forward, ALUVA_CROSSOVER.from, ALUVA_CROSSOVER.to, 'join');
-  const fromTripunithura = buildCrossoverTrack(reverse, flip(TRIPUNITHURA_CROSSOVER.to), flip(TRIPUNITHURA_CROSSOVER.from), 'join');
-  /** From the end of the yard spur, before Muttom. */
+  const fromAluva = buildCrossoverTrack(southbound, ALUVA_CROSSOVER.from, ALUVA_CROSSOVER.to, 'join');
+  const fromTripunithura = buildCrossoverTrack(northbound, flip(TRIPUNITHURA_CROSSOVER.to), flip(TRIPUNITHURA_CROSSOVER.from), 'join');
+  /** Taken by trains into the yard, the other way: from the track towards Aluva to the one the spur leaves from. */
   const muttomPoints = muttomCrossover(yard);
-  const fromYard = buildCrossoverTrack(forward, muttomPoints.from, muttomPoints.to, 'join');
+  const muttom = buildCrossoverTrack(southbound, muttomPoints.from, muttomPoints.to, 'leave');
 
   function standard(scope: RouteScope): Trip {
     switch (scope) {
       case 'return':
-        return { scope, spline: reverse, stations: north, blueS: flip, pinkC: null, north: true };
+        return { scope, spline: northbound, stations: north, blueS: flip, pinkC: null, north: true };
       case 'yard':
-        return { scope, spline: yard.spline, stations: yard.stations, blueS: yard.worldS, pinkC: null, north: true };
-      case 'yardOut':
         return {
-          scope, spline: yardOut.spline, stations: yardOut.stations, blueS: yardOut.worldS, pinkC: null, north: false,
-          // The train runs over the other track until it has crossed
-          keepOut: { from: yard.turnoutFwdS - 60, to: muttomPoints.to + 60 },
-          crossing: { text: 'Crossing to the track towards Thrippunithura', clearS: yardOut.crossoverClearS },
+          scope, spline: yard.spline, stations: yard.stations, blueS: yard.worldS, pinkC: null, north: true,
+          // The train changes over to the other track just before the spur
+          keepOut: { from: yard.turnoutFwdS - 60, to: muttomPoints.to + 60, openS: yard.crossoverClearS },
         };
+      case 'yardOut':
+        return { scope, spline: yardOut.spline, stations: yardOut.stations, blueS: yardOut.worldS, pinkC: null, north: false };
       case 'pink':
         return onPink(scope, pink.out, true);
       case 'pinkReturn':
@@ -128,7 +128,7 @@ export function createTrips(
         if (air) return onAir(scope, air.back, false);
         break;
     }
-    return { scope, spline: forward, stations: scope === 'demo' ? south.slice(0, 6) : south, blueS: same, pinkC: null, north: false };
+    return { scope, spline: southbound, stations: scope === 'demo' ? south.slice(0, 6) : south, blueS: same, pinkC: null, north: false };
   }
 
   /** The stretch of a trip between two of its stations, timed from its first departure; null if it does not run that way. */
@@ -263,7 +263,7 @@ export function createTrips(
           trip: {
             ...standard('full'),
             spline: fromAluva,
-            keepOut: { from: 0, to: ALUVA_CROSSOVER.to + 60 },
+            keepOut: { from: 0, to: ALUVA_CROSSOVER.to + 60, openS: ALUVA_CROSSOVER.to + L },
             crossing: { text: 'Crossing to the track towards Thrippunithura', clearS: ALUVA_CROSSOVER.to + L },
           },
         }),
@@ -278,7 +278,7 @@ export function createTrips(
           trip: {
             ...standard('return'),
             spline: fromTripunithura,
-            keepOut: { from: TRIPUNITHURA_CROSSOVER.from - 60, to: total },
+            keepOut: { from: TRIPUNITHURA_CROSSOVER.from - 60, to: total, openS: flip(TRIPUNITHURA_CROSSOVER.from) + L },
             crossing: { text: 'Crossing to the track towards Aluva', clearS: flip(TRIPUNITHURA_CROSSOVER.from) + L },
           },
         }),
@@ -306,7 +306,7 @@ export function createTrips(
     return { trip: { ...standard('pinkReturn'), positioning: true }, s: pink.back.sAt(c - L), targetIdx: 0 };
   }
 
-  return { standard, between, jlnIndex, lineAtJln, changeLine, switchLineNonStop, trackChangeAt, fromTurnback, crossovers: { fromAluva, fromTripunithura, fromYard } };
+  return { standard, between, jlnIndex, lineAtJln, changeLine, switchLineNonStop, trackChangeAt, fromTurnback, crossovers: { fromAluva, fromTripunithura, muttom } };
 }
 
 export type Trips = ReturnType<typeof createTrips>;

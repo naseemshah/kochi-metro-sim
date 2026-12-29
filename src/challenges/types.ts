@@ -16,7 +16,7 @@ export type ChallengeGroup = 'easy' | 'medium' | 'hard';
 export type Medal = 'bronze' | 'silver' | 'gold';
 export const MEDALS: readonly Medal[] = ['bronze', 'silver', 'gold'];
 
-/** A place beside the line: metres along the forward Blue Line, to the right of it, and up. */
+/** A place beside the line: metres along the surveyed track of the Blue Line, to the right of it seen from Aluva, and up. */
 export type Spot = [s: number, right: number, up: number];
 
 /** One slow camera move with a line or two of text. */
@@ -33,7 +33,7 @@ export interface StoryShot {
   sec: number;
   /** Seen from the driver's seat; the places above are then not used. */
   cab?: boolean;
-  /** The camera is inside a coach, near its riders. */
+  /** The camera is inside a coach, near its riders; its places are then measured from the track the train is on. */
   aboard?: boolean;
   /** Something in the world to set going. */
   cue?: 'lights-out' | 'dark-station' | 'ferry-leaves' | 'tea-stall' | 'tea-glass' | 'lamp-balcony' | 'heart-box';

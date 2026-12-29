@@ -52,7 +52,7 @@ export interface OsmCorridorData {
 
 export interface ScenerySystem {
   group: THREE.Group;
-  update: (trainS: number, dt: number, elapsedSec: number, oppIsMainTrack?: boolean) => void;
+  update: (trainS: number, dt: number, elapsedSec: number, oppSouthbound?: boolean) => void;
   setWeather: (mode: WeatherMode) => void;
   setChunkRadius: (r: number) => void;
   /** Keeps the other trains off a stretch of the line, or lets them back on. */
@@ -674,8 +674,8 @@ export function buildScenery(
 
   const oppositeTrack = (s: number) => -spline.getTrackCentreAt(s);
 
-  function updateAiTrain(ai: AiTrain, trainS: number, dt: number, oppIsMainTrack: boolean): void {
-    const dir: 1 | -1 = oppIsMainTrack ? 1 : -1;
+  function updateAiTrain(ai: AiTrain, trainS: number, dt: number, oppSouthbound: boolean): void {
+    const dir: 1 | -1 = oppSouthbound ? 1 : -1;
     const L = TRAIN_CONSTANTS.lengthM;
     // Highest speed from which every limit and stop ahead can still be met at a service brake rate
     const brake = 0.75;
@@ -972,7 +972,7 @@ export function buildScenery(
     });
   }
 
-  function update(trainS: number, dt: number, elapsedSec: number, oppIsMainTrack = false): void {
+  function update(trainS: number, dt: number, elapsedSec: number, oppSouthbound = false): void {
     // Animate Periyar River / Backwater surface ripples seamlessly
     waterNormal.offset.x = (elapsedSec * 0.032) % 1;
     waterNormal.offset.y = (elapsedSec * 0.019) % 1;
@@ -1000,7 +1000,7 @@ export function buildScenery(
       if (!building) {
         let next: number | null = null;
         for (let k = 0; k <= activeRadiusChunks && next === null; k++) {
-          for (const c of oppIsMainTrack ? [curChunk - k, curChunk + k] : [curChunk + k, curChunk - k]) {
+          for (const c of oppSouthbound ? [curChunk - k, curChunk + k] : [curChunk + k, curChunk - k]) {
             if (c >= minC && c <= maxC && !loadedChunks.has(c)) {
               next = c;
               break;
@@ -1030,13 +1030,13 @@ export function buildScenery(
     updateTraffic(trainS, dt);
 
     for (const ai of aiTrains) {
-      updateAiTrain(ai, trainS, dt, oppIsMainTrack);
+      updateAiTrain(ai, trainS, dt, oppSouthbound);
       const away = Math.abs(ai.s - trainS);
       ai.train.group.visible = otherTrains && away < 1500;
       if (!ai.train.group.visible) continue;
       ai.train.setNear(away < 320);
       ai.train.setDoors(ai.doors);
-      ai.train.place(spline, ai.s, oppIsMainTrack ? 1 : -1, oppIsMainTrack ? undefined : oppositeTrack);
+      ai.train.place(spline, ai.s, oppSouthbound ? 1 : -1, oppSouthbound ? oppositeTrack : undefined);
     }
   }
 

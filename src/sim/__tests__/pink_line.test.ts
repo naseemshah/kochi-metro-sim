@@ -19,7 +19,7 @@ import {
   pinkPoint,
 } from '../pinkLine';
 import { scoreStationStop } from '../scoring';
-import { TrackSpline, buildReversedStations, buildReversedTrackData } from '../spline';
+import { TrackSpline, buildNorthboundTrackData, buildReversedStations, buildSouthboundTrackData } from '../spline';
 import { DWELL_SEC, createTrips, type StartedTrip } from '../trips';
 import { buildYardExit } from '../yardExit';
 import { buildYardRoute } from '../yardRoute';
@@ -30,11 +30,12 @@ const read = <T>(f: string): T =>
 const trackData = read<TrackData>('track_blue_line.json');
 const south = read<StationData[]>('stations.json');
 const blue = new TrackSpline(trackData);
-const reverse = new TrackSpline(buildReversedTrackData(trackData));
+const southbound = new TrackSpline(buildSouthboundTrackData(trackData));
+const northbound = new TrackSpline(buildNorthboundTrackData(trackData));
 const north = buildReversedStations(south, blue.totalLengthM);
 const pink = buildPinkLine(blue, south);
 const yard = buildYardRoute(blue, south);
-const trips = createTrips(blue, reverse, south, north, yard, pink, buildYardExit(blue, south, yard));
+const trips = createTrips(southbound, northbound, south, north, yard, pink, buildYardExit(blue, south, yard));
 const L = TRAIN_CONSTANTS.lengthM;
 
 type Driver = 'ato' | 'manual';
@@ -129,7 +130,7 @@ describe('pink line track', () => {
     const jln = platformEnds(south.find((s) => s.code === 'JLSD')!);
     for (let s = jln.from; s <= jln.to; s += 10) {
       const c = pink.c0S - s;
-      for (const [r, off] of [[pink.out, -blue.getTrackCentreAt(s)], [pink.back, 0]] as const) {
+      for (const [r, off] of [[pink.out, 0], [pink.back, -blue.getTrackCentreAt(s)]] as const) {
         const want = blue.sampleOffset(s, off);
         const got = r.spline.sampleAt(r.sAt(c));
         expect(Math.hypot(got.x - want.x, got.z - want.z)).toBeLessThan(0.35);
@@ -138,10 +139,10 @@ describe('pink line track', () => {
     }
   });
 
-  it('carries the JLN-bound track over the Blue Line with about 7 m between rails', () => {
+  it('carries the Infopark-bound track over the Blue Line with about 7 m between rails', () => {
     let crossed = 0;
     for (let c = 230; c < 700; c += 2) {
-      const p = pink.back.spline.sampleAt(pink.back.sAt(c));
+      const p = pink.out.spline.sampleAt(pink.out.sAt(c));
       const near = blue.samples.reduce((a, b) => (Math.hypot(b.x - p.x, b.z - p.z) < Math.hypot(a.x - p.x, a.z - p.z) ? b : a));
       const at = blue.sampleAt(near.s);
       const lat = (p.x - at.x) * at.rx + (p.z - at.z) * at.rz;
@@ -153,15 +154,15 @@ describe('pink line track', () => {
     expect(crossed).toBeGreaterThan(5);
   });
 
-  it('keeps the Infopark-bound track clear of the Blue Line and of the other pink track', () => {
+  it('keeps the JLN-bound track clear of the Blue Line and of the other pink track', () => {
     for (let c = 230; c < PINK_PAIRED_C; c += 5) {
-      const p = pink.out.spline.sampleAt(pink.out.sAt(c));
+      const p = pink.back.spline.sampleAt(pink.back.sAt(c));
       for (const q of blue.samples) {
         if (Math.hypot(q.x - p.x, q.z - p.z) > 40) continue;
         const o = blue.sampleOffset(q.s, -blue.getTrackCentreAt(q.s));
         expect(Math.hypot(o.x - p.x, o.z - p.z)).toBeGreaterThan(4.6);
       }
-      const b = pink.back.spline.sampleAt(pink.back.sAt(c));
+      const b = pink.out.spline.sampleAt(pink.out.sAt(c));
       if (Math.abs(b.y - p.y) < 5) expect(Math.hypot(b.x - p.x, b.z - p.z)).toBeGreaterThan(4.05);
     }
   });
@@ -205,7 +206,7 @@ describe('pink line trips', () => {
     // Alongside the platform the Thrippunithura-bound trains use
     const end = pink.back.spline.sampleAt(r.endS);
     const jln = south.find((s) => s.code === 'JLSD')!;
-    const p = blue.sampleAt(jln.s);
+    const p = southbound.sampleAt(jln.s);
     expect(Math.hypot(end.x - p.x, end.z - p.z)).toBeLessThan(1.5);
   });
 });

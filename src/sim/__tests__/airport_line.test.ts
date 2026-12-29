@@ -9,7 +9,7 @@ import { CbtcController } from '../cbtc';
 import { FIXED_DT, TRAIN_CONSTANTS, createInitialPhysicsState, setDoorCommand, stepPhysics } from '../physics';
 import { buildPinkLine } from '../pinkLine';
 import { scoreStationStop } from '../scoring';
-import { TrackSpline, buildReversedStations, buildReversedTrackData } from '../spline';
+import { TrackSpline, buildNorthboundTrackData, buildReversedStations, buildSouthboundTrackData } from '../spline';
 import { createPickRules, type PickSide, type PickState } from '../tripPick';
 import { DWELL_SEC, createTrips, type StartedTrip } from '../trips';
 import { buildYardExit } from '../yardExit';
@@ -22,12 +22,13 @@ const read = <T>(f: string): T =>
 const trackData = read<TrackData>('track_blue_line.json');
 const south = read<StationData[]>('stations.json');
 const blue = new TrackSpline(trackData);
-const reverse = new TrackSpline(buildReversedTrackData(trackData));
+const southbound = new TrackSpline(buildSouthboundTrackData(trackData));
+const northbound = new TrackSpline(buildNorthboundTrackData(trackData));
 const north = buildReversedStations(south, blue.totalLengthM);
 const pink = buildPinkLine(blue, south);
 const yard = buildYardRoute(blue, south);
 const air = buildAirportLine(blue, south);
-const trips = createTrips(blue, reverse, south, north, yard, pink, buildYardExit(blue, south, yard), air);
+const trips = createTrips(southbound, northbound, south, north, yard, pink, buildYardExit(blue, south, yard), air);
 const L = TRAIN_CONSTANTS.lengthM;
 const north544 = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'public/data/aluva_north.json'), 'utf8')) as NorthData;
 
@@ -98,7 +99,7 @@ describe('airport line track', () => {
     const aluva = platformEnds(south[0]);
     for (let s = 2; s <= aluva.to; s += 8) {
       const c = air.joinC - s;
-      for (const [r, off] of [[air.out, -blue.getTrackCentreAt(s)], [air.back, 0]] as const) {
+      for (const [r, off] of [[air.out, 0], [air.back, -blue.getTrackCentreAt(s)]] as const) {
         const want = blue.sampleOffset(s, off);
         const got = r.spline.sampleAt(r.sAt(c));
         expect(Math.hypot(got.x - want.x, got.z - want.z)).toBeLessThan(0.35);

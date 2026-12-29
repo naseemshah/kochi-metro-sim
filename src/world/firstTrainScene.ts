@@ -23,11 +23,11 @@ const NEAR_PX = 16;
 /** Height of the middle of a hazard above the rail. */
 const MIDDLE: Partial<Record<HazardItem['kind'], number>> = { sign: 1.05, kite: 2.8 };
 
-/** Metres to the right of the driving track. */
+/** Metres to the right of the surveyed track, which is the other one: this run is on the left. */
 function lateral(item: HazardItem, spline: TrackSpline): number {
   const centre = spline.getTrackCentreAt(item.s);
-  if (item.place === 'own') return 0;
-  if (item.place === 'other') return -centre;
+  if (item.place === 'own') return -centre;
+  if (item.place === 'other') return 0;
   return -centre / 2 + item.side * (item.kind === 'sign' ? 4.35 : 4.45);
 }
 

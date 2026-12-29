@@ -5,9 +5,9 @@
 // Both follow the track that ordinary trains take towards Aluva and into the yard.
 import { platformEnds, starterSignalS } from './berth';
 import { TRAIN_CONSTANTS } from './physics';
-import { TrackSpline } from './spline';
+import { TrackSpline, reverseTrack } from './spline';
 import type { Trip } from './trips';
-import type { YardRoute } from './yardRoute';
+import { CROSSOVER_KMH, type YardRoute } from './yardRoute';
 import type { StationData, TrackSample } from '../types';
 
 const L = TRAIN_CONSTANTS.lengthM;
@@ -63,22 +63,20 @@ export function buildRescueTrack(route: YardRoute, stations: StationData[]): Res
   });
   const atPlatform = (s: number): boolean => platforms.some(([a, b]) => s > a && s < b);
 
+  // Leaving the yard, the crossover before Muttom counts until the last coach is off its far end
+  const onCrossover = (s: number): boolean => s < route.turnoutS && s > route.crossoverFromS - L;
   const outLimit = (p: TrackSample): number =>
     p.s < touchS + TOUCH_M ? RESCUE_LIMITS.touch
     : p.s < touchS + FIND_M ? RESCUE_LIMITS.find
-    : p.s < route.turnoutS ? Math.min(p.limitKmh, atPlatform(p.s) ? RESCUE_LIMITS.platform : RESCUE_LIMITS.main)
+    : p.s < route.turnoutS ? Math.min(p.limitKmh, onCrossover(p.s) ? CROSSOVER_KMH : atPlatform(p.s) ? RESCUE_LIMITS.platform : RESCUE_LIMITS.main)
     : p.limitKmh;
   const towLimit = (p: TrackSample): number =>
     p.s < route.turnoutS ? Math.min(p.limitKmh, atPlatform(p.s) ? RESCUE_LIMITS.towPlatform : RESCUE_LIMITS.towMain)
     : p.s < route.rampTopS - 20 ? RESCUE_LIMITS.towSpur : p.s < route.canopyS ? RESCUE_LIMITS.towRamp : RESCUE_LIMITS.towRoof;
 
-  // The same rails, run the other way; `buildReversedTrackData` would move over to the other track
-  const outSpline = new TrackSpline({
-    meta: { ...track.meta, name: 'Muttom Yard → failed train' },
-    samples: track.samples.map((p) => ({
-      ...p, s: total - p.s, tx: -p.tx, ty: -p.ty, tz: -p.tz, grade: -p.grade, limitKmh: outLimit(p),
-    })).reverse(),
-  });
+  const outSpline = new TrackSpline(
+    reverseTrack({ ...track, samples: track.samples.map((p) => ({ ...p, limitKmh: outLimit(p) })) }, 'Muttom Yard → failed train')
+  );
   const towSpline = new TrackSpline({
     meta: { ...track.meta, name: 'Failed train → Muttom Yard' },
     samples: track.samples.map((p) => ({ ...p, limitKmh: towLimit(p) })),

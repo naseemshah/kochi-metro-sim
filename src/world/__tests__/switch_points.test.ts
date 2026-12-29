@@ -11,17 +11,17 @@ const through = { sampleAt: (d: number) => pose(0, d) } as unknown as PathLike;
 const leaving = { sampleAt: (d: number) => pose(0.4 * (d / 24) ** 2, d) } as unknown as PathLike;
 
 describe('switch points', () => {
-  const points = buildSwitchPoints(through, leaving, { galv: new THREE.MeshStandardMaterial() } as TrackMaterials);
-  const head = points.group.children
+  const headOf = (hand: 1 | -1, path: PathLike): THREE.Mesh => buildSwitchPoints(through, path, { galv: new THREE.MeshStandardMaterial() } as TrackMaterials, hand).group.children
     .map((o) => o as THREE.Mesh)
     .find((m) => {
       if (!m.geometry.morphAttributes.position) return false;
       m.geometry.computeBoundingBox();
       return m.geometry.boundingBox!.min.y > 0.05;
     })!;
+  const right = headOf(1, leaving);
 
   /** Middle of each blade's running surface at a distance from the tips, left one first. */
-  const blades = (position: number, d: number): number[] => {
+  const blades = (position: number, d: number, head = right): number[] => {
     const a = head.geometry.attributes.position;
     const b = head.geometry.morphAttributes.position[0];
     const xs: number[] = [];
@@ -39,6 +39,16 @@ describe('switch points', () => {
     const [leftPink, rightPink] = blades(1, 0);
     expect(leftPink).toBeCloseTo(-HALF_GAUGE, 3);
     expect(rightPink).toBeLessThan(HALF_GAUGE - 0.2);
+  });
+
+  it('works the other way about for a route that leaves to the left', () => {
+    const mirrored = { sampleAt: (d: number) => pose(-0.4 * (d / 24) ** 2, d) } as unknown as PathLike;
+    const [leftBlue, rightBlue] = blades(0, 0, headOf(-1, mirrored));
+    expect(leftBlue).toBeCloseTo(-HALF_GAUGE, 3);
+    expect(rightBlue).toBeLessThan(HALF_GAUGE - 0.2);
+    const [leftPink, rightPink] = blades(1, 0, headOf(-1, mirrored));
+    expect(rightPink).toBeCloseTo(HALF_GAUGE, 3);
+    expect(leftPink).toBeGreaterThan(-HALF_GAUGE + 0.2);
   });
 
   it('keeps the far ends of the blades still', () => {

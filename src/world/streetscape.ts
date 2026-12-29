@@ -344,6 +344,8 @@ export interface StreetOptions {
   named?: Circle[];
   /** Leaves out the Blue Line's two set pieces. */
   plain?: boolean;
+  /** Billboards stand where they were noted, so none are invented. */
+  noAds?: boolean;
 }
 
 export function buildStreetscape(spline: TrackSpline, stations: StationData[], opts: StreetOptions = {}): Streetscape {
@@ -511,7 +513,7 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
     }
 
     // Billboards on steel frames where there is open ground
-    for (let k = 0; k < 7; k++) {
+    for (let k = 0; k < (opts.noAds ? 0 : 7); k++) {
       const s = from + r() * (to - from);
       const side = r() < 0.5 ? 1 : -1;
       const d = side * (19 + r() * 9);

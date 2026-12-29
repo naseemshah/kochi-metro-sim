@@ -26,6 +26,8 @@ import { clearOfPier } from './trackShapes';
 import { GroundIndex, distanceToPolygon } from './buildingIndex';
 import type { Streetscape } from './streetscape';
 import { buildCorridorFootprints } from './footprints';
+import { buildFrontage } from './frontage';
+import { planFrontage, type FrontageData, type FrontagePlan } from './frontagePlan';
 import type { PathLike } from './geoKit';
 import type { NorthRoad } from './northRoad';
 import { INNER_LANE_M, LANE_M, MEDIAN_HALF_M, ROAD_CENTRE_M, roadHalfAt, spreadAt } from './roadPlan';
@@ -119,6 +121,8 @@ export interface UnifiedBuilding {
   cidx: number;
   roofStyle: number; // 0 = flat concrete parapet terrace, 1 = Kerala Mangalore-tile pitched roof
   flat: number[];
+  /** Drawn by frontage.ts instead. */
+  front?: boolean;
 }
 
 export interface GeomBucket {
@@ -348,7 +352,8 @@ export function buildScenery(
   nearRailway: (x: number, z: number, margin: number) => boolean = () => false,
   street: Streetscape | null = null,
   railwayData: RailwayData | null = null,
-  north: { road: NorthRoad; periyar: PeriyarSystem } | null = null
+  north: { road: NorthRoad; periyar: PeriyarSystem } | null = null,
+  frontageData: FrontageData | null = null
 ): ScenerySystem {
   /** The line with the highway past Aluva as its continuation; the same as the track from 0 on. */
   const land = north?.road.line ?? spline;
@@ -412,10 +417,28 @@ export function buildScenery(
     line.push({ x: p.x + p.rx * mid, z: p.z + p.rz * mid, s, clear: inStation ? 15 : s < 0 ? 8.5 : roadHalfAt(s) + 0.4 });
   }
 
+  const front = frontageData ? buildFrontage(frontageData, planFront(frontageData)) : null;
+  /** The first line of buildings on both sides, kept clear of everything that is drawn already. */
+  function planFront(data: FrontageData): FrontagePlan {
+    const obstacles = buildCorridorFootprints({
+      osm: mapData && { ...mapData, buildings: [] },
+      circles: exclusionZones,
+      strips: railwayData?.lines.map((l) => [5.5, l.p] as const),
+    });
+    for (const a of [...(railwayData?.platforms ?? []), ...(railwayData?.buildings ?? [])]) obstacles.addPolygon(a.p, 2);
+    for (let s = 0; s < spline.totalLengthM; s += 20) obstacles.addTrackStrip(spline, s, Math.min(spline.totalLengthM, s + 20), ROAD_CENTRE_M, roadHalfAt(s + 10) + 0.2);
+    for (const z of platforms) obstacles.addTrackStrip(spline, z.from - 5, z.to + 5, ROAD_CENTRE_M, 17);
+    return planFrontage({
+      spline, data, obstacles, isDrawn: isExcluded,
+      stationHalfAt: (s) => (platforms.some((z) => s > z.from - 5 && s < z.to + 5) ? 17.3 : 0),
+      outlines: [...(osmData?.buildings ?? []).map((b) => b[3]), ...(geoLayers?.msBuildings ?? []).map((b) => b[4])],
+    });
+  }
+
   /** Files a footprint under the stretch of line it stands beside, unless it stands in the way. */
   const addBuilding = (h: number, cidx: number, roof: number | null, flat: number[]): void => {
     const n = flat.length >> 1;
-    if (n < 3) return;
+    if (n < 3 || front?.plan.takesOutline(flat)) return;
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
@@ -478,6 +501,11 @@ export function buildScenery(
     for (const pk of osmData.parks) pushChunk(parkByChunk, pk[0], pk);
   }
   for (const [, h, cidx, roofStyle, flat] of geoLayers?.msBuildings ?? []) addBuilding(h, cidx, roofStyle, flat);
+
+  for (const b of front?.plan.buildings ?? []) {
+    barriers.addPolygon(b.flat);
+    pushChunk(bldgByChunk, b.s, { sApprox: b.s, h: b.h, cidx: 0, roofStyle: b.look.roof === 'flat' ? 0 : 1, flat: b.flat, front: true });
+  }
 
   // Paired PBR Material Library
   const asphaltPbr = makeAsphaltPbrSet(256);
@@ -615,6 +643,10 @@ export function buildScenery(
     strips: railwayData?.lines.map((l) => [5.5, l.p] as const),
   });
   for (const a of [...(railwayData?.platforms ?? []), ...(railwayData?.buildings ?? [])]) footprints.addPolygon(a.p, 2);
+  for (const b of front?.plan.buildings ?? []) if (!b.mapped) footprints.addPolygon(b.flat, 0.5);
+  for (const e of front?.plan.edges ?? []) footprints.addPolyline(e.line, 0.25);
+  for (const g of front?.plan.grounds ?? []) footprints.addPolygon(g.quad);
+  const isNoted = front?.plan.isFront;
   // Adds its own footprints to the index, so it has to come before the vegetation.
   const infill = buildInfillBuildings({
     spline: land,
@@ -622,6 +654,7 @@ export function buildScenery(
     footprints,
     osm: mapData,
     msBuildings: geoLayers?.msBuildings,
+    isNoted,
   });
   group.add(infill.group);
   const vegetation = buildVegetation({
@@ -633,7 +666,9 @@ export function buildScenery(
       centreOffset: ROAD_CENTRE_M, halfWidth: MEDIAN_HALF_M, topY: 0.32,
       isClear: (s) => clearOfPier(s) && Math.abs(s - STALL.s) > 5 && !platforms.some((z) => s > z.from && s < z.to),
     },
-    fixed: blueTrees(spline),
+    fixed: [...blueTrees(spline), ...(front?.plan.trees ?? [])],
+    isNoted,
+    notedGreen: front?.plan.greenAt,
   });
   group.add(vegetation.group);
 
@@ -796,7 +831,7 @@ export function buildScenery(
 
     yield;
     // 5. Unified REAL OSM + Microsoft ML Extruded Buildings + Parapets + Mangalore Tile Roofs + Rooftop Props!
-    const cBldgs = bldgByChunk.get(chunkIdx);
+    const cBldgs = bldgByChunk.get(chunkIdx)?.filter((b) => !b.front);
     if (cBldgs && cBldgs.length > 0) {
       const wallBuckets: GeomBucket[] = bldgWallMats.map(() => ({ pos: [], uv: [], idx: [] }));
       const terraceRoofBucket: GeomBucket = { pos: [], uv: [], idx: [] };
@@ -891,6 +926,8 @@ export function buildScenery(
       cg.add(sg);
       yield;
     }
+
+    if (front && !northern) yield* front.build(sStart, sEnd, cg, disposables);
 
     // 6. Houses and shops the map data lacks, then grass, bushes and trees
     infill.buildChunk(sStart, sEnd);
@@ -1035,6 +1072,7 @@ export function buildScenery(
   function setWeather(mode: WeatherMode): void {
     weatherNow = mode;
     infill.setWeather(mode);
+    front?.setWeather(mode, windowLight);
     vegetation.setWeather(mode);
     const night = isNight(mode);
     const wet = isRain(mode);
@@ -1056,6 +1094,7 @@ export function buildScenery(
     }
     loadedChunks.clear();
     infill.dispose();
+    front?.dispose();
     vegetation.dispose();
     asphaltPbr.dispose();
     mainRoadMat.dispose();

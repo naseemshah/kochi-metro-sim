@@ -62,6 +62,8 @@ export interface InfillSource {
   profile?: InfillProfile;
   /** Height of the ground, for drawing. Level without it. */
   heightAt?: (x: number, z: number) => number;
+  /** The front row as noted by eye, where nothing is invented. */
+  isNoted?: (x: number, z: number, margin: number) => boolean;
 }
 
 export interface InfillProfile {
@@ -227,7 +229,7 @@ export function* planInfillSteps(src: InfillSource): Generator<void, InfillBuild
     };
   };
   const fits = (b: InfillBuilding, margin: number): boolean =>
-    onTownLand(b) && rectClear(open, b, 0) && rectClear(footprints, b, margin);
+    !src.isNoted?.(b.x, b.z, Math.min(b.w, b.d) / 2) && onTownLand(b) && rectClear(open, b, 0) && rectClear(footprints, b, margin);
   const commit = (b: InfillBuilding): void => {
     out.push(b);
     footprints.addPolygon(infillCorners(b), 0.5); // eaves, as for mapped buildings

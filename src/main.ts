@@ -41,6 +41,7 @@ import { buildPowerCutScene, emergencyLight, type PowerCutScene } from './world/
 import { VIEWS, buildDiwaliScene, type DiwaliScene, type DiwaliView } from './world/diwaliScene';
 import { buildRaceScene, type RaceScene } from './world/raceScene';
 import { buildCorridorScene, type CorridorScene } from './world/corridorScene';
+import type { FrontageData } from './world/frontagePlan';
 import { buildStreetscape } from './world/streetscape';
 import { createMetroTrainKit } from './world/metroTrain';
 import { buildTrain } from './world/train';
@@ -147,7 +148,7 @@ async function bootstrap(): Promise<void> {
   const bootLabel = document.getElementById('boot-label');
   if (bootLabel) bootLabel.textContent = 'Loading the track, the ground and the city…';
 
-  const [trackRes, stationsRes, trainsetsRes, osmRes, geoLayers, railwayData, northData] = await Promise.all([
+  const [trackRes, stationsRes, trainsetsRes, osmRes, geoLayers, railwayData, northData, frontageData] = await Promise.all([
     fetch('/data/track_blue_line.json'),
     fetch('/data/stations.json'),
     fetch('/data/trainsets.json'),
@@ -155,6 +156,7 @@ async function bootstrap(): Promise<void> {
     loadGeoLayers(),
     loadRailwayData(),
     loadNorthData(),
+    fetch('/data/frontage.json').then((r) => (r.ok ? (r.json() as Promise<FrontageData>) : null)).catch(() => null),
   ]);
   const trackData = (await trackRes.json()) as TrackData;
   const allStations = (await stationsRes.json()) as StationData[];
@@ -360,7 +362,7 @@ async function bootstrap(): Promise<void> {
     return Math.max(0, geoLayers.groundHeight(x, z, Math.sqrt(d2)));
   };
   const landmarks = buildCorridorLandmarks(forwardSpline, terrainAt);
-  const street = buildStreetscape(forwardSpline, allStations);
+  const street = buildStreetscape(forwardSpline, allStations, { noAds: !!frontageData });
   const railway = railwayData ? buildRailway(railwayData, forwardSpline, terrainAt) : null;
   void passengersReady.then(() => {
     const riders = stations3d.riders();
@@ -379,7 +381,8 @@ async function bootstrap(): Promise<void> {
     (x, z, margin) => !!railway?.isNear(x, z, margin) || pinkViaduct.isNear(x, z, margin),
     street,
     railwayData,
-    northRoad && periyar ? { road: northRoad, periyar } : null
+    northRoad && periyar ? { road: northRoad, periyar } : null,
+    frontageData
   );
   const pinkScenery = buildPinkScenery({
     blue: forwardSpline, stations: pinkStations, cAt: pinkLine.axis.cAt, heightAt: pinkGround.heightAt,

@@ -55,6 +55,10 @@ export interface PlacementSource {
   heightAt?: (x: number, z: number) => number;
   /** Plant growth by chainage; the Blue Line's own without it. */
   lush?: (s: number) => number;
+  /** Where every plant was noted by eye, so that nothing else grows there. */
+  isNoted?: (x: number, z: number) => boolean;
+  /** How grassy the ground was noted to be, 0 to 1, or null to go by the land cover. */
+  notedGreen?: (x: number, z: number) => number | null;
 }
 
 export interface MedianSpec {
@@ -196,6 +200,8 @@ const GREEN: Record<number, number> = { 10: 0.95, 20: 0.92, 30: 1, 40: 0.95, 50:
 
 /** How grassy the ground is, 0 to 1, averaged over a few samples so that classes blend. */
 export function greenAt(src: PlacementSource, x: number, z: number): number {
+  const noted = src.notedGreen?.(x, z);
+  if (noted !== undefined && noted !== null) return noted;
   if (!src.sampleLandCover) return 1;
   let sum = 0;
   for (const [ox, oz] of [[-24, -9], [9, -24], [24, 9], [-9, 24]]) sum += GREEN[siteClass(src.sampleLandCover, x + ox, z + oz)] ?? 0.7;
@@ -288,7 +294,7 @@ export function* planPlants(src: PlacementSource, frame: ChunkFrame, median?: Me
       const u = hashCell(ix, iz, seed + 3);
       if (u > 0.95) continue;
       const lat = frame.lateral(x, z);
-      if (lat < 8 || lat > NEAR_BELT_M) continue;
+      if (lat < 8 || lat > NEAR_BELT_M || (lat < 70 && src.isNoted?.(x, z))) continue;
       const lc = coverClass(src, x, z);
       if (lc === 80) continue;
       const clump = smoothstep(0.46, 0.7, valueNoise(x / 44, z / 44, seed + 7) * 0.7 + valueNoise(x / 15, z / 15, seed + 8) * 0.3);

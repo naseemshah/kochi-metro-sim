@@ -30,9 +30,9 @@ const STATION_LANDMARKS: Record<string, { en: string; ml: string; hi: string }> 
     hi: 'आलुवा रेलवे स्टेशन और बस स्टैंड।',
   },
   CCUV: {
-    en: 'Cochin University of Science and Technology.',
-    ml: 'കൊച്ചിൻ യൂണിവേഴ്സിറ്റി ഓഫ് സയൻസ് ആൻഡ് ടെക്നോളജി.',
-    hi: 'कोचीन विज्ञान एवं प्रौद्योगिकी विश्वविद्यालय।',
+    en: 'Alight here for Cochin University of Science and Technology.',
+    ml: 'കൊച്ചി ശാസ്ത്ര സാങ്കേതിക സർവ്വകലാശാലയിലേക്ക് ഇവിടെ ഇറങ്ങുക.',
+    hi: 'कोचीन विज्ञान एवं प्रौद्योगिकी विश्वविद्यालय के लिए यहां उतरें।',
   },
   EDAP: {
     en: 'Change here for major shopping and bus interchange.',

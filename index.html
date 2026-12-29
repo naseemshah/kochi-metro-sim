@@ -29,13 +29,10 @@
         /* The first screen's river picture, blurred and small enough to sit in the page, under a white veil */
         background: linear-gradient(rgb(255 255 255 / 0.62), rgb(255 255 255 / 0.62)),
           url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAgAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb//gAQTGF2YzYzLjI0LjEwMAD/2wBDAAgKCgsKCw0NDQ0NDRAPEBAQEBAQEBAQEBASEhIVFRUSEhIQEBISFBQVFRcXFxUVFRUXFxkZGR4eHBwjIyQrKzP/xABwAAACAwEBAQAAAAAAAAAAAAAGBAMFAQACBwEBAAMBAQAAAAAAAAAAAAAAAgAEAQMFEAABAwIEBgMBAAAAAAAAAAABAgAEEVEDMUFxEiEikdEUgRNhBREAAgIDAQAAAAAAAAAAAAAAAAECEhMDEVH/wAARCAAbADADASIAAhEAAxEA/9oADAMBAAIRAxEAPwBkxDZwmIbO/wASfGRxdClEaCjXw/6cXErVCk0NOer9Fb4+lKrKb0zZ6IZsycyYqQCQRXZ8iXEVy8NZ16ZVg8IRs2EwzZkHsxRmKdnMJEciqUlWxHlzMjOHzUfYM8bs86BmtR+aOvWo1zcKibuktMUF7ZF0MXBH7uSWwiYhGQAYvUvzxG76KCQMjDETk60c6JaDoGGhRu2EqVdrhLn/2Q==) 62% 50% / cover #ffffff;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 14px;
+        display: grid;
+        place-items: center;
         opacity: 1;
-        transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+        transition: opacity 0.25s ease-out;
         will-change: opacity;
       }
       #boot-loader.loader-hidden {
@@ -48,22 +45,12 @@
         border-radius: 999px;
         border: 3.5px solid rgba(0, 105, 110, 0.25);
         border-top-color: #00696e;
-        animation: km-spin 0.85s linear infinite;
+        opacity: 0;
+        /* The first screen is there within a moment; only a slow connection gets to see this */
+        animation: km-spin 0.85s linear infinite, km-late 0.3s 1.2s forwards;
       }
-      .boot-title {
-        font-family: Manjari, Inter, system-ui, sans-serif;
-        font-size: 22px;
-        font-weight: 700;
-        text-align: center;
-        color: #000000;
-      }
-      .boot-sub {
-        font-family: Manjari, Inter, system-ui, sans-serif;
-        font-size: 16px;
-        line-height: 1.4;
-        padding: 0 20px;
-        text-align: center;
-        color: #000000;
+      @keyframes km-late {
+        to { opacity: 1; }
       }
       @keyframes km-spin {
         to { transform: rotate(360deg); }
@@ -71,14 +58,11 @@
     </style>
   </head>
   <body class="text-white overflow-hidden select-none">
-    <div id="boot-loader" aria-live="polite">
-      <div class="boot-spinner"></div>
-      <div id="boot-label" class="boot-title">Loading Kochi Metro…</div>
-      <div class="boot-sub">Map data from OpenStreetMap, Microsoft, Copernicus DEM and ESA WorldCover. Weather from Open-Meteo.</div>
-    </div>
     <div id="app" class="relative w-screen h-screen overflow-hidden">
       <canvas id="game-canvas" class="block w-full h-full"></canvas>
       <div id="ui-root" class="pointer-events-none fixed inset-0 z-10"></div>
+      <!-- Inside #app, so that it turns with the picture on a phone -->
+      <div id="boot-loader"><div class="boot-spinner"></div></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

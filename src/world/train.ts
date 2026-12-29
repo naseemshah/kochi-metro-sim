@@ -80,8 +80,8 @@ export interface TrainSystem {
     input: TrainUpdateInput,
     spline: TrackSpline
   ) => void;
-  /** Pre-compiles shaders for the live CCTV render target behind the loading screen. */
-  prewarmCctv: (renderer: THREE.WebGLRenderer, scene: THREE.Scene, spline: TrackSpline, s: number) => void;
+  /** Prepares the shaders for the live CCTV picture while the page stays free, then draws it once. */
+  prewarmCctv: (renderer: THREE.WebGLRenderer, scene: THREE.Scene, spline: TrackSpline, s: number) => Promise<void>;
   dispose: () => void;
 }
 
@@ -558,7 +558,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     cctvCam.lookAt(shot.look);
   }
 
-  function renderToCctvTarget(renderer: THREE.WebGLRenderer, scene: THREE.Scene, compileFirst = false): void {
+  function renderToCctvTarget(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
     // Temporarily reveal lead coach exterior & hide cab overlay during CCTV render pass!
     const prevCabVis = cab.group.visible;
     const prevLeadVis = lead.visible;
@@ -569,7 +569,6 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     const prevShadow = renderer.shadowMap.autoUpdate;
     renderer.shadowMap.autoUpdate = false;
     renderer.setRenderTarget(cctvRT);
-    if (compileFirst) renderer.compile(scene, cctvCam);
     // The sky is beyond the camera's reach: haze takes its place, once the scene's own dark background is out of the way
     const { background } = scene;
     scene.background = null;
@@ -624,9 +623,15 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     cctvOverlayMesh.visible = true;
   }
 
-  function prewarmCctv(renderer: THREE.WebGLRenderer, scene: THREE.Scene, spline: TrackSpline, s: number): void {
+  async function prewarmCctv(renderer: THREE.WebGLRenderer, scene: THREE.Scene, spline: TrackSpline, s: number): Promise<void> {
     aimCctvCam(spline, s);
-    renderToCctvTarget(renderer, scene, true);
+    // A picture drawn into a texture needs its own version of each shader
+    const prevTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(cctvRT);
+    const compiled = renderer.compileAsync(scene, cctvCam);
+    renderer.setRenderTarget(prevTarget);
+    await compiled;
+    renderToCctvTarget(renderer, scene);
   }
 
   function setTrainset(info: TrainsetInfo): void {

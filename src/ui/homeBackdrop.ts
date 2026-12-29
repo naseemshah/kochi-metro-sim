@@ -5,7 +5,8 @@ const MODES: readonly WeatherMode[] = ['day', 'night', 'day-rain', 'night-rain']
 
 /**
  * The Periyar at Aluva behind the first screen, in the picked weather. The pictures were taken in
- * the game. Until one is there the live 3D view stays visible underneath.
+ * the game. Until one is there the page's own plain sky stays visible underneath, or the live 3D view
+ * once that has been drawn.
  */
 export class HomeBackdrop {
   private readonly root = document.createElement('div');
@@ -46,6 +47,12 @@ export class HomeBackdrop {
   /** True while the picture fully hides the 3D view, which then need not be drawn. */
   get covers(): boolean {
     return this.shown && performance.now() > this.coveredAt;
+  }
+
+  /** The picture that is up, for the loader to show blurred; null while there is none. */
+  get picked(): string | null {
+    const img = this.pictures.get(this.weather);
+    return img?.naturalWidth ? img.src : null;
   }
 
   setVisible(visible: boolean): void {

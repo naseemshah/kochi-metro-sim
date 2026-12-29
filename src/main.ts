@@ -946,7 +946,7 @@ async function bootstrap(): Promise<void> {
   const satelliteMap = new SatelliteMapModal(
     uiRoot,
     `${import.meta.env.BASE_URL}data/kochimetro_satellite_tiles/`,
-    { xMin: -14164.1, xMax: 43854.1, zMin: -6090.2, zMax: 25600.4 },
+    { xMin: -16225.1, xMax: 15043.9, zMin: -10739.6, zMax: 22940.4 },
     [
       {
         phase: 'Phase 1',
@@ -1934,6 +1934,7 @@ async function bootstrap(): Promise<void> {
   const couplerCamera = { from: new THREE.Vector3(), look: new THREE.Vector3(), title: 'Coupler' };
   let lastHudUpdate = 0;
   let freeCam: (() => void) | null = null;
+  let drawnSize = '';
 
   function frame(nowMs: number): void {
     requestAnimationFrame(frame);
@@ -1961,6 +1962,13 @@ async function bootstrap(): Promise<void> {
     if (isPaused !== pause && !inLaunch) {
       setPaused(pause);
     }
+
+    // Nothing moves behind the satellite map, so the last picture of the world stays up. Drawing it again,
+    // blurred, would take the frames that dragging and zooming the map need. A resize clears it.
+    const canvasSize = `${canvas.width} ${canvas.height}`;
+    const resting = isPaused && !satelliteMap.root.classList.contains('hidden') && canvasSize === drawnSize;
+    drawnSize = canvasSize;
+    if (resting) return;
 
     friendRace.frame(sim);
     const simDt = isPaused ? 0 : frameDt;

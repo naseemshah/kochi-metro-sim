@@ -1,4 +1,8 @@
 /* The first screen */
+/* A plain sky and river until its picture or the 3D view is there, readable under light and dark lettering */
+#app {
+  background: linear-gradient(#5f86ab, #8fb0c4 52%, #2f6a72 58%, #1f515a);
+}
 #home-backdrop {
   position: fixed;
   inset: 0;

@@ -5,6 +5,7 @@
 // Track plan: real OpenStreetMap centrelines (src/sim/yardOsm.ts). The line the player drives is the
 // yard route's own spline, so the rails are always exactly under the train. Building positions follow
 // satellite imagery; heights, colours and what each smaller building is used for are estimates.
+import { finish } from './steps';
 import { NOSE_TO_PLATFORM_END_M, SIGNAL_PAST_PLATFORM_M } from '../sim/berth';
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
@@ -144,7 +145,7 @@ function cladTexture(): THREE.CanvasTexture {
 }
 
 /** `opts.railway`: draw the Indian Railways tracks under the spur here, when nothing else does. */
-export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { railway: boolean; trains: MetroTrainKit; track: TrackMaterials; exit: YardExit }): DepotSystem {
+export function* buildMuttomDepotSteps(main: TrackSpline, route: YardRoute, opts: { railway: boolean; trains: MetroTrainKit; track: TrackMaterials; exit: YardExit }): Generator<void, DepotSystem> {
   const group = new THREE.Group();
   group.name = 'muttom-yard';
   const spurGroup = new THREE.Group();
@@ -448,8 +449,12 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
   const spurs = [drive, south].map((l, i) => ({ l, i, foot: footD(l), slab: [nearestD(l, slabFrom), nearestD(l, slabTo)] }));
   for (const { l, i, foot } of spurs) {
     layTrack(l, i, foot, l.lengthM);
+    yield;
   }
-  groundLines.forEach((l, i) => layTrack(l, i + 2, 0, l.lengthM));
+  for (const [i, l] of groundLines.entries()) {
+    layTrack(l, i + 2, 0, l.lengthM);
+    yield;
+  }
 
   // Only the top and the two long sides ever show
   const sleeperGeo = geo(new THREE.BoxGeometry(2.4, 0.16, 0.24));
@@ -500,6 +505,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     return p.pts;
   });
   const railClear = (x: number, z: number, m: number): boolean => railPts.every((p) => (p.x - x) ** 2 + (p.z - z) ** 2 > m * m);
+  yield;
   const spur = buildYardSpur(
     {
       drive,
@@ -516,6 +522,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     opts.track
   );
   spurGroup.add(spur.group);
+  yield;
 
   // Indian Railways double track under the spur
   if (opts.railway) MAINLINE_RAIL.forEach((r) => {
@@ -547,6 +554,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     }
   });
 
+  yield;
   // ---------------------------------------------------------------- buildings
   const blocks: Array<{ x: number; z: number; r: number }> = [];
   const wallRun = (a: PathPoint, b: PathPoint, y0: number, h: number, bucket: Bucket): void => {
@@ -975,3 +983,5 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
 
   return { group, exclusionZones, fitIntoWorld, wallOpening, openViaduct, openViaductSteps, update, setWeather, dispose };
 }
+
+export const buildMuttomDepot = (...args: Parameters<typeof buildMuttomDepotSteps>): DepotSystem => finish(buildMuttomDepotSteps(...args));

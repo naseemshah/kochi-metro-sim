@@ -335,7 +335,8 @@ export class LaunchOverlay {
   }
 
   private refreshTrip(): void {
-    this.root.querySelectorAll<HTMLElement>('.home-field').forEach((f) => {
+    // The code box of the Multiplayer tab has the look of a field, but is no station
+    this.root.querySelectorAll<HTMLElement>('.home-field[data-side]').forEach((f) => {
       const side = f.dataset.side as PickSide;
       const st = this.stations.get(this.pick[side])!;
       const locked = this.opt.rules.locked(this.pick, side);

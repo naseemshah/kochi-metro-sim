@@ -29,8 +29,9 @@ import { buildRunSummary, scoreMissedStop, scoreStationStop } from './sim/scorin
 import { createSceneRig } from './world/scene';
 import { serviceAt, type ServiceState } from './sim/service';
 import { buildViaduct } from './world/viaduct';
-import { buildStations } from './world/stations';
-import { buildMuttomDepot } from './world/depot';
+import { buildStationsSteps } from './world/stations';
+import { breathe, inSlices, uploadTexturesSteps } from './world/steps';
+import { buildMuttomDepotSteps } from './world/depot';
 import { buildCorridorLandmarks } from './world/landmarks';
 import { buildRescueScene, type RescueScene } from './world/rescueScene';
 import { FAILED_AT, buildRescueTrack } from './sim/rescueTrack';
@@ -45,8 +46,8 @@ import type { FrontageData } from './world/frontagePlan';
 import { buildStreetscape } from './world/streetscape';
 import { createMetroTrainKit } from './world/metroTrain';
 import { buildTrain } from './world/train';
-import { buildScenery, type OsmCorridorData } from './world/scenery';
-import { buildRailway, loadRailwayData } from './world/railway';
+import { buildScenerySteps, type OsmCorridorData } from './world/scenery';
+import { buildRailwaySteps, loadRailwayData } from './world/railway';
 import { loadGeoLayers } from './world/geoLayers';
 import { fetchKochiLiveWeather, type LiveWeatherInfo } from './world/weatherApi';
 import { SoundEngine } from './audio/soundEngine';
@@ -62,6 +63,7 @@ import { buildPeriyar } from './world/periyar';
 import { buildApproachPlanes, type ApproachPlanesSystem } from './world/approachPlanes';
 import { kaniyampuzha } from './world/kaniyampuzha';
 import { LaunchOverlay, properCase } from './ui/launchOverlay';
+import { RideLoader } from './ui/rideLoader';
 import { SettingsDrawer } from './ui/settingsDrawer';
 import { MapModal } from './ui/mapModal';
 import { SatelliteMapModal } from './ui/satelliteMapModal';
@@ -88,6 +90,7 @@ import { GhostBook } from './challenges/ghost';
 import { NoPowerRules } from './challenges/rules/nopower';
 import { RaceRules, bendsOf, startLights } from './challenges/rules/race';
 import { TeaRules } from './challenges/rules/tea';
+import { ChallengeStore } from './challenges/store';
 import type { RulesContext, SkyState, StoryShot, TrainTrouble } from './challenges/types';
 import { challenge } from './challenges/registry';
 import { reducedMotion } from './ui/challengeKit';
@@ -97,7 +100,7 @@ import { challengesTab, medalNote } from './ui/challengesTab';
 import { YardInterlocking, buildYardRoute, muttomCrossover, smooth01 } from './sim/yardRoute';
 import { buildYardExit } from './sim/yardExit';
 import { createPickRules, type TripPick } from './sim/tripPick';
-import { isRain, parseWeather } from './sim/weather';
+import { isNight, isRain, parseWeather } from './sim/weather';
 
 const STORAGE_BEST_KEY = 'kochi_metro_best_pct_v1';
 const STORAGE_PREFS_KEY = 'kochi_metro_prefs_v1';
@@ -138,30 +141,28 @@ const DEFAULT_GRAPHICS: GraphicsSettings = {
   shadows: true,
 };
 
+/** On the page from the start: a blurred river, then the loader between the first screen and a ride. */
+const loader = new RideLoader(document.getElementById('boot-loader') as HTMLElement);
+
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   const uiRoot = document.getElementById('ui-root') as HTMLElement;
   const phoneStage = PHONE ? new PhoneStage(document.getElementById('app') as HTMLElement) : null;
 
-  // Reuse the static inline #boot-loader already painted in index.html (zero initial flicker!)
-  const loaderEl = document.getElementById('boot-loader');
-  const bootLabel = document.getElementById('boot-label');
-  if (bootLabel) bootLabel.textContent = 'Loading the track, the ground and the city…';
-
-  const [trackRes, stationsRes, trainsetsRes, osmRes, geoLayers, railwayData, northData, frontageData] = await Promise.all([
-    fetch('/data/track_blue_line.json'),
-    fetch('/data/stations.json'),
-    fetch('/data/trainsets.json'),
-    fetch('/data/osm_corridor.json').catch(() => null),
+  // The first screen needs the line and its stations. What only the world needs comes in meanwhile.
+  const worldFiles = Promise.all([
+    fetch('/data/osm_corridor.json').then((r) => (r.ok ? (r.json() as Promise<OsmCorridorData>) : null)).catch(() => null),
     loadGeoLayers(),
     loadRailwayData(),
     loadNorthData(),
     fetch('/data/frontage.json').then((r) => (r.ok ? (r.json() as Promise<FrontageData>) : null)).catch(() => null),
   ]);
-  const trackData = (await trackRes.json()) as TrackData;
-  const allStations = (await stationsRes.json()) as StationData[];
-  const trainsets = (await trainsetsRes.json()) as TrainsetInfo[];
-  const osmData = osmRes && osmRes.ok ? ((await osmRes.json()) as OsmCorridorData) : null;
+  const file = async <T,>(name: string): Promise<T> => (await fetch(`/data/${name}.json`)).json() as Promise<T>;
+  const [trackData, allStations, trainsets] = await Promise.all([
+    file<TrackData>('track_blue_line'),
+    file<StationData[]>('stations'),
+    file<TrainsetInfo[]>('trainsets'),
+  ]);
 
   /** The surveyed line, by which everything beside the track is placed. */
   const forwardSpline = new TrackSpline(trackData);
@@ -217,9 +218,12 @@ async function bootstrap(): Promise<void> {
 
   // Runtime state — assign a random official Kochi Metro river trainset per ride!
   let currentTrainset: TrainsetInfo = pickRandomTrainset();
-  let currentWeather: WeatherMode = parseWeather(prefs.weather) ?? 'day';
+  const qp = new URLSearchParams(window.location.search);
+  const explicitWeather = parseWeather(qp.get('weather'));
+  let currentWeather: WeatherMode = explicitWeather ?? parseWeather(prefs.weather) ?? 'day';
   /** The player's own choice, kept while a challenge shows another. */
   let ownWeather: WeatherMode = currentWeather;
+  let userOverrodeWeather = false;
   let currentMode: GameMode = 'drive';
   /** The trip that Run Again repeats. */
   let currentPick: TripPick = FIRST_TRIP;
@@ -238,6 +242,13 @@ async function bootstrap(): Promise<void> {
   let diwaliView: DiwaliView | null = null;
   /** The story shows the glass of tea on the desk. */
   let stageTea = false;
+
+  /** The world stands and has been drawn once. Until then only the first screen may be used. */
+  let worldReady = false;
+  let worldDone!: () => void;
+  const world = new Promise<void>((done) => (worldDone = done));
+  /** The loader is up, and nothing in the game moves. */
+  let settingUp = false;
 
   // Active station list (Demo = Aluva -> Kalamassery Town, 6 stations; Full = all 25 stations)
   let activeStations: StationData[] = trip.stations;
@@ -286,6 +297,142 @@ async function bootstrap(): Promise<void> {
   sound.setMuted(prefs.muted ?? false);
   let sim: PhysicsState = createInitialPhysicsState(allStations[0].s);
 
+  const yardEnd = (t: Trip): StationData | undefined => t.stations.find((st) => st.isYard);
+
+  const launch = new LaunchOverlay(
+    uiRoot,
+    {
+      trainset: currentTrainset,
+      weather: currentWeather,
+      muted: sound.isMuted,
+      pick: FIRST_TRIP,
+      blue: allStations,
+      pink: pinkStations,
+      air: airStations,
+      rules: createPickRules(
+        allStations.map((st) => st.code),
+        pinkStations.map((st) => st.code),
+        airStations.map((st) => st.code)
+      ),
+      describe: ({ from, to, nonStop }) => {
+        const t = trips.between(from, to, Boolean(nonStop));
+        if (!t) return null;
+        const last = t.stations[t.stations.length - 1];
+        return {
+          stops: t.stations.length,
+          minutes: Math.max(1, Math.round(last.schedSec / 60)),
+          empty: !!yardEnd(t),
+          pink: !!t.pinkC,
+          air: !!t.airC,
+        };
+      },
+    },
+    {
+      onChangeWeather: (w) => {
+        if (worldReady) return applyWeatherAll(w);
+        // The world is given this weather once it stands
+        ownWeather = currentWeather = w;
+        userOverrodeWeather = true;
+        savePrefs();
+      },
+      onChangeNonStop: (nonStop) => {
+        currentPick = { ...currentPick, nonStop };
+      },
+      onStart: (pick) => void startRide('drive', pick),
+      onOpenMap: () => whenReady(() => openMap()),
+      onToggleSound: () => {
+        sound.setMuted(!sound.isMuted);
+        savePrefs();
+        return sound.isMuted;
+      },
+    }
+  );
+
+  const medals = new ChallengeStore();
+  launch.addTab(challengesTab(medals.medalCount(), () => whenReady(() => challenges.openPage())));
+  const multiplayer = multiplayerTab({ make: () => whenReady(() => friendRace.make()), join: (code) => whenReady(() => friendRace.join(code)) });
+  launch.addTab(multiplayer.tab);
+
+  /** What the loader shows: the trip that was picked, or a bare line. */
+  function loaderView(pick?: TripPick): Parameters<RideLoader['show']>[0] {
+    const stops = pick ? trips.between(pick.from, pick.to, Boolean(pick.nonStop))?.stations ?? [] : [];
+    return { stops, dark: isNight(currentWeather), picture: launch.backdrop.picked };
+  }
+
+  /** Covers the screen with the loader until the world stands and `begin` has done its work. */
+  async function behindLoader(view: Parameters<RideLoader['show']>[0], begin: () => void | Promise<void>): Promise<void> {
+    if (settingUp) return;
+    settingUp = true;
+    try {
+      await loader.show(view);
+      await world;
+      loader.progress(0.85);
+      fitScreen();
+      await begin();
+      await loader.arrive();
+    } catch (err) {
+      console.error(err);
+      loader.fail();
+      return;
+    }
+    fitScreen();
+    lastFrameMs = performance.now();
+    accumulator = 0;
+    settingUp = false;
+    // Two frames of the game behind it first, so that it lifts on a moving picture
+    requestAnimationFrame(() => requestAnimationFrame(() => loader.lift()));
+  }
+
+  /** For what else can be opened from the first screen: at once if the world stands, else after the loader. */
+  function whenReady(action: () => void): void {
+    if (worldReady && !settingUp) action();
+    else void behindLoader(loaderView(), action);
+  }
+
+  /** A trip picked on the first screen or on its map. Call from a click, for the sound and a phone's full screen. */
+  function startRide(mode: GameMode, pick: TripPick): Promise<void> {
+    if (settingUp) return Promise.resolve();
+    sound.unlock();
+    phoneStage?.enter();
+    phoneStage?.sync();
+    return behindLoader(loaderView(pick), async () => {
+      startTrip(mode, pick);
+      await sceneryLoaded();
+      await drawFirst();
+    });
+  }
+
+  // A phone may turn while the loader is up and no frames are drawn yet
+  window.addEventListener('resize', () => {
+    if (settingUp) phoneStage?.sync();
+  });
+
+  launch.backdrop.start();
+  const roomLink = /^#race=(.+)$/.exec(window.location.hash);
+  if (roomLink) void behindLoader(loaderView({ from: 'MACE', to: 'VYTL' }), () => friendRace.join(roomLink[1]));
+  else if (qp.get('start') === '1') void startFromLink();
+  else {
+    void Promise.race([launch.backdrop.ready, new Promise((r) => window.setTimeout(r, 3000))]).then(() => {
+      if (!settingUp) loader.lift();
+    });
+  }
+
+  /** Counts the work towards the world; `share` is what is done after a step. */
+  let done = 0;
+  const reached = (share: number): Promise<void> => {
+    loader.progress((done = share));
+    return breathe();
+  };
+  /** Runs a long step in slices, creeping towards the share that it will have reached. */
+  const sliced = async <T,>(share: number, job: Generator<void, T>): Promise<T> => {
+    const made = await inSlices(job, () => loader.progress((done += (share - done) * 0.02)));
+    await reached(share);
+    return made;
+  };
+
+  const [osmData, geoLayers, railwayData, northData, frontageData] = await worldFiles;
+  await reached(0.05);
+
   // 3D World
   const rig = createSceneRig(canvas);
   osmData?.waters.push(kaniyampuzha(forwardSpline));
@@ -327,6 +474,7 @@ async function bootstrap(): Promise<void> {
       corridorGround
     );
   }
+  await reached(0.08);
   const viaduct = buildViaduct(forwardSpline, allStations, [
     { ...ALUVA_CROSSOVER, path: trips.crossovers.fromAluva },
     { ...muttomCrossover(yardRoute), path: trips.crossovers.muttom },
@@ -341,17 +489,18 @@ async function bootstrap(): Promise<void> {
     },
   ], { from: pinkLine.toeS - BLADE_M, to: pinkLine.toeS });
   const pinkViaduct = buildPinkViaduct(pinkLine, forwardSpline, pinkStations, viaduct.materials);
-  const stations3d = buildStations(forwardSpline, allStations);
-  const pinkStations3d = buildStations(pinkLine.axis.spline, pinkStations, {
+  await reached(0.1);
+  const stations3d = await sliced(0.2, buildStationsSteps(forwardSpline, allStations));
+  const pinkStations3d = await sliced(0.24, buildStationsSteps(pinkLine.axis.spline, pinkStations, {
     groundAt: (s) => pinkGroundAt(pinkLine.axis.cAt(s)),
     ends: { up: pinkStations[pinkStations.length - 1], down: pinkLine.axis.stations[0] },
     lamps: stations3d.lamps,
     openBelow: { code: pinkStations.find((st) => Math.abs(pinkLine.axis.cAt(st.s) - PINK_FLYOVER_C) < 5)?.code ?? '', hallShift: 13 },
-  });
+  }));
   const passengersReady = Promise.all([stations3d.loadPassengers(), pinkStations3d.loadPassengers()])
     .catch((err) => console.warn('Passengers could not be loaded; platforms stay empty', err));
   const trainKit = createMetroTrainKit();
-  const depot3d = buildMuttomDepot(forwardSpline, yardRoute, { railway: !railwayData, trains: trainKit, track: viaduct.materials, exit: yardExit });
+  const depot3d = await sliced(0.27, buildMuttomDepotSteps(forwardSpline, yardRoute, { railway: !railwayData, trains: trainKit, track: viaduct.materials, exit: yardExit }));
   const terrainAt = (x: number, z: number): number => {
     if (!geoLayers) return 0;
     let d2 = Infinity;
@@ -361,9 +510,11 @@ async function bootstrap(): Promise<void> {
     }
     return Math.max(0, geoLayers.groundHeight(x, z, Math.sqrt(d2)));
   };
+  await breathe();
   const landmarks = buildCorridorLandmarks(forwardSpline, terrainAt);
   const street = buildStreetscape(forwardSpline, allStations, { noAds: !!frontageData });
-  const railway = railwayData ? buildRailway(railwayData, forwardSpline, terrainAt) : null;
+  await reached(0.3);
+  const railway = railwayData ? await sliced(0.4, buildRailwaySteps(railwayData, forwardSpline, terrainAt)) : null;
   void passengersReady.then(() => {
     const riders = stations3d.riders();
     if (!riders) return;
@@ -371,7 +522,8 @@ async function bootstrap(): Promise<void> {
     landmarks.addDiners(riders.make, riders.material);
   });
   const train3d = buildTrain(currentTrainset, trainKit);
-  const scenery = buildScenery(
+  await reached(0.41);
+  const scenery = await sliced(0.6, buildScenerySteps(
     forwardSpline,
     osmData,
     geoLayers,
@@ -383,7 +535,7 @@ async function bootstrap(): Promise<void> {
     railwayData,
     northRoad && periyar ? { road: northRoad, periyar } : null,
     frontageData
-  );
+  ));
   const pinkScenery = buildPinkScenery({
     blue: forwardSpline, stations: pinkStations, cAt: pinkLine.axis.cAt, heightAt: pinkGround.heightAt,
     sampleLandCover: geoLayers?.sampleLandCover, kit: scenery.kit, dataUrl: `${import.meta.env.BASE_URL}data/pink_corridor.json`,
@@ -411,6 +563,7 @@ async function bootstrap(): Promise<void> {
     ...(periyar?.groups ?? []),
     train3d.group
   );
+  await reached(0.62);
 
   let airWorld: AirportWorld | null = null;
   let airPlanes: ApproachPlanesSystem | null = null;
@@ -446,7 +599,6 @@ async function bootstrap(): Promise<void> {
   }
 
   let liveWeather: LiveWeatherInfo | null = null;
-  let userOverrodeWeather = false;
 
   function applyGraphicsAll(g: GraphicsSettings): void {
     currentGraphics = { ...g };
@@ -517,8 +669,6 @@ async function bootstrap(): Promise<void> {
     if (challenges.playing) return challenges.rules!.dwellSec(rulesContext());
     return activeStations.length <= 6 ? 10 : DWELL_SEC;
   }
-
-  const yardEnd = (t: Trip): StationData | undefined => t.stations.find((st) => st.isYard);
 
   function resetRun(mode: GameMode, pick: TripPick, reassignTrainset = true): void {
     const next = trips.between(pick.from, pick.to, Boolean(pick.nonStop));
@@ -955,7 +1105,7 @@ async function bootstrap(): Promise<void> {
       onSelectStation: (st, dir) => {
         const [first, last] = [allStations[0].code, allStations[allStations.length - 1].code];
         const end = dir === 'north' ? first : last;
-        startTrip(currentMode, { from: st.code, to: st.code === end ? (end === first ? last : first) : end, nonStop: currentPick.nonStop });
+        void startRide(currentMode, { from: st.code, to: st.code === end ? (end === first ? last : first) : end, nonStop: currentPick.nonStop });
       },
     },
     { path: airMapPath, stations: airStations, dataUrl: `${import.meta.env.BASE_URL}data/airport_corridor.json` }
@@ -1111,6 +1261,13 @@ async function bootstrap(): Promise<void> {
     ? new TouchControls(uiRoot, { ...hudCallbacks, getNotch: () => (currentMode === 'ato' ? sim.notch : manualNotch), onChooseLine: chooseLine })
     : null;
 
+  /** The size may have changed behind the loader. */
+  function fitScreen(): void {
+    phoneStage?.sync();
+    rig.resize();
+    touch?.resize(...viewSize());
+  }
+
   function syncPhoneStage(): void {
     if (!phoneStage || !touch) return;
     if (phoneStage.sync()) {
@@ -1123,49 +1280,6 @@ async function bootstrap(): Promise<void> {
 
   const routeCard = new RouteCard(uiRoot, chooseLine);
   const yardGuide = new YardGuide(uiRoot, yardRoute, yardExit);
-
-  const launch = new LaunchOverlay(
-    uiRoot,
-    {
-      trainset: currentTrainset,
-      weather: currentWeather,
-      muted: sound.isMuted,
-      pick: FIRST_TRIP,
-      blue: allStations,
-      pink: pinkStations,
-      air: airStations,
-      rules: createPickRules(
-        allStations.map((st) => st.code),
-        pinkStations.map((st) => st.code),
-        airStations.map((st) => st.code)
-      ),
-      describe: ({ from, to, nonStop }) => {
-        const t = trips.between(from, to, Boolean(nonStop));
-        if (!t) return null;
-        const last = t.stations[t.stations.length - 1];
-        return {
-          stops: t.stations.length,
-          minutes: Math.max(1, Math.round(last.schedSec / 60)),
-          empty: !!yardEnd(t),
-          pink: !!t.pinkC,
-          air: !!t.airC,
-        };
-      },
-    },
-    {
-      onChangeWeather: (w) => applyWeatherAll(w),
-      onChangeNonStop: (nonStop) => {
-        currentPick = { ...currentPick, nonStop };
-      },
-      onStart: (pick) => startTrip('drive', pick),
-      onOpenMap: () => openMap(),
-      onToggleSound: () => {
-        sound.setMuted(!sound.isMuted);
-        savePrefs();
-        return sound.isMuted;
-      },
-    }
-  );
 
   /** The live scene with no home screen, no HUD and no train running. */
   function openStage(): void {
@@ -1651,10 +1765,7 @@ async function bootstrap(): Promise<void> {
     },
     backToLaunch: () => backToLaunch(),
     pictures: () => pictures,
-  });
-  launch.addTab(challengesTab(challenges.store.medalCount(), () => challenges.openPage()));
-  const multiplayer = multiplayerTab({ make: () => friendRace.make(), join: (code) => friendRace.join(code) });
-  launch.addTab(multiplayer.tab);
+  }, medals);
   /** The first screen, open at the way into a race between friends. */
   function toMultiplayer(): void {
     challenges.leave();
@@ -1662,6 +1773,7 @@ async function bootstrap(): Promise<void> {
   }
 
   applyWeatherAll(currentWeather);
+  const dressedFor = currentWeather;
   sound.onCaption = (payload) => hud.showPaCaption(payload);
 
   // Looking round the cab and working its desk
@@ -1709,6 +1821,7 @@ async function bootstrap(): Promise<void> {
 
   // Keyboard controls
   window.addEventListener('keydown', (e) => {
+    if (settingUp) return;
     if (inLaunch) {
       if (e.code === 'Escape') mapModal.close();
       return;
@@ -1820,21 +1933,19 @@ async function bootstrap(): Promise<void> {
   for (let i = 0; i < 6; i++) {
     viaduct.update(sim.s, 2);
     scenery.update(sim.s, 0, 0);
+    await reached(0.62 + 0.02 * (i + 1));
   }
 
   // Optional URL query params for quick direct launch (?start=1&from=EDAP&to=VYTL&cam=cab&weather=night-rain&s=1875&doors=1)
-  const qp = new URLSearchParams(window.location.search);
-  const explicitWeather = parseWeather(qp.get('weather'));
-  if (explicitWeather) applyWeatherAll(explicitWeather);
-  const roomLink = /^#race=(.+)$/.exec(window.location.hash);
-  if (roomLink) friendRace.join(roomLink[1]);
-  else if (qp.get('start') === '1') {
+  function startFromLink(): Promise<void> {
     const linked = { from: qp.get('from') ?? '', to: qp.get('to') ?? '' };
     const basePick = trips.between(linked.from, linked.to) ? linked : (LINKED_TRIPS[qp.get('route') ?? ''] ?? FIRST_TRIP);
-    startTrip(
-      qp.get('ato') === '1' ? 'ato' : 'drive',
-      { ...basePick, nonStop: qp.get('nonstop') === '1' }
-    );
+    const pick: TripPick = { ...basePick, nonStop: qp.get('nonstop') === '1' };
+    return behindLoader(loaderView(pick), () => arriveFromLink(pick));
+  }
+
+  async function arriveFromLink(pick: TripPick): Promise<void> {
+    startTrip(qp.get('ato') === '1' ? 'ato' : 'drive', pick);
     const qs = Number(qp.get('s'));
     if (Number.isFinite(qs) && qs > 0) {
       sim.s = Math.min(activeSpline.totalLengthM - 5, qs);
@@ -1847,15 +1958,7 @@ async function bootstrap(): Promise<void> {
       pinkViaduct.update(toPinkC(sim.s), 8);
       if (trip.airC) airportWorld().update(trip.airC(sim.s), 8);
     }
-    if (trip.pinkC) {
-      await pinkScenery.load();
-      pinkScenery.prewarm(toPinkC(sim.s), rig.camera);
-    }
-    if (trip.airC) {
-      const sc = airportScenery();
-      await sc.load();
-      sc.prewarm(trip.airC(sim.s), rig.camera);
-    }
+    await sceneryLoaded();
     const qcam = qp.get('cam');
     if (qcam === 'cab' || qcam === 'chase' || qcam === 'trackside') {
       cameraMode = qcam;
@@ -1869,70 +1972,84 @@ async function bootstrap(): Promise<void> {
       if (Math.abs(sim.s - here.s) <= 45) scoredStationIndices.add(here.index);
       dwellElapsed = 0;
     }
+    await drawFirst();
   }
 
-  // Position initial camera & compile shaders + render 2 warm frames BEFORE fading loader (zero flicker!)
-  const bootLead = activeSpline.sampleAt(sim.s);
-  const bootMid = activeSpline.sampleAt(Math.max(0, sim.s - 33));
-  if (inLaunch) {
-    rig.camera.position.set(bootMid.x + Math.sin(0.55) * 54, bootMid.y + 18, bootMid.z - Math.cos(0.55) * 45.9);
-    rig.camera.lookAt(bootMid.x, bootMid.y + 2.5, bootMid.z + 6);
-  } else {
-    rig.updateCamera(cameraMode, 0.016, bootLead, bootMid, sim.speedMs, placeInCab, Boolean(trip.tow), tunnel());
-  }
-  rig.updateEnvironment(0.016, rig.camera.position, 0);
-  train3d.update(
-    {
-      s: sim.s,
-      speedMs: sim.speedMs,
-      permittedKmh: 80,
-      notch: sim.notch,
-      direction: sim.direction,
-      doorsOpen: sim.doorsOpen,
-      doorClosingAnnouncing,
-      doorProgress: sim.doorProgress,
-      atpWarning: false,
-      atoActive: (currentMode as GameMode) === 'ato',
-      cameraMode: inLaunch ? 'chase' : cameraMode,
-      nextStation: activeStations[targetStationIdx] ?? allStations[0],
-      routeStations: trip.routeStations ?? trip.stations,
-      stoppingStations: activeStations,
-      distToNextM: (activeStations[targetStationIdx]?.s ?? sim.s) - sim.s,
-      boardingPct: null,
-      inService: true,
-      dwellRemainingSec: null,
-      weather: currentWeather,
-      elapsedSec: 0,
-      runElapsedSec: 0,
-    },
-    activeSpline
-  );
-  if (inLaunch) launch.backdrop.start();
-  await passengersReady;
-  const bootWorldS = toWorldS(sim.s);
-  stations3d.updateLights(bootWorldS, currentWeather);
-  stations3d.updatePassengers(0.016, 0, sim.doorProgress, bootWorldS, trip.north, rig.camera.position, { riders: true, boarding: true });
-  // Pre-compile cab cockpit & live CCTV shaders behind the loader so the first stop never hitches.
-  const prevCabVis = train3d.cab.group.visible;
-  train3d.cab.group.visible = true;
-  rig.renderer.compile(rig.scene, rig.camera);
-  train3d.cab.group.visible = prevCabVis;
-  train3d.prewarmCctv(rig.renderer, rig.scene, activeSpline, sim.s);
-  rig.draw();
-  rig.draw();
-
-  if (inLaunch) {
-    // Straight from the loader to the river, without the 3D view showing in between
-    await Promise.race([launch.backdrop.ready, new Promise((r) => window.setTimeout(r, 3000))]);
+  /** The Pink Line and the one to the airport fetch their surroundings when a trip first needs them. */
+  async function sceneryLoaded(): Promise<void> {
+    if (trip.pinkC) {
+      await pinkScenery.load();
+      pinkScenery.prewarm(toPinkC(sim.s), rig.camera);
+    }
+    if (trip.airC) {
+      const sc = airportScenery();
+      await sc.load();
+      sc.prewarm(trip.airC(sim.s), rig.camera);
+    }
   }
 
-  // Smooth fade-out once GPU scene is 100% live behind the curtain
-  if (loaderEl) {
-    requestAnimationFrame(() => {
-      loaderEl.classList.add('loader-hidden');
-      window.setTimeout(() => loaderEl.remove(), 520);
-    });
+  /** Places the camera, prepares all shaders and draws two frames, so that nothing hitches or flickers once seen. */
+  async function drawFirst(): Promise<void> {
+    const bootLead = activeSpline.sampleAt(sim.s);
+    const bootMid = activeSpline.sampleAt(Math.max(0, sim.s - 33));
+    if (inLaunch) {
+      rig.camera.position.set(bootMid.x + Math.sin(0.55) * 54, bootMid.y + 18, bootMid.z - Math.cos(0.55) * 45.9);
+      rig.camera.lookAt(bootMid.x, bootMid.y + 2.5, bootMid.z + 6);
+    } else {
+      rig.updateCamera(cameraMode, 0.016, bootLead, bootMid, sim.speedMs, placeInCab, Boolean(trip.tow), tunnel());
+    }
+    rig.updateEnvironment(0.016, rig.camera.position, 0);
+    train3d.update(
+      {
+        s: sim.s,
+        speedMs: sim.speedMs,
+        permittedKmh: 80,
+        notch: sim.notch,
+        direction: sim.direction,
+        doorsOpen: sim.doorsOpen,
+        doorClosingAnnouncing,
+        doorProgress: sim.doorProgress,
+        atpWarning: false,
+        atoActive: (currentMode as GameMode) === 'ato',
+        cameraMode: inLaunch ? 'chase' : cameraMode,
+        nextStation: activeStations[targetStationIdx] ?? allStations[0],
+        routeStations: trip.routeStations ?? trip.stations,
+        stoppingStations: activeStations,
+        distToNextM: (activeStations[targetStationIdx]?.s ?? sim.s) - sim.s,
+        boardingPct: null,
+        inService: true,
+        dwellRemainingSec: null,
+        weather: currentWeather,
+        elapsedSec: 0,
+        runElapsedSec: 0,
+      },
+      activeSpline
+    );
+    await passengersReady;
+    const bootWorldS = toWorldS(sim.s);
+    stations3d.updateLights(bootWorldS, currentWeather);
+    stations3d.updatePassengers(0.016, 0, sim.doorProgress, bootWorldS, trip.north, rig.camera.position, { riders: true, boarding: true });
+    loader.progress(0.76);
+    await breathe();
+    // The cab as well, although it may be out of sight. The graphics chip prepares them while the page stays free.
+    const prevCabVis = train3d.cab.group.visible;
+    train3d.cab.group.visible = true;
+    const compiled = rig.renderer.compileAsync(rig.scene, rig.camera);
+    train3d.cab.group.visible = prevCabVis;
+    await compiled;
+    loader.progress(0.8);
+    await inSlices(uploadTexturesSteps(rig.renderer, rig.scene));
+    // And those of the platform picture on the desk, which the first stop needs
+    await train3d.prewarmCctv(rig.renderer, rig.scene, activeSpline, sim.s);
+    loader.progress(0.84);
+    await breathe();
+    rig.draw();
+    await breathe();
+    rig.draw();
   }
+
+  // A link goes straight to its own place on the line, which is drawn there
+  if (!settingUp) await drawFirst();
 
   // Non-blocking Open-Meteo.com live weather sync (unless user explicitly locked ?weather=)
   if (!explicitWeather) {
@@ -1959,6 +2076,7 @@ async function bootstrap(): Promise<void> {
     requestAnimationFrame(frame);
     const fpsCap = currentGraphics.powerSaver ? 30 : currentGraphics.maxFps;
     if (fpsCap > 0 && nowMs - lastFrameMs < 1000 / fpsCap - 1.5) return;
+    if (settingUp) return;
 
     // A slow frame must not slow the train: the simulation catches up on real elapsed time and
     // only gives up on long stalls (tab switched away, laptop asleep).
@@ -2565,7 +2683,14 @@ async function bootstrap(): Promise<void> {
     };
   }
 
+  // Picked while the last of the world was being made
+  if (dressedFor !== currentWeather) applyWeatherAll(currentWeather);
   requestAnimationFrame(frame);
+  worldReady = true;
+  worldDone();
 }
 
-void bootstrap();
+bootstrap().catch((err) => {
+  console.error(err);
+  loader.fail();
+});

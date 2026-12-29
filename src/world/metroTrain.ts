@@ -486,7 +486,7 @@ function buildCoach(index: 0 | 1 | 2): CoachGeos {
   const zRear = -10.72;
   const doors = (cab ? COACH_LAYOUT[0].doors : COACH_LAYOUT[1].doors) as readonly number[];
   /** Local side of the platform doors. The rear car is turned, so its platform side is mirrored. */
-  const platformSide: 1 | -1 = index === 2 ? 1 : -1;
+  const platformSide: 1 | -1 = index === 2 ? -1 : 1;
   const b = new GeoBatch();
   const d = new GeoBatch();
   const rand = seededRandom(100 + index);
@@ -843,7 +843,7 @@ export function createMetroTrainKit(): MetroTrainKit {
       g.leaves.forEach((set, k) => {
         const leaf = new THREE.Group();
         meshes(leaf, set, sign, false);
-        leaves.push({ group: leaf, dir: k === 0 ? 1 : -1, out: i === 2 ? 1 : -1 });
+        leaves.push({ group: leaf, dir: k === 0 ? 1 : -1, out: i === 2 ? -1 : 1 });
         body.add(leaf);
       });
       if (i !== 1) {

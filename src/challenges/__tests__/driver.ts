@@ -7,7 +7,7 @@ import { CbtcController } from '../../sim/cbtc';
 import { FIXED_DT, TRAIN_CONSTANTS, createInitialPhysicsState, setDoorCommand, stepPhysics } from '../../sim/physics';
 import { buildPinkLine } from '../../sim/pinkLine';
 import { FAILED_AT, buildRescueTrack } from '../../sim/rescueTrack';
-import { TrackSpline, buildReversedStations, buildReversedTrackData } from '../../sim/spline';
+import { TrackSpline, buildNorthboundTrackData, buildReversedStations, buildSouthboundTrackData } from '../../sim/spline';
 import { createTrips, type Trip } from '../../sim/trips';
 import { buildYardExit } from '../../sim/yardExit';
 import { buildYardRoute } from '../../sim/yardRoute';
@@ -20,16 +20,17 @@ const read = <T>(f: string): T => JSON.parse(fs.readFileSync(path.join(process.c
 const track = read<TrackData>('track_blue_line.json');
 const south = read<StationData[]>('stations.json');
 const blue = new TrackSpline(track);
+const southbound = new TrackSpline(buildSouthboundTrackData(track));
 const yard = buildYardRoute(blue, south);
 export const rescue = buildRescueTrack(buildYardRoute(blue, south, FAILED_AT), south);
 export const trips = createTrips(
-  blue, new TrackSpline(buildReversedTrackData(track)), south, buildReversedStations(south, blue.totalLengthM),
+  southbound, new TrackSpline(buildNorthboundTrackData(track)), south, buildReversedStations(south, blue.totalLengthM),
   yard, buildPinkLine(blue, south), buildYardExit(blue, south, yard)
 );
 
 export const world: ChallengeWorld = {
   rescue, trip: (from, to, nonStop) => trips.between(from, to, nonStop)!,
-  blue, stations: trips.between('MACE', 'VYTL')!.stations, ghosts: new GhostBook(),
+  blue: southbound, stations: trips.between('MACE', 'VYTL')!.stations, ghosts: new GhostBook(),
 };
 
 export interface Driver {

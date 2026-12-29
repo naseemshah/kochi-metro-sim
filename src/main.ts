@@ -13,7 +13,7 @@ import type {
   TrainsetInfo,
   WeatherMode,
 } from './types';
-import { TrackSpline, buildReversedStations, buildReversedTrackData } from './sim/spline';
+import { TrackSpline, buildReversedStations, buildNorthboundTrackData, buildSouthboundTrackData } from './sim/spline';
 import {
   FIXED_DT,
   TRAIN_CONSTANTS,
@@ -93,8 +93,8 @@ import { reducedMotion } from './ui/challengeKit';
 import { DiwaliBar } from './ui/diwaliBar';
 import { multiplayerTab } from './ui/multiplayerTab';
 import { challengesTab, medalNote } from './ui/challengesTab';
-import { YardInterlocking, buildYardRoute, smooth01 } from './sim/yardRoute';
-import { buildYardExit, muttomCrossover } from './sim/yardExit';
+import { YardInterlocking, buildYardRoute, muttomCrossover, smooth01 } from './sim/yardRoute';
+import { buildYardExit } from './sim/yardExit';
 import { createPickRules, type TripPick } from './sim/tripPick';
 import { isRain, parseWeather } from './sim/weather';
 
@@ -161,8 +161,11 @@ async function bootstrap(): Promise<void> {
   const trainsets = (await trainsetsRes.json()) as TrainsetInfo[];
   const osmData = osmRes && osmRes.ok ? ((await osmRes.json()) as OsmCorridorData) : null;
 
+  /** The surveyed line, by which everything beside the track is placed. */
   const forwardSpline = new TrackSpline(trackData);
-  const reverseSpline = new TrackSpline(buildReversedTrackData(trackData));
+  /** Trains keep left: southbound ones run on the other track, northbound ones on the surveyed line. */
+  const southboundSpline = new TrackSpline(buildSouthboundTrackData(trackData));
+  const northboundSpline = new TrackSpline(buildNorthboundTrackData(trackData));
   const reversedStations = buildReversedStations(allStations, forwardSpline.totalLengthM);
 
   // Runs into and out of Muttom Yard, each on its own spline
@@ -171,14 +174,14 @@ async function bootstrap(): Promise<void> {
   const yardSignals = { yard: new YardInterlocking(yardRoute), yardOut: new YardInterlocking(yardExit.signals) };
   // Phase 2, from JLN Stadium to Infopark
   const pinkLine = buildPinkLine(forwardSpline, allStations);
-  const pinkStations = pinkLine.out.stations.slice(1);
+  const pinkStations = pinkLine.axis.stations.slice(1);
   // Phase 3 proposal, from Aluva to Cochin International Airport
   const airLine: AirportLine = buildAirportLine(forwardSpline, allStations);
-  const airStations = airLine.out.stations.slice(1);
+  const airStations = airLine.axis.stations.slice(1);
   const rescueTrack = buildRescueTrack(buildYardRoute(forwardSpline, allStations, FAILED_AT), allStations);
   /** Its route starts further back than the ordinary one, so the yard is at higher chainages. */
   const rescueToYard = yardRoute.stopS - rescueTrack.stopS;
-  const trips = createTrips(forwardSpline, reverseSpline, allStations, reversedStations, yardRoute, pinkLine, yardExit, airLine);
+  const trips = createTrips(southboundSpline, northboundSpline, allStations, reversedStations, yardRoute, pinkLine, yardExit, airLine);
 
   let trip: Trip = trips.standard('demo');
   let activeSpline: TrackSpline = trip.spline;
@@ -324,7 +327,7 @@ async function bootstrap(): Promise<void> {
   }
   const viaduct = buildViaduct(forwardSpline, allStations, [
     { ...ALUVA_CROSSOVER, path: trips.crossovers.fromAluva },
-    { ...muttomCrossover(yardRoute), path: trips.crossovers.fromYard },
+    { ...muttomCrossover(yardRoute), path: trips.crossovers.muttom },
     {
       ...TRIPUNITHURA_CROSSOVER,
       path: {
@@ -337,11 +340,11 @@ async function bootstrap(): Promise<void> {
   ], { from: pinkLine.toeS - BLADE_M, to: pinkLine.toeS });
   const pinkViaduct = buildPinkViaduct(pinkLine, forwardSpline, pinkStations, viaduct.materials);
   const stations3d = buildStations(forwardSpline, allStations);
-  const pinkStations3d = buildStations(pinkLine.out.spline, pinkStations, {
-    groundAt: (s) => pinkGroundAt(pinkLine.out.cAt(s)),
-    ends: { up: pinkStations[pinkStations.length - 1], down: pinkLine.out.stations[0] },
+  const pinkStations3d = buildStations(pinkLine.axis.spline, pinkStations, {
+    groundAt: (s) => pinkGroundAt(pinkLine.axis.cAt(s)),
+    ends: { up: pinkStations[pinkStations.length - 1], down: pinkLine.axis.stations[0] },
     lamps: stations3d.lamps,
-    openBelow: { code: pinkStations.find((st) => Math.abs(pinkLine.out.cAt(st.s) - PINK_FLYOVER_C) < 5)?.code ?? '', hallShift: 13 },
+    openBelow: { code: pinkStations.find((st) => Math.abs(pinkLine.axis.cAt(st.s) - PINK_FLYOVER_C) < 5)?.code ?? '', hallShift: 13 },
   });
   const passengersReady = Promise.all([stations3d.loadPassengers(), pinkStations3d.loadPassengers()])
     .catch((err) => console.warn('Passengers could not be loaded; platforms stay empty', err));
@@ -379,7 +382,7 @@ async function bootstrap(): Promise<void> {
     northRoad && periyar ? { road: northRoad, periyar } : null
   );
   const pinkScenery = buildPinkScenery({
-    blue: forwardSpline, stations: pinkStations, cAt: pinkLine.out.cAt, heightAt: pinkGround.heightAt,
+    blue: forwardSpline, stations: pinkStations, cAt: pinkLine.axis.cAt, heightAt: pinkGround.heightAt,
     sampleLandCover: geoLayers?.sampleLandCover, kit: scenery.kit, dataUrl: `${import.meta.env.BASE_URL}data/pink_corridor.json`,
   });
   depot3d.fitIntoWorld(rig.scene, viaduct.group);
@@ -636,7 +639,7 @@ async function bootstrap(): Promise<void> {
     targetStationIdx = start.targetIdx;
     // Whatever was being said is about the other line
     sound.clearPaQueue();
-    if (tripService().riders) sound.triggerAnnouncement('next', activeStations[targetStationIdx], 'right');
+    if (tripService().riders) sound.triggerAnnouncement('next', activeStations[targetStationIdx], 'left');
   }
 
   function chooseLine(line: JlnLine): void {
@@ -766,7 +769,7 @@ async function bootstrap(): Promise<void> {
     } else if (tripService().boarding && sound.langMode !== 'off' && !sound.isMuted) {
       doorClosingAnnouncing = true;
       finishDoorClosing = shutDoors;
-      sound.triggerAnnouncement('doors_closing', undefined, 'right', {
+      sound.triggerAnnouncement('doors_closing', undefined, 'left', {
         englishOnly: true,
         onComplete: shutDoors,
       });
@@ -790,7 +793,7 @@ async function bootstrap(): Promise<void> {
     dwellElapsed = 0;
     const nextSt = activeStations[targetStationIdx];
     if (!inLaunch && !runFinished && tripService().riders) {
-      sound.triggerAnnouncement('next', nextSt, 'right');
+      sound.triggerAnnouncement('next', nextSt, 'left');
     }
   }
 
@@ -1202,8 +1205,8 @@ async function bootstrap(): Promise<void> {
   }
 
   /** A place beside the line, in the world. */
-  function spotAt([s, right, up]: [number, number, number]): THREE.Vector3 {
-    const p = forwardSpline.sampleAt(s);
+  function spotAt([s, right, up]: [number, number, number], line = forwardSpline): THREE.Vector3 {
+    const p = line.sampleAt(s);
     return new THREE.Vector3(p.x + p.rx * right, up, p.z + p.rz * right);
   }
 
@@ -1224,7 +1227,7 @@ async function bootstrap(): Promise<void> {
     const token = closeUpToken;
     if (shot.aboard) {
       void stations3d.loadFaces().then((kit) => {
-        if (token === closeUpToken) closeUpWaiting = { kit, at: spotAt(shot.from) };
+        if (token === closeUpToken) closeUpWaiting = { kit, at: spotAt(shot.from, southboundSpline) };
       });
     }
     stageCab = !!shot.cab;
@@ -1248,7 +1251,7 @@ async function bootstrap(): Promise<void> {
       director = towardsTheBox(shot.sec);
       return;
     }
-    const [from, to, look, lookTo] = [shot.from, shot.to, shot.look, shot.lookTo ?? shot.look].map(spotAt);
+    const [from, to, look, lookTo] = [shot.from, shot.to, shot.look, shot.lookTo ?? shot.look].map((spot) => spotAt(spot, shot.aboard ? southboundSpline : forwardSpline));
     const still = reducedMotion();
     let t = 0;
     const at = new THREE.Vector3();
@@ -1311,7 +1314,7 @@ async function bootstrap(): Promise<void> {
   /** The wet slopes, the work zone and the box, made when Green Corridor first needs them. */
   function corridorWorld(): CorridorScene {
     if (!corridorScene) {
-      corridorScene = buildCorridorScene(reverseSpline, reversedStations, stations3d.riders(), train3d.coaches[1]);
+      corridorScene = buildCorridorScene(northboundSpline, reversedStations, stations3d.riders(), train3d.coaches[1]);
       rig.scene.add(corridorScene.group);
     }
     return corridorScene;
@@ -1491,7 +1494,7 @@ async function bootstrap(): Promise<void> {
   function raceWorld(): RaceScene {
     if (!raceScene) {
       raceScene = buildRaceScene({
-        kit: trainKit, spline: forwardSpline, bends: bendsOf(forwardSpline), coaches: train3d.coaches, reducedMotion,
+        kit: trainKit, spline: southboundSpline, bends: bendsOf(southboundSpline), coaches: train3d.coaches, reducedMotion,
         rival: trainsets.find((t) => t.id !== currentTrainset.id) ?? currentTrainset,
       });
       rig.scene.add(raceScene.group);
@@ -1561,7 +1564,7 @@ async function bootstrap(): Promise<void> {
       multiplayer.wrong(text);
     },
     start: (rival, mine, friendTrain) => {
-      const rules = new RaceRules(bendsOf(forwardSpline), null, ghosts, rival);
+      const rules = new RaceRules(bendsOf(southboundSpline), null, ghosts, rival);
       raceWorld().setRival(trainsets[friendTrain] ?? currentTrainset);
       challenges.startMatch('race', rules, { over: () => friendRace.finished(rules), quit: () => friendRace.close() });
       currentTrainset = trainsets[mine] ?? currentTrainset;
@@ -1570,7 +1573,7 @@ async function bootstrap(): Promise<void> {
     },
   });
   const challenges: ChallengeController = new ChallengeController(uiRoot, allStations, {
-    world: { rescue: rescueTrack, trip: (from, to, nonStop) => trips.between(from, to, nonStop)!, blue: forwardSpline, stations: raceStations, ghosts },
+    world: { rescue: rescueTrack, trip: (from, to, nonStop) => trips.between(from, to, nonStop)!, blue: southboundSpline, stations: raceStations, ghosts },
     raceFriend: () => toMultiplayer(),
     openStage,
     fetchFaces: () => void stations3d.loadFaces(),
@@ -2084,18 +2087,18 @@ async function bootstrap(): Promise<void> {
         }
         if (distToSt < 240 && distToSt > 120 && announcedApproachIdx !== st.index) {
           announcedApproachIdx = st.index;
-          if (tripService().riders) sound.triggerAnnouncement('arriving', st, 'right');
+          if (tripService().riders) sound.triggerAnnouncement('arriving', st, 'left');
         }
         if (distToSt <= 95 && distToSt > 10 && !st.isYard && announcedDoorsOpenIdx !== st.index) {
           announcedDoorsOpenIdx = st.index;
-          if (tripService().riders) sound.triggerAnnouncement('doors_open', st, 'right', { englishOnly: true });
+          if (tripService().riders) sound.triggerAnnouncement('doors_open', st, 'left', { englishOnly: true });
         }
 
         // The guard stands at the head end of the platform: two short blasts to
         // clear the edge as the train runs in
         if (distToSt < 135 && distToSt > 40 && sim.speedMs > 4 && trip.scope !== 'rescue' && !challenges.rules?.runsThrough && whistledArrivalIdx !== st.index) {
           whistledArrivalIdx = st.index;
-          sound.playGuardWhistle('arrival', distToSt * 0.6, 0.35);
+          sound.playGuardWhistle('arrival', distToSt * 0.6, -0.35);
         }
 
         // Track boarding % & auto-close doors cleanly once boarding reaches 100%!
@@ -2135,7 +2138,7 @@ async function bootstrap(): Promise<void> {
             if (clockFromGreen) sim.elapsedSec = 0;
             clockFromGreen = false;
             sound.playNotchClick();
-            if (!runFinished && trip.scope !== 'rescue' && !challenges.rules?.runsThrough) sound.playGuardWhistle('departure', 14, 0.75);
+            if (!runFinished && trip.scope !== 'rescue' && !challenges.rules?.runsThrough) sound.playGuardWhistle('departure', 14, -0.75);
             challenges.doorsShut(rulesContext());
           }
         }
@@ -2206,7 +2209,7 @@ async function bootstrap(): Promise<void> {
     const toYard = trip.scope === 'yard';
     const onRescue = trip.scope === 'rescue';
     const pinkC = toPinkC(renderS);
-    const pinkS = pinkC < -1e5 ? -1e6 : pinkLine.out.sAt(pinkC);
+    const pinkS = pinkC < -1e5 ? -1e6 : pinkLine.axis.sAt(pinkC);
     /** The signal the train is heading for, among the starters of one of the lines. */
     const starter = (list: StationData[]): number => {
       const i = list.findIndex((st) => st.code === curTarget.code);
@@ -2219,11 +2222,11 @@ async function bootstrap(): Promise<void> {
     const pinkIdx = pinkI < 0 ? pinkStations.length : pinkUp ? pinkI : pinkStations.length - 1 - pinkI;
     const onAir = !!trip.airC;
     const airC = onAir ? trip.airC!(renderS) : -1e6;
-    const airS = onAir ? airLine.out.sAt(airC) : -1e6;
+    const airS = onAir ? airLine.axis.sAt(airC) : -1e6;
     const airUp = trip.scope !== 'airportReturn';
     const airI = airStations.findIndex((st) => st.code === curTarget.code);
     // Aluva comes before those, and the turnback after them
-    const airIdx = !airUp ? airStations.length - 1 - airI : airI < 0 ? airLine.out.stations.length : airI + 1;
+    const airIdx = !airUp ? airStations.length - 1 - airI : airI < 0 ? airLine.axis.stations.length : airI + 1;
     /** How dark it is round the train itself. */
     const trainDark = onAir ? darknessAt(airLine, airC) : 0;
     train3d.setUnderground(trainDark > 0.2);
@@ -2255,7 +2258,7 @@ async function bootstrap(): Promise<void> {
     pinkScenery.update(pinkC, simDt, elapsedRenderSec, rig.camera);
     pinkViaduct.setPoints(smooth01(pointsPos));
     routeCard.update(routeCardState(), smooth01(pointsPos));
-    if (trip.keepOut && trip.crossing && sim.s > trip.crossing.clearS) {
+    if (trip.keepOut?.openS !== undefined && sim.s > trip.keepOut.openS) {
       trip.keepOut = undefined;
       scenery.setKeepOut(null);
     }

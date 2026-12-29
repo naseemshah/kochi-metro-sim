@@ -478,7 +478,7 @@ export class SoundEngine {
    * The platform guard's whistle: a short double as the train runs in, one long blast to send it off.
    * `pan` is -1 for a platform on the left, 1 for the right; `distanceM` is how far off the guard is.
    */
-  playGuardWhistle(kind: 'arrival' | 'departure', distanceM = 25, pan = 0.6): void {
+  playGuardWhistle(kind: 'arrival' | 'departure', distanceM = 25, pan = -0.6): void {
     if (!this.ctx || !this.whistleBus || this.muted) return;
     const t = this.ctx.currentTime + 0.03;
     this.whistleBus.pan.setValueAtTime(pan, t);
@@ -546,7 +546,7 @@ export class SoundEngine {
   triggerAnnouncement(
     kind: AnnouncementKind,
     station?: StationData,
-    side: 'left' | 'right' = 'right',
+    side: 'left' | 'right' = 'left',
     options: boolean | AnnouncementOptions = false
   ): void {
     const opts: AnnouncementOptions =
@@ -652,7 +652,7 @@ export class SoundEngine {
   }
 
   announceStation(station: StationData, isArriving: boolean): void {
-    this.triggerAnnouncement(isArriving ? 'arriving' : 'next', station, 'right');
+    this.triggerAnnouncement(isArriving ? 'arriving' : 'next', station, 'left');
   }
 
   dispose(): void {

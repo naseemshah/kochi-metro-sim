@@ -30,12 +30,12 @@ export class RouteCard {
       <div data-text class="mt-1 text-sm font-bold leading-snug text-white"></div>
       <div data-state class="mt-1 text-xs leading-snug"></div>
       <svg data-plan viewBox="0 0 224 50" class="mt-2 block w-full" fill="none" stroke-width="3.5" stroke-linecap="round" aria-hidden="true">
-        <path data-leg="blue" d="M92 12H172" />
-        <path data-leg="pink" d="M92 21C112 30 122 38 142 38H160" />
-        <path data-entry d="M22 12H60" class="stroke-white" />
+        <path data-leg="blue" d="M92 38H172" />
+        <path data-leg="pink" d="M92 29C112 20 122 12 142 12H160" />
+        <path data-entry d="M22 38H60" class="stroke-white" />
         <path data-blade class="stroke-white" />
-        <path d="M4 7h12l4 5-4 5H4z" class="fill-white" stroke="none" />
-        <g stroke="none" class="fill-slate-200" font-size="10.5" font-weight="700"><text x="179" y="15.5">Aluva</text><text x="167" y="41.5">Infopark</text></g>
+        <path d="M4 33h12l4 5-4 5H4z" class="fill-white" stroke="none" />
+        <g stroke="none" class="fill-slate-200" font-size="10.5" font-weight="700"><text x="179" y="41.5">Aluva</text><text x="167" y="15.5">Infopark</text></g>
       </svg>
       <div data-row class="mt-2.5 grid gap-1.5">
         <button data-line="blue">Blue Line to Aluva (1)</button>
@@ -57,7 +57,7 @@ export class RouteCard {
 
   /** `points` is where the points at JLN Stadium lie: 0 for Aluva, 1 for Infopark. */
   update(state: RouteCardState | null, points: number): void {
-    if (state?.choice) this.bladeEl.setAttribute('d', `M60 12L88 ${(12 + points * 7.5).toFixed(1)}`);
+    if (state?.choice) this.bladeEl.setAttribute('d', `M60 38L88 ${(38 - points * 7.5).toFixed(1)}`);
     const key = JSON.stringify(state);
     if (key === this.shown) return;
     this.shown = key;

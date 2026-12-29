@@ -5,7 +5,7 @@
 // design: on a viaduct along the median of NH 544 to Kariyad, then underground to the airport.
 //
 // Distances along the line ("chainage", c) are metres from the middle of Aluva's platforms. Trains keep
-// right: the airport-bound track carries on from the platform where Blue Line trains end their trip,
+// left: the airport-bound track carries on from the platform where Blue Line trains end their trip,
 // and the Aluva-bound one runs into the platform where they begin it.
 import { NOSE_TO_PLATFORM_END_M, PLATFORM_LENGTH_M, platformEnds } from './berth';
 import { TRAIN_CONSTANTS } from './physics';
@@ -127,7 +127,9 @@ export interface AirportRoute {
 }
 
 export interface AirportLine {
-  /** Aluva to the airport. Everything beside the line is placed by distance along this route. */
+  /** The right-hand track seen from Aluva. Everything beside the line is placed by distance along it. */
+  axis: AirportRoute;
+  /** Aluva to the airport. */
   out: AirportRoute;
   /** The airport to Aluva. */
   back: AirportRoute;
@@ -270,11 +272,12 @@ export function buildAirportLine(blue: TrackSpline, blueStations: StationData[])
   // --- The two tracks -------------------------------------------------------------------------------------
   const limits = centre.map((p) => (Number.isFinite(p.radius) ? curveKmh(p.radius) : 80));
   const last = indexAt(cs, endC);
-  const layTrack = (side: 1 | -1): AirportRoute => {
+  /** The track on the right (1) or the left (-1) of the middle seen from Aluva, for trains towards the airport or back. */
+  const layTrack = (side: 1 | -1, up: boolean): AirportRoute => {
     const pts = poses.slice(0, Math.floor(last) + 1).map((p, i) => ({
       x: p.x + p.rx * half * side, z: p.z + p.rz * half * side, c: cs[i], y: railAt(cs[i]), limitKmh: limits[i],
     }));
-    if (side === -1) pts.reverse();
+    if (!up) pts.reverse();
     const at: typeof pts = [pts[0]];
     let need = STEP_M;
     for (let i = 1; i < pts.length; i++) {
@@ -290,7 +293,7 @@ export function buildAirportLine(blue: TrackSpline, blueStations: StationData[])
     const spline = new TrackSpline(
       {
         meta: {
-          name: side === 1 ? 'Airport Line: Aluva → Airport' : 'Airport Line: Airport → Aluva',
+          name: up ? 'Airport Line: Aluva → Airport' : 'Airport Line: Airport → Aluva',
           osmRelation: 0,
           attribution: 'Our own design along roads in OpenStreetMap; not published by KMRL',
           stepM: STEP_M,
@@ -310,7 +313,7 @@ export function buildAirportLine(blue: TrackSpline, blueStations: StationData[])
       return along[i] + (along[i + 1] - along[i]) * (f - i);
     };
     const sAt = (c: number): number => indexAt(along, c) * STEP_M;
-    const list = side === 1 ? AIRPORT_STOPS : AIRPORT_STOPS.slice().reverse();
+    const list = up ? AIRPORT_STOPS : AIRPORT_STOPS.slice().reverse();
     const stations = list.map((p, index): StationData => {
       const s = sAt(stationC(p.code)) + FRONT_FROM_CENTRE_M;
       const q = spline.sampleAt(s);
@@ -318,7 +321,7 @@ export function buildAirportLine(blue: TrackSpline, blueStations: StationData[])
         index, name: p.name, nameMl: p.nameMl, nameHi: p.nameHi, code: p.code, s,
         x: q.x, y: q.y, z: q.z, tx: q.tx, tz: q.tz,
         platformSide: 'both', hasIsland: false,
-        schedSec: p.sched[side === 1 ? 0 : 1],
+        schedSec: p.sched[up ? 0 : 1],
         isDemoEnd: false,
         isTerminal: index === 0 || index === list.length - 1,
         lat: p.lat, lon: p.lon,
@@ -327,7 +330,7 @@ export function buildAirportLine(blue: TrackSpline, blueStations: StationData[])
     return { spline, stations, cAt, sAt, blueS: (s) => Math.max(BLUE_LAND_M, joinC - cAt(s)) };
   };
 
-  const out = layTrack(1);
+  const out = layTrack(-1, true);
   const crossover = { from: air + CROSSOVER_FROM_M, to: air + CROSSOVER_FROM_M + CROSSOVER_LENGTH_M };
   const turn = ((): AirportRoute => {
     const spline = buildCrossoverTrack(out.spline, out.sAt(crossover.from), out.sAt(crossover.to), 'leave');
@@ -348,7 +351,7 @@ export function buildAirportLine(blue: TrackSpline, blueStations: StationData[])
   })();
 
   return {
-    out, back: layTrack(-1), turn, crossover, trackCentreM, joinC, endC, pointAt, railAt, structureAt,
+    axis: layTrack(1, true), out, back: layTrack(1, false), turn, crossover, trackCentreM, joinC, endC, pointAt, railAt, structureAt,
     rampC, cuttingC, mouthC, stationC,
     isUnderground: (code) => !!AIRPORT_STOPS.find((p) => p.code === code)?.underground,
   };

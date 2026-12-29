@@ -176,9 +176,9 @@ export function createRaceSound(mixer: () => { ctx: AudioContext; out: AudioNode
     const wind = gainOf(0, bus);
     const gust = air(wind, 'bandpass', 500, 0.5, 0.8);
 
-    // The other train runs on the left-hand track
+    // The other train runs on the right-hand track
     const across = ctx.createStereoPanner();
-    across.pan.value = -0.65;
+    across.pan.value = 0.65;
     across.connect(bus);
     const rival = gainOf(0, across);
     air(rival, 'bandpass', 700, 0.7, 0.8);

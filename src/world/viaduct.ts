@@ -276,7 +276,7 @@ export function buildViaduct(
   spline: TrackSpline,
   stations: StationData[] = [],
   crossovers: CrossoverPath[] = [],
-  /** Stretch of the Aluva-bound track whose outer rail is a moving switch blade, drawn elsewhere. */
+  /** Stretch of the Aluva-bound track, the surveyed one, whose outer rail is a moving switch blade, drawn elsewhere. */
   blade: Zone | null = null
 ): ViaductSystem {
   const group = new THREE.Group();
@@ -494,7 +494,7 @@ export function buildViaduct(
       for (const [off, inner] of [[undefined, -1], [opposite, 1]] as const) {
         for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
           b.ribbon('plinth', line, steps, plinthAt(r), { closed: true, offset: off });
-          for (const run of blade && off && r < 0 ? stepsOutside(steps, blade) : [steps]) {
+          for (const run of blade && !off && r > 0 ? stepsOutside(steps, blade) : [steps]) {
             b.ribbon('railWeb', line, run, railWeb(r), { closed: true, offset: off });
             b.ribbon('railHead', line, run, railTop(r), { offset: off });
           }

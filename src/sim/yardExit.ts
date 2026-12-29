@@ -3,9 +3,8 @@
 // Playable route out of Muttom Metro Yard: stabling line 1 -> second ramp track -> Muttom.
 //
 // Trains come in by one ramp track, through the washer, and leave by the other. The spur joins the
-// track towards Aluva, so a crossover north of Muttom takes the train over to the platform for
-// Thrippunithura. OpenStreetMap does not map that crossover; its place is assumed.
-import { CROSSOVER_KMH, withGeometry } from './pinkLine';
+// track towards Thrippunithura, so on the way out nothing has to be crossed.
+import { withGeometry } from './pinkLine';
 import { TRAIN_CONSTANTS } from './physics';
 import type { TrackSpline as Spline } from './spline';
 import { TrackSpline } from './spline';
@@ -80,12 +79,6 @@ export function buildYardSouth(route: YardRoute): YardSouth {
   };
 }
 
-/** Crossover between the spur turnout and the Muttom platforms, as forward chainages. */
-export const muttomCrossover = (route: Pick<YardRoute, 'turnoutFwdS'>): { from: number; to: number } => ({
-  from: route.turnoutFwdS + 20,
-  to: route.turnoutFwdS + 84,
-});
-
 export interface YardExit {
   spline: Spline;
   /** Muttom Yard, then Muttom. */
@@ -96,10 +89,9 @@ export interface YardExit {
   canopyClearS: number;
   rampFootS: number;
   rampTopS: number;
-  /** Where the spur meets the main line, and where the last coach is off the crossover. */
+  /** Where the spur meets the main line, and where the last coach is off the points there. */
   turnoutS: number;
-  crossoverFromS: number;
-  crossoverClearS: number;
+  turnoutClearS: number;
   signals: YardSignalSpec[];
 }
 
@@ -113,7 +105,6 @@ export function buildYardExit(main: Spline, stations: StationData[], route: Yard
   const drive = route.spline;
   const second = buildYardSouth(route);
   const mutt = stations.find((st) => st.code === 'MUTT')!;
-  const cross = muttomCrossover(route);
 
   // 1. Stabling line 1, from the buffer stop to its turnout
   const joinS = route.throatS + STABLING_JOIN_M;
@@ -129,15 +120,15 @@ export function buildYardExit(main: Spline, stations: StationData[], route: Yard
     const p = second.plan.at(d);
     laid.push({ x: p.x, y: second.yAt(d), z: p.z, fwd: route.worldS(drive.totalLengthM) });
   }
-  // 3. The last of the spur, then the main line and across it
+  // 3. The last of the spur, then the main line
   for (let s = route.turnoutS + BRANCH_AFTER_TURNOUT_M - 1; s > route.turnoutS; s -= 1) {
     const p = drive.sampleAt(s);
     laid.push({ x: p.x, y: p.y, z: p.z, fwd: route.worldS(s) });
   }
   const turnoutAt = laid.length;
   for (let s = route.turnoutFwdS + 1; s < mutt.s + RUN_ON_M; s += 1) {
-    const p = main.sampleOffset(s, -main.getTrackCentreAt(s) * (1 - smooth01((s - cross.from) / (cross.to - cross.from))));
-    laid.push({ x: p.x, y: main.sampleAt(s).y, z: p.z, fwd: s });
+    const p = main.sampleOffset(s, -main.getTrackCentreAt(s));
+    laid.push({ x: p.x, y: p.y, z: p.z, fwd: s });
   }
 
   // Round off the joints; the main line stays exactly on its rails
@@ -194,15 +185,14 @@ export function buildYardExit(main: Spline, stations: StationData[], route: Yard
     return locate(p.x, p.z);
   };
   const onMain = (s: number): number => {
-    const p = main.sampleOffset(s, -main.getTrackCentreAt(s) * (1 - smooth01((s - cross.from) / (cross.to - cross.from))));
+    const p = main.sampleOffset(s, -main.getTrackCentreAt(s));
     return locate(p.x, p.z);
   };
   const canopyClearS = onDrive(route.canopyS) + L;
   const rampFootS = onDrive(route.rampFootS);
   const rampTopS = onDrive(route.rampTopS);
   const turnoutS = onMain(route.turnoutFwdS + 1);
-  const crossoverFromS = onMain(cross.from);
-  const crossoverClearS = onMain(cross.to) + L;
+  const turnoutClearS = turnoutS + L;
 
   const samples = withGeometry(
     plan.pts.map((p, i) => {
@@ -210,8 +200,7 @@ export function buildYardExit(main: Spline, stations: StationData[], route: Yard
       const limitKmh =
         s < canopyClearS ? YARD_LIMITS.stabling
         : s < rampFootS + L ? YARD_LIMITS.yard
-        : s < turnoutS ? YARD_LIMITS.spur
-        : s < crossoverClearS ? CROSSOVER_KMH
+        : s < turnoutClearS ? YARD_LIMITS.spur
         : main.limitAt(fwd[i]);
       return { x: p.x, y: ys[i], z: p.z, limitKmh };
     })
@@ -241,7 +230,7 @@ export function buildYardExit(main: Spline, stations: StationData[], route: Yard
       const i = Math.floor(f);
       return fwd[i] + (fwd[i + 1] - fwd[i]) * (f - i);
     },
-    canopyClearS, rampFootS, rampTopS, turnoutS, crossoverFromS, crossoverClearS,
+    canopyClearS, rampFootS, rampTopS, turnoutS, turnoutClearS,
     signals: [{ id: 'MY3', s: signalS, armDistM: 210, settingSec: 8 }],
   };
 }

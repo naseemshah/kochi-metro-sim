@@ -543,7 +543,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillStyle = '#f8fafc';
     ctx.font = '700 17px Inter, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(input.camera?.title ?? `${input.nextStation.name}, right side`, 14, 24);
+    ctx.fillText(input.camera?.title ?? `${input.nextStation.name}, left side`, 14, 24);
     ctx.textAlign = 'right';
     ctx.fillStyle = input.doorsOpen ? '#fbbf24' : '#34d399';
     ctx.fillText(input.doorsOpen && input.inService ? '● BOARDING' : '● LIVE', 498, 24);
@@ -553,16 +553,16 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   function aimCctvCam(spline: TrackSpline, s: number, override?: { from: THREE.Vector3; look: THREE.Vector3 }): void {
     const camPose = spline.sampleAt(Math.max(12, s - 2.0));
     const lookPose = spline.sampleAt(Math.max(0, s - 42.0));
-    // Mount CCTV on the right platform overhang looking back down the flank of the train + commuters!
+    // Mount CCTV on the overhang of the platform, to the left, looking back down the flank of the train + commuters!
     cctvCam.position.set(
-      camPose.x + camPose.rx * 2.55,
+      camPose.x - camPose.rx * 2.55,
       camPose.y + 3.15,
-      camPose.z + camPose.rz * 2.55
+      camPose.z - camPose.rz * 2.55
     );
     cctvCam.lookAt(
-      lookPose.x + lookPose.rx * 1.9,
+      lookPose.x - lookPose.rx * 1.9,
       lookPose.y + 1.85,
-      lookPose.z + lookPose.rz * 1.9
+      lookPose.z - lookPose.rz * 1.9
     );
     if (override) {
       cctvCam.position.copy(override.from);

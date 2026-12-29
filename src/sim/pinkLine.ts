@@ -4,23 +4,25 @@
 //
 // The plan comes from the curve table in KMRL's Detailed Project Report (2018), laid out as an unofficial
 // estimate; near JLN Stadium both tracks are fitted to the Blue Line this game already has. Distances
-// along the line ("chainage", c) are metres from JLN Stadium. Trains keep right, as on the Blue Line
-// here: the Infopark-bound track leaves the Aluva-bound one on its outer side and stays low, and the
-// JLN-bound track climbs over both Blue Line tracks to join the Thrippunithura-bound one.
+// along the line ("chainage", c) are metres from JLN Stadium. Trains keep left, as on the Blue Line:
+// the Infopark-bound track leaves the Aluva-bound one on its outer side and climbs over both Blue Line
+// tracks, and the JLN-bound track stays low and joins the Thrippunithura-bound one.
 import { NOSE_TO_PLATFORM_END_M, PLATFORM_LENGTH_M, platformEnds } from './berth';
 import { TRAIN_CONSTANTS } from './physics';
-import { TrackSpline } from './spline';
+import { TrackSpline, reverseTrack } from './spline';
 import type { StationData, TrackData, TrackSample } from '../types';
-import { gaussian, smooth01, type PathPoint } from './yardRoute';
+import { CROSSOVER_KMH, gaussian, smooth01, type PathPoint } from './yardRoute';
 
 /** Between the two pink tracks. */
 export const PINK_TRACK_CENTRE_M = 4.2;
 /** Chainage from which both tracks run side by side at one level. */
 export const PINK_PAIRED_C = 700;
 export const PINK_END_C = 10640;
+export { CROSSOVER_KMH };
 export const TURNBACK_CODE = 'TURN';
-export const CROSSOVER_KMH = 30;
 export const JUNCTION_KMH = 40;
+/** Trains to Infopark keep to that until the last coach is out of the curve, which ends past the points. */
+const JUNCTION_TAIL_M = TRAIN_CONSTANTS.lengthM + 30;
 export const PINK_NOTICE = 'Preview of a line under construction. Unofficial. Details may differ.';
 
 const STEP_M = 5;
@@ -246,14 +248,14 @@ const ease = (v: number): number => {
 };
 
 /**
- * The same line, but starting on (`join`) or ending on (`leave`) the other track, with a crossover
- * between `from` and `to`. Distances stay those of the original line.
+ * The same line, but starting on (`join`) or ending on (`leave`) the other track, on the right of the
+ * train, with a crossover between `from` and `to`. Distances stay those of the original line.
  */
 export function buildCrossoverTrack(base: TrackSpline, from: number, to: number, how: 'join' | 'leave'): TrackSpline {
   const pts = base.samples.map((p) => {
     const t = smooth01((p.s - from) / (to - from));
     const k = how === 'join' ? 1 - t : t;
-    const q = base.sampleOffset(p.s, -base.getTrackCentreAt(p.s) * k);
+    const q = base.sampleOffset(p.s, base.getTrackCentreAt(p.s) * k);
     // The limit holds until the last coach is off the points
     const onPoints = p.s > from - STEP_M && p.s < to + TRAIN_CONSTANTS.lengthM;
     return { x: q.x, y: p.y, z: q.z, limitKmh: onPoints ? Math.min(CROSSOVER_KMH, p.limitKmh) : p.limitKmh };
@@ -295,9 +297,11 @@ export interface PinkRoute {
 }
 
 export interface PinkLine {
-  /** JLN Stadium to Infopark. Everything beside the line is placed by distance along this route. */
+  /** The low track, seen from JLN Stadium. Everything beside the line is placed by distance along it. */
+  axis: PinkRoute;
+  /** JLN Stadium to Infopark, over the flyover. */
   out: PinkRoute;
-  /** Infopark turnback to JLN Stadium, over the flyover. */
+  /** Infopark turnback to JLN Stadium, on the low track. */
   back: PinkRoute;
   /** The outbound track, crossing to the other one in the turnback beyond Infopark. */
   turn: PinkRoute;
@@ -305,9 +309,6 @@ export interface PinkLine {
   c0S: number;
   /** Where the two turnouts begin, on the forward Blue Line. */
   toeS: number;
-  /** Where each pink track has its own deck, as chainages. */
-  outClearC: number;
-  backClearC: number;
 }
 
 export function buildPinkLine(blue: TrackSpline, blueStations: StationData[]): PinkLine {
@@ -328,9 +329,9 @@ export function buildPinkLine(blue: TrackSpline, blueStations: StationData[]): P
   };
 
   /**
-   * One track from behind JLN Stadium to the end of the line. `side` 1 is the Infopark-bound track.
-   * It rides on the Blue Line track, eases `apart` metres outwards from the turnout, then blends into
-   * the pink line's own plan.
+   * One track from behind JLN Stadium to the end of the line. `side` 1 is the low one, for trains to JLN
+   * Stadium, and -1 the one over the flyover, for trains to Infopark. It rides on the Blue Line track, eases
+   * `apart` metres outwards from the turnout, then blends into the pink line's own plan.
    */
   const layTrack = (side: 1 | -1, apart: number, rampM: number, joinC: number, levels: (clearC: number) => (c: number) => number) => {
     const onBlue = (s: number): number => (side === 1 ? -blue.getTrackCentreAt(s) : 0);
@@ -341,7 +342,7 @@ export function buildPinkLine(blue: TrackSpline, blueStations: StationData[]): P
       const out = apart * ease((toeS - s) / rampM);
       const q = blue.sampleOffset(s, onBlue(s) - side * out);
       const c = blueC(s);
-      const onPoints = s < toeS + STEP_M && s > toeS - rampM - (side === 1 ? TRAIN_CONSTANTS.lengthM : 0);
+      const onPoints = s < toeS + STEP_M && s > toeS - rampM - (side === -1 ? JUNCTION_TAIL_M : 0);
       pts.push({
         x: q.x,
         z: q.z,
@@ -357,13 +358,13 @@ export function buildPinkLine(blue: TrackSpline, blueStations: StationData[]): P
     for (let c = joinC; c <= PINK_END_C; c++) {
       const k = 1 - ease((c - joinC) / (675 - joinC));
       const p = pinkPoint(c, side * half + shift * k);
-      const junction = side === 1 && c < clearC + TRAIN_CONSTANTS.lengthM;
+      const junction = side === -1 && c < clearC + JUNCTION_TAIL_M;
       pts.push({ ...p, c, y: height(c), limitKmh: junction ? JUNCTION_KMH : limitOnCurves(c) });
     }
     const toeI = startS - toeS;
     const joinI = startS - sJ;
     const plan = gaussian(pts, (i) => 11 * smooth01((i - toeI - 10) / 30) * (1 - smooth01((i - joinI - 60) / 60)));
-    return { pts: pts.map((p, i) => ({ ...p, x: plan[i].x, z: plan[i].z })), clearC };
+    return pts.map((p, i) => ({ ...p, x: plan[i].x, z: plan[i].z }));
   };
 
   const slopeOff = (clearC: number): { y0: number; g0: number } => {
@@ -371,16 +372,16 @@ export function buildPinkLine(blue: TrackSpline, blueStations: StationData[]): P
     return { y0: blue.sampleAt(s).y, g0: (blue.sampleAt(s - 8).y - blue.sampleAt(s + 8).y) / 16 };
   };
   const common = LEVELS.map(([c, y]) => [c, y - DATUM_M] as const);
-  // Infopark-bound: levels out low beside the Blue Line, then rises to Palarivattom Junction
-  const outTrack = layTrack(1, 5.6, 100, 425, (clearC) => {
+  // JLN-bound, seen the other way round: low beside the Blue Line, then rises to Palarivattom Junction
+  const lowTrack = layTrack(1, 5.6, 100, 425, (clearC) => {
     const { y0, g0 } = slopeOff(clearC);
     const low = clearC + Math.abs(g0) * 1250 + 1;
     const yLow = y0 + g0 * (low - clearC);
     const knots = [[clearC, y0], [low, yLow], [450, yLow], ...common] as const;
     return (c) => gradeProfile(knots, c);
   });
-  // JLN-bound, seen the same way round: up at 3% to pass over the Blue Line with 7 m between rails
-  const backTrack = layTrack(-1, 5.4, 74, 250, (clearC) => {
+  // Infopark-bound: up at 3% to pass over the Blue Line with 7 m between rails
+  const overTrack = layTrack(-1, 5.4, 74, 250, (clearC) => {
     const { y0, g0 } = slopeOff(clearC);
     const foot = clearC + (0.03 - g0) * 1250 + 1;
     const yFoot = y0 + g0 * (foot - clearC);
@@ -389,8 +390,9 @@ export function buildPinkLine(blue: TrackSpline, blueStations: StationData[]): P
     return (c) => gradeProfile(knots, c);
   });
 
-  const outT = toTrack(outTrack.pts, 'Pink Line: JLN Stadium → Infopark', PINK_STOPS.length);
-  const backT = toTrack(backTrack.pts.slice().reverse(), 'Pink Line: Infopark → JLN Stadium', PINK_STOPS.length);
+  const outT = toTrack(overTrack, 'Pink Line: JLN Stadium → Infopark', PINK_STOPS.length);
+  const lowT = toTrack(lowTrack, 'Pink Line: low track', PINK_STOPS.length);
+  const backT = reverseTrack(lowT.track, 'Pink Line: Infopark → JLN Stadium');
 
   const makeRoute = (spline: TrackSpline, cs: number[], up: boolean): PinkRoute => {
     const cAt = (s: number): number => {
@@ -433,7 +435,8 @@ export function buildPinkLine(blue: TrackSpline, blueStations: StationData[]): P
   };
 
   const out = makeRoute(new TrackSpline(outT.track, PINK_TRACK_CENTRE_M), outT.cs, true);
-  const back = makeRoute(new TrackSpline(backT.track, PINK_TRACK_CENTRE_M), backT.cs, false);
+  const axis = makeRoute(new TrackSpline(lowT.track, PINK_TRACK_CENTRE_M), lowT.cs, true);
+  const back = makeRoute(new TrackSpline(backT, PINK_TRACK_CENTRE_M), lowT.cs.slice().reverse(), false);
   const turnSpline = buildCrossoverTrack(out.spline, out.sAt(INFOPARK_CROSSOVER.from), out.sAt(INFOPARK_CROSSOVER.to), 'leave');
   const info = out.stations[out.stations.length - 1];
   const turnS = out.sAt(TURNBACK_NOSE_C);
@@ -449,5 +452,5 @@ export function buildPinkLine(blue: TrackSpline, blueStations: StationData[]): P
       },
     ],
   };
-  return { out, back, turn, c0S, toeS, outClearC: outTrack.clearC, backClearC: backTrack.clearC };
+  return { axis, out, back, turn, c0S, toeS };
 }

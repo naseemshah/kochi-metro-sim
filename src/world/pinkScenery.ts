@@ -9,6 +9,8 @@ import * as THREE from 'three';
 import { PINK_END_C, PINK_STOPS } from '../sim/pinkLine';
 import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
+import { buildFrontage, type Frontage } from './frontage';
+import type { FrontageData } from './frontagePlan';
 import { GeoBatch, disposeGroup, type PathLike } from './geoKit';
 import { buildInfillBuildings, type InfillSystem } from './infillBuildings';
 import { planInfillSteps } from './infillPlan';
@@ -47,6 +49,8 @@ export interface PinkSceneryOptions {
   sampleLandCover?: (x: number, z: number) => number;
   kit: SceneryKit;
   dataUrl: string;
+  /** Notes on the first line of buildings; without them it comes from the map alone. */
+  frontageUrl: string;
 }
 
 const CHUNK_M = 500;
@@ -62,6 +66,7 @@ interface Chunk {
 interface World {
   plan: PinkPlan;
   data: PinkCorridorData;
+  front: Frontage | null;
   infill: InfillSystem;
   vegetation: VegetationSystem;
   street: Streetscape;
@@ -100,13 +105,16 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
   let building: { index: number; work: Generator<void, void> } | null = null;
 
   function load(): Promise<void> {
-    loading ??= fetch(opts.dataUrl)
-      .then((r) => {
+    const map = (): Promise<PinkCorridorData> =>
+      fetch(opts.dataUrl).then((r) => {
         if (!r.ok) throw new Error(`${opts.dataUrl}: ${r.status}`);
         return r.json() as Promise<PinkCorridorData>;
-      })
-      .then((data) => {
-        if (!world && !prepareWork) prepareWork = prepareSteps(data);
+      });
+    const notes = (): Promise<FrontageData | null> =>
+      fetch(opts.frontageUrl).then((r) => (r.ok ? (r.json() as Promise<FrontageData>) : null)).catch(() => null);
+    loading ??= Promise.all([map(), notes()])
+      .then(([data, frontage]) => {
+        if (!world && !prepareWork) prepareWork = prepareSteps(data, frontage);
       })
       .catch((err) => {
         console.warn('Surroundings of the Pink Line could not be loaded; the ground stays plain', err);
@@ -115,13 +123,15 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
     return loading;
   }
 
-  function* prepareSteps(data: PinkCorridorData): Generator<void, void> {
-    const plan = yield* planPinkLineSteps({ data, blue: opts.blue, heightAt, sampleLandCover: opts.sampleLandCover });
+  function* prepareSteps(data: PinkCorridorData, frontage: FrontageData | null): Generator<void, void> {
+    const plan = yield* planPinkLineSteps({ data, blue: opts.blue, heightAt, sampleLandCover: opts.sampleLandCover, frontage });
     const { land, flyover } = plan;
     // Its footprints go into the index, so it has to come before anything is planted
     const plannedInfill = yield* planInfillSteps(plan.infill);
     yield;
     const infill = buildInfillBuildings(plan.infill, plannedInfill);
+    yield;
+    const front = frontage && plan.front ? buildFrontage(frontage, plan.front, { heightAt, layers: kit.front }) : null;
     yield;
     const nearPier = (c: number): boolean => {
       const off = (((c - 606) % 25) + 25) % 25;
@@ -137,6 +147,9 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
       lush: () => 1.3,
       seed: 5,
       textures: kit.foliage,
+      fixed: plan.front?.trees,
+      isNoted: plan.front?.isFront,
+      notedGreen: plan.front?.greenAt,
       median: {
         centreOffset: 0,
         halfWidth: PINK_ROAD.medianHalf - 0.2,
@@ -150,6 +163,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
       heightAt,
       named: plan.sites.map((b) => ({ x: b.x, z: b.z, r: 1 })),
       plain: true,
+      noAds: !!front,
     });
     const road: PathLike = {
       sampleAt: (c) => {
@@ -166,7 +180,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
     const deck = fb.build(site.mats, ['lamp']);
     deck.name = 'palarivattom-flyover';
     group.add(infill.group, vegetation.group, traffic.group, landmarks.group, deck);
-    world = { plan, data, infill, vegetation, street, traffic, landmarks, flyover: deck, road };
+    world = { plan, data, front, infill, vegetation, street, traffic, landmarks, flyover: deck, road };
     setWeather(weather);
   }
 
@@ -363,7 +377,13 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
       }
     }
 
-    // 5. Invented houses and shops, then grass, bushes and trees
+    // 5. The noted front row
+    if (w.front) {
+      yield;
+      yield* w.front.build(from, to, cg, []);
+    }
+
+    // 6. Invented houses and shops, then grass, bushes and trees
     w.infill.buildChunk(from, to);
     chunk.veg = w.vegetation.buildChunk(from, to);
     cg.add(chunk.veg);
@@ -480,6 +500,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
     });
     if (!world) return;
     world.infill.setWeather(mode);
+    world.front?.setWeather(mode);
     world.vegetation.setWeather(mode);
     world.street.setWeather(mode);
     world.landmarks.setWeather(mode);
@@ -490,6 +511,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
     for (const i of [...chunks.keys()]) dropChunk(i);
     if (world) {
       world.infill.dispose();
+      world.front?.dispose();
       world.vegetation.dispose();
       world.street.dispose();
       world.traffic.dispose();

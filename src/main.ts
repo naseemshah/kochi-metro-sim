@@ -387,6 +387,7 @@ async function bootstrap(): Promise<void> {
   const pinkScenery = buildPinkScenery({
     blue: forwardSpline, stations: pinkStations, cAt: pinkLine.axis.cAt, heightAt: pinkGround.heightAt,
     sampleLandCover: geoLayers?.sampleLandCover, kit: scenery.kit, dataUrl: `${import.meta.env.BASE_URL}data/pink_corridor.json`,
+    frontageUrl: `${import.meta.env.BASE_URL}data/pink_frontage.json`,
   });
   depot3d.fitIntoWorld(rig.scene, viaduct.group);
   pinkViaduct.openViaduct(viaduct.group, 0, forwardSpline.totalLengthM);

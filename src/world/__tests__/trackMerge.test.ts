@@ -9,6 +9,7 @@ import {
   TrackProximityIndex,
   clippedBallastProfile,
   clippedPlinthProfile,
+  emitMergedMetroTrack,
   evaluateMergedRail,
   hermiteBlendLine,
   lineTangent,
@@ -17,6 +18,8 @@ import {
   trimmedSleeperSpan,
 } from '../trackMerge';
 import type { Line } from '../yardGeometry';
+import type { GeoBatch, PathLike, Profile } from '../geoKit';
+import { HALF_GAUGE } from '../trackShapes';
 
 const straightLine = (name: string, x0: number, z0: number, tx: number, tz: number, len: number): Line => {
   const l = Math.hypot(tx, tz) || 1;
@@ -141,5 +144,46 @@ describe('trackMerge helpers', () => {
     // Keep unused import check satisfied if TrackData/TrackSpline aren't needed
     const raw = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'data/processed/track_blue_line.json'), 'utf8')) as TrackData;
     expect(new TrackSpline(raw).totalLengthM).toBeGreaterThan(25000);
+  });
+});
+
+describe('the still rail at a set of points', () => {
+  const pose = (x: number, d: number) => ({ x, y: 0, z: -d, tx: 0, ty: 0, tz: -1, rx: 1, ry: 0, rz: 0 });
+  const through = (d: number) => pose(0, d);
+  /** Leaves to the left and is a metre away after the 24 m of the blades. */
+  const leaving = { sampleAt: (d: number) => pose(-1 * (d / 24) ** 2, d) } as unknown as PathLike;
+  const BLADE = 24;
+
+  /** Stretches of running rail laid on one side, with their width at the start. */
+  function rails(side: 1 | -1, stock: boolean): Array<{ from: number; to: number; width: number }> {
+    const index = new TrackProximityIndex(10);
+    index.addSampled(0, through, -10, 60, 1);
+    const out: Array<{ from: number; to: number; width: number }> = [];
+    const batch = {
+      ribbon: (key: string, _path: PathLike, steps: number[], shape: (d: number) => Profile) => {
+        const p = shape(steps[0]);
+        if (key === 'railHead' && Math.sign(p[0][0]) === side) out.push({ from: steps[0], to: steps[steps.length - 1], width: p[1][0] - p[0][0] });
+      },
+    } as unknown as GeoBatch;
+    const zone = (r: number) => [{ r, from: 0, to: BLADE }];
+    emitMergedMetroTrack(batch, leaving, Array.from({ length: 51 }, (_, i) => i), index, {
+      skipZones: zone(HALF_GAUGE),
+      stockZones: stock ? zone(-HALF_GAUGE) : undefined,
+    });
+    return out;
+  }
+
+  it('is whole from the tips of the blades on, with no gap', () => {
+    const [rail, ...more] = rails(-1, true);
+    expect(more).toEqual([]);
+    expect(rail.from).toBe(0);
+    expect(rail.to).toBe(50);
+    expect(rail.width).toBeCloseTo(0.068, 6);
+    // Without being told, it hides beside a rail that is a blade there
+    expect(rails(-1, false)[0].from).toBeGreaterThan(3);
+  });
+
+  it('leaves the other side to the moving blade', () => {
+    expect(rails(1, true)[0].from).toBeGreaterThanOrEqual(BLADE - 0.01);
   });
 });

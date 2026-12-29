@@ -31,8 +31,8 @@ export interface Shot {
 const BELOW_M = -0.75;
 /** The rail's height over the street where the chase view starts to come down, and where it is down. */
 const COME_DOWN_M = { from: 1.5, to: -2 };
-/** The boards and screens of the platforms hang from 1.6 m beside the middle of the track. */
-const CHASE = { beside: 1, up: 3.9 };
+/** Straight behind the train: boards hang 1.6 m to one side of it and the signals stand as close on the other. */
+const CHASE_UP_M = 3.9;
 /** The trackside camera stands over the other track, clear of the coaches. */
 const TRACKSIDE = { beside: 3.4, up: 3 };
 const LOOK_UP_M = 2;
@@ -60,13 +60,10 @@ export function airportTunnel(line: AirportLine, spline: TrackSpline, cAt: (s: n
   };
 }
 
-/** From behind the train, at `cameraS`, on the outer side of its track. */
-export function chaseInTunnel(t: TunnelTrack, cameraS: number, leadS: number, halfTracksM: number): Shot {
-  const own = t.offsetAt(cameraS);
-  // On its way over a crossover the camera changes sides with the train
-  const side = Math.max(-1, Math.min(1, own / halfTracksM));
+/** From behind the train, at `cameraS`, over the middle of its track. */
+export function chaseInTunnel(t: TunnelTrack, cameraS: number, leadS: number): Shot {
   const lookS = leadS - 16;
-  return { from: t.pointAt(cameraS, own + side * CHASE.beside, CHASE.up), look: t.pointAt(lookS, t.offsetAt(lookS), LOOK_UP_M) };
+  return { from: t.pointAt(cameraS, t.offsetAt(cameraS), CHASE_UP_M), look: t.pointAt(lookS, t.offsetAt(lookS), LOOK_UP_M) };
 }
 
 /** Where the trackside camera waits for a train with its nose at `leadS`. */

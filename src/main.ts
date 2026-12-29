@@ -69,7 +69,7 @@ import { YardGuide } from './ui/yardGuide';
 import { buildAirportLine, type AirportLine } from './sim/airportLine';
 import { ALUVA_CROSSOVER, PINK_CENTRE, TRIPUNITHURA_CROSSOVER, buildPinkLine, pinkGroundAt } from './sim/pinkLine';
 import { DWELL_SEC, POINTS_SEC, createTrips, standingAt, toNonStopStations, type JlnLine, type StartedTrip, type Trip } from './sim/trips';
-import { buildAirportWorld, cutTrench, darknessAt, trenchOf, type AirportWorld } from './world/airportWorld';
+import { buildAirportWorld, cutTrenches, darknessAt, groundOpenings, type AirportWorld } from './world/airportWorld';
 import { airportTunnel, type TunnelTrack } from './world/tunnelCamera';
 import { buildAirportScenery, type AirportScenery } from './world/airportScenery';
 import { buildPinkGround } from './world/pinkGround';
@@ -292,7 +292,7 @@ async function bootstrap(): Promise<void> {
   const periyar = northRoad ? buildPeriyar(northRoad, forwardSpline, osmData) : null;
   const mapData = northRoad ? northRoad.withMap(osmData) : osmData;
   const pinkGround = buildPinkGround(blueDistance(forwardSpline));
-  const airTrench = trenchOf(airLine);
+  const airOpenings = groundOpenings(airLine);
   const airGroundPts = Array.from({ length: Math.ceil(airLine.endC / 40) + 1 }, (_, i) => {
     const p = airLine.pointAt(Math.min(airLine.endC, i * 40));
     return [p.x, p.z] as const;
@@ -320,7 +320,7 @@ async function bootstrap(): Promise<void> {
       northRoad?.line ?? forwardSpline,
       (mat) => {
         periyar?.cut(mat);
-        cutTrench(mat, airTrench);
+        cutTrenches(mat, airOpenings);
       },
       corridorGround
     );

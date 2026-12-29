@@ -8,6 +8,30 @@ import { DOOR_OFFSETS_M, PLATFORM_TOP_M, PLATFORM_WIDTH_M, platformEdgeAt, platf
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, ribbonSteps, seededRandom, type Profile } from './geoKit';
 import { buildPassengers, type PassengerSystem } from './passengers';
 import { EXIT_LANE_HALF_M, QUEUE_M, YELLOW_LINE_M } from './platformRules';
+import {
+  LIFT_HALF_M,
+  MovingParts,
+  PITCH,
+  WELL_M,
+  addEscalator,
+  addLift,
+  addShaftDown,
+  addShaftUp,
+  addStairs,
+  addStreetHall,
+  addSurfaceHall,
+  addWayBoard,
+  addWellGuard,
+  ceilingGap,
+  hallExtent,
+  hallRun,
+  makeDrives,
+  makeWayTexture,
+  pieces,
+  platformAccess,
+  within,
+  type Range,
+} from './stationAccess';
 import { isNight, isRain } from '../sim/weather';
 
 export interface StationsSystem {
@@ -299,18 +323,6 @@ function makePanelTexture(): THREE.CanvasTexture {
   }, true);
 }
 
-function makeStairTexture(): THREE.CanvasTexture {
-  return canvasTexture(64, 256, (ctx) => {
-    for (let i = 0; i < 16; i++) {
-      const v = 70 - i * 3.4;
-      ctx.fillStyle = `rgb(${v},${v + 2},${v + 3})`;
-      ctx.fillRect(0, i * 16, 64, 16);
-      ctx.fillStyle = i < 9 ? 'rgba(236,200,60,0.75)' : 'rgba(150,130,60,0.4)';
-      ctx.fillRect(0, i * 16, 64, 2);
-    }
-  });
-}
-
 /** Lush vertical garden foliage texture wrapping Kochi Metro concrete station piers! */
 function makeVerticalGardenTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -501,6 +513,8 @@ function signQuad(w: number, h: number, region: keyof typeof REGION): THREE.Buff
 }
 
 const BAY_M = 7.5;
+/** Floor of the concourse below the rails. */
+const CONCOURSE_FLOOR_M = 5.9;
 
 /** Half the width of the piers under a station, which stand in the median of the road. */
 export const STATION_PIER_HALF_M = 1.1;
@@ -533,6 +547,8 @@ export function buildStations(
     lamps?: THREE.PointLight[];
     /** Stations whose platforms include a standing traveler with a suitcase. */
     luggageStations?: ReadonlySet<string>;
+    /** Frames at street level for the two entrances of an underground station. */
+    surfaceHalls?: (code: string) => readonly THREE.Matrix4[];
   } = {}
 ): StationsSystem {
   const group = new THREE.Group();
@@ -551,8 +567,8 @@ export function buildStations(
     sheet: makeSheetTexture(),
     solar: makeSolarTexture(),
     panel: makePanelTexture(),
-    stair: makeStairTexture(),
     garden: makeVerticalGardenTexture(),
+    way: makeWayTexture(),
   };
   const roofTex = makeRoofTextures();
   const signTextures: THREE.Texture[] = [roofTex.map, roofTex.glow];
@@ -586,18 +602,30 @@ export function buildStations(
     panel: std({ map: tex.panel, roughness: 0.42, metalness: 0.2 }),
     glass: std({ color: 0x35545c, roughness: 0.08, metalness: 0.7, emissive: 0xffe2ab, emissiveIntensity: 0 }),
     clear: std({ color: 0xcfe4e6, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.25, depthWrite: false }),
-    stair: std({ map: tex.stair, roughness: 0.8 }),
     garden: std({ map: tex.garden, roughness: 0.95 }),
     concrete: std({ color: 0xb7b4ab, roughness: 0.95 }),
     led: std({ color: 0xffffff, emissive: 0xf4fbff, emissiveIntensity: 1, roughness: 0.4 }),
     blob: people.shadowMaterial,
+    yellow: lit({ color: 0xe9bd2c, roughness: 0.6 }),
+    tread: lit({ color: 0x4b5054, roughness: 0.45, metalness: 0.5 }),
+    way: lit({ map: tex.way, roughness: 0.5 }),
   };
-  const litMats = (['granite', 'coping', 'line', 'doorMark', 'tactile', 'clad', 'black', 'sheet', 'louvre', 'plinth', 'white', 'steel', 'stainless', 'teal'] as const).map(
+  const drives = makeDrives();
+  const movingMats = {
+    stainless: drives.material(mats.stainless),
+    tread: drives.material(mats.tread),
+    yellow: drives.material(mats.yellow),
+    led: drives.material(mats.led),
+    clear: drives.material(mats.clear),
+  };
+  const litMats = (['granite', 'coping', 'line', 'doorMark', 'tactile', 'clad', 'black', 'sheet', 'louvre', 'plinth', 'white', 'steel', 'stainless', 'teal', 'yellow', 'tread'] as const).map(
     (k) => mats[k]
   );
+  litMats.push(movingMats.stainless, movingMats.tread, movingMats.yellow);
 
   const quads = {
     ext: signQuad(9.2, 1.8, 'wall'),
+    entry: signQuad(3.1, 0.6, 'wall'),
     pid1: signQuad(2.5, 0.51, 'pid1'),
     pid2: signQuad(2.5, 0.51, 'pid2'),
     hood: signQuad(2.3, 0.4, 'hood'),
@@ -610,7 +638,6 @@ export function buildStations(
     flag1: signQuad(0.24, 0.44, 'flag1'),
     flag2: signQuad(0.24, 0.44, 'flag2'),
   };
-  const plane = new THREE.PlaneGeometry(1, 1);
   const markGeo = new THREE.PlaneGeometry(MARK.w, MARK.d).rotateX(-Math.PI / 2);
   const columnGeo = new THREE.CylinderGeometry(0.17, 0.17, 1, 14, 1, true);
   const planterGeo = new THREE.CylinderGeometry(0.27, 0.22, 0.62, 18);
@@ -664,16 +691,28 @@ export function buildStations(
     const bays = Math.max(1, Math.round((to - from) / BAY_M));
     for (let k = 0; k <= bays; k++) frames.push(from + ((to - from) * k) / bays);
     const bay = (to - from) / bays;
+    const moving = new MovingParts();
+    const access = { [1]: platformAccess(from, to, bays, 1, under), [-1]: platformAccess(from, to, bays, -1, under) };
+    /** Rise of the flights: down to the concourse, or up to the hall over the platforms. */
+    const rise = under ? 6.4 : T + CONCOURSE_FLOOR_M;
+    const run = rise / PITCH;
 
     for (const side of [1, -1] as const) {
       // Floor, flamed edge with a shadow gap underneath, yellow line
       const no = side === 1 ? 1 : 2;
       const stopS = noseStopS(st, side === 1);
       const doors = DOOR_OFFSETS_M.map((o) => stopS + side * o);
-      rib(shell, 'granite', side, [[YELLOW_LINE_M.to, T], [W, T]], { uv: [1 / 1.8, 1 / 2.4] });
+      const ways = access[side];
+      const wells = [ways.lift, ...ways.flights.map((f) => f.taken)];
+      const openings = under ? [] : wells;
+      for (const [a, b] of pieces(from, to, openings)) {
+        const cut = openings.some((o) => within((a + b) / 2, o));
+        const span = ribbonSteps(spline, a, b, 6);
+        rib(shell, 'granite', side, [[YELLOW_LINE_M.to, T], [cut ? WELL_M.from : W, T]], { uv: [1 / 1.8, 1 / 2.4], steps: span });
+        rib(shell, 'concrete', side, [[cut ? WELL_M.from : W + 0.3, T - 0.35], [0.3, T - 0.35]], { steps: span });
+      }
       rib(shell, 'coping', side, [[0.3, -0.42], [0.3, T - 0.22], [0, T - 0.22], [0, T], [YELLOW_LINE_M.from, T]], { uv: [0.6, 0.6] });
       rib(shell, 'line', side, [[YELLOW_LINE_M.from, T], [YELLOW_LINE_M.to, T]], { uv: [1 / 0.16, 1 / 3.2] });
-      rib(shell, 'concrete', side, [[W + 0.3, T - 0.35], [0.3, T - 0.35]]);
       for (const u of [0.12, 0.2, 0.3, 0.42]) {
         rib(detail, 'cable', side, [[0.27, u - 0.42], [0.25, u - 0.4], [0.27, u - 0.36]]);
       }
@@ -693,10 +732,18 @@ export function buildStations(
       frames.forEach((s, k) => {
         const last = k === frames.length - 1;
         // Round column on a stone plinth, forked to the arch
-        const c = spot(side, s, W - 0.42, 0);
-        shell.add('steel', columnGeo, c.clone().multiply(at(0, T + 2.2, 0)).scale(new THREE.Vector3(1, 4.4, 1)));
-        detail.box('plinth', 0.74, 1.1, 0.74, c.clone().multiply(at(0, T + 0.55, 0)));
-        detail.box('black', 0.76, 0.1, 0.76, c.clone().multiply(at(0, T + 0.05, 0)));
+        const toWall = !under && within(s, ways.all);
+        const c = spot(side, s, toWall ? W - 0.1 : W - 0.42, 0);
+        // Under the ground none stands in the way of a flight that goes up
+        const inFlight = (at: number) => under && ways.flights.some((f) => (at - f.startS) * f.dir > -0.6 && (at - f.startS) * f.dir < run);
+        if (!inFlight(s)) {
+          shell.add('steel', columnGeo, c.clone().multiply(at(0, T + 2.2, 0)).scale(new THREE.Vector3(1, 4.4, 1)));
+          // Beside the stairs and escalators they stand against the wall, bare, to leave the way free
+          if (!toWall) {
+            detail.box('plinth', 0.74, 1.1, 0.74, c.clone().multiply(at(0, T + 0.55, 0)));
+            detail.box('black', 0.76, 0.1, 0.76, c.clone().multiply(at(0, T + 0.05, 0)));
+          }
+        }
         const top = new THREE.Vector3(0, 4.6, 0).applyMatrix4(c);
         for (const reach of [2.1, 0.9]) {
           detail.beam('steel', top, new THREE.Vector3(-side * reach, reach > 1 ? 6.75 : 6.2, 0).applyMatrix4(c), 0.13);
@@ -715,12 +762,14 @@ export function buildStations(
         if (under) {
           // Recessed LED strips flanked by HVAC/smoke-extract plenum louvres and acoustic soffit ribs
           for (const f of [0.25, 0.75]) {
+            const here = s + bay * f;
+            if (inFlight(here) || within(here, ways.lift, 1.2)) continue;
             detail.box('led', 0.6, 0.05, bay * 0.3, spot(side, s + bay * f, W - 1.7, 5.57));
             detail.box('black', 0.42, 0.06, bay * 0.42, spot(side, s + bay * f, W - 2.6, 5.54));
           }
-          detail.box('white', 1.8, 0.14, 0.24, spot(side, s, W - 1.9, 5.52));
+          if (!inFlight(s)) detail.box('white', 1.8, 0.14, 0.24, spot(side, s, W - 1.9, 5.52));
           // Fire-hose & SOS emergency beacon cabinet at every third bay
-          if (k % 3 === 1) {
+          if (k % 3 === 1 && !inFlight(s + bay * 0.5) && !within(s + bay * 0.5, ways.lift, 0.6)) {
             const em = spot(side, s + bay * 0.5, W - 0.18, T);
             detail.box('stainless', 0.24, 1.35, 0.78, em.clone().multiply(at(0, 0.85, 0)));
             detail.box('teal', 0.26, 0.18, 0.74, em.clone().multiply(at(0, 1.42, 0)));
@@ -755,7 +804,13 @@ export function buildStations(
         }
       };
       const along = (f: number) => from + (to - from) * f;
-      const planterS = [0.055, 0.29, 0.66, 0.955].map(along);
+      /** The place `f` of the way along, moved off the stairs, escalators and lift if it falls among them. */
+      const beside = (f: number, half: number) => {
+        const s = along(f);
+        const [a, b] = ways.all;
+        return !within(s, ways.all, half) ? s : s - a < b - s ? a - half : b + half;
+      };
+      const planterS = [0.055, 0.29, 0.66, 0.955].map((f) => beside(f, 0.5));
       for (const f of [0.1, 0.5, 0.9]) hang(no === 1 ? 'plat1' : 'plat2', 0.62, 1.12, along(f), 1.7, 3.55);
       // LED train describers with a navy hood above
       for (const f of [0.24, 0.76]) {
@@ -770,7 +825,7 @@ export function buildStations(
 
       // Navy name boards on black posts, turned to the train
       for (const f of [0.17, 0.4, 0.62, 0.85]) {
-        const m = spot(side, along(f), W - 0.95, T, side === 1 ? -Math.PI / 2 : Math.PI / 2);
+        const m = spot(side, beside(f, 1.5), W - 0.95, T, side === 1 ? -Math.PI / 2 : Math.PI / 2);
         for (const x of [-0.56, 0.56]) detail.box('black', 0.07, 2.15, 0.07, m.clone().multiply(at(x, 1.07, 0)));
         detail.box('navy', 1.08, 0.67, 0.06, m.clone().multiply(at(0, 1.82, 0)));
         detail.add('sign', quads.board, m.clone().multiply(at(0, 1.82, 0.042)));
@@ -778,36 +833,52 @@ export function buildStations(
         detail.box('black', 1.1, 0.06, 0.06, m.clone().multiply(at(0, 0.3, 0)));
       }
 
-      // Stairwell: glass balustrade around a flight going down to the concourse, and the guiding tiles
-      // that lead from it to the platform edge
-      const stairS = mid - side * 10;
-      const pit = spot(side, stairS, W - 1.25, T);
-      if (under) {
-        // Up to the hall above instead
-        for (const [y, key] of [[0, 'plinth'], [1.05, 'stainless']] as const) {
-          for (const x of y ? [-0.8, 0.8] : [0]) detail.box(key, y ? 0.06 : 1.6, y ? 0.06 : 0.3, 9, pit.clone().multiply(at(x, 2.2 + y, 0, 0.55)));
+      // Stairs one way, escalators the other, and the lift between them
+      const middle = (WELL_M.from + WELL_M.to) / 2;
+      const half = (WELL_M.to - WELL_M.from) / 2;
+      for (const f of ways.flights) {
+        // The frame of a flight is at its top, and looks down it
+        const down = (under ? -f.dir : f.dir) as 1 | -1;
+        const m = spot(side, under ? f.startS + f.dir * run : f.startS, middle, under ? T + rise : T, down === 1 ? Math.PI : 0);
+        /** Which way the track lies in that frame. */
+        const track = side * down;
+        if (under) addShaftUp(detail, m, half, STATION_CEILING.side - T, rise, run);
+        else {
+          const open = f.taken[1] - f.taken[0];
+          addShaftDown(detail, m, half, open, rise, run);
+          addWellGuard(detail, m, half, open, [track]);
         }
-      } else detail.add('stair', plane, pit.clone().multiply(at(0, 0.016, 0, -Math.PI / 2)).scale(new THREE.Vector3(1.6, 7.2, 1)));
-      for (const [x, z, w, d] of [[-0.85, 0, 0.07, 7.4], [0.85, 0, 0.07, 7.4], [0, -3.7, 1.7, 0.07]]) {
-        detail.box('clear', w, 0.95, d, pit.clone().multiply(at(x, 0.55, z)));
-        detail.box('stainless', w + 0.03, 0.06, d + 0.03, pit.clone().multiply(at(x, 1.06, z)));
-        detail.box('black', w + 0.03, 0.12, d + 0.03, pit.clone().multiply(at(x, 0.06, z)));
+        if (f.kind === 'stairs') addStairs(detail, m, { x0: -half + 0.02, x1: half - 0.02, rise, run, glass: under });
+        else for (const x of [1, -1]) addEscalator(detail, moving, m, { x: (x * half) / 2, width: half - 0.02, rise, run, up: x === track });
+        addWayBoard(detail, spot(side, f.startS - f.dir * 0.5, middle - 0.15, T), f.kind, under ? STATION_CEILING.side - T : 3.5);
       }
+      addLift(detail, moving, spot(side, ways.liftS, middle, under ? T + rise : T), {
+        size: [2 * LIFT_HALF_M, 2 * half],
+        door: -side as 1 | -1,
+        drop: rise,
+        glass: under ? [-rise, STATION_CEILING.side - T - rise] : [0, 2.8],
+        shaft: under ? [STATION_CEILING.side - T - rise, 2.5] : [-rise, -0.02],
+        floors: [under ? 'lower' : 'upper'],
+        startsLow: side === 1,
+        cap: !under,
+      });
+
+      // The guiding tiles lead from them to the platform edge
       const tile = (s0: number, s1: number, d0: number, d1: number) =>
         rib(detail, 'tactile', side, [[d0, T + 0.007], [d1, T + 0.007]], {
           uv: [1 / 0.3, 1 / 0.3],
           steps: ribbonSteps(spline, s0, s1, 6),
         });
-      const foot = stairS - 4.4;
       // The paths meet the edge between doors, clear of the queues
       const gaps = doors.slice(1).map((s, k) => (s + doors[k]) / 2);
       const gapNear = (s: number) => gaps.reduce((a, b) => (Math.abs(b - s) < Math.abs(a - s) ? b : a));
-      const ends = [gapNear(foot - 12), gapNear(foot - 6)];
-      tile(Math.min(...ends) - 0.3, foot, 1.92, 2.5);
-      for (const s of ends) {
-        tile(s - 0.3, s + 0.3, 1.5, 1.92);
-        tile(s - 0.42, s + 0.42, 0.95, 1.5);
-      }
+      const ends = [gapNear(ways.liftS - 5), gapNear(ways.liftS + 5)];
+      const heads = ways.flights.map((f) => f.startS - f.dir * 1.0);
+      const LANE = [1.6, 2.15] as const;
+      tile(Math.min(...ends, ...heads) - 0.3, Math.max(...ends, ...heads) + 0.3, LANE[0], LANE[1]);
+      tile(ways.liftS - 0.3, ways.liftS + 0.3, LANE[1], WELL_M.from - 0.05);
+      for (const s of heads) tile(s - 0.3, s + 0.3, LANE[1], 3.4);
+      for (const s of ends) tile(s - 0.42, s + 0.42, 0.95, LANE[0]);
 
       // Queue and exit marking at every door
       for (const s of doors) {
@@ -818,15 +889,15 @@ export function buildStations(
       // Perforated steel seats, planters with areca palms, cameras
       const seats: THREE.Matrix4[] = [];
       for (const f of [0.12, 0.33, 0.7, 0.93]) {
-        const b = spot(side, along(f), W - 0.62, T);
+        const benchS = beside(f, 1.1);
+        const b = spot(side, benchS, W - 0.62, T);
         detail.box('stainless', 0.46, 0.04, 1.9, b.clone().multiply(at(0, 0.45, 0)));
         detail.box('stainless', 0.04, 0.42, 1.9, b.clone().multiply(at(side * 0.24, 0.72, 0, 0, 0, side * -0.12)));
         for (const z of [-0.7, -0.23, 0.23, 0.7]) {
-          const seatS = along(f) + z;
+          const seatS = benchS + z;
           const intersectsSupport = frames.some((s) => Math.abs(s - seatS) < 1.1);
           const intersectsPlanter = planterS.some((s) => Math.abs(s - seatS) < 1.1);
-          const intersectsStairRail = Math.abs(stairS - seatS) < 4.2;
-          if (!intersectsSupport && !intersectsPlanter && !intersectsStairRail) {
+          if (!intersectsSupport && !intersectsPlanter) {
             seats.push(b.clone().multiply(at(-side * 0.06, 0, z, 0, -side * (Math.PI / 2))));
           }
         }
@@ -839,6 +910,7 @@ export function buildStations(
         detail.add('leaf', palmGeo, b.clone().multiply(at(0, 0.6, 0)));
       }
       for (let k = 1; k < frames.length - 1; k += 3) {
+        if (within(frames[k], ways.all)) continue;
         const m = spot(side, frames[k], W - 0.8, 3.35);
         detail.add('white', domeGeo, m);
         detail.box('white', 0.09, 0.09, 0.3, m.clone().multiply(at(0, 0.18, 0.24, 0.2)));
@@ -866,15 +938,31 @@ export function buildStations(
       detail.box('steel', 0.05, 1.3, 0.05, stop.clone().multiply(at(0, 0.92, 0)));
       detail.box('tactile', 0.62, 0.01, 0.3, spot(side, stopS, 0.32, T + 0.014));
 
-      people.addCrowd(detail, from, to, side, (i + 1) * 977 + side, seats, doors, opts.luggageStations?.has(st.code));
+      people.addCrowd(detail, from, to, side, (i + 1) * 977 + side, seats, doors, opts.luggageStations?.has(st.code), wells);
     }
 
     if (under) {
       const h = spline.getTrackCentreAt(mid) / 2 + edge(mid) + W + 0.3;
       const { side, middle, middleHalf: m } = STATION_CEILING;
-      shell.ribbon('white', spline, steps, [[h, side], [m, side], [m, middle], [-m, middle], [-m, side], [-h, side]], { offset: centre });
+      // Left out over the flights and the lifts
+      const [g0, g1] = ceilingGap(rise, run, side - T);
+      const gaps = (k: 1 | -1): Range[] => [
+        access[k].lift,
+        ...access[k].flights.map((f): Range => {
+          const top = f.startS + f.dir * run;
+          return f.dir === 1 ? [top - g1, top - g0] : [top + g0, top + g1];
+        }),
+      ];
+      const holes = { [1]: gaps(1), [-1]: gaps(-1) };
+      for (const [a, b] of pieces(from, to, [...holes[1], ...holes[-1]])) {
+        const s = (a + b) / 2;
+        const wide = (k: 1 | -1) => (holes[k].some((o) => within(s, o)) ? spline.getTrackCentreAt(s) / 2 + edge(s) + WELL_M.from : h);
+        const [r, l] = [wide(1), wide(-1)];
+        shell.ribbon('white', spline, ribbonSteps(spline, a, b, 6), [[r, side], [m, side], [m, middle], [-m, middle], [-m, side], [-l, side]], { offset: centre });
+      }
       // Central smoke-exhaust duct plenum along the underground ceiling crown
       shell.ribbon('steel', spline, steps, [[1.1, middle - 0.05], [-1.1, middle - 0.05]], { offset: centre });
+      opts.surfaceHalls?.(st.code).forEach((hall, k) => addSurfaceHall(shell, detail, moving, hall, k === 1));
     } else {
     // --- Roof: a shallow arch on lattice trusses ---------------------------------------------------
     const halfSpan = spline.getTrackCentreAt(mid) / 2 + edge(mid) + W + 0.9;
@@ -929,7 +1017,14 @@ export function buildStations(
     const cSteps = ribbonSteps(spline, cFrom, cTo, 6);
     const cw = 9.1;
     const conc = { offset: centre, uv: [1 / 1.5, 1 / 1.5] as [number, number] };
-    shell.ribbon('panel', spline, cSteps, [[-cw, -1.0], [cw, -1.0], [cw, -6.0], [-cw, -6.0]], { ...conc, closed: true, caps: true });
+    // Without its top where the stairs, escalators and lifts come down through it, under the platforms
+    const reach = bay / 2 + run + 3;
+    const { liftS } = access[1];
+    for (const [a, b] of pieces(cFrom, cTo, [[liftS - reach, liftS + reach]])) {
+      const span = ribbonSteps(spline, a, b, 6);
+      if (Math.abs((a + b) / 2 - liftS) < reach) shell.ribbon('panel', spline, span, [[cw, -1.0], [cw, -6.0], [-cw, -6.0], [-cw, -1.0]], conc);
+      else shell.ribbon('panel', spline, span, [[-cw, -1.0], [cw, -1.0], [cw, -6.0], [-cw, -6.0]], { ...conc, closed: true, caps: true });
+    }
     for (const side of [1, -1]) {
       const band: Profile = [[cw + 0.05, -2.1], [cw + 0.05, -4.1]];
       const p = side === 1 ? band : (band.map(([r, u]) => [-r, u]) as Profile).reverse();
@@ -965,17 +1060,20 @@ export function buildStations(
         shell.box('concrete', 2 * STATION_PIER_HALF_M, y - 2, 1.8, m.clone().multiply(at(0, -(y + 2) / 2, 0)));
       }
     }
-    // Street entrances: a glazed stair and escalator hall on each side
-    for (const side of [1, -1]) {
-      const m = frameAt(spline, mid + side * (16 + (open?.hallShift ?? 0)), centre(mid) + side * 13.4, -y);
-      const h = y - 1.6;
-      const slope = Math.atan2(h - 3.4, 15);
-      shell.box('panel', 4.6, 3.6, 6.5, m.clone().multiply(at(0, 1.8, 10)));
-      shell.box('glass', 4.2, 3.0, 16.4, m.clone().multiply(at(0, h / 2 + 1.6, 0, slope)));
-      shell.box('panel', 4.5, 0.3, 17.0, m.clone().multiply(at(0, h / 2 + 3.3, 0, slope)));
-      shell.box('concrete', 4.4, 0.5, 16.6, m.clone().multiply(at(0, h / 2 - 0.1, 0, slope)));
-      shell.box('panel', 9.2, 3.6, 5.6, m.clone().multiply(at(-side * 2.3, h - 0.6, -9.2)));
-      shell.box('teal', 4.7, 0.6, 0.1, m.clone().multiply(at(0, 3.3, 13.3)));
+    // Street entrances: a glazed hall on each side, with stairs, escalators and a lift
+    for (const side of [1, -1] as const) {
+      // Over another road both lead away from it, which leaves room for longer flights
+      const turned = open !== null && side === 1;
+      const limit = open ? 27 : undefined;
+      const hallS = mid + side * (16 + (open?.hallShift ?? 0));
+      const back = turned ? -1 : 1;
+      const lobbyS = hallS - back * (hallRun(y - CONCOURSE_FLOOR_M, limit) - 4);
+      // From just above the pavement to the floor of the concourse
+      const rise = spline.sampleAt(hallS).y - (opts.groundAt?.(lobbyS) ?? 0) - CONCOURSE_FLOOR_M - 0.26;
+      const hall = frameAt(spline, hallS, centre(mid) + side * 13.4, -CONCOURSE_FLOOR_M, turned ? Math.PI : 0).multiply(at(0, 0, -6.4));
+      addStreetHall(shell, detail, moving, hall, { rise, inward: (-side * back) as 1 | -1, reach: 13.4 - cw, limit });
+      const front = hallExtent(rise, limit)[1];
+      detail.add('sign', quads.entry, hall.clone().multiply(at(0, 2.62 - rise, front - 0.55)));
     }
     }
     const signTex = makeSignSheet(st, opts.ends ?? { up: stations[stations.length - 1], down: stations[0] });
@@ -983,13 +1081,15 @@ export function buildStations(
     const sign = std({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.25, roughness: 0.5 });
     signMats.push(sign);
     const all = { ...mats, sign };
+    const parts = moving.build(movingMats);
     const built = {
-      shell: shell.build(all),
-      detail: detail.build(all, ['led', 'clear', 'blob', 'stair', 'sign', 'doorMark']),
+      shell: shell.build(all, ['clear']),
+      detail: detail.build(all, ['led', 'clear', 'blob', 'sign', 'doorMark']),
       from,
       to,
       under,
     };
+    built.detail.add(...parts);
     built.detail.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
@@ -1003,7 +1103,6 @@ export function buildStations(
 
   const built = stations.map(buildStation);
   Object.values(quads).forEach((g) => g.dispose());
-  plane.dispose();
   [markGeo, columnGeo, planterGeo, domeGeo, palmGeo].forEach((g) => g.dispose());
 
   // Two real lights follow the train from station to station; the rest is emissive
@@ -1048,7 +1147,8 @@ export function buildStations(
     const wet = isRain(mode);
     people.setWeather(mode);
     for (const m of litMats) m.emissiveIntensity = night ? 0.03 + 0.17 * power : wet ? 0.08 : 0.05;
-    mats.led.emissiveIntensity = (night ? 2.6 : wet ? 1.9 : 1.1) * power;
+    mats.led.emissiveIntensity = movingMats.led.emissiveIntensity = (night ? 2.6 : wet ? 1.9 : 1.1) * power;
+    mats.way.emissiveIntensity = (night ? 0.8 : wet ? 0.45 : 0.3) * power;
     mats.roofIn.emissiveIntensity = night ? 0.03 : wet ? 0.4 : 0.85;
     mats.glass.emissiveIntensity = (night ? 0.75 : wet ? 0.3 : 0.02) * power;
     signMats.forEach((m) => (m.emissiveIntensity = (night ? 0.85 : wet ? 0.5 : 0.3) * power));
@@ -1064,6 +1164,8 @@ export function buildStations(
     eye: THREE.Vector3,
     service: ServiceState
   ): void {
+    // The escalators and lifts stop with the supply
+    if (power > 0) drives.update(dt);
     people.group.visible = people.shadowMaterial.visible = !service.closed;
     // The next platform the train will berth at, or the one it is standing in
     let berth: { frontS: number; key: number; side: 1 | -1 } | null = null;
@@ -1088,6 +1190,7 @@ export function buildStations(
     }
     people.dispose();
     Object.values(mats).forEach((m) => m.dispose());
+    Object.values(movingMats).forEach((m) => m.dispose());
     signMats.forEach((m) => m.dispose());
     Object.values(tex).forEach((t) => t.dispose());
     signTextures.forEach((t) => t.dispose());

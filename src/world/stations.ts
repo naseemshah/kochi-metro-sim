@@ -916,6 +916,13 @@ export function buildStations(
         detail.box('white', 0.09, 0.09, 0.3, m.clone().multiply(at(0, 0.18, 0.24, 0.2)));
       }
 
+      // The platform is hollow; a wall closes it at both ends, down to the deck and past the deck's edge
+      for (const s of [from + 0.06, to - 0.06]) {
+        const slab = Math.max(0.3, 4.35 - spline.getTrackCentreAt(s) / 2 - edge(s));
+        shell.box('concrete', slab, T + 0.41, 0.1, spot(side, s, slab / 2, (T - 0.43) / 2));
+        shell.box('concrete', W + 0.27 - slab, T + 1.09, 0.1, spot(side, s, (W + 0.27 + slab) / 2, (T - 1.11) / 2));
+      }
+
       // Both ends: railing, a white equipment cabinet with a black-framed front, red plate, small number
       for (const [s, dir] of [[from + 0.15, 1], [to - 0.15, -1]] as const) {
         const e = spot(side, s, W / 2 + 0.25, T);

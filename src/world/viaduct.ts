@@ -46,6 +46,7 @@ import {
 } from './trackShapes';
 import { isNight, isRain } from '../sim/weather';
 import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
+import { addWallCables, type WallOpening } from './wallCables';
 
 /** A track that crosses from one side of the deck to the other, followed by forward chainage. */
 export interface CrossoverPath extends Zone {
@@ -62,6 +63,8 @@ export interface ViaductSystem {
   updateSignals: LineSigns['update'];
   /** Hides Aluva's north buffer stops when carrying on onto the Airport line. */
   setNorthOpen: (open: boolean) => void;
+  /** Leaves the edge wall out where other tracks leave the deck. Call before the first `update`. */
+  openWalls: (openings: WallOpening[]) => void;
   /** Called with every piece of full-detail viaduct as it is built, before it is shown. May yield. */
   onChunkBuilt: (fn: (piece: THREE.Group, fromS: number, toS: number) => void | Generator<void, void>) => void;
   dispose: () => void;
@@ -332,6 +335,16 @@ export function buildViaduct(
         : inside(CANTILEVER_SPAN, s)
           ? 'cantilever'
           : 'open';
+  let openings: WallOpening[] = [];
+  /** Is there an edge wall on this side here? */
+  const wallAt = (side: 1 | -1, s: number): boolean => {
+    const kind = kindAt(s);
+    return (kind === 'open' || kind === 'cantilever') && !openings.some((o) => o.side === side && inside(o, s));
+  };
+  /** Does the wall end here, seen from its own side, with nothing to lead its cables on? */
+  const wallEnds = (side: 1 | -1, s: number, beyond: number): boolean =>
+    s > -DEAD_END_M + 0.1 && s < total - 0.1 && !wallAt(side, s + beyond) &&
+    !openings.some((o) => o.side === side && Math.abs(o[o.joined] - s) < 0.01);
   /** The cable trough and the third rails leave a gap where a crossover passes between the tracks. */
   const onCrossover = (s: number) => crossovers.some((z) => inside(z, s));
   const zoneEdges = [...platforms, TRUSS_BRIDGE, CANTILEVER_SPAN, ...BLUE_WALLS, ...crossovers].flatMap((z) => [z.from, z.to]);
@@ -468,19 +481,29 @@ export function buildViaduct(
       b.ribbon('deck', line, steps, slab, endCaps);
       if (sec.kind === 'open' || sec.kind === 'cantilever') {
         for (const side of [1, -1] as const) {
-          b.ribbon('concrete', line, steps, parapetAt(4.24, side), endCaps);
           const [rail, color] = blueAt(side, sec) ? ['paint', WHITE] : ['galv', undefined];
-          for (const u of HANDRAIL_UPS) b.ribbon(rail, line, steps, tube(side * 4.37, u, 0.045), { ...C, color });
-          for (const u of CABLE_UPS) b.ribbon('cable', line, steps, tube(side * 4.19, u, 0.07), C);
+          for (const run of openings.filter((o) => o.side === side).reduce((runs, o) => runs.flatMap((r) => stepsOutside(r, o)), [steps])) {
+            const [a, z] = [run[0], run[run.length - 1]];
+            b.ribbon('concrete', line, run, parapetAt(4.24, side), endCaps);
+            for (const u of HANDRAIL_UPS) b.ribbon(rail, line, run, tube(side * 4.37, u, 0.045), { ...endCaps, color });
+            addWallCables(b, { path: line, steps: run, side, wall: 4.24, ups: CABLE_UPS, offset: centre, ends: [wallEnds(side, a, -0.05), wallEnds(side, z, 0.05)] });
+            // A post where the wall opens, so that the railing does not end in the air
+            for (const [s, inward] of [[a, 0.03], [z, -0.03]]) {
+              if (openings.some((o) => o.side === side && (o.from === s || o.to === s))) {
+                b.box(rail, 0.05, 0.86, 0.05, frameAt(line, s + inward, centre(s) + side * 4.37, 1.45), color);
+              }
+            }
+          }
         }
         for (let s = Math.ceil(sec.from / 2) * 2; s < sec.to; s += 2) {
-          for (const side of [1, -1]) {
+          for (const side of [1, -1] as const) {
+            if (!wallAt(side, s)) continue;
             const [post, color] = blueAt(side, sec) ? ['paint', WHITE] : ['galv', undefined];
             b.box(post, 0.05, 0.86, 0.05, frameAt(line, s, centre(s) + side * 4.37, 1.45), color);
           }
         }
         for (let s = Math.ceil(sec.from / 25) * 25; s < sec.to; s += 25) {
-          for (const side of [1, -1]) b.box('lamp', 0.1, 0.07, 0.3, frameAt(line, s, centre(s) + side * 4.18, 0.88));
+          for (const side of [1, -1] as const) if (wallAt(side, s)) b.box('lamp', 0.1, 0.07, 0.3, frameAt(line, s, centre(s) + side * 4.18, 0.88));
         }
       }
       if (sec.kind === 'open') {
@@ -780,6 +803,7 @@ export function buildViaduct(
     setNorthOpen: (open) => {
       northBuffer.visible = !open;
     },
+    openWalls: (list) => (openings = list),
     onChunkBuilt: (fn) => (chunkBuilt = fn),
     dispose,
   };

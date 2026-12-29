@@ -8,6 +8,7 @@ import { FireworkShow, MOMENTS, momentAt, type Moment, type Shell, type ShowSpot
 import type { TrackSpline } from '../sim/spline';
 import type { GraphicsSettings, StationData } from '../types';
 import type { FireworkSound } from '../audio/fireworkSound';
+import { platformZone } from './corridor';
 import { buildDroneLights } from './droneLights';
 import { buildFestiveLights, type FestiveLights, type FestiveSources } from './festiveLights';
 import { SHELL_SLOTS, buildFireworks } from './fireworks';
@@ -30,8 +31,8 @@ export interface DiwaliSource {
   /** Front to back, each with +Z towards the front and +X to the left. */
   coaches: readonly THREE.Group[];
   sound: FireworkSound;
-  /** The windows of the houses and the lights in the coaches: 1 as usual. */
-  dimLights: (windows: number, coaches: number) => void;
+  /** The windows of the houses, the lights in the coaches and the lamps over the platforms: 1 as usual. */
+  dimLights: (windows: number, coaches: number, platforms: number) => void;
   reducedMotion: () => boolean;
 }
 
@@ -69,6 +70,8 @@ const FLEET_UP: Record<DiwaliView, number> = { window: 98, cab: 74, roof: 98, dr
 const FLEET_WIDE: Record<DiwaliView, number> = { window: 64, cab: 42, roof: 64, drone: 64 };
 /** What can be seen past the frame of the window, in the same way. */
 const PANE = [0.84, 1.98] as const;
+/** At full strength the lamps make the white walls beside the window bright enough to glow, and the platform is lost in it. */
+const PLATFORM_LAMPS = 0.25;
 const RIVER_Y = 0.22;
 const CANAL_Y = 0.42;
 const LEVELS = {
@@ -127,6 +130,18 @@ export function buildDiwaliScene(src: DiwaliSource): DiwaliScene {
   let waterNear = false;
   /** The glow would wash out the screens on the driver's desk. */
   let atDesk = false;
+
+  const roofs = src.stations.map((st) => {
+    const { from, to } = platformZone(st, spline);
+    const p = spline.sampleAt((from + to) / 2);
+    return { x: p.x, z: p.z, half: (to - from) / 2 };
+  });
+  /** 0 under the roof of a station. The light of a burst would go through it and leave a white patch on the polished floor. */
+  function openSky(): number {
+    let open = 1;
+    for (const r of roofs) open = Math.min(open, THREE.MathUtils.smoothstep(Math.hypot(eye[0] - r.x, eye[2] - r.z), r.half - 6, r.half + 14));
+    return open;
+  }
 
   function useLevel(): void {
     fire.setSparks(level.sparks);
@@ -291,7 +306,7 @@ export function buildDiwaliScene(src: DiwaliSource): DiwaliScene {
       fleet.clear();
       lastS = NaN;
       rig.setNewMoon(true);
-      src.dimLights(0.15, 0.09);
+      src.dimLights(0.15, 0.09, PLATFORM_LAMPS);
       show = new FireworkShow({ seed: Math.floor(Math.random() * 1e9), place, calm: src.reducedMotion(), most: SHELL_SLOTS - 4, sky: inView });
       moment = null;
     },
@@ -305,7 +320,7 @@ export function buildDiwaliScene(src: DiwaliSource): DiwaliScene {
       water.dark();
       sound.stop();
       rig.setNewMoon(false);
-      src.dimLights(1, 1);
+      src.dimLights(1, 1, 1);
       show = null;
       moment = null;
       lastView = null;
@@ -324,7 +339,7 @@ export function buildDiwaliScene(src: DiwaliSource): DiwaliScene {
       if (on) {
         balcony!.reset();
         // From outside, a train at night is a row of lit windows
-        src.dimLights(0.15, 1);
+        src.dimLights(0.15, 1, PLATFORM_LAMPS);
       }
       telling = on;
     },
@@ -348,7 +363,7 @@ export function buildDiwaliScene(src: DiwaliSource): DiwaliScene {
       drones.update(camera, h);
       lights.update(now, camera, h);
       if (telling) balcony!.update(dt, now, camera, h);
-      rig.lightFromBursts(fire.lights);
+      rig.lightFromBursts(fire.lights, view === 'drone' ? 1 : openSky());
       const byRiver = Math.abs(trainS - 24830) < 620;
       const byCanal = Math.abs(trainS - 22560) < 620;
       waterNear = byRiver || byCanal;

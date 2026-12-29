@@ -170,11 +170,11 @@ export class SettingsDrawer {
 
         <div class="flex gap-2 mt-auto pt-2">
           <button id="settings-restart" class="cursor-pointer flex-1 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-extrabold text-xs">Restart Run</button>
-          <button id="settings-menu" class="cursor-pointer px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs">Title</button>
+          <button id="settings-menu" class="cursor-pointer px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs">Home</button>
         </div>
 
         <div class="text-[10px] leading-relaxed text-slate-400 border-t border-white/10 pt-2.5">
-          Unofficial Fan Prototype · MIT Code · See THIRD_PARTY_LICENSES.md<br />
+          Unofficial Fan Prototype · GPL-3.0-or-later Code · See THIRD_PARTY_LICENSES.md<br />
           © OpenStreetMap (ODbL), Microsoft footprints (ODbL),<br />
           Copernicus GLO-30 © DLR & Airbus, ESA WorldCover, Open-Meteo.
         </div>

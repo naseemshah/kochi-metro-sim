@@ -19,6 +19,7 @@ import { GeoBatch, at, disposeGroup, frameAt, type PathLike, type Profile } from
 import { buildLineSigns, type LineSigns } from './lineSigns';
 import {
   BRACKET_SPACING_M,
+  CABLE_UPS,
   CLIP_SPACING_M,
   HALF_GAUGE,
   THIRD_RAIL_M,
@@ -36,7 +37,9 @@ import {
 } from './trackShapes';
 import { BLADE_M, buildSwitchPoints } from './switchPoints';
 import { addCrossoverRails, stepsOutside } from './viaduct';
+import { addWallCables, chainageBeside, type WallOpening } from './wallCables';
 import { cutViaductForTracks, cutViaductForTracksSteps, type Line } from './yardGeometry';
+import { WALL_RESTART_M, WALL_TAKEOVER_M } from './yardSpur';
 import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
 
 export interface PinkViaduct {
@@ -45,6 +48,8 @@ export interface PinkViaduct {
   /** Where buildings, trees and street furniture must keep away. */
   exclusionZones: Array<{ x: number; z: number; r: number }>;
   isNear: (x: number, z: number, margin: number) => boolean;
+  /** The stretches of the Blue Line's edge walls that make way for the two tracks. */
+  wallOpenings: WallOpening[];
   /** Opens the Blue Line's edge walls where the two pink tracks leave its deck. */
   openViaduct: (piece: THREE.Object3D, fromS: number, toS: number) => void;
   openViaductSteps: (piece: THREE.Object3D, fromS: number, toS: number) => Generator<void, void>;
@@ -62,6 +67,7 @@ const OUTER_M = 2.9;
 const WEB_IN_M = 2.35;
 /** Outer face of the Blue Line's edge wall and edge of its slab, from the middle of its deck. */
 const BLUE_WALL_M = 4.62;
+const BLUE_WALL_IN_M = 4.24;
 const BLUE_SLAB_M = 4.35;
 /** Columns beside the Blue Line stand past the edge of the road below it. */
 const ROAD_EDGE_M = 13.5;
@@ -201,7 +207,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
   };
 
   const girderFrom = (side: 1 | -1): number => {
-    for (let c = Math.ceil(toeC); c < PINK_PAIRED_C; c++) if (lat(side, c) > 2.3) return c;
+    for (let c = Math.ceil(toeC); c < PINK_PAIRED_C; c++) if (lat(side, c) > WALL_TAKEOVER_M) return c;
     return toeC;
   };
   const start = { 1: girderFrom(1), [-1]: girderFrom(-1) } as Record<1 | -1, number>;
@@ -211,6 +217,22 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     while (!ownWeb(side, c)) c++;
     webFrom[side] = c;
   }
+
+  // The Blue Line's cables carry on along the girders, which hold them a little lower and further out
+  const CABLE_JOIN_M = 6;
+  const PINK_CABLE_UPS = [0.05, 0.2, 0.35];
+  const joinT = (side: 1 | -1, c: number): number => {
+    const t = Math.max(0, Math.min(1, (c - start[side]) / CABLE_JOIN_M));
+    return t * t * (3 - 2 * t);
+  };
+  const cableWall = (side: 1 | -1, c: number): number => {
+    const t = joinT(side, c);
+    return t < 1 ? (BLUE_WALL_IN_M - lat(side, c)) * (1 - t) + WEB_IN_M * t : WEB_IN_M;
+  };
+  const cableUps = (side: 1 | -1, c: number): number[] => {
+    const t = joinT(side, c);
+    return PINK_CABLE_UPS.map((u, k) => CABLE_UPS[k] * (1 - t) + u * t);
+  };
 
   const X = INFOPARK_CROSSOVER;
 
@@ -402,15 +424,19 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
         b.ribbon('third', path, run, thirdCover(-side * THIRD_RAIL_M), { closed: true });
         b.ribbon('railHead', path, run, contactRail(-side * THIRD_RAIL_M), { closed: true });
       }
-      const w = Math.max(from, start[side] + 4);
+      const w = Math.max(from, start[side]);
       if (w < to) {
         const run = steps(w, to, 10);
-        for (const u of [0.05, 0.2, 0.35]) b.ribbon('cable', path, run, tube(side * 2.3, u, 0.07), { closed: true });
+        const fine = Array.from({ length: CABLE_JOIN_M }, (_, k) => start[side] + k + 1).filter((c) => c > w && c < to);
+        addWallCables(b, {
+          path, side, steps: [...new Set([...run, ...fine])].sort((p, q) => p - q),
+          wall: (c) => cableWall(side, c), ups: (c) => cableUps(side, c), ends: [false, to > PINK_END_C - 1.01],
+        });
         // The handrail stops at the platforms, which reach over the girder's edge there
         for (const open of zones.reduce((runs, z) => runs.flatMap((r) => stepsOutside(r, z)), [run])) {
           for (const u of [1.35, 1.75]) b.ribbon('galv', path, open, tube(side * 2.6, u, 0.045), { closed: true, caps: true });
         }
-        const posts = zones.flatMap((z) => [z.from, z.to]).filter((c) => c >= w && c < to);
+        const posts = [start[side] + 0.03, ...zones.flatMap((z) => [z.from, z.to])].filter((c) => c >= w && c < to);
         for (let c = Math.ceil(w / 2.5) * 2.5; c < to; c += 2.5) if (!zones.some((z) => near0(c, z))) posts.push(c);
         for (const c of posts) b.box('galv', 0.05, 0.86, 0.05, frameAt(path, c, side * 2.6, 1.36));
         for (let c = Math.ceil(w / PIER_M) * PIER_M; c < to; c += PIER_M) b.box('lamp', 0.1, 0.07, 0.3, frameAt(path, c, side * 2.3, 0.84));
@@ -527,6 +553,18 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     },
   }));
 
+  const beside = (path: PathLike, c: number, right = 0): number => {
+    const p = path.sampleAt(c);
+    return chainageBeside(blue, p.x + p.rx * right, p.z + p.rz * right, cutRange[0], cutRange[1]);
+  };
+  // Both run against the Blue Line's chainage: the low track leaves on the left, the other on the right
+  const wallOpenings = ([1, -1] as const).map((side): WallOpening => {
+    let c = start[side];
+    while (lat(side, c) < WALL_RESTART_M) c += 0.25;
+    const path = side === 1 ? O : B;
+    return { side: side === 1 ? -1 : 1, from: beside(path, c), to: beside(path, start[side], side * cableWall(side, start[side])), joined: 'to' };
+  });
+
   // --- The moving points in front of JLN Stadium's platform 1 ----------------------------------------
   const points = buildSwitchPoints(
     {
@@ -574,6 +612,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     group,
     signs,
     exclusionZones,
+    wallOpenings,
     isNear: (x, z, margin) => nearPts.some((p) => Math.hypot(p.x - x, p.z - z) < margin + 5.5),
     openViaduct: (piece, fromS, toS) => {
       if (toS < cutRange[0] || fromS > cutRange[1]) return;

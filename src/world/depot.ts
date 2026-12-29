@@ -14,6 +14,7 @@ import {
   WASH_LENGTH_M,
   YARD_RAIL_Y,
   buildPlanPath,
+  spurStartS,
   yardTrackPoints,
   type PathPoint,
   type YardInterlocking,
@@ -27,6 +28,7 @@ import type { TrackMaterials } from './trackShapes';
 import { buildTrainWash } from './trainWash';
 import { buildYardSpur } from './yardSpur';
 import { isNight, isRain } from '../sim/weather';
+import { chainageBeside, type WallOpening } from './wallCables';
 import { Bucket, cutViaductForTracks, cutViaductForTracksSteps, flattenTerrain, insidePolygon, type Line, type LinePose } from './yardGeometry';
 import {
   TrackProximityIndex,
@@ -61,6 +63,8 @@ export interface DepotSystem {
   exclusionZones: Array<{ x: number; z: number; r: number }>;
   /** Opens the main viaduct's edge wall for the turnout and levels the ground under the yard. */
   fitIntoWorld: (scene: THREE.Object3D, viaduct: THREE.Object3D) => void;
+  /** The stretch of the main viaduct's edge wall that makes way for the yard tracks. */
+  wallOpening: WallOpening;
   /** Opens the edge wall in a piece of viaduct built later, if the turnout runs through it. */
   openViaduct: (piece: THREE.Object3D, fromS: number, toS: number) => void;
   openViaductSteps: (piece: THREE.Object3D, fromS: number, toS: number) => Generator<void, void>;
@@ -209,16 +213,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     const p = main.sampleOffset(s, -main.getTrackCentreAt(s));
     return { x: p.x, y: p.y, z: p.z, rx: -p.pose.rx, rz: -p.pose.rz, yaw: Math.atan2(-p.pose.tx, -p.pose.tz) };
   };
-  const driveFrom = (() => {
-    const lo = Math.max(0, Math.floor((route.turnoutS - 60) / 5) * 5);
-    let lastOnMain = lo;
-    for (let s = lo; s <= route.turnoutS; s += 2) {
-      const p = spline.sampleAt(s);
-      const m = mainNorthAt(route.worldS(s));
-      if (Math.hypot(p.x - m.x, p.z - m.z) < 0.012) lastOnMain = s;
-    }
-    return Math.floor(lastOnMain / 5) * 5;
-  })();
+  const driveFrom = spurStartS(main, route);
   const drive: Line = {
     name: 'drive',
     lengthM: spline.totalLengthM - driveFrom,
@@ -952,6 +947,9 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
   setWeather('day');
 
   const cutRange: [number, number] = [route.turnoutFwdS - 220, route.turnoutFwdS + 120];
+  // The spur runs against the chainage, on the left
+  const [takeover, restart] = spur.mainWallOpen.map((p) => chainageBeside(main, p.x, p.z, cutRange[0], cutRange[1]));
+  const wallOpening: WallOpening = { side: -1, from: restart, to: takeover, joined: 'to' };
   function fitIntoWorld(scene: THREE.Object3D, viaduct: THREE.Object3D): void {
     cutViaductForTracks(viaduct, main, [drive, south], cutRange);
     flattenTerrain(scene, fence);
@@ -975,5 +973,5 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     textures.forEach((t) => t.dispose());
   }
 
-  return { group, exclusionZones, fitIntoWorld, openViaduct, openViaductSteps, update, setWeather, dispose };
+  return { group, exclusionZones, fitIntoWorld, wallOpening, openViaduct, openViaductSteps, update, setWeather, dispose };
 }

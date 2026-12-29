@@ -43,6 +43,7 @@ import {
 } from './trackShapes';
 import { TrackProximityIndex, nearAnyRail } from './trackMerge';
 import { addCrossoverRails } from './viaduct';
+import { addWallCables } from './wallCables';
 
 /** Inside of the walls, from the middle of the deck; the same in the cutting and in the tunnel. */
 const WALL_M = 4.6;
@@ -284,6 +285,18 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   };
   /** Lowers what hangs on the walls where the cutting is still too shallow to carry it at tunnel height. */
   const hung = (c: number, u: number, below: number): number => (c < line.mouthC ? Math.min(u, cuttingTop(c) - below) : u);
+  /** The cables rise from the ramp's wall to their height in the cutting over this length. */
+  const CABLE_JOIN_M = 6;
+  const cableT = (c: number): number => {
+    const t = Math.max(0, Math.min(1, (c - line.cuttingC) / CABLE_JOIN_M));
+    return t * t * (3 - 2 * t);
+  };
+  const hungCables = (c: number): number[] =>
+    [0, 1, 2].map((k) => CABLE_UPS[2 - k] * (1 - cableT(c)) + (hung(c, 1.45, 0.2) - k * 0.25) * cableT(c));
+  const onViaduct = (c: number): boolean => ['viaduct', 'ramp'].includes(line.structureAt(c));
+  /** Do the cables on this side end at `c`? Those on the left go on into the cutting and the tunnel. */
+  const cablesEnd = (side: 1 | -1, c: number, beyond: number): boolean =>
+    c > startC + 0.1 && c < line.endC - 0.1 && (!!zoneAt(c + beyond) || (side === 1 && !onViaduct(c + beyond)));
   const cuttingRail = (side: 1 | -1, lift: number) => (c: number): Profile =>
     tube(side * (WALL_M + WALL_THICK_M / 2), cuttingTop(c) + lift, 0.04);
   const farDeck: Profile = [
@@ -346,8 +359,8 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
         for (const side of [1, -1] as const) {
           b.ribbon('concrete', M, cs, parapetAt(4.24, side), { closed: true, caps: true });
           if (far) continue;
-          for (const u of HANDRAIL_UPS) b.ribbon('galv', M, cs, tube(side * 4.37, u, 0.045), { closed: true });
-          for (const u of CABLE_UPS) b.ribbon('cable', M, cs, tube(side * 4.19, u, 0.07), { closed: true });
+          for (const u of HANDRAIL_UPS) b.ribbon('galv', M, cs, tube(side * 4.37, u, 0.045), { closed: true, caps: true });
+          addWallCables(b, { path: M, steps: cs, side, wall: 4.24, ups: CABLE_UPS, ends: [cablesEnd(side, sec.from, -0.05), cablesEnd(side, sec.to, 0.05)] });
         }
         if (kind === 'ramp') b.ribbon('concrete', M, cs, fill, { closed: true, caps: true });
         else if (!far) for (const r of [-3.3, -1.1, 1.1, 3.3]) b.ribbon('concrete', M, cs, iGirder(r), { closed: true });
@@ -379,7 +392,12 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
         b.ribbon('deck', M, cs, [[-WALL_M, -0.41], [-4.35, -0.41]]);
         if (far) continue;
         b.ribbon('concrete', M, cs, [[3.85, 0.3], [WALL_M, 0.3], [WALL_M, -0.42], [3.85, -0.42]], { closed: true });
-        for (const k of [0, 1, 2]) b.ribbon('cable', M, cs, (c) => tube(-WALL_M + 0.1, hung(c, 1.45, 0.2) - k * 0.25, 0.09), { closed: true });
+        const fine = Array.from({ length: CABLE_JOIN_M }, (_, k) => line.cuttingC + k + 1).filter((c) => c > sec.from && c < sec.to);
+        addWallCables(b, {
+          path: M, side: -1, steps: [...new Set([...cs, ...fine])].sort((p, q) => p - q),
+          wall: (c) => 4.27 + (WALL_M - 4.27) * cableT(c), ups: hungCables, standoff: 0.08, thick: 0.08,
+          ends: [cablesEnd(-1, sec.from, -0.05), cablesEnd(-1, sec.to, 0.05)],
+        });
         b.ribbon('galv', M, cs, (c) => tube(WALL_M - 0.1, hung(c, 1.3, 0.15), 0.05), { closed: true });
         for (let c = Math.ceil(sec.from / LAMP_SPACING_M) * LAMP_SPACING_M; c < sec.to; c += LAMP_SPACING_M) {
           for (const side of [1, -1]) b.box(kind === 'tunnel' ? 'tunnelLamp' : 'lamp', 0.1, 0.14, 1.1, frameAt(M, c, side * (WALL_M - 0.14), hung(c, SPRING_M + 0.45, 0.2)));

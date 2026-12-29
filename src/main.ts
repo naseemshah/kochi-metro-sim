@@ -389,6 +389,7 @@ async function bootstrap(): Promise<void> {
     sampleLandCover: geoLayers?.sampleLandCover, kit: scenery.kit, dataUrl: `${import.meta.env.BASE_URL}data/pink_corridor.json`,
     frontageUrl: `${import.meta.env.BASE_URL}data/pink_frontage.json`,
   });
+  viaduct.openWalls([depot3d.wallOpening, ...pinkViaduct.wallOpenings]);
   depot3d.fitIntoWorld(rig.scene, viaduct.group);
   pinkViaduct.openViaduct(viaduct.group, 0, forwardSpline.totalLengthM);
   viaduct.onChunkBuilt(function* (piece, from, to) {

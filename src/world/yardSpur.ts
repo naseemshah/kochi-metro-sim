@@ -33,6 +33,7 @@ import {
   tube,
   type TrackMaterials,
 } from './trackShapes';
+import { addWallCables } from './wallCables';
 import type { Line } from './yardGeometry';
 import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
 
@@ -59,6 +60,8 @@ export interface SpurPlan {
 
 export interface YardSpur {
   group: THREE.Group;
+  /** The main viaduct's wall is left out between these two places: where the spur's own takes over, and where it starts again. */
+  mainWallOpen: [{ x: number; z: number }, { x: number; z: number }];
   update: (eye: THREE.Vector3) => void;
   dispose: () => void;
 }
@@ -67,7 +70,15 @@ const STEP_M = 4;
 /** Track centre to the inner face of the edge wall. */
 const WALL_M = 2.24;
 const MAIN_DECK_EDGE_M = 4.35;
+const MAIN_WALL_INNER_M = 4.24;
 const MAIN_WALL_OUTER_M = 4.62;
+/**
+ * The driven track is this far from the middle of the main deck where the spur's wall takes over from the
+ * main one, and where that one starts again between the two tracks. In between it would stand within the
+ * train's clearance (see cutViaductForTracks).
+ */
+export const WALL_TAKEOVER_M = 2.03;
+export const WALL_RESTART_M = 6.72;
 /** Below this rail height the ramp stands on solid walls instead of piers. */
 const SOLID_BELOW_M = 4.5;
 const ROAD_EDGE_M = 13.5;
@@ -106,10 +117,16 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
     for (let d = 0; d < driveFoot; d += 0.5) if (mainLat(d) + WALL_M - 0.44 > MAIN_DECK_EDGE_M) return d;
     return 0;
   })();
-  // The right-hand wall leaves the main viaduct's own wall line, then eases out to full width
+  // The right-hand wall takes over where the main viaduct's own wall stops, on the same line, then
+  // eases out to full width. Any earlier it would stand on the main deck, among the tracks.
+  const firstBeyond = (lat: number): number => {
+    for (let d = 0; d < driveFoot; d += 0.25) if (mainLat(d) > lat) return d;
+    return 0;
+  };
+  const wallFromD = firstBeyond(WALL_TAKEOVER_M);
   const wallR = (d: number): number => {
     const t = Math.max(0, Math.min(1, (d - wallStartD) / 20));
-    return gap(d) + WALL_M - 0.44 * (1 - t * t * (3 - 2 * t));
+    return Math.max(gap(d) + WALL_M - 0.44 * (1 - t * t * (3 - 2 * t)), MAIN_WALL_INNER_M - mainLat(d));
   };
   /** The deck starts at the main deck's edge until it is clear of it. */
   const deckL = (d: number): number => -Math.min(WALL_M + 0.11, mainLat(d) - MAIN_DECK_EDGE_M);
@@ -156,10 +173,10 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
     const inner = (d: number): number => (side === 1 ? wallR(d) : WALL_M);
     const keep = (d: number): boolean => !onSlab(d) && (side === 1 || leftClear(d));
     const wall = (lat: (i: number) => number, f: (r: number) => Profile) => moved(f, (d) => side * lat(inner(d)));
-    for (const run of runs(0, driveFoot, keep, slab)) {
+    for (const run of runs(side === 1 ? wallFromD : 0, driveFoot, keep, slab)) {
       b.ribbon('concrete', D, run, (d) => parapetAt(inner(d), side), capped);
-      for (const u of HANDRAIL_UPS) b.ribbon('galv', D, run, wall((i) => i + 0.13, (r) => tube(r, u, 0.045)), closed);
-      for (const u of CABLE_UPS) b.ribbon('cable', D, run, wall((i) => i - 0.05, (r) => tube(r, u, 0.07)), closed);
+      for (const u of HANDRAIL_UPS) b.ribbon('galv', D, run, wall((i) => i + 0.13, (r) => tube(r, u, 0.045)), capped);
+      addWallCables(b, { path: D, steps: run, side, wall: inner, ups: CABLE_UPS, ends: [side === -1 || run[0] > wallFromD, true] });
       const [d0, d1] = [run[0], run[run.length - 1]];
       for (let d = Math.ceil(d0 / 2) * 2; d < d1; d += 2) b.box('galv', 0.05, 0.86, 0.05, frameAt(D, d, side * (inner(d) + 0.13), 1.45));
       for (let d = Math.ceil(d0 / 25) * 25; d < d1; d += 25) b.box('lamp', 0.1, 0.07, 0.3, frameAt(D, d, side * (inner(d) - 0.06), 0.88));
@@ -303,5 +320,12 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
     }
   }
 
-  return { group, update, dispose };
+  // The two walls meet at a slight angle, so the place is that of the wall and not of the track beside it
+  const joint = D.sampleAt(wallFromD);
+  const mainWallOpen: YardSpur['mainWallOpen'] = [
+    { x: joint.x + joint.rx * wallR(wallFromD), z: joint.z + joint.rz * wallR(wallFromD) },
+    D.sampleAt(firstBeyond(WALL_RESTART_M)),
+  ];
+
+  return { group, mainWallOpen, update, dispose };
 }

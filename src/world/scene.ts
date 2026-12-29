@@ -107,9 +107,6 @@ function makeFallbackGroundTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** From the middle of the airport line's deck to either track. */
-const HALF_TRACKS_M = 1.85;
-
 /** Where the near and far slices of a frame meet, in metres from the camera. */
 const SLICE_M = 25;
 
@@ -1005,7 +1002,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       );
       const depth = tunnel?.depthAt(cameraS) ?? 0;
       if (tunnel && depth > 0) {
-        const shot = chaseInTunnel(tunnel, cameraS, leadPose.s, HALF_TRACKS_M);
+        const shot = chaseInTunnel(tunnel, cameraS, leadPose.s);
         targetPos.lerp(shot.from, depth);
         targetLook.lerp(shot.look, depth);
       }

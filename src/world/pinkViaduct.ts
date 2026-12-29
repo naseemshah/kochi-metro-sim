@@ -373,8 +373,10 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
         const jTo = Math.min(to, juncMergeEndC);
         const jN = Math.max(1, Math.ceil(jTo - c0));
         const jSteps = Array.from({ length: jN + 1 }, (_, i) => c0 + ((jTo - c0) * i) / jN);
-        const skipZones = side === -1 ? [{ r: HALF_GAUGE, from: toeC, to: toeC + BLADE_M }] : [];
-        emitMergedMetroTrack(b, path, jSteps, blueRefIndex, { skipZones });
+        // At the points of the track to Infopark one rail is a moving blade. The other lies still, and the
+        // Blue Line has only a blade of its own beside it, so it starts here whole.
+        const points = (r: number) => (side === -1 ? [{ r, from: toeC, to: toeC + BLADE_M }] : []);
+        emitMergedMetroTrack(b, path, jSteps, blueRefIndex, { skipZones: points(HALF_GAUGE), stockZones: points(-HALF_GAUGE) });
         // Slide plates under the JLN-bound merge switch (O)
         if (side === 1 && c0 <= toeC + 18 && jTo >= toeC) {
           for (let d = 0.4; d < BLADE_M * 0.75; d += 1.2) {
@@ -404,8 +406,13 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
       if (w < to) {
         const run = steps(w, to, 10);
         for (const u of [0.05, 0.2, 0.35]) b.ribbon('cable', path, run, tube(side * 2.3, u, 0.07), { closed: true });
-        for (const u of [1.35, 1.75]) b.ribbon('galv', path, run, tube(side * 2.6, u, 0.045), { closed: true });
-        for (let c = Math.ceil(w / 2.5) * 2.5; c < to; c += 2.5) b.box('galv', 0.05, 0.86, 0.05, frameAt(path, c, side * 2.6, 1.36));
+        // The handrail stops at the platforms, which reach over the girder's edge there
+        for (const open of zones.reduce((runs, z) => runs.flatMap((r) => stepsOutside(r, z)), [run])) {
+          for (const u of [1.35, 1.75]) b.ribbon('galv', path, open, tube(side * 2.6, u, 0.045), { closed: true, caps: true });
+        }
+        const posts = zones.flatMap((z) => [z.from, z.to]).filter((c) => c >= w && c < to);
+        for (let c = Math.ceil(w / 2.5) * 2.5; c < to; c += 2.5) if (!zones.some((z) => near0(c, z))) posts.push(c);
+        for (const c of posts) b.box('galv', 0.05, 0.86, 0.05, frameAt(path, c, side * 2.6, 1.36));
         for (let c = Math.ceil(w / PIER_M) * PIER_M; c < to; c += PIER_M) b.box('lamp', 0.1, 0.07, 0.3, frameAt(path, c, side * 2.3, 0.84));
       }
     }

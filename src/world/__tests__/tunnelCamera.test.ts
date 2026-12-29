@@ -12,7 +12,6 @@ const read = <T>(f: string): T =>
   JSON.parse(fs.readFileSync(path.join(process.cwd(), 'data/processed', f), 'utf8')) as T;
 const line = buildAirportLine(new TrackSpline(read<TrackData>('track_blue_line.json')), read<StationData[]>('stations.json'));
 const L = TRAIN_CONSTANTS.lengthM;
-const HALF = line.trackCentreM / 2;
 /** Inside of the walls and half a coach, both from the middle of what they belong to. */
 const [WALL, COACH] = [4.6, 1.45];
 
@@ -44,15 +43,15 @@ describe('cameras in the airport tunnel', () => {
       for (const lead of leads) {
         const s = lead - L / 2 - 42;
         if (s < 0 || t.depthAt(s) < 1) continue;
-        const { from } = chaseInTunnel(t, s, lead, HALF);
+        const { from } = chaseInTunnel(t, s, lead);
         const { across, up } = inTunnel(from, route.cAt(s));
         expect(Math.abs(across)).toBeLessThan(WALL - 0.5);
         expect(up).toBeGreaterThan(2.5);
         // The vault is lower towards the walls
         expect(up).toBeLessThan(2.4 + 3.7 * Math.sqrt(1 - (across / WALL) ** 2) - 0.5);
-        // Clear of the boards that hang over the platform's edge
+        // Well clear of the boards that hang over the platform's edge, 1.6 m from the middle of the track
         const own = t.offsetAt(s) * (toAirport ? 1 : -1);
-        expect(Math.abs(across - own)).toBeLessThan(1.6 - 0.4);
+        expect(Math.abs(across - own)).toBeLessThan(0.1);
       }
     });
 

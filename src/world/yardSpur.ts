@@ -67,7 +67,10 @@ const STEP_M = 4;
 /** Track centre to the inner face of the edge wall. */
 const WALL_M = 2.24;
 const MAIN_DECK_EDGE_M = 4.35;
+const MAIN_WALL_INNER_M = 4.24;
 const MAIN_WALL_OUTER_M = 4.62;
+/** The main viaduct's wall is opened this close to the driven track (see cutViaductForTracks). */
+const MAIN_WALL_CUT_M = 2.05;
 /** Below this rail height the ramp stands on solid walls instead of piers. */
 const SOLID_BELOW_M = 4.5;
 const ROAD_EDGE_M = 13.5;
@@ -106,10 +109,15 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
     for (let d = 0; d < driveFoot; d += 0.5) if (mainLat(d) + WALL_M - 0.44 > MAIN_DECK_EDGE_M) return d;
     return 0;
   })();
-  // The right-hand wall leaves the main viaduct's own wall line, then eases out to full width
+  // The right-hand wall takes over where the main viaduct's own wall is opened, on the same line, then
+  // eases out to full width. Any earlier it would stand on the main deck, among the tracks.
+  const wallFromD = (() => {
+    for (let d = 0; d < wallStartD; d += 0.5) if (mainLat(d) + MAIN_WALL_CUT_M > MAIN_WALL_INNER_M) return d;
+    return wallStartD;
+  })();
   const wallR = (d: number): number => {
     const t = Math.max(0, Math.min(1, (d - wallStartD) / 20));
-    return gap(d) + WALL_M - 0.44 * (1 - t * t * (3 - 2 * t));
+    return Math.max(gap(d) + WALL_M - 0.44 * (1 - t * t * (3 - 2 * t)), MAIN_WALL_INNER_M - mainLat(d));
   };
   /** The deck starts at the main deck's edge until it is clear of it. */
   const deckL = (d: number): number => -Math.min(WALL_M + 0.11, mainLat(d) - MAIN_DECK_EDGE_M);
@@ -156,7 +164,7 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
     const inner = (d: number): number => (side === 1 ? wallR(d) : WALL_M);
     const keep = (d: number): boolean => !onSlab(d) && (side === 1 || leftClear(d));
     const wall = (lat: (i: number) => number, f: (r: number) => Profile) => moved(f, (d) => side * lat(inner(d)));
-    for (const run of runs(0, driveFoot, keep, slab)) {
+    for (const run of runs(side === 1 ? wallFromD : 0, driveFoot, keep, slab)) {
       b.ribbon('concrete', D, run, (d) => parapetAt(inner(d), side), capped);
       for (const u of HANDRAIL_UPS) b.ribbon('galv', D, run, wall((i) => i + 0.13, (r) => tube(r, u, 0.045)), closed);
       for (const u of CABLE_UPS) b.ribbon('cable', D, run, wall((i) => i - 0.05, (r) => tube(r, u, 0.07)), closed);

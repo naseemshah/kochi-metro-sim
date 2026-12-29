@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
- * Builds the front row beside the Blue Line from its plan: each building on its own outline, with the
+ * Builds the front row beside a line from its plan: each building on its own outline, with the
  * floors, colours, roof and details that were noted for it. Trains run about 13 m up, so roofs and
  * upper floors get as much care as shopfronts.
  *
@@ -37,6 +37,18 @@ export class Batch {
   /** Texture layer, and a number that tells one window from the next. */
   readonly look: number[] = [];
   readonly idx: number[] = [];
+  /** Height of the ground below each corner, where the ground is not level. */
+  readonly foot: number[] = [];
+
+  /** Stands everything added since the last call on the ground, whose height `groundAt` gives. */
+  raise(groundAt: (x: number, z: number) => number, footings?: number): void {
+    for (let v = this.foot.length; v * 3 < this.pos.length; v++) {
+      const y = groundAt(this.pos[v * 3], this.pos[v * 3 + 2]);
+      this.foot.push(y);
+      // Walls run down to the lowest corner of the plot
+      this.pos[v * 3 + 1] = footings !== undefined && this.pos[v * 3 + 1] < 0.001 ? footings : this.pos[v * 3 + 1] + y;
+    }
+  }
 
   /** Corners counter-clockwise from outside. `uvs` are u0, v0, u1, v1 for a panel. */
   quad(a: V3, b: V3, c: V3, d: V3, layer: number, colour: RGB, uvs: readonly [number, number, number, number], id = 0): void {
@@ -68,6 +80,7 @@ export class Batch {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setAttribute('color', new THREE.BufferAttribute(Uint8Array.from(this.col, (v) => Math.round(Math.sqrt(v) * 255)), 3, true));
     g.setAttribute('look', new THREE.Float32BufferAttribute(this.look, 2));
+    if (this.foot.length) g.setAttribute('foot', new THREE.Float32BufferAttribute(this.foot, 1));
     g.setIndex(this.idx);
     g.computeBoundingSphere();
     return g;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
- * Draws the noted front row on both sides of the Blue Line. `frontagePlan.ts` says what stands where and
+ * Draws the noted front row on both sides of a line. `frontagePlan.ts` says what stands where and
  * `frontageModels.ts` shapes it; this file owns the materials and hands out one stretch at a time, so
  * that a scenery chunk can be built over many frames.
  */
@@ -13,8 +13,16 @@ import { FIRST_CUT, FRONT_LAYER, LAST_CUT, makeFrontTexture, makeLettering } fro
 import { CAR_PAINTS } from './vehicleLooks';
 import { buildParkedVehicles, type VehicleKind } from './vehicles';
 
+export interface FrontageOptions {
+  /** Height of the ground. Level without it. */
+  heightAt?: (x: number, z: number) => number;
+  /** The painted textures of another front row, to share. */
+  layers?: THREE.DataArrayTexture;
+}
+
 export interface Frontage {
   plan: FrontagePlan;
+  layers: THREE.DataArrayTexture;
   /** Adds the stretch to `parent` piece by piece; its geometries go on the list to be disposed. */
   build(from: number, to: number, parent: THREE.Group, disposables: THREE.BufferGeometry[]): Generator<void, void>;
   setWeather(mode: WeatherMode, windowLight?: number): void;
@@ -43,10 +51,10 @@ function patch(m: THREE.MeshStandardMaterial, key: string, uniforms: Record<stri
 }
 
 /** Vehicles standing where parking was noted, in rows. */
-function parked(plan: FrontagePlan, from: number, to: number): Array<{ kind: VehicleKind; colour: number; m: THREE.Matrix4 }> {
+function parked(plan: FrontagePlan, from: number, to: number, groundAt: (x: number, z: number) => number): Array<{ kind: VehicleKind; colour: number; m: THREE.Matrix4 }> {
   const out: Array<{ kind: VehicleKind; colour: number; m: THREE.Matrix4 }> = [];
   const put = (kind: VehicleKind, colour: number, x: number, z: number, yaw: number): void => {
-    out.push({ kind, colour, m: new THREE.Matrix4().makeRotationY(yaw).setPosition(x, 0.08, z) });
+    out.push({ kind, colour, m: new THREE.Matrix4().makeRotationY(yaw).setPosition(x, groundAt(x, z) + 0.08, z) });
   };
   const paints = CAR_PAINTS.reduce((sum, [, share]) => sum + share, 0);
   for (const p of plan.parked) {
@@ -66,25 +74,42 @@ function parked(plan: FrontagePlan, from: number, to: number): Array<{ kind: Veh
   return out;
 }
 
-export function buildFrontage(data: FrontageData, plan: FrontagePlan): Frontage {
-  const layers = makeFrontTexture();
+/** Level at which a building stands on a slope, and the lowest corner of its plot. */
+export function standOn(flat: readonly number[], toRoad: readonly [number, number], heightAt: (x: number, z: number) => number): { floor: number; low: number } {
+  const n = flat.length / 2;
+  let [low, sum, front, reach] = [Infinity, 0, -Infinity, -Infinity];
+  for (let i = 0; i < flat.length; i += 2) reach = Math.max(reach, flat[i] * toRoad[0] + flat[i + 1] * toRoad[1]);
+  for (let i = 0; i < flat.length; i += 2) {
+    const y = heightAt(flat[i], flat[i + 1]);
+    low = Math.min(low, y);
+    sum += y;
+    if (flat[i] * toRoad[0] + flat[i + 1] * toRoad[1] > reach - 3) front = Math.max(front, y);
+  }
+  // No doorway may end up below the street
+  return { floor: Math.max(sum / n, front - 0.2), low: low - 0.3 };
+}
+
+export function buildFrontage(data: FrontageData, plan: FrontagePlan, opts: FrontageOptions = {}): Frontage {
+  const { heightAt } = opts;
+  const layers = opts.layers ?? makeFrontTexture();
   const letters = makeLettering(data);
   const uniforms = { uLayers: { value: layers }, uLit: { value: 0 }, uLampGlow: { value: 0 }, uWet: { value: 0 } };
 
+  const slope = heightAt ? '-slope' : '';
   const vertex = {
     common: /* glsl */ `@@
-      attribute vec2 look;
+      attribute vec2 look;${heightAt ? '\n      attribute float foot;' : ''}
       flat varying float vLayer; flat varying float vLamp; varying vec2 vTile; varying float vHigh;`,
     color_vertex: /* glsl */ `vColor = color * color;`,
     begin_vertex: /* glsl */ `@@
       vLayer = look.x;
       vLamp = fract(sin(look.y * 12.9898) * 4375.85);
       vTile = uv;
-      vHigh = position.y;`,
+      vHigh = position.y${heightAt ? ' - foot' : ''};`,
   };
   const wallMaterial = (cut: boolean): THREE.MeshStandardMaterial => {
     const m = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, vertexColors: true });
-    patch(m, cut ? 'trim' : 'mass', uniforms, vertex, {
+    patch(m, (cut ? 'trim' : 'mass') + slope, uniforms, vertex, {
       common: /* glsl */ `@@
         uniform highp sampler2DArray uLayers; uniform float uLit; uniform float uLampGlow; uniform float uWet;
         flat varying float vLayer; flat varying float vLamp; varying vec2 vTile; varying float vHigh;
@@ -113,7 +138,7 @@ export function buildFrontage(data: FrontageData, plan: FrontagePlan): Frontage 
   const trim = wallMaterial(true);
   const boards = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   const sheet = { uSheet: { value: letters.texture }, uLampGlow: uniforms.uLampGlow };
-  patch(boards, 'boards', sheet, vertex, {
+  patch(boards, 'boards' + slope, sheet, vertex, {
     common: /* glsl */ `@@
       uniform sampler2D uSheet; uniform float uLampGlow;
       flat varying float vLayer; flat varying float vLamp; varying vec2 vTile; varying float vHigh;`,
@@ -139,16 +164,29 @@ export function buildFrontage(data: FrontageData, plan: FrontagePlan): Frontage 
       const b = Math.min(last, a + PIECE_M);
       const out: FrontBatches = { mass: new Batch(), trim: new Batch(), boards: new Batch() };
       const ground = new Batch();
+      const raise = (groundAt: (x: number, z: number) => number): void => [out.mass, out.trim, out.boards].forEach((q) => q.raise(groundAt));
       let n = 0;
       for (const e of within(plan.buildings, a, b)) {
         buildFrontBuilding(out, e, letters);
+        if (heightAt) {
+          const { floor, low } = standOn(e.flat, e.toRoad, heightAt);
+          out.mass.raise(() => floor, low);
+          raise(() => floor);
+        }
         if (++n % 4 === 0) yield;
       }
       yield;
       for (const e of within(plan.edges, a, b)) buildFrontEdge(out, e);
+      if (heightAt) raise(heightAt);
       yield;
       for (const g of within(plan.grounds, a, b)) buildFrontGround(ground, g);
-      for (const p of within(plan.things, a, b)) buildFrontThing(out, p);
+      if (heightAt) ground.raise(heightAt);
+      for (const p of within(plan.things, a, b)) {
+        buildFrontThing(out, p);
+        if (!heightAt) continue;
+        const y = heightAt(p.x, p.z);
+        raise(() => y);
+      }
       yield;
       for (const [batch, material, cast] of [[ground, mass, false], [out.mass, mass, true], [out.trim, trim, false], [out.boards, boards, false]] as const) {
         const g = batch.geometry();
@@ -162,7 +200,7 @@ export function buildFrontage(data: FrontageData, plan: FrontagePlan): Frontage 
         disposables.push(g);
         yield;
       }
-      const cars = parked(plan, a, b);
+      const cars = parked(plan, a, b, heightAt ?? (() => 0));
       if (cars.length) {
         const { group } = buildParkedVehicles(cars);
         group.traverse((o) => {
@@ -184,10 +222,10 @@ export function buildFrontage(data: FrontageData, plan: FrontagePlan): Frontage 
 
   function dispose(): void {
     for (const m of [mass, trim, boards]) m.dispose();
-    layers.dispose();
+    if (!opts.layers) layers.dispose();
     letters.texture.dispose();
   }
 
   setWeather('day');
-  return { plan, build, setWeather, dispose };
+  return { plan, layers, build, setWeather, dispose };
 }

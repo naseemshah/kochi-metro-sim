@@ -85,6 +85,8 @@ export interface SceneryKit {
   lampBulb: THREE.MeshStandardMaterial;
   props: Record<'tank' | 'penthouse' | 'ac', { geo: THREE.BufferGeometry; mat: THREE.Material }>;
   foliage: FoliageTextures;
+  /** Painted walls, roofs and boards of the front row, once it is drawn. */
+  front?: THREE.DataArrayTexture;
 }
 
 const CHUNK_SIZE_M = 500;
@@ -1134,6 +1136,7 @@ export function buildScenery(
     tiles: tileRoofMat, parapet: parapetMat, water: waterMat, lampPole: lampPoleMat, lampBulb: lampBulbMat,
     props: { tank: { geo: tankGeo, mat: tankMat }, penthouse: { geo: penthouseGeo, mat: penthouseMat }, ac: { geo: acGeo, mat: acMat } },
     foliage: vegetation.textures,
+    front: front?.layers,
   };
   const houses = {
     mapped: (from: number, to: number): UnifiedBuilding[] => [...bldgByChunk.values()].flat().filter((b) => b.sApprox >= from && b.sApprox < to),

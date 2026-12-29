@@ -9,6 +9,7 @@ import { PINK_CENTRE, PINK_END_C, PINK_STOPS } from '../sim/pinkLine';
 import { TrackSpline } from '../sim/spline';
 import type { TrackSample } from '../types';
 import { createFootprintIndex, type FootprintIndex } from './footprints';
+import { planFrontageSteps, type FrontageData, type FrontagePlan } from './frontagePlan';
 import type { InfillProfile, InfillSource } from './infillPlan';
 import { BLUE_LAND_M, PINK_FLYOVER_C, PINK_ROAD, entranceSpan, isPinkLand, roadClearance } from './pinkRoad';
 import { valueNoise } from './vegRandom';
@@ -67,6 +68,8 @@ export interface PinkPlan {
   footprints: FootprintIndex;
   buildings: PinkCorridorData['buildings'];
   sites: SiteBox[];
+  /** The first line of buildings, walls and plants, as noted by eye. */
+  front: FrontagePlan | null;
   flyover: PinkFlyover;
   infill: InfillSource;
   /** Land cover with the mapped woods, lawns and yards drawn in. */
@@ -83,6 +86,8 @@ export interface PinkPlanSource {
   blue: TrackSpline;
   heightAt: (x: number, z: number) => number;
   sampleLandCover?: (x: number, z: number) => number;
+  /** Notes on the first line of buildings, `public/data/pink_frontage.json`. */
+  frontage?: FrontageData | null;
 }
 
 /** Distance to the Blue Line, looked up only near JLN Stadium; far away it is reported as far. */
@@ -307,35 +312,64 @@ export function* planPinkLineSteps(src: PinkPlanSource): Generator<void, PinkPla
   }
   yield;
   const plots = sites.map((b) => boxCorners(b, 1.5));
-  const buildings: PinkCorridorData['buildings'] = [];
-  const footprints = createFootprintIndex();
-  // Tiled roofs overhang their walls by about half a metre
+  let buildings: PinkCorridorData['buildings'] = [];
   for (let i = 0; i < data.buildings.length; i++) {
     const b = data.buildings[i];
-    if (!taken.has(b[4]) && !plots.some((p) => overlap(p, b[3])) && !overlap(deck, b[3])) {
-      buildings.push(b);
-      footprints.addPolygon(b[3], 0.5);
-    }
+    if (!taken.has(b[4]) && !plots.some((p) => overlap(p, b[3])) && !overlap(deck, b[3])) buildings.push(b);
     if (i % 150 === 149) yield;
   }
-  for (const b of sites) footprints.addPolygon(boxCorners(b), b.site.pad ?? 1.5);
-  footprints.addPolygon(deck);
-  for (const r of data.roads) footprints.addPolyline(r[3], r[1] / 2);
-  for (const w of data.waters) footprints.addPolygon(w[1], 0.8);
-  for (const w of data.canals) footprints.addPolyline(w[2], w[1] / 2 + 0.5);
-  yield;
-  footprints.addTrackStrip(land, PINK_ROAD.from - 10, PINK_ROAD.to + 20, 0, PINK_ROAD.path + 0.2);
-  // Past the end of the road the tail tracks still need their room, and so do the piers on the way in
-  footprints.addTrackStrip(land, PINK_ROAD.to, PINK_END_C, 0, 8.5);
-  footprints.addTrackStrip(land, 0, PINK_ROAD.from, 0, 8.5);
-  for (const st of PINK_STOPS.slice(1)) {
-    footprints.addTrackStrip(land, st.c - 62, st.c + 62, 0, 12.4);
-    const [from, to] = entranceSpan(st.c);
-    for (const side of [1, -1]) {
-      const [a, b] = [st.c + side * from, st.c + side * to];
-      footprints.addTrackStrip(land, Math.min(a, b), Math.max(a, b), side * 13.5, 4);
+  /** Everything solid but the buildings; the road under the line takes `half` metres on each side. */
+  const solid = (half: number): FootprintIndex => {
+    const index = createFootprintIndex();
+    for (const b of sites) index.addPolygon(boxCorners(b), b.site.pad ?? 1.5);
+    index.addPolygon(deck);
+    for (const r of data.roads) index.addPolyline(r[3], r[1] / 2);
+    for (const w of data.waters) index.addPolygon(w[1], 0.8);
+    for (const w of data.canals) index.addPolyline(w[2], w[1] / 2 + 0.5);
+    index.addTrackStrip(land, PINK_ROAD.from - 10, PINK_ROAD.to + 20, 0, half);
+    // Past the end of the road the tail tracks still need their room, and so do the piers on the way in
+    index.addTrackStrip(land, PINK_ROAD.to, PINK_END_C, 0, 8.5);
+    index.addTrackStrip(land, 0, PINK_ROAD.from, 0, 8.5);
+    for (const st of PINK_STOPS.slice(1)) {
+      index.addTrackStrip(land, st.c - 62, st.c + 62, 0, 12.4);
+      const [from, to] = entranceSpan(st.c);
+      for (const side of [1, -1]) {
+        const [a, b] = [st.c + side * from, st.c + side * to];
+        index.addTrackStrip(land, Math.min(a, b), Math.max(a, b), side * 13.5, 4);
+      }
     }
+    return index;
+  };
+  const onPinkLand = (index: FootprintIndex): FootprintIndex['isBlocked'] => (x, z, margin) => {
+    if (index.isBlocked(x, z, margin)) return true;
+    const dBlue = distToBlue(x, z);
+    return dBlue < BLUE_LAND_M + 20 && !isPinkLand(x, z, dBlue, margin);
+  };
+
+  let front: FrontagePlan | null = null;
+  if (src.frontage) {
+    // Trees and low walls stand on the footpath's outer half, so only the road itself counts here
+    const obstacles = solid(PINK_ROAD.half + 0.2);
+    yield;
+    front = yield* planFrontageSteps({
+      spline: land,
+      road: { centre: 0, halfAt: () => PINK_ROAD.half },
+      data: src.frontage,
+      outlines: buildings.map((b) => b[3]),
+      obstacles: { ...obstacles, isBlocked: onPinkLand(obstacles) },
+      stationHalfAt: roadClearance,
+    });
+    const { takesOutline } = front;
+    buildings = buildings.filter((b) => !takesOutline(b[3]));
   }
+  yield;
+  const footprints = solid(PINK_ROAD.path + 0.2);
+  // Tiled roofs overhang their walls by about half a metre
+  for (const b of buildings) footprints.addPolygon(b[3], 0.5);
+  for (const b of front?.buildings ?? []) footprints.addPolygon(b.flat, 0.5);
+  for (const e of front?.edges ?? []) footprints.addPolyline(e.line, 0.25);
+  for (const g of front?.grounds ?? []) footprints.addPolygon(g.quad);
+  yield;
 
   const yards = data.greens.map((g) => {
     const xs = g[2].filter((_, i) => i % 2 === 0);
@@ -356,28 +390,28 @@ export function* planPinkLineSteps(src: PinkPlanSource): Generator<void, PinkPla
     return v > 0.62 ? 10 : v > 0.3 ? 30 : 50;
   });
 
-  const isBlocked = (x: number, z: number, margin: number): boolean => {
-    if (footprints.isBlocked(x, z, margin)) return true;
-    const dBlue = distToBlue(x, z);
-    return dBlue < BLUE_LAND_M + 20 && !isPinkLand(x, z, dBlue, margin);
-  };
+  const isBlocked = onPinkLand(footprints);
 
   const infill: InfillSource = {
     spline: land,
     sampleLandCover: cover,
     footprints: { ...footprints, isBlocked },
     osm: {
-      buildings: buildings.map((b) => [b[0], b[1], b[2], b[3]] as const),
+      buildings: [
+        ...buildings.map((b) => [b[0], b[1], b[2], b[3]] as const),
+        ...(front?.buildings ?? []).map((b) => [b.s, b.h, 0, b.flat] as const),
+      ],
       // Lanes get houses along them; through roads do not
       roads: data.roads.map((r) => [r[0], r[1], r[2] ? 1 : 0, r[3]] as [number, number, number, number[]]),
       waters: data.waters,
       parks: data.greens.map((g) => [g[0], g[2]] as const),
     },
     heightAt,
+    isNoted: front?.isFront,
     profile: PINK_INFILL,
     seed: 5,
   };
-  return { land, footprints, buildings, sites, flyover, infill, cover, plantCover, isBlocked, distToBlue };
+  return { land, footprints, buildings, sites, front, flyover, infill, cover, plantCover, isBlocked, distToBlue };
 }
 
 export function planPinkLine(src: PinkPlanSource): PinkPlan {

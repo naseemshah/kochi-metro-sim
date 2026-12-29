@@ -15,7 +15,7 @@ import { hashCell } from './vegRandom';
 
 export type FrontKind =
   | 'shops' | 'mixed' | 'office' | 'glass' | 'showroom' | 'hotel' | 'hospital' | 'flats' | 'house' | 'shed' | 'school'
-  | 'church' | 'mosque' | 'temple' | 'petrol' | 'mall' | 'hall' | 'site' | 'stall' | 'other';
+  | 'church' | 'mosque' | 'temple' | 'petrol' | 'mall' | 'hall' | 'site' | 'stall' | 'walkway' | 'other';
 export type FrontRoof = 'flat' | 'truss' | 'tile' | 'sheet' | 'dome';
 export type EdgeKind = 'wall' | 'grille' | 'sheet' | 'hedge' | 'rail' | 'gate';
 export type GroundKind = 'paved' | 'tiles' | 'soil' | 'grass' | 'wild' | 'parking' | 'water';
@@ -138,11 +138,13 @@ export interface FrontagePlan {
 }
 
 export interface FrontageSource {
-  /** Half width that a station takes up at a chainage, from the middle of the road; 0 between stations. */
-  stationHalfAt?: (s: number) => number;
+  /** Half width that a station takes up at a chainage on one side, from the middle of the road; 0 between stations. */
+  stationHalfAt?: (s: number, side: number) => number;
   /** Whether a building here is drawn by hand elsewhere already. */
   isDrawn?: (x: number, z: number) => boolean;
   spline: TrackSpline;
+  /** Middle of the road, to the right of the spline, and half its width by chainage. The Blue Line's without it. */
+  road?: { centre: number; halfAt: (s: number) => number };
   data: FrontageData;
   /** Outlines of mapped buildings. */
   outlines: ReadonlyArray<ArrayLike<number>>;
@@ -167,7 +169,7 @@ const sideOf = (d: 'L' | 'R'): 1 | -1 => (d === 'L' ? -1 : 1);
 export function wallHeight(t: FrontKind, floors: number): number {
   const n = Math.max(1, Math.round(floors));
   const ground = t === 'showroom' || t === 'mall' || t === 'hall' ? 4.8 : t === 'shed' ? 5.4 : t === 'church' ? 7.5 : t === 'mosque' || t === 'temple' ? 4.6
-    : t === 'petrol' ? 5.6 : t === 'stall' ? 2.7 : t === 'house' ? 3.3 : t === 'shops' || t === 'mixed' || t === 'glass' || t === 'hotel' || t === 'hospital' ? 4 : 3.6;
+    : t === 'petrol' ? 5.6 : t === 'stall' ? 2.7 : t === 'walkway' ? 2.9 : t === 'house' ? 3.3 : t === 'shops' || t === 'mixed' || t === 'glass' || t === 'hotel' || t === 'hospital' ? 4 : 3.6;
   const upper = t === 'house' ? 3.1 : t === 'glass' || t === 'mall' ? 3.7 : 3.25;
   return ground + (n - 1) * upper;
 }
@@ -243,13 +245,23 @@ const TREES: Record<string, { kind: PlantKind; tall: number; slim: number }> = {
 };
 
 export function planFrontage(src: FrontageSource): FrontagePlan {
+  const g = planFrontageSteps(src);
+  for (;;) {
+    const step = g.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** The same, yielding often enough that it can run between frames. */
+export function* planFrontageSteps(src: FrontageSource): Generator<void, FrontagePlan> {
   const { spline, data, obstacles } = src;
+  const { centre, halfAt } = src.road ?? { centre: ROAD_CENTRE_M, halfAt: roadHalfAt };
   const end = spline.totalLengthM;
   const clampS = (s: number): number => Math.max(0, Math.min(end, s));
   /** A spot `r` metres from the middle of the road. */
   const spot = (s: number, side: number, r: number): [number, number] => {
     const p = spline.sampleAt(clampS(s));
-    const o = ROAD_CENTRE_M + side * r;
+    const o = centre + side * r;
     return [p.x + p.rx * o, p.z + p.rz * o];
   };
 
@@ -257,7 +269,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
   const line: Array<{ s: number; x: number; z: number; rx: number; rz: number }> = [];
   for (let s = 0; s <= end; s += CELL_M) {
     const p = spline.sampleAt(s);
-    line.push({ s, x: p.x + p.rx * ROAD_CENTRE_M, z: p.z + p.rz * ROAD_CENTRE_M, rx: p.rx, rz: p.rz });
+    line.push({ s, x: p.x + p.rx * centre, z: p.z + p.rz * centre, rx: p.rx, rz: p.rz });
   }
   const locate = (x: number, z: number, hint?: number): { s: number; r: number } => {
     let best = Infinity;
@@ -296,6 +308,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
   const outlineAt = (x: number, z: number): number =>
     outlineCells.get(`${Math.floor(x / 40)},${Math.floor(z / 40)}`)?.find((i) => contains(src.outlines[i], x, z)) ?? -1;
 
+  yield;
   const taken = new Set<number>();
   const buildings: FrontBuilding[] = [];
   /** Buildings only: every mapped outline that stands, then the plots as they are placed. */
@@ -339,7 +352,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
     for (let n = 0; n < f.length * 2; n += 2) {
       const k = n % f.length;
       const { s, r: at } = locate(f[k], f[k + 1]);
-      const short = Math.max(roadHalfAt(s) + 0.5, src.stationHalfAt?.(s) ?? 0) - at * side;
+      const short = Math.max(halfAt(s) + 0.5, src.stationHalfAt?.(s, side) ?? 0) - at * side;
       if (short <= 0) continue;
       if (short > 9 || side === 0) return null;
       const p = spline.sampleAt(s);
@@ -370,13 +383,14 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
   for (const note of data.buildings) {
     for (const [i, n] of hitsOf(note)) if (n >= 6) rows.set(i, [...(rows.get(i) ?? []), note.b - note.a]);
   }
+  yield;
   for (const [i, widths] of rows) {
     const at = locate(src.outlines[i][0], src.outlines[i][1]).s;
     if (widths.length > 1 && spanOf(i, at) > Math.max(...widths) * 1.3) taken.add(i);
   }
 
   const later: BuildingNote[] = [];
-  for (const note of data.buildings) {
+  for (const [k, note] of data.buildings.entries()) {
     const at = note.at ? outlineAt(note.at[0], note.at[1]) : -1;
     // An outline across the road was a mistake in the notes
     const i = at >= 0 && Math.sign(locate(note.at![0], note.at![1]).r) === sideOf(note.d) ? at : -1;
@@ -385,6 +399,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
     else if (i < 0 || !drawn(i)) later.push(note);
     // Drawn from the note, or as a plot in its place, but never as before
     if (i >= 0) taken.add(i);
+    if (k % 25 === 24) yield;
   }
   const plots: BuildingNote[] = [];
   for (const note of later) {
@@ -397,6 +412,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
       add(note, flat, true);
     } else plots.push(note);
   }
+  yield;
   src.outlines.forEach((f, i) => {
     if (!taken.has(i)) built.addPolygon(f);
   });
@@ -406,6 +422,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
     if (!plot) continue;
     built.addPolygon(plot);
     add(note, plot, false);
+    yield;
   }
 
   /** The largest plot near the noted one that is free, or null. */
@@ -413,7 +430,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
     const side = sideOf(note.d);
     const a0 = Math.max(4, Math.min(note.a, note.b));
     const b0 = Math.min(end - 4, Math.max(note.a, note.b));
-    const nearest = Math.max(roadHalfAt(a0), roadHalfAt(b0)) + FOOTPATH_M + 0.2;
+    const nearest = Math.max(halfAt(a0), halfAt(b0)) + FOOTPATH_M + 0.2;
     const want = Math.max(nearest, note.r);
     const depth = Math.max(MIN_DEPTH_M, Math.min(34, note.dep || 10));
     const quad = (a: number, b: number, r: number, dep: number): number[] => {
@@ -454,6 +471,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
   const solid = createFootprintIndex();
   for (const b of buildings) solid.addPolygon(b.flat);
 
+  yield;
   // --- How deep the front strip is, every few metres on each side -----------------------------------
   const cells = line.length;
   const near = { '-1': new Float32Array(cells).fill(Infinity), '1': new Float32Array(cells).fill(Infinity) };
@@ -472,6 +490,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
       }
     }
   }
+  yield;
   const noted = { '-1': new Uint8Array(cells), '1': new Uint8Array(cells) };
   for (const n of [...data.buildings, ...data.edges, ...data.grounds]) {
     for (let c = Math.max(0, Math.floor(n.a / CELL_M)); c <= Math.min(cells - 1, Math.ceil(n.b / CELL_M)); c++) noted[sideOf(n.d)][c] = 1;
@@ -491,10 +510,11 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
   for (const side of [-1, 1] as const) {
     for (let c = 0; c < cells; c++) {
       if (!noted[side][c]) continue;
-      strip.addPolygon(cellQuad(c, side, roadHalfAt(c * CELL_M), Math.max(OPEN_DEPTH_M, far[side][c] + 0.5)));
+      strip.addPolygon(cellQuad(c, side, halfAt(c * CELL_M), Math.max(OPEN_DEPTH_M, far[side][c] + 0.5)));
     }
   }
 
+  yield;
   // --- Ground between the footpath and the fronts ----------------------------------------------------
   const kindOf = { '-1': new Array<GroundKind | null>(cells).fill(null), '1': new Array<GroundKind | null>(cells).fill(null) };
   const DEFAULT: Partial<Record<FrontKind, GroundKind>> = { house: 'soil', shed: 'soil', site: 'soil', temple: 'soil', church: 'paved', school: 'soil' };
@@ -512,7 +532,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
       const t = kindOf[side][c];
       if (!t) continue;
       const s = c * CELL_M;
-      const r0 = roadHalfAt(s) + FOOTPATH_M - 0.1;
+      const r0 = halfAt(s) + FOOTPATH_M - 0.1;
       const front = Math.min(near[side][c], near[side][Math.max(0, c - 1)], near[side][Math.min(cells - 1, c + 1)]);
       const openPlot = !Number.isFinite(front);
       const r1 = openPlot ? Math.max(OPEN_DEPTH_M - 5, r0 + 3) : front + 1.2;
@@ -535,6 +555,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
     }
   }
 
+  yield;
   // --- Walls and fences ------------------------------------------------------------------------------
   const edges: FrontEdge[] = [];
   for (const e of data.edges) {
@@ -549,7 +570,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
     for (let i = 0; i <= n; i++) {
       const s = e.a + ((e.b - e.a) * i) / n;
       if (s < 2 || s > end - 2) continue;
-      const [x, z] = spot(s, side, Math.max(e.r, roadHalfAt(s) + FOOTPATH_M + 0.15));
+      const [x, z] = spot(s, side, Math.max(e.r, halfAt(s) + FOOTPATH_M + 0.15));
       if (obstacles.isBlocked(x, z, 0.3) || solid.isBlocked(x, z, 0.05)) {
         flush();
         continue;
@@ -561,6 +582,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
   }
   edges.sort((p, q) => p.s - q.s);
 
+  yield;
   // --- Parked cars: a row in front of the buildings, and one along the footpath where it is deep enough ---
   const parked: FrontagePlan['parked'] = [];
   const fences = createFootprintIndex();
@@ -569,7 +591,7 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
     for (let c = 1; c < cells - 1; c++) {
       if (kindOf[side][c] !== 'parking') continue;
       const s = c * CELL_M;
-      const r0 = roadHalfAt(s) + FOOTPATH_M;
+      const r0 = halfAt(s) + FOOTPATH_M;
       const front = Math.min(near[side][c - 1], near[side][c], near[side][c + 1]);
       const r1 = Number.isFinite(front) ? front : OPEN_DEPTH_M - 5;
       const rows = r1 - r0 > 15 ? [r1 - 3.2, r0 + 2.8] : r1 - r0 > 5.2 ? [r1 - 3] : [];
@@ -590,12 +612,13 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
   }
   parked.sort((p, q) => p.s - q.s);
 
+  yield;
   // --- Trees ---------------------------------------------------------------------------------------
   const trees: FixedPlant[] = [];
   const plant = (note: TreeNote, s: number, r: number, jitter: number): void => {
     const look = TREES[note.t] ?? TREES.mango;
     const side = sideOf(note.d);
-    const base = roadHalfAt(s);
+    const base = halfAt(s);
     let out = Math.max(base + 0.7, r);
     let [x, z] = spot(s, side, out);
     // A tree noted inside a plot stands before the building
@@ -622,12 +645,13 @@ export function planFrontage(src: FrontageSource): FrontagePlan {
     }
   }
 
+  yield;
   // --- Hoardings, masts, shelters --------------------------------------------------------------------
   const things: FrontThing[] = [];
   for (const note of data.things) {
     const side = sideOf(note.d);
     const p = spline.sampleAt(clampS(note.s));
-    const low = note.t === 'bus' ? roadHalfAt(note.s) + 1.5 : roadHalfAt(note.s) + 1.2;
+    const low = note.t === 'bus' ? halfAt(note.s) + 1.5 : halfAt(note.s) + 1.2;
     const w = note.w ?? 4;
     const pad = note.t === 'hoarding' ? Math.min(1, w / 6) : 0.6;
     let placed = false;

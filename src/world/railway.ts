@@ -275,11 +275,11 @@ export async function loadRailwayData(): Promise<RailwayData | null> {
   }
 }
 
-export function buildRailway(
+export function* buildRailwaySteps(
   data: RailwayData,
   metro: TrackSpline,
   ground: (x: number, z: number) => number
-): RailwaySystem {
+): Generator<void, RailwaySystem> {
   const group = new THREE.Group();
   group.name = 'railway';
   const tex = {
@@ -315,9 +315,12 @@ export function buildRailway(
   };
   const signs: THREE.Texture[] = [];
 
-  const lines = data.lines
-    .map((l) => ({ path: new RailPath(l.p, ground), yard: l.y === 1 }))
-    .sort((a, b) => Number(a.yard) - Number(b.yard) || b.path.length - a.path.length);
+  const lines: Array<{ path: RailPath; yard: boolean }> = [];
+  for (const l of data.lines) {
+    lines.push({ path: new RailPath(l.p, ground), yard: l.y === 1 });
+    yield;
+  }
+  lines.sort((a, b) => Number(a.yard) - Number(b.yard) || b.path.length - a.path.length);
 
   // Snap branch endpoints tangentially onto parent lines before building ballast and rails
   const snapIndex = new TrackProximityIndex(16);
@@ -408,8 +411,9 @@ export function buildRailway(
     }
   }
   const laidIndex = new TrackProximityIndex(16);
-  lines.forEach(({ path, yard }, li) => {
+  for (const [li, { path, yard }] of lines.entries()) {
     for (let from = 0; from < path.length - 0.5; from += 200) {
+      yield;
       const to = Math.min(path.length, from + 200);
       const mid = path.sampleAt((from + to) / 2);
       const near = nearestS(mid.x, mid.z);
@@ -489,7 +493,7 @@ export function buildRailway(
       }
     }
     laidIndex.addSampled(li, (d) => path.sampleAt(d), 0, path.length, 3);
-  });
+  }
 
   // --- Stations -------------------------------------------------------------------------------------
   const coach = (b: GeoBatch, path: RailPath, s: number, kind: 'lhb' | 'icf') => {
@@ -554,6 +558,7 @@ export function buildRailway(
   }
 
   for (const [key, info] of Object.entries(NAMES)) {
+    yield;
     // The metro has stations of the same name; the railway's is the one that stands apart from the line
     const at0 = data.stations.filter((s) => s.name === key).sort((a, b) => b.d - a.d)[0];
     if (!at0) continue;

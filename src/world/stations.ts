@@ -33,6 +33,7 @@ import {
   type Range,
 } from './stationAccess';
 import { isNight, isRain } from '../sim/weather';
+import { finish } from './steps';
 
 export interface StationsSystem {
   group: THREE.Group;
@@ -533,7 +534,8 @@ export const STATION_CEILING = { side: 5.6, middle: 6.3, middleHalf: 4.7 } as co
  * tubular arches under a corrugated roof with skylight strips, grey panels in black frames with
  * white louvres above, amber LED boards under navy hoods, navy and lime platform signs.
  */
-export function buildStations(
+/** All stations of a line, one a step. */
+export function* buildStationsSteps(
   spline: TrackSpline,
   stations: StationData[],
   opts: {
@@ -552,7 +554,7 @@ export function buildStations(
     /** Frames at street level for the two entrances of an underground station. */
     surfaceHalls?: (code: string) => readonly THREE.Matrix4[];
   } = {}
-): StationsSystem {
+): Generator<void, StationsSystem> {
   const group = new THREE.Group();
   group.name = 'stations';
   const people = buildPassengers(spline);
@@ -1110,7 +1112,12 @@ export function buildStations(
     return built;
   }
 
-  const built = stations.map(buildStation);
+  yield;
+  const built: Built[] = [];
+  for (const [i, st] of stations.entries()) {
+    built.push(buildStation(st, i));
+    yield;
+  }
   Object.values(quads).forEach((g) => g.dispose());
   [markGeo, columnGeo, planterGeo, domeGeo, palmGeo].forEach((g) => g.dispose());
 
@@ -1208,3 +1215,5 @@ export function buildStations(
 
   return { group, lamps, setWeather, setPower, setLampLight: (k) => { lampLight = k; }, updateLights, loadPassengers: people.load, riders: people.riders, loadFaces: people.loadFaces, updatePassengers, dispose };
 }
+
+export const buildStations = (...args: Parameters<typeof buildStationsSteps>): StationsSystem => finish(buildStationsSteps(...args));

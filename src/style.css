@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./ui/home.css";
+@import "./ui/rideLoader.css";
 @import "./ui/touchControls.css";
 
 :root {

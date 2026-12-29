@@ -27,7 +27,7 @@ import { GroundIndex, distanceToPolygon } from './buildingIndex';
 import type { Streetscape } from './streetscape';
 import { buildCorridorFootprints } from './footprints';
 import { buildFrontage } from './frontage';
-import { planFrontage, type FrontageData, type FrontagePlan } from './frontagePlan';
+import { planFrontageSteps, type FrontageData, type FrontagePlan } from './frontagePlan';
 import type { PathLike } from './geoKit';
 import type { NorthRoad } from './northRoad';
 import { INNER_LANE_M, LANE_M, MEDIAN_HALF_M, ROAD_CENTRE_M, roadHalfAt, spreadAt } from './roadPlan';
@@ -35,7 +35,7 @@ import { createRoadSurface } from './roadSurface';
 import { createTrafficFlow } from './traffic';
 import type { PeriyarSystem } from './periyar';
 import { buildInfillBuildings } from './infillBuildings';
-import type { InfillBuilding } from './infillPlan';
+import { planInfillSteps, type InfillBuilding, type InfillSource } from './infillPlan';
 import { buildVegetation, type FoliageTextures } from './vegetation';
 import { isNight, isRain } from '../sim/weather';
 
@@ -344,7 +344,7 @@ function buildOsmRoads(items: Array<[number, number, number, number[]]>, y: numb
  * - Multi-part sculpted Kerala road traffic (hatchbacks, sedans, SUVs, autos, KSRTC buses)
  * - Animated Periyar River normal ripples & 3 oncoming AI Alstom Metropolis trains!
  */
-export function buildScenery(
+export function* buildScenerySteps(
   spline: TrackSpline,
   osmData: OsmCorridorData | null,
   geoLayers: LoadedGeoLayers | null = null,
@@ -356,7 +356,7 @@ export function buildScenery(
   railwayData: RailwayData | null = null,
   north: { road: NorthRoad; periyar: PeriyarSystem } | null = null,
   frontageData: FrontageData | null = null
-): ScenerySystem {
+): Generator<void, ScenerySystem> {
   /** The line with the highway past Aluva as its continuation; the same as the track from 0 on. */
   const land = north?.road.line ?? spline;
   const mapData = north ? north.road.withMap(osmData) : osmData;
@@ -419,9 +419,10 @@ export function buildScenery(
     line.push({ x: p.x + p.rx * mid, z: p.z + p.rz * mid, s, clear: inStation ? 15 : s < 0 ? 8.5 : roadHalfAt(s) + 0.4 });
   }
 
-  const front = frontageData ? buildFrontage(frontageData, planFront(frontageData)) : null;
+  const front = frontageData ? buildFrontage(frontageData, yield* planFront(frontageData)) : null;
+  yield;
   /** The first line of buildings on both sides, kept clear of everything that is drawn already. */
-  function planFront(data: FrontageData): FrontagePlan {
+  function* planFront(data: FrontageData): Generator<void, FrontagePlan> {
     const obstacles = buildCorridorFootprints({
       osm: mapData && { ...mapData, buildings: [] },
       circles: exclusionZones,
@@ -430,7 +431,8 @@ export function buildScenery(
     for (const a of [...(railwayData?.platforms ?? []), ...(railwayData?.buildings ?? [])]) obstacles.addPolygon(a.p, 2);
     for (let s = 0; s < spline.totalLengthM; s += 20) obstacles.addTrackStrip(spline, s, Math.min(spline.totalLengthM, s + 20), ROAD_CENTRE_M, roadHalfAt(s + 10) + 0.2);
     for (const z of platforms) obstacles.addTrackStrip(spline, z.from - 5, z.to + 5, ROAD_CENTRE_M, 17);
-    return planFrontage({
+    yield;
+    return yield* planFrontageSteps({
       spline, data, obstacles, isDrawn: isExcluded,
       stationHalfAt: (s) => (platforms.some((z) => s > z.from - 5 && s < z.to + 5) ? 17.3 : 0),
       outlines: [...(osmData?.buildings ?? []).map((b) => b[3]), ...(geoLayers?.msBuildings ?? []).map((b) => b[4])],
@@ -477,13 +479,20 @@ export function buildScenery(
     pushChunk(bldgByChunk, line[best].s, { sApprox: line[best].s, h, cidx, roofStyle, flat });
   };
 
-  for (const [, h, cidx, flat] of north?.road.data.buildings ?? []) addBuilding(h, cidx, null, flat);
+  let filed = 0;
+  /** Time for a break after a good many buildings. */
+  const manyFiled = (): boolean => ++filed % 40 === 0;
+  for (const [, h, cidx, flat] of north?.road.data.buildings ?? []) {
+    addBuilding(h, cidx, null, flat);
+    if (manyFiled()) yield;
+  }
   for (const r of north?.road.data.roads ?? []) pushChunk(roadByChunk, r[0], r);
   if (osmData) {
     for (const [, h, cidx, flat] of osmData.buildings) {
       const known = north?.road.look(flat);
       if (known) addBuilding(known[0], known[1], known[2], flat);
       else addBuilding(h, cidx, null, flat);
+      if (manyFiled()) yield;
     }
     for (const r of osmData.roads) {
       if (north?.road.isReplaced(r)) continue;
@@ -502,7 +511,11 @@ export function buildScenery(
     }
     for (const pk of osmData.parks) pushChunk(parkByChunk, pk[0], pk);
   }
-  for (const [, h, cidx, roofStyle, flat] of geoLayers?.msBuildings ?? []) addBuilding(h, cidx, roofStyle, flat);
+  for (const [, h, cidx, roofStyle, flat] of geoLayers?.msBuildings ?? []) {
+    addBuilding(h, cidx, roofStyle, flat);
+    if (manyFiled()) yield;
+  }
+  yield;
 
   for (const b of front?.plan.buildings ?? []) {
     barriers.addPolygon(b.flat);
@@ -569,6 +582,7 @@ export function buildScenery(
       })
   );
 
+  yield;
   const terracePbr = makeTerraceRoofPbrSet(128);
   const roofMat = new THREE.MeshStandardMaterial({
     map: terracePbr.map,
@@ -634,6 +648,7 @@ export function buildScenery(
     emissiveIntensity: 0.3,
   });
 
+  yield;
   const footprints = buildCorridorFootprints({
     osm: mapData,
     msBuildings: geoLayers?.msBuildings,
@@ -650,15 +665,18 @@ export function buildScenery(
   for (const g of front?.plan.grounds ?? []) footprints.addPolygon(g.quad);
   const isNoted = front?.plan.isFront;
   // Adds its own footprints to the index, so it has to come before the vegetation.
-  const infill = buildInfillBuildings({
+  yield;
+  const infillSource: InfillSource = {
     spline: land,
     sampleLandCover: landCover,
     footprints,
     osm: mapData,
     msBuildings: geoLayers?.msBuildings,
     isNoted,
-  });
+  };
+  const infill = buildInfillBuildings(infillSource, yield* planInfillSteps(infillSource));
   group.add(infill.group);
+  yield;
   const vegetation = buildVegetation({
     spline: land,
     sampleLandCover: landCover,
@@ -673,6 +691,7 @@ export function buildScenery(
     notedGreen: front?.plan.greenAt,
   });
   group.add(vegetation.group);
+  yield;
 
   const poleGeo = new THREE.CylinderGeometry(0.08, 0.11, 7.2, 5);
   poleGeo.translate(0, 3.6, 0);

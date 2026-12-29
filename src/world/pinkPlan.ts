@@ -10,7 +10,7 @@ import { TrackSpline } from '../sim/spline';
 import type { TrackSample } from '../types';
 import { createFootprintIndex, type FootprintIndex } from './footprints';
 import type { InfillProfile, InfillSource } from './infillPlan';
-import { BLUE_LAND_M, PINK_FLYOVER_C, PINK_ROAD, isPinkLand, roadClearance } from './pinkRoad';
+import { BLUE_LAND_M, PINK_FLYOVER_C, PINK_ROAD, entranceSpan, isPinkLand, roadClearance } from './pinkRoad';
 import { valueNoise } from './vegRandom';
 import { PINK_SITES, type PinkSite } from './pinkSites';
 
@@ -330,9 +330,9 @@ export function* planPinkLineSteps(src: PinkPlanSource): Generator<void, PinkPla
   footprints.addTrackStrip(land, 0, PINK_ROAD.from, 0, 8.5);
   for (const st of PINK_STOPS.slice(1)) {
     footprints.addTrackStrip(land, st.c - 62, st.c + 62, 0, 12.4);
-    const shift = Math.abs(st.c - PINK_FLYOVER_C) < 5 ? 13 : 0;
+    const [from, to] = entranceSpan(st.c);
     for (const side of [1, -1]) {
-      const [a, b] = [st.c + side * shift, st.c + side * (shift + 31)];
+      const [a, b] = [st.c + side * from, st.c + side * to];
       footprints.addTrackStrip(land, Math.min(a, b), Math.max(a, b), side * 13.5, 4);
     }
   }

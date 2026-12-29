@@ -294,7 +294,7 @@ describe('track change at the ends of the lines', () => {
       const move = trips.trackChangeAt(from)!.start(from.stations[10].s);
       const r = drive(move, driver);
       expect(r.stops.map((x) => x.code)).toEqual(['TURN']);
-      const next = trips.fromTurnback(r.endS);
+      const next = trips.fromTurnback(move.trip, r.endS);
       const [a, b] = [move.trip.spline.sampleAt(r.endS - L), next.trip.spline.sampleAt(next.s)];
       expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeLessThan(0.5);
       const back = drive(next, driver, false, 1);

@@ -199,8 +199,44 @@ describe('airport trips', () => {
     const next = change.start(t.stations.at(-1)!.s);
     expect(next.trip.scope).toBe('full');
     expect(next.s).toBeCloseTo(south[0].s, 0);
-    expect(trips.trackChangeAt(trips.between('ALVA', 'AIRP')!)).toBeNull();
+    expect(trips.trackChangeAt(trips.between('ALVA', 'KRYD')!)).toBeNull();
   });
+
+  it('has its turnback in the tunnel, with a whole train clear of the points and of the buffers', () => {
+    const { crossover: x, turn } = air;
+    expect(x.from).toBeGreaterThan(air.stationC('AIRP') + 70);
+    for (let c = x.from; c <= air.endC; c += 5) expect(air.structureAt(c)).toBe('tunnel');
+    const stop = turn.cAt(turn.stations[1].s);
+    expect(stop - L).toBeGreaterThan(x.to);
+    expect(air.endC - stop).toBeGreaterThan(8);
+    // On the airport-bound track before the points, on the other one after them
+    for (const [c, r] of [[x.from - 2, air.out], [x.to + 2, air.back], [stop, air.back]] as const) {
+      const [a, b] = [turn.spline.sampleAt(turn.sAt(c)), r.spline.sampleAt(r.sAt(c))];
+      expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeLessThan(0.05);
+    }
+  });
+
+  for (const driver of ['ato', 'manual'] as const) {
+    it(`turns back beyond the airport and calls there again: ${driver}`, () => {
+      const from = trips.between('ALVA', 'AIRP')!;
+      const move = trips.trackChangeAt(from)!.start(from.stations.at(-1)!.s);
+      const [p, q] = [from.spline.sampleAt(from.stations.at(-1)!.s), move.trip.spline.sampleAt(move.s)];
+      expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeLessThan(0.05);
+      const r = drive(move, driver);
+      expect(r.stops.map((x) => x.code)).toEqual(['TURN']);
+      expect(r.atp).toBe(0);
+      expect(r.over).toBeLessThan(1);
+      // The coaches stay where they are while the driver changes cabs
+      const next = trips.fromTurnback(move.trip, r.endS);
+      const [a, b] = [move.trip.spline.sampleAt(r.endS - L), next.trip.spline.sampleAt(next.s)];
+      expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeLessThan(0.5);
+      expect(next.trip.scope).toBe('airportReturn');
+      const back = drive(next, driver, false, 1);
+      expect(back.stops.map((x) => x.code)).toEqual(['AIRP', 'ARLY']);
+      expect(back.atp).toBe(0);
+      expect(back.over).toBeLessThan(1);
+    });
+  }
 
   it('puts Aluva at the other end when an airport station is picked', () => {
     const P = pink.out.stations.slice(1).map((st) => st.code);

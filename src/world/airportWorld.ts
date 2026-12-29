@@ -39,6 +39,8 @@ import {
   tube,
   type TrackMaterials,
 } from './trackShapes';
+import { TrackProximityIndex, nearAnyRail } from './trackMerge';
+import { addCrossoverRails } from './viaduct';
 
 /** Inside of the walls, from the middle of the deck; the same in the cutting and in the tunnel. */
 const WALL_M = 4.6;
@@ -128,6 +130,8 @@ export interface AirportWorld {
   /** `c` is the chainage of the viewpoint. */
   update: (c: number, budget?: number) => void;
   setWeather: (mode: WeatherMode) => void;
+  /** Down in the tunnel the stations are lit as they are at night, whatever the hour. */
+  setUnderground: (on: boolean) => void;
   dispose: () => void;
 }
 
@@ -139,6 +143,15 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   const M: PathLike = { sampleAt: (c) => ({ ...line.pointAt(c), y: line.railAt(c) }) };
   /** The same at street level. */
   const G: PathLike = { sampleAt: (c) => ({ ...line.pointAt(c), y: 0 }) };
+  /** The two tracks, both seen towards the airport, and the one that crosses between them in the turnback. */
+  const tracks = ([1, -1] as const).map((side): PathLike => ({ sampleAt: (c) => ({ ...line.pointAt(c, side * half), y: line.railAt(c) }) }));
+  const crossing: PathLike = { sampleAt: (c) => line.turn.spline.sampleAt(line.turn.sAt(c)) };
+  const X = line.crossover;
+  /** What lies between the tracks leaves a gap there. */
+  const besideCrossover = (from: number, to: number): Array<[number, number]> =>
+    ([[from, Math.min(to, X.from - 2)], [Math.max(from, X.to + 2), to]] as Array<[number, number]>).filter(([a, z]) => z - a > 0.5);
+  const crossingRails = new TrackProximityIndex(10);
+  crossingRails.addSampled(0, (c) => crossing.sampleAt(c), X.from, X.to, 1);
   const stops = line.out.stations.slice(1);
   const zones = stops.map((st) => {
     const c = line.stationC(st.code);
@@ -412,7 +425,8 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     addStructure(b, from, to, false);
     const cs = steps(from, to, 10);
     const sink = (p: Profile): Profile => p.map(([r, u]) => [r, u - 0.004]);
-    b.ribbon('plinth', M, cs, troughAt(0), { closed: true });
+    const gaps = besideCrossover(from, to).map(([a, z]) => steps(a, z, 10));
+    for (const run of gaps) b.ribbon('plinth', M, run, troughAt(0), { closed: true, caps: true });
     for (const side of [1, -1] as const) {
       const offset = (): number => side * half;
       for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
@@ -420,9 +434,12 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
         b.ribbon('railWeb', M, cs, sink(railWeb(r)), { closed: true, offset });
         b.ribbon('railHead', M, cs, sink(railTop(r)), { offset });
       }
-      b.ribbon('third', M, cs, thirdCover(-side * THIRD_RAIL_M), { closed: true, offset });
-      b.ribbon('railHead', M, cs, contactRail(-side * THIRD_RAIL_M), { closed: true, offset });
+      for (const run of gaps) {
+        b.ribbon('third', M, run, thirdCover(-side * THIRD_RAIL_M), { closed: true, caps: true, offset });
+        b.ribbon('railHead', M, run, contactRail(-side * THIRD_RAIL_M), { closed: true, caps: true, offset });
+      }
     }
+    if (X.from < to && X.to > from) addCrossoverRails(b, crossing, Math.max(from, X.from), Math.min(to, X.to), tracks);
     return b.build(mats, ['railHead', 'cable', 'lamp', 'tunnelLamp', 'lining', 'deck']);
   }
 
@@ -536,10 +553,17 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     for (let c = Math.ceil(lo / CLIP_SPACING_M) * CLIP_SPACING_M; c < hi; c += CLIP_SPACING_M) {
       const m = frameAt(M, c, 0, -0.098);
       for (const t of [-half, half]) {
-        for (const r of [-HALF_GAUGE, HALF_GAUGE]) if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, m.clone().multiply(at(t + r, 0, 0)));
+        for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+          if (c > X.from && c < X.to) {
+            const p = line.pointAt(c, t + r);
+            if (nearAnyRail(crossingRails, p.x, p.z)) continue;
+          }
+          if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, m.clone().multiply(at(t + r, 0, 0)));
+        }
       }
     }
     for (let c = Math.ceil(lo / BRACKET_SPACING_M) * BRACKET_SPACING_M; c < hi; c += BRACKET_SPACING_M) {
+      if (c > X.from - 2 && c < X.to + 2) continue;
       for (const side of [1, -1]) if (k < brackets.instanceMatrix.count) brackets.setMatrixAt(k++, frameAt(M, c, side * (half - THIRD_RAIL_M - 0.12), -0.02));
     }
     clips.count = n;
@@ -557,7 +581,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   });
   group.add(stations.group);
   // With Aluva, whose platform had no signal towards the north
-  const signs = buildLineSigns(spline, line.out.stations, track.galv, { boardsFrom: line.out.sAt(startC) });
+  const signs = buildLineSigns(spline, line.out.stations, track.galv, { boardsFrom: line.out.sAt(startC), turnback: true });
   group.add(signs.group);
 
   function update(c0: number, budget = 1): void {
@@ -578,8 +602,17 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     }
   }
 
+  let weather: WeatherMode = 'day';
+  let underground = false;
+  function setUnderground(on: boolean): void {
+    if (on === underground) return;
+    underground = on;
+    stations.setWeather(on ? 'night' : weather);
+  }
+
   function setWeather(mode: WeatherMode): void {
-    stations.setWeather(mode);
+    weather = mode;
+    stations.setWeather(underground ? 'night' : mode);
     const [night, wet] = [isNight(mode), isRain(mode)];
     own.glass.emissiveIntensity = night ? 0.7 : wet ? 0.3 : 0.02;
     own.asphalt.roughness = wet ? 0.35 : 0.9;
@@ -600,7 +633,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     signs.dispose();
   }
 
-  return { group, stations, signs, update, setWeather, dispose };
+  return { group, stations, signs, update, setWeather, setUnderground, dispose };
 }
 
 /** How dark it is round a viewpoint: 0 in the open, 1 well inside the tunnel. */

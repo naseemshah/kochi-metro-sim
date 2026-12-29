@@ -3,21 +3,22 @@
 // Which fireworks go up, where and when, for Diwali Sky. Nothing here draws: the show can be run
 // ahead of time in a test, to count its flashes.
 import { seededRandom } from '../world/geoKit';
+import type { DroneFigure } from './droneShow';
 
 export type Vec3 = [number, number, number];
 export type Rgb = readonly [number, number, number];
-export const SHELL_KINDS = ['peony', 'willow', 'palm', 'ring', 'crackle', 'fountain'] as const;
+export const SHELL_KINDS = ['peony', 'willow', 'palm', 'ring', 'crackle', 'fountain', 'chrysanthemum', 'saturn', 'crossette', 'strobe', 'heart', 'spiral', 'fan'] as const;
 export type ShellKind = (typeof SHELL_KINDS)[number];
 
 export interface Shell {
   kind: ShellKind;
-  /** Seconds on the show's clock. A fountain plays from the first to the second. */
+  /** Seconds on the show's clock. A fountain or a fan of comets plays from the first to the second. */
   launchAt: number;
   burstAt: number;
   endAt: number;
   from: Vec3;
   at: Vec3;
-  /** How far the stars fly, or how high a fountain plays, in metres. */
+  /** How far the stars fly, or how high a fountain or a fan plays, in metres. */
   size: number;
   colours: readonly [Rgb, Rgb];
   /** Lights up the city. At most three of these in any second. */
@@ -30,7 +31,10 @@ export interface Shell {
 }
 
 /** Seconds a star burns after the burst. */
-export const BURN_SEC: Record<ShellKind, number> = { peony: 2.7, willow: 6.4, palm: 3.8, ring: 2.5, crackle: 3.3, fountain: 1.4 };
+export const BURN_SEC: Record<ShellKind, number> = {
+  peony: 2.7, willow: 6.4, palm: 3.8, ring: 2.5, crackle: 3.3, fountain: 1.4,
+  chrysanthemum: 3.7, saturn: 3, crossette: 3, strobe: 4.6, heart: 3.2, spiral: 3.2, fan: 0.4,
+};
 
 const GOLD: Rgb = [1, 0.66, 0.24];
 const WARM: Rgb = [1, 0.84, 0.56];
@@ -40,15 +44,21 @@ const BLUE: Rgb = [0.26, 0.46, 1];
 const VIOLET: Rgb = [0.74, 0.3, 1];
 const PINK: Rgb = [1, 0.3, 0.6];
 const AQUA: Rgb = [0.2, 0.92, 0.95];
+const SAFFRON: Rgb = [1, 0.42, 0.08];
+const LIME: Rgb = [0.66, 1, 0.2];
+const SILVER: Rgb = [0.86, 0.93, 1];
 type Pair = readonly [Rgb, Rgb];
 const MIXED: readonly Pair[] = [[RED, WARM], [GREEN, WARM], [BLUE, AQUA], [VIOLET, PINK], [PINK, GOLD], [AQUA, VIOLET], [GOLD, RED], [WARM, BLUE]];
+/** For the sky in front of the player: the same and a few more. */
+const FESTIVE: readonly Pair[] = [...MIXED, [SAFFRON, GREEN], [VIOLET, LIME], [SILVER, BLUE], [PINK, AQUA], [SAFFRON, PINK], [LIME, WARM], [RED, SILVER]];
+const LOVE: readonly Pair[] = [[RED, PINK], [PINK, WARM], [RED, GOLD]];
 const GOLDEN: readonly Pair[] = [[GOLD, GOLD], [WARM, GOLD]];
 
 /** A place beside the line: metres along the forward Blue Line, to the right of it, and up. */
 export type ShowSpot = [s: number, right: number, up: number];
 
 export interface Moment {
-  id: 'tower' | 'river' | 'jetty' | 'stadium' | 'houses' | 'finale';
+  id: 'tower' | 'fleet' | 'river' | 'jetty' | 'stadium' | 'houses' | 'finale';
   name: string;
   /** Where the train is while it plays; it runs towards Aluva, so `from` is the greater. */
   from: number;
@@ -67,6 +77,8 @@ export interface Moment {
   fountains?: readonly ShowSpot[];
   /** Bursts elsewhere in the city: 1 as usual, 0 for none. */
   elsewhere: number;
+  /** What a fleet of drones draws here, one after the other. The sky before the player is left to it. */
+  drones?: readonly DroneFigure[];
 }
 
 export const MOMENTS: readonly Moment[] = [
@@ -75,6 +87,11 @@ export const MOMENTS: readonly Moment[] = [
     sites: [[27180, 27400, -390, -270], [27290, 27380, -210, -160]],
     kinds: [['willow', 5], ['palm', 1]], colours: GOLDEN,
     every: 3.1, volley: [1, 2], size: [62, 86], height: [135, 178], loud: 0.75, elsewhere: 0.35,
+  },
+  {
+    id: 'fleet', name: 'Drones over Vadakkekotta', from: 26060, to: 25290,
+    sites: [], kinds: [], colours: MIXED, every: Infinity, volley: [0, 0], size: [0, 0], height: [0, 0], loud: 0, elsewhere: 0.45,
+    drones: ['lantern', 'lotus', 'train', 'boat'],
   },
   {
     id: 'river', name: 'The river', from: 25080, to: 24480,
@@ -97,8 +114,9 @@ export const MOMENTS: readonly Moment[] = [
     every: 1.15, volley: [2, 4], size: [42, 74], height: [84, 158], loud: 1, elsewhere: 0.25,
   },
   {
-    id: 'houses', name: 'Only lamps', from: 20180, to: 19520,
+    id: 'houses', name: 'Lamps and drones', from: 20180, to: 19520,
     sites: [], kinds: [], colours: MIXED, every: Infinity, volley: [0, 0], size: [0, 0], height: [0, 0], loud: 0, elsewhere: 0,
+    drones: ['diya', 'rangoli', 'peacock', 'greeting'],
   },
   {
     id: 'finale', name: 'Ernakulam South', from: 19520, to: 18900,
@@ -145,7 +163,21 @@ export interface ShowOptions {
   calm: boolean;
   /** Most shells in the air at once. */
   most: number;
+  /**
+   * A point in the part of the sky that is in view: `u` from left to right, -1 to 1, and `v` from low to
+   * high, 0 to 1, so many metres off and allowing for how far the train goes before it is seen there.
+   * Null while nobody is looking. Without it only the fixed places have fireworks.
+   */
+  sky?: (u: number, v: number, away: number, leadSec: number) => Vec3 | null;
 }
+
+/** All that bursts in the sky before the player. A fan goes up now and then as well. */
+const SKY_KINDS: readonly ShellKind[] = ['peony', 'willow', 'palm', 'ring', 'crackle', 'chrysanthemum', 'saturn', 'crossette', 'strobe', 'heart', 'spiral'];
+const OWN_KINDS: readonly ShellKind[] = ['peony', 'peony', ...SKY_KINDS];
+/** These are read as a shape, so one at a time is enough. */
+const SHAPES: ReadonlySet<ShellKind> = new Set(['heart', 'spiral', 'saturn']);
+/** Seconds from the first comet of a fan to the end of the last. */
+const FAN_SEC = 6.2;
 
 const OWN_GAP_SEC = 2;
 const between = (r: () => number, [a, b]: readonly [number, number]): number => a + (b - a) * r();
@@ -160,6 +192,9 @@ export class FireworkShow {
   private nextFountains = 0;
   /** Where in the city people are letting them off just now. */
   private corner: { ahead: number; right: number; until: number; colours: readonly Pair[] } | null = null;
+  private nextSky = 0.3;
+  /** Kinds still to come before any is seen again. */
+  private bag: ShellKind[] = [];
   private lastOwn = -Infinity;
   private moment: Moment | null = null;
 
@@ -199,6 +234,14 @@ export class FireworkShow {
       this.nextElsewhere = now + (0.9 + this.rand() * 1.5) / elsewhere;
       this.fromTheCity(out, now, s);
     }
+    if (this.opts.sky && now >= this.nextSky) {
+      if (m?.drones) this.nextSky = now;
+      else {
+        this.beforeTheEye(out, now);
+        // Fewer where a place has a big show of its own
+        this.nextSky = now + (1.5 + this.rand() * 2) * (m && m.every < 2 ? 1.8 : 1) * (this.opts.calm ? 1.5 : 1);
+      }
+    }
     return out;
   }
 
@@ -206,10 +249,10 @@ export class FireworkShow {
   own(now: number, at: Vec3, ground: number): Shell | null {
     if (now - this.lastOwn < OWN_GAP_SEC) return null;
     this.lastOwn = now;
-    const kind = this.pick(['peony', 'willow', 'palm', 'crackle', 'ring', 'peony'] as const);
+    const kind = this.pick(OWN_KINDS);
     const size = Math.min(70, 26 + (at[1] - ground) * 0.24);
     const rise = 0.9;
-    const shell = this.shell(now, kind, [at[0], ground, at[2]], at, size, this.pick(kind === 'willow' ? GOLDEN : MIXED), 0.7, rise, true);
+    const shell = this.shell(now, kind, [at[0], ground, at[2]], at, size, this.dress(kind), 0.7, rise, true);
     this.live.push(shell);
     return shell;
   }
@@ -222,6 +265,67 @@ export class FireworkShow {
     let left = this.rand() * kinds.reduce((n, [, w]) => n + w, 0);
     for (const [k, w] of kinds) if ((left -= w) <= 0) return k;
     return kinds[0][0];
+  }
+
+  private dress(kind: ShellKind): Pair {
+    return this.pick(kind === 'willow' ? GOLDEN : kind === 'heart' ? LOVE : FESTIVE);
+  }
+
+  /** Every kind once, in a new order each time round. */
+  private next(): ShellKind {
+    if (!this.bag.length) {
+      // Blinking stars are not for people who asked for less motion
+      this.bag = SKY_KINDS.filter((k) => k !== 'strobe' || !this.opts.calm);
+      for (let i = this.bag.length - 1; i > 0; i--) {
+        const j = Math.floor(this.rand() * (i + 1));
+        [this.bag[i], this.bag[j]] = [this.bag[j], this.bag[i]];
+      }
+    }
+    return this.bag.pop()!;
+  }
+
+  /** Something in the sky where the player looks, without being asked for. */
+  private beforeTheEye(out: Shell[], now: number): void {
+    const r = this.rand;
+    const what = r();
+    const u = r() * 2 - 1;
+    const v = r();
+    if (what < 0.13) {
+      // A fan of comets from the ground, and one burst over it
+      this.overhead(out, now, 'fan', u * 0.6, 0, 250 + r() * 90, 95 + r() * 30, this.dress('fan'));
+      this.overhead(out, now + 2.3, this.next(), u * 0.6, 0.85, 330, 62, this.pick(FESTIVE));
+      return;
+    }
+    const kind = this.next();
+    if (what < 0.27) {
+      // A great one with silver stars left hanging in it
+      const big = r() < 0.5 ? 'chrysanthemum' : 'willow';
+      const colours = this.dress(big);
+      this.overhead(out, now, big, u * 0.6, 0.75, 360, 96 + r() * 16, colours);
+      if (!this.opts.calm) this.overhead(out, now + 0.9, 'strobe', u * 0.6, 0.75, 360, 58, [SILVER, colours[0]]);
+    } else if (what < 0.42 && !SHAPES.has(kind)) {
+      // A row, one after the other across the sky
+      const way = r() < 0.5 ? 1 : -1;
+      const colours = [this.dress(kind), this.dress(kind)];
+      for (let i = 0; i < 4; i++) this.overhead(out, now + i * 0.36, kind, way * (i * 0.55 - 0.82), 0.3 + 0.25 * (i % 2), 330, 38 + r() * 8, colours[i % 2]);
+    } else if (what < 0.62 && !SHAPES.has(kind)) {
+      // Two together, one to each side
+      const apart = 0.35 + r() * 0.45;
+      this.overhead(out, now, kind, -apart, v, 260 + r() * 130, 48 + r() * 18, this.dress(kind));
+      this.overhead(out, now + r() * 0.3, kind, apart, r(), 260 + r() * 130, 48 + r() * 18, this.dress(kind));
+    } else {
+      this.overhead(out, now, kind, u, v, 220 + r() * 190, 54 + r() * 28, this.dress(kind));
+    }
+  }
+
+  private overhead(out: Shell[], at: number, kind: ShellKind, u: number, v: number, away: number, size: number, colours: Pair): void {
+    if (this.live.length >= this.opts.most) return;
+    const to = this.opts.sky?.(u, v, away, 3);
+    if (!to) return;
+    const from: Vec3 = [to[0], 1, to[2]];
+    const shell = this.shell(at, kind, from, to, size, colours, 0.6, Math.min(2.6, 0.8 + to[1] / 105), true);
+    this.live.push(shell);
+    out.push(shell);
   }
 
   /** Small ones over the roofs, from one corner of the city and then another. */
@@ -262,10 +366,10 @@ export class FireworkShow {
 
   private shell(now: number, kind: ShellKind, from: Vec3, at: Vec3, size: number, colours: Pair, loud: number, rise: number, bright: boolean): Shell {
     const slow = this.opts.calm ? 1.7 : 1;
-    const burstAt = now + rise * slow;
+    const burstAt = now + (kind === 'fan' ? FAN_SEC : rise) * slow;
     return {
       kind, launchAt: now, burstAt, endAt: burstAt + BURN_SEC[kind] * 1.25 * slow, from, at, size, colours,
-      bright: bright && !this.opts.calm && this.guard.take(burstAt), slow, loud, seed: this.rand() * 100,
+      bright: bright && kind !== 'fan' && !this.opts.calm && this.guard.take(burstAt), slow, loud, seed: this.rand() * 100,
     };
   }
 }

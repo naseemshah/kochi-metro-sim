@@ -3,10 +3,12 @@
 // Diwali Sky in the world: the show, the lamps, the light of the bursts on the city and the water,
 // and the four places to watch from.
 import * as THREE from 'three';
+import { DroneFleet } from '../sim/droneShow';
 import { FireworkShow, MOMENTS, momentAt, type Moment, type Shell, type ShowSpot, type Vec3 } from '../sim/fireworkShow';
 import type { TrackSpline } from '../sim/spline';
 import type { GraphicsSettings, StationData } from '../types';
 import type { FireworkSound } from '../audio/fireworkSound';
+import { buildDroneLights } from './droneLights';
 import { buildFestiveLights, type FestiveLights, type FestiveSources } from './festiveLights';
 import { SHELL_SLOTS, buildFireworks } from './fireworks';
 import { buildLampBalcony, type LampBalcony } from './lampBalcony';
@@ -56,7 +58,17 @@ export interface DiwaliScene {
 }
 
 /** How far up to look from the window: to the sky, to the water or to the lamps. */
-const GAZE: Record<Moment['id'], number> = { tower: 0.27, river: 0, jetty: 0.06, stadium: 0.2, houses: -0.06, finale: 0.22 };
+const GAZE: Record<Moment['id'], number> = { tower: 0.27, fleet: 0.24, river: 0.1, jetty: 0.12, stadium: 0.22, houses: 0.2, finale: 0.24 };
+/** Without a place to look at, the eye rests on the sky. */
+const GAZE_BETWEEN = 0.22;
+/** Where the drones fly from each place to watch, in radians to the right of straight ahead. */
+const FLEET_AT: Record<DiwaliView, number> = { window: 1.42, cab: 0.5, roof: 0.36, drone: 0.72 };
+const FLEET_AWAY = 235;
+/** How high, and the most that half of a picture measures. The driver sees less of the sky. */
+const FLEET_UP: Record<DiwaliView, number> = { window: 98, cab: 74, roof: 98, drone: 98 };
+const FLEET_WIDE: Record<DiwaliView, number> = { window: 64, cab: 42, roof: 64, drone: 64 };
+/** What can be seen past the frame of the window, in the same way. */
+const PANE = [0.84, 1.98] as const;
 const RIVER_Y = 0.22;
 const CANAL_Y = 0.42;
 const LEVELS = {
@@ -75,6 +87,9 @@ export function buildDiwaliScene(src: DiwaliSource): DiwaliScene {
   const glow = buildNightGlow();
   const water = buildWaterShine([src.river, src.jetty.water]);
   group.add(fire.group);
+  const fleet = new DroneFleet();
+  const drones = buildDroneLights(fleet);
+  group.add(drones.points);
 
   src.jetty.group.updateWorldMatrix(true, false);
   const jettyFrame = src.jetty.group.matrixWorld.clone();
@@ -132,6 +147,67 @@ export function buildDiwaliScene(src: DiwaliSource): DiwaliScene {
     useLevel();
   }
 
+  // ---- which way the train goes, for all that has to be in view ------------------------------
+  /** Straight ahead on the level, and how fast. */
+  const ahead = new THREE.Vector3(0, 0, 1);
+  let speed = 0;
+  let lastS = NaN;
+  let watching: DiwaliView | null = null;
+  const facing = new THREE.Vector3();
+
+  function follow(trainS: number, dt: number): void {
+    if (dt <= 0) return;
+    const p = spline.sampleAt(trainS);
+    // It runs against the line. The way ahead turns slowly, so that the drones do not swing in a bend
+    const hop = !(Math.abs(trainS - lastS) < 60);
+    const k = hop ? 1 : 1 - Math.exp(-dt * 0.6);
+    const flat = Math.hypot(p.tx, p.tz) || 1;
+    ahead.set(ahead.x + (-p.tx / flat - ahead.x) * k, 0, ahead.z + (-p.tz / flat - ahead.z) * k).normalize();
+    speed += hop ? -speed : (Math.max(0, Math.min(30, (lastS - trainS) / dt)) - speed) * (1 - Math.exp(-dt * 2));
+    lastS = trainS;
+  }
+
+  /** The direction so many radians to the right of straight ahead. */
+  const bearing = (a: number): [number, number] => [ahead.x * Math.cos(a) - ahead.z * Math.sin(a), ahead.z * Math.cos(a) + ahead.x * Math.sin(a)];
+
+  /** A place for a burst in the sky that is in view. */
+  function inView(u: number, v: number, away: number, leadSec: number): Vec3 | null {
+    if (!watching) return null;
+    const { camera } = rig;
+    camera.getWorldDirection(facing);
+    const mid = Math.atan2(facing.z * ahead.x - facing.x * ahead.z, facing.x * ahead.x + facing.z * ahead.z);
+    const half = Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect) * 0.74;
+    let [from, to] = [mid - half, mid + half];
+    if (watching === 'window' && from < PANE[1] - 0.3 && to > PANE[0] + 0.3) [from, to] = [Math.max(from, PANE[0]), Math.min(to, PANE[1])];
+    const way = from + ((u + 1) / 2) * (to - from);
+    const [dx, dz] = bearing(way);
+    // High enough to clear the roofs, and low enough for a whole burst to fit under the edge of the picture
+    const high = Math.max(0.2, Math.min(0.42, Math.asin(facing.y) + (camera.fov * Math.PI) / 360 - 0.2));
+    const low = Math.min(0.17, high - 0.07);
+    // The same height looks higher towards the corners
+    const up = Math.tan(low + Math.max(0, Math.min(1, v)) * (high - low)) * Math.cos(way - mid) * away;
+    return [eye[0] + dx * away + ahead.x * speed * leadSec, Math.max(62, Math.min(235, eye[1] + up)), eye[2] + dz * away + ahead.z * speed * leadSec];
+  }
+
+  /** The drones keep up with the train, at the side it is watched from. */
+  function flyDrones(trainS: number, view: DiwaliView | null, m: Moment | null, was: Moment | null): void {
+    if (m !== was) {
+      if (m?.drones) fleet.begin(m.drones, now);
+      else fleet.leave(now);
+    }
+    fleet.update(now);
+    if (!fleet.flying) return;
+    const p = spline.sampleAt(trainS);
+    const from = view ?? 'drone';
+    const [dx, dz] = bearing(FLEET_AT[from]);
+    const { camera } = rig;
+    // On a narrow screen the picture is smaller, so that all of it can be seen
+    const wide = Math.min(FLEET_WIDE[from], FLEET_AWAY * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect * 0.72);
+    drones.points.position.set(p.x + dx * FLEET_AWAY, FLEET_UP[from], p.z + dz * FLEET_AWAY);
+    drones.points.rotation.set(0, Math.atan2(-dx, -dz), 0);
+    drones.points.scale.setScalar(wide);
+  }
+
   function sendUp(shells: Shell[]): void {
     for (const sh of shells) {
       fire.add(sh);
@@ -170,7 +246,7 @@ export function buildDiwaliScene(src: DiwaliSource): DiwaliScene {
       goal.yaw = goal.pitch = head.yaw = head.pitch = 0;
     }
     // The eye drifts to what there is to see
-    gazeUp += ((moment ? GAZE[moment.id] : 0.16) - gazeUp) * (1 - Math.exp(-dt * 0.5));
+    gazeUp += ((moment ? GAZE[moment.id] : GAZE_BETWEEN) - gazeUp) * (1 - Math.exp(-dt * 0.5));
     airYaw += ((moment?.id === 'finale' ? -0.4 : 0) - airYaw) * (1 - Math.exp(-dt * 0.5));
     const k = 1 - Math.exp(-dt * 12);
     head.yaw += (goal.yaw - head.yaw) * k;
@@ -212,9 +288,11 @@ export function buildDiwaliScene(src: DiwaliSource): DiwaliScene {
       slowFor = 0;
       group.visible = true;
       fire.clear();
+      fleet.clear();
+      lastS = NaN;
       rig.setNewMoon(true);
       src.dimLights(0.15, 0.09);
-      show = new FireworkShow({ seed: Math.floor(Math.random() * 1e9), place, calm: src.reducedMotion(), most: SHELL_SLOTS - 4 });
+      show = new FireworkShow({ seed: Math.floor(Math.random() * 1e9), place, calm: src.reducedMotion(), most: SHELL_SLOTS - 4, sky: inView });
       moment = null;
     },
     end: () => {
@@ -223,6 +301,7 @@ export function buildDiwaliScene(src: DiwaliSource): DiwaliScene {
       telling = false;
       group.visible = false;
       fire.clear();
+      fleet.clear();
       water.dark();
       sound.stop();
       rig.setNewMoon(false);
@@ -258,10 +337,15 @@ export function buildDiwaliScene(src: DiwaliSource): DiwaliScene {
       }
       const { camera } = rig;
       camera.position.toArray(eye);
+      const before = moment;
       moment = telling || !showing ? null : momentAt(trainS);
+      watching = telling || !showing ? null : view;
+      follow(trainS, dt);
+      flyDrones(trainS, view, moment, before);
       if (dt > 0) sendUp(show.update(now, telling ? 22100 : trainS));
       const h = rig.renderer.getDrawingBufferSize(buffer).y;
       fire.update(now, camera, h);
+      drones.update(camera, h);
       lights.update(now, camera, h);
       if (telling) balcony!.update(dt, now, camera, h);
       rig.lightFromBursts(fire.lights);

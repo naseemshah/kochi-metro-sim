@@ -101,6 +101,31 @@ const SPARK_VERTEX = /* glsl */ `
         col = mix(vec3(1.0, 0.94, 0.8), C.rgb, smoothstep(0.0, 0.5, x)) * (1.0 - x * 0.75) * 1.5;
         col *= 0.55 + 0.9 * step(0.45, hash(floor(uNow * 26.0) + i, seed));
       }
+    } else if (kind == 12) {
+      // Comets from the ground, one after the other, spread like a fan towards the player
+      float arm = mod(i, 9.0), j = floor(i / 9.0), many = uSparks / 9.0;
+      float turnOrder = fract(seed);
+      float order = turnOrder < 0.35 ? arm : turnOrder < 0.7 ? 8.0 - arm : abs(arm - 4.0) * 1.6;
+      float lag = j < 1.0 ? 0.0 : pow(j / many, 1.15) * 1.15 + h1 * 0.05;
+      float t = (uNow - B.w) / E.w - order * 0.17 - lag;
+      float speed = sqrt(30.0 * D.w);
+      float x = t / (speed / 15.0);
+      if (t > 0.0 && x < 1.15) {
+        on = true;
+        vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), cameraPosition - B.xyz));
+        float lean = (arm - 4.0) * 0.15;
+        vec3 v = (side * sin(lean) + vec3(0.0, cos(lean), 0.0)) * speed;
+        float a0 = max(0.0, t - along * (j < 1.0 ? 0.3 : 0.08)), a1 = max(0.0, a0 - 0.02);
+        // What the comet drops hangs in the air and spreads
+        vec3 off = (vec3(h1, h2, h3) - 0.5) * lag * 5.0 - vec3(0.0, lag * lag * 3.0, 0.0);
+        p = B.xyz + v * a0 - vec3(0.0, 7.5 * a0 * a0, 0.0) + off;
+        q = B.xyz + v * a1 - vec3(0.0, 7.5 * a1 * a1, 0.0) + off;
+        vec3 star = mod(arm, 2.0) < 1.0 ? C.rgb : D.rgb;
+        width = j < 1.0 ? 0.85 : 0.42;
+        col = j < 1.0 ? mix(star, vec3(1.0), 0.25) * 2.4
+          : mix(star, vec3(1.0, 0.8, 0.45), 0.35) * 2.3 * (1.0 - lag / 1.25) * (0.35 + 1.1 * step(0.5, hash(floor(uNow * 24.0) + i, seed)));
+        col *= 1.0 - smoothstep(0.85, 1.15, x);
+      }
     } else if (uNow < A.w) {
       // On its way up, dropping a few sparks
       if (i < 16.0 && uNow > B.w) {
@@ -150,17 +175,84 @@ const SPARK_VERTEX = /* glsl */ `
           dir = vec3(r.x * cos(spin) - r.z * sin(spin), r.y, r.x * sin(spin) + r.z * cos(spin));
           heart = mod(i, 4.0) < 1.0;
           speed = heart ? 0.46 : 1.0; drag = 1.6; pull = 3.2; trail = 0.22;
-        } else {
+        } else if (kind == 4) {
           drag = 1.7; pull = 3.4; trail = 0.12; width = 0.3; speed = 0.55 + 0.5 * h2;
+        } else if (kind == 6) {
+          // A full ball of long tails
+          speed = 0.86 + 0.18 * h2; drag = 1.35; pull = 4.4; trail = 1.15; width = 0.4;
+        } else if (kind == 7) {
+          // A ball with a ring round it
+          heart = mod(i, 5.0) < 2.0;
+          speed = heart ? 0.46 + 0.05 * h2 : 1.08 + 0.04 * h3;
+          if (!heart) {
+            float a = 6.2832 * h1, tilt = 0.24 + hash(3.0, seed) * 0.3, lean = (hash(5.0, seed) - 0.5) * 1.1;
+            vec3 toEye = normalize(vec3(cameraPosition.x - A.x, 0.0, cameraPosition.z - A.z));
+            vec3 side = vec3(toEye.z, 0.0, -toEye.x);
+            vec3 upward = toEye * cos(tilt) + vec3(0.0, sin(tilt), 0.0);
+            vec3 flat1 = side * cos(lean) + vec3(0.0, sin(lean), 0.0);
+            dir = flat1 * cos(a) + upward * sin(a);
+          }
+          drag = 1.55; pull = 2.8; trail = 0.3; width = 0.5;
+        } else if (kind == 8) {
+          // A few stars that each break into four
+          float arm = mod(i, 14.0);
+          float ay = 1.0 - 2.0 * (arm + 0.5) / 14.0;
+          float at = arm * 2.399963 + seed;
+          dir = vec3(sqrt(1.0 - ay * ay) * cos(at), ay, sqrt(1.0 - ay * ay) * sin(at));
+          speed = 0.78; drag = 1.35; pull = 3.6; trail = 0.45; width = 0.44;
+        } else if (kind == 9) {
+          // Stars that hang and blink
+          speed = 0.25 + 0.8 * sqrt(h2); drag = 1.9; pull = 2.0; trail = 0.03; width = 1.0;
+        } else if (kind == 10 || kind == 11) {
+          // Shapes, turned towards whoever is watching
+          vec3 toEye = normalize(cameraPosition - A.xyz);
+          vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), toEye));
+          vec3 upward = cross(toEye, side);
+          vec2 shape;
+          if (kind == 10) {
+            float a = 6.2832 * (i + h1 * 0.5) / uSparks;
+            shape = vec2(16.0 * pow(sin(a), 3.0), 13.0 * cos(a) - 5.0 * cos(2.0 * a) - 2.0 * cos(3.0 * a) - cos(4.0 * a) + 2.0) / 16.5;
+            heart = mod(i, 3.0) < 1.0;
+            if (heart) shape *= 0.58;
+            pull = 1.6;
+          } else {
+            float f = sqrt((floor(i / 5.0) + h1) / (uSparks / 5.0));
+            float a = mod(i, 5.0) * 1.2566 + f * 2.7 * (fract(seed) < 0.5 ? 1.0 : -1.0) + seed;
+            shape = vec2(cos(a), sin(a)) * (0.1 + 0.95 * f) + (vec2(h2, h3) - 0.5) * 0.05;
+            heart = f < 0.45;
+            pull = 1.8;
+          }
+          dir = side * shape.x + upward * shape.y;
+          speed = 1.0; drag = 1.9; trail = 0.24; width = 0.6;
         }
         v0 = dir * speed * D.w * drag * 1.05;
         float t0 = max(0.0, t - along * trail), t1 = max(0.0, t0 - 0.015);
         p = fall(A.xyz, t0); q = fall(A.xyz, t1);
+        if (kind == 8) {
+          float fork = mod(floor(i / 14.0), 4.0) * 1.5708 + 0.785;
+          vec3 a = normalize(cross(dir, vec3(0.31, 0.9, 0.27))), b = cross(dir, a);
+          vec3 out4 = (a * cos(fork) + b * sin(fork)) * D.w * 0.46 * (0.72 + 0.28 * h2);
+          p += out4 * (1.0 - exp(-2.6 * max(0.0, t0 - 0.8)));
+          q += out4 * (1.0 - exp(-2.6 * max(0.0, t1 - 0.8)));
+        }
         float x = t / life;
         vec3 star = heart ? D.rgb : mix(C.rgb, D.rgb, smoothstep(0.42, 0.68, x) * (kind == 1 ? 0.0 : 0.85));
         star = mix(star, vec3(1.0, 0.95, 0.86), exp(-t * 9.0) * 0.6);
         star = mix(star, vec3(0.95, 0.32, 0.07), smoothstep(0.7, 1.0, x) * 0.8);
         float glow = (1.0 - smoothstep(0.55, 1.0, x)) * (1.2 + 0.9 * exp(-t * 4.0));
+        if (kind == 8) {
+          // Before they break, many stars lie on top of each other
+          glow *= mix(0.22, 1.35, smoothstep(0.8, 0.95, t));
+          star = mix(vec3(1.0, 0.8, 0.45), D.rgb, smoothstep(0.8, 1.1, t));
+        } else if (kind == 9) {
+          glow = (1.0 - smoothstep(0.8, 1.0, x)) * (0.14 + 3.0 * step(0.66, hash(floor(uNow * 8.0 + h3 * 8.0) + i * 2.3, seed)));
+          star = mix(C.rgb, D.rgb, step(0.75, h1) * 0.8);
+        } else if (kind == 6) {
+          // Its tails all cross in the middle at first
+          glow *= 0.5 + 0.5 * smoothstep(0.2, 1.3, t);
+        } else if (kind == 7 || kind >= 10) {
+          glow *= 1.45;
+        }
         if (kind == 1 || kind == 2) glow *= 0.62 + 0.75 * step(0.5, hash(floor(uNow * 22.0) + i * 3.1 + floor(along * 8.0), seed));
         if (kind == 4) {
           float at = 0.75 + h3 * 1.5;
@@ -216,7 +308,7 @@ const HALO_VERTEX = /* glsl */ `
     if (kind == 5) {
       p.y += D.w * 0.5; size = D.w * 1.3;
       k = uNow > uB[gl_InstanceID].w && uNow < A.w ? 0.32 : 0.0;
-    } else if (t > 0.0) {
+    } else if (t > 0.0 && kind != 12) {
       k = 0.5 * exp(-t * (kind == 1 ? 0.75 : 1.5)) * smoothstep(0.0, 0.05, t) * mix(0.35, 1.0, E.z);
       p += vec3(0.0, -t * t * 1.2, 0.0) + uWind * t * 0.5;
       vHeart = 0.65 * E.z * exp(-t * 9.0) * smoothstep(0.0, 0.03, t);
@@ -350,10 +442,10 @@ export function buildFireworks(): Fireworks {
 
   /** How strongly a shell shines on its surroundings now. */
   const shine = (sh: Shell, now: number): number => {
-    if (!sh.bright) return 0;
+    if (!sh.bright || sh.kind === 'fan') return 0;
     const t = (now - sh.burstAt) / sh.slow;
     if (t < 0) return 0;
-    const slowBurn = sh.kind === 'willow' ? 0.85 : 1.7;
+    const slowBurn = sh.kind === 'willow' ? 0.85 : sh.kind === 'chrysanthemum' ? 1.3 : 1.7;
     return Math.min(1, t / 0.07) * Math.exp(-t * slowBurn) * (0.55 + sh.size / 130);
   };
 
@@ -446,7 +538,7 @@ export function buildFireworks(): Fireworks {
         return false;
       });
       shells.forEach((sh, i) => {
-        if (now > sh.burstAt && sh.kind !== 'fountain' && !smoked.has(sh)) {
+        if (now > sh.burstAt && sh.kind !== 'fountain' && sh.kind !== 'fan' && !smoked.has(sh)) {
           smoked.add(sh);
           smokeFrom(sh);
         }

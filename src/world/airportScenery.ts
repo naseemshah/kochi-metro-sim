@@ -28,6 +28,8 @@ export interface AirportSceneryOptions {
   line: AirportLine;
   blue: TrackSpline;
   sampleLandCover?: (x: number, z: number) => number;
+  /** Leaves the Periyar out of the ground and the lawns, which would hide it. */
+  cutGround?: (material: THREE.Material) => void;
   kit: SceneryKit;
   dataUrl: string;
 }
@@ -75,6 +77,7 @@ export function buildAirportScenery(opts: AirportSceneryOptions): AirportScenery
   const wallMats = kit.walls.map(painted);
   const terraceMat = painted(kit.terrace);
   const lawnMat = new THREE.MeshStandardMaterial({ color: 0x3b7a3d, roughness: 0.96 });
+  opts.cutGround?.(lawnMat);
   const apronMat = new THREE.MeshStandardMaterial({ color: 0x8e9396, roughness: 0.88 });
   const runwayStripeMat = new THREE.MeshStandardMaterial({ color: 0xf2f4f0, roughness: 0.7 });
 
@@ -117,6 +120,7 @@ export function buildAirportScenery(opts: AirportSceneryOptions): AirportScenery
       spline: plan.land,
       sampleLandCover: plan.plantCover,
       isBlocked: plan.isBlocked,
+      cutGround: opts.cutGround,
       groundReach: 440,
       groundY: 0.02,
       lush: () => 1.35,

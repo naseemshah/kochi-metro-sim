@@ -35,6 +35,8 @@ export type Side = 'south' | 'north';
 
 /** The two bridges over the Periyar, as distances along the carriageways. */
 export const BRIDGE_ENDS: Record<Side, readonly [number, number]> = { north: [-245, -106], south: [-250, -102] };
+/** From the middle of a bridge's road to the outside of its footways, which lie beyond the arches. */
+export const BRIDGE_HALF: Record<Side, number> = { north: 6.35, south: 7.225 };
 export const ROAD_Y = 0.15;
 /** The bridge decks stand this much above the streets, reached over this length. */
 export const DECK_Y = 1.7;

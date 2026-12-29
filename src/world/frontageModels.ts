@@ -339,6 +339,7 @@ export function buildFrontBuilding(out: FrontBatches, b: FrontBuilding, letters:
 
   if (t === 'petrol') return petrol(out, b, rect, accent, letters, rnd);
   if (t === 'site') return frameOnly(out, b, faces, rnd);
+  if (t === 'walkway') return walkway(out, rect, h, wall, accent);
 
   const shopLike = t === 'shops' || t === 'mixed' || t === 'stall' || (t === 'other' && look.trade !== undefined && look.trade !== '');
   const glassy = t === 'glass' || t === 'showroom' || t === 'mall';
@@ -719,6 +720,17 @@ function petrol(out: FrontBatches, b: FrontBuilding, r: Rect, accent: RGB, lette
   if (r.d - deep > 3) {
     box(mass, f, 1, 1 + kiosk, 0, 3.4, -r.d, -deep - 0.8, 'plaster', rgb(b.look.w), 'u');
     panel(trim, f, 1.2, 0.8 + kiosk, 0.2, 2.6, -deep - 0.76, 'office', WHITE);
+  }
+}
+
+/** Covered footpath: a roof on two rows of posts, open on every side. */
+function walkway(out: FrontBatches, r: Rect, h: number, post: RGB, roof: RGB): void {
+  const f = r.face;
+  box(out.mass, f, -0.3, r.w + 0.3, h - 0.18, h, -r.d - 0.3, 0.3, 'sheet', roof, '');
+  const n = Math.max(1, Math.round(r.w / 6));
+  for (let i = 0; i <= n; i++) {
+    const u = 0.1 + (i * (r.w - 0.2)) / n;
+    for (const o of [-0.1, 0.1 - r.d]) box(out.mass, f, u - 0.09, u + 0.09, 0, h - 0.18, o - 0.09, o + 0.09, 'flat', post, 'tu');
   }
 }
 

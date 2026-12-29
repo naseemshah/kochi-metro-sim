@@ -15,7 +15,7 @@ import { hashCell } from './vegRandom';
 
 export type FrontKind =
   | 'shops' | 'mixed' | 'office' | 'glass' | 'showroom' | 'hotel' | 'hospital' | 'flats' | 'house' | 'shed' | 'school'
-  | 'church' | 'mosque' | 'temple' | 'petrol' | 'mall' | 'hall' | 'site' | 'stall' | 'other';
+  | 'church' | 'mosque' | 'temple' | 'petrol' | 'mall' | 'hall' | 'site' | 'stall' | 'walkway' | 'other';
 export type FrontRoof = 'flat' | 'truss' | 'tile' | 'sheet' | 'dome';
 export type EdgeKind = 'wall' | 'grille' | 'sheet' | 'hedge' | 'rail' | 'gate';
 export type GroundKind = 'paved' | 'tiles' | 'soil' | 'grass' | 'wild' | 'parking' | 'water';
@@ -169,7 +169,7 @@ const sideOf = (d: 'L' | 'R'): 1 | -1 => (d === 'L' ? -1 : 1);
 export function wallHeight(t: FrontKind, floors: number): number {
   const n = Math.max(1, Math.round(floors));
   const ground = t === 'showroom' || t === 'mall' || t === 'hall' ? 4.8 : t === 'shed' ? 5.4 : t === 'church' ? 7.5 : t === 'mosque' || t === 'temple' ? 4.6
-    : t === 'petrol' ? 5.6 : t === 'stall' ? 2.7 : t === 'house' ? 3.3 : t === 'shops' || t === 'mixed' || t === 'glass' || t === 'hotel' || t === 'hospital' ? 4 : 3.6;
+    : t === 'petrol' ? 5.6 : t === 'stall' ? 2.7 : t === 'walkway' ? 2.9 : t === 'house' ? 3.3 : t === 'shops' || t === 'mixed' || t === 'glass' || t === 'hotel' || t === 'hospital' ? 4 : 3.6;
   const upper = t === 'house' ? 3.1 : t === 'glass' || t === 'mall' ? 3.7 : 3.25;
   return ground + (n - 1) * upper;
 }

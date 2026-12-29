@@ -4,16 +4,17 @@
 // the ramp past Kariyad, the open cutting, the tunnel and the way into its two stations. It is built
 // the first time a train runs there and shown only then, so the Blue Line keeps its real end at Aluva.
 import * as THREE from 'three';
-import type { AirportLine } from '../sim/airportLine';
+import { AIRPORT_STOPS, type AirportLine } from '../sim/airportLine';
 import { PLATFORM_LENGTH_M } from '../sim/berth';
 import { smooth01 } from '../sim/yardRoute';
 import type { WeatherMode } from '../types';
-import { isNight, isRain } from '../sim/weather';
+import { isRain } from '../sim/weather';
 import { DEAD_END_M } from './aluva';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
 import { buildLineSigns, type LineSigns } from './lineSigns';
 import { PLAIN_ROAD_FROM_C, planAirportPiers, type AirportPier } from './airportPiers';
 import { CARRIAGEWAY_HALF, type NorthRoad } from './northRoad';
+import { PIT } from './stationAccess';
 import { STATION_CEILING, buildStations, type StationsSystem } from './stations';
 import {
   BRACKET_SPACING_M,
@@ -96,28 +97,50 @@ export function trenchOf(line: AirportLine): Trench {
   return { x: a.x, z: a.z, tx: (b.x - a.x) / length, tz: (b.z - a.z) / length, length, half: WALL_M + WALL_THICK_M / 2 };
 }
 
-/** Leaves the ground out over the cutting. */
-export function cutTrench(material: THREE.Material, t: Trench): void {
+/** Where the entrances of an underground station stand: one each side of the street, as [chainage, right]. */
+const hallsOf = (line: AirportLine, code: string): THREE.Matrix4[] => {
+  const street: PathLike = { sampleAt: (c) => ({ ...line.pointAt(c), y: 0 }) };
+  return [1, -1].map((side) => frameAt(street, line.stationC(code) + side * 26, side * 13));
+};
+
+/** Every opening in the ground of the airport line: the cutting, and the stairs down to the stations. */
+export function groundOpenings(line: AirportLine): Trench[] {
+  const pits = AIRPORT_STOPS.filter((st) => st.underground).flatMap((st) =>
+    hallsOf(line, st.code).map((m): Trench => {
+      const p = new THREE.Vector3(0, 0, PIT.z).applyMatrix4(m);
+      const t = new THREE.Vector3().setFromMatrixColumn(m, 2);
+      return { x: p.x, z: p.z, tx: t.x, tz: t.z, length: PIT.length, half: PIT.half };
+    })
+  );
+  return [trenchOf(line), ...pits];
+}
+
+/** Leaves the ground out over the given openings. */
+export function cutTrenches(material: THREE.Material, openings: readonly Trench[]): void {
   const before = material.onBeforeCompile;
   const key = material.customProgramCacheKey.bind(material);
   const n = (v: number): string => v.toFixed(5);
   material.onBeforeCompile = (shader, renderer) => {
     before.call(material, shader, renderer);
+    // Measured from the first opening, as whole world coordinates would lose the millimetres
+    const o = openings[0];
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vTrenchAt;')
       .replace(
         '#include <project_vertex>',
         `#include <project_vertex>
-        vec2 trenchD = (modelMatrix * vec4(transformed, 1.0)).xz - vec2(${n(t.x)}, ${n(t.z)});
-        vTrenchAt = vec2(dot(trenchD, vec2(${n(t.tx)}, ${n(t.tz)})), dot(trenchD, vec2(${n(-t.tz)}, ${n(t.tx)})));`
+        vTrenchAt = (modelMatrix * vec4(transformed, 1.0)).xz - vec2(${n(o.x)}, ${n(o.z)});`
       );
+    const cuts = openings.map(
+      (t) => `{
+          vec2 d = vTrenchAt - vec2(${n(t.x - o.x)}, ${n(t.z - o.z)});
+          float along = dot(d, vec2(${n(t.tx)}, ${n(t.tz)}));
+          if (along > 0.0 && along < ${n(t.length)} && abs(dot(d, vec2(${n(-t.tz)}, ${n(t.tx)}))) < ${n(t.half)}) discard;
+        }`
+    );
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vTrenchAt;')
-      .replace(
-        '#include <clipping_planes_fragment>',
-        `#include <clipping_planes_fragment>
-        if (vTrenchAt.x > 0.0 && vTrenchAt.x < ${n(t.length)} && abs(vTrenchAt.y) < ${n(t.half)}) discard;`
-      );
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${cuts.join('\n')}`);
   };
   material.customProgramCacheKey = () => `${key()}-trench`;
   material.needsUpdate = true;
@@ -232,9 +255,6 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     asphalt: std({ map: asphalt, roughness: 0.9 }),
     verge: std({ color: 0x5f7a4a, roughness: 1 }),
     kerb: std({ color: 0xb8b6ad, roughness: 0.9 }),
-    glass: std({ color: 0x35545c, roughness: 0.08, metalness: 0.7, emissive: 0xffe2ab, emissiveIntensity: 0.02 }),
-    panel: std({ color: 0xe3e7e7, roughness: 0.45, metalness: 0.15 }),
-    teal: std({ color: 0x118c8a, roughness: 0.45, metalness: 0.15 }),
     buffer: std({ color: 0xc8202b, roughness: 0.5, metalness: 0.2 }),
   };
   const mats = { ...(track as unknown as Record<string, THREE.Material>), ...own };
@@ -514,23 +534,6 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     const leavesC = line.stationC('KRYD') + 66;
     for (let c = PLAIN_ROAD_FROM_C; c < leavesC; c += 500) lay(G, steps(c, Math.min(leavesC, c + 500), 20));
     lay(north, lens);
-
-    const b = new GeoBatch();
-    for (const z of zones) {
-      if (!z.under) continue;
-      const mid = (z.from + z.to) / 2;
-      for (const side of [1, -1]) {
-        // A glazed hall over the stairs on either side
-        const m = frameAt(G, mid + side * 26, side * 13);
-        b.box('panel', 7, 0.35, 15, m.clone().multiply(at(0, 4.3, 0)));
-        b.box('glass', 6.2, 4.1, 13.6, m.clone().multiply(at(0, 2.1, 0)));
-        b.box('teal', 7.1, 0.5, 15.1, m.clone().multiply(at(0, 3.85, 0)));
-        b.box('kerb', 9, 0.24, 18, m.clone().multiply(at(0, 0.1, 0)));
-      }
-    }
-    const halls = b.build(mats);
-    ground.push(halls);
-    group.add(halls);
   }
 
   // --- Fastenings follow the viewpoint ------------------------------------------------------------------------------
@@ -577,6 +580,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     ends: { up: stops[stops.length - 1], down: line.out.stations[0] },
     lamps,
     underground: line.isUnderground,
+    surfaceHalls: (code) => hallsOf(line, code),
     luggageStations: new Set(['ARLY', 'AIRP']),
   });
   group.add(stations.group);
@@ -613,8 +617,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   function setWeather(mode: WeatherMode): void {
     weather = mode;
     stations.setWeather(underground ? 'night' : mode);
-    const [night, wet] = [isNight(mode), isRain(mode)];
-    own.glass.emissiveIntensity = night ? 0.7 : wet ? 0.3 : 0.02;
+    const wet = isRain(mode);
     own.asphalt.roughness = wet ? 0.35 : 0.9;
   }
 

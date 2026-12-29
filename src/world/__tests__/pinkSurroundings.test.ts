@@ -11,7 +11,7 @@ import { addPinkFlyover } from '../pinkFlyover';
 import { buildPinkGround } from '../pinkGround';
 import { buildPinkLandmarks } from '../pinkLandmarks';
 import { blueDistance, boxCorners, overlap, planPinkLine, type PinkCorridorData } from '../pinkPlan';
-import { PINK_FLYOVER_C, PINK_LANES, PINK_ROAD } from '../pinkRoad';
+import { PINK_FLYOVER_C, PINK_LANES, PINK_ROAD, entranceSpan } from '../pinkRoad';
 import { CROWN_R, ChunkFrame, KINDS, planPlants, type PlacementSource, type Plant } from '../vegPlacement';
 
 const load = <T,>(name: string): T => JSON.parse(readFileSync(`public/data/${name}`, 'utf8')) as T;
@@ -54,9 +54,9 @@ function taken(c: number, off: number): number {
   for (const st of PINK_STOPS.slice(1)) {
     const d = c - st.c;
     if (Math.abs(d) < 48) half = Math.max(half, 11.8);
-    const shift = Math.abs(st.c - PINK_FLYOVER_C) < 5 ? 13 : 0;
-    const along = d * Math.sign(off) - shift;
-    if (along > 1 && along < 30) half = Math.max(half, 17);
+    const [from, to] = entranceSpan(st.c);
+    const along = d * Math.sign(off);
+    if (along > from + 1 && along < to - 2) half = Math.max(half, 17);
   }
   return half;
 }
@@ -201,6 +201,23 @@ describe('Palarivattom flyover', () => {
     // Lowest beam of the station: 13.85 m above the street
     expect(high - ground).toBeLessThan(13.85 - 4.9);
     expect(low - ground).toBeGreaterThan(5.4);
+  });
+
+  it('passes clear of the street entrances', () => {
+    const { flyover } = plan;
+    const [from, to] = entranceSpan(PINK_FLYOVER_C);
+    for (const side of [1, -1]) {
+      for (let along = from + 2; along <= to; along += 4) {
+        const p = PINK_CENTRE[Math.round(150 + PINK_FLYOVER_C + side * along)];
+        for (const off of [10.9, 15.9]) {
+          const [x, z] = [p.x + p.rx * side * off, p.z + p.rz * side * off];
+          for (let s = 0; s <= flyover.length; s += 1) {
+            const q = flyover.sampleAt(s);
+            expect(Math.hypot(q.x - x, q.z - z)).toBeGreaterThan(flyover.half + 3);
+          }
+        }
+      }
+    }
   });
 
   it('comes down to the ground at both ends without steep ramps', () => {

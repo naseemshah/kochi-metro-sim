@@ -14,6 +14,7 @@ import {
   WASH_LENGTH_M,
   YARD_RAIL_Y,
   buildPlanPath,
+  spurStartS,
   yardTrackPoints,
   type PathPoint,
   type YardInterlocking,
@@ -209,16 +210,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     const p = main.sampleOffset(s, -main.getTrackCentreAt(s));
     return { x: p.x, y: p.y, z: p.z, rx: -p.pose.rx, rz: -p.pose.rz, yaw: Math.atan2(-p.pose.tx, -p.pose.tz) };
   };
-  const driveFrom = (() => {
-    const lo = Math.max(0, Math.floor((route.turnoutS - 60) / 5) * 5);
-    let lastOnMain = lo;
-    for (let s = lo; s <= route.turnoutS; s += 2) {
-      const p = spline.sampleAt(s);
-      const m = mainNorthAt(route.worldS(s));
-      if (Math.hypot(p.x - m.x, p.z - m.z) < 0.012) lastOnMain = s;
-    }
-    return Math.floor(lastOnMain / 5) * 5;
-  })();
+  const driveFrom = spurStartS(main, route);
   const drive: Line = {
     name: 'drive',
     lengthM: spline.totalLengthM - driveFrom,

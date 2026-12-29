@@ -222,6 +222,23 @@ export interface YardRoute {
   worldS: (s: number) => number;
 }
 
+/**
+ * Where the spur's own track begins on the route: the last place where the train is still over the
+ * main track that the spur leaves from. Before it lies the crossover, which the main viaduct carries.
+ */
+export function spurStartS(main: TrackSpline, route: Pick<YardRoute, 'spline' | 'turnoutS' | 'worldS'>): number {
+  /** How far the route lies outside that track. Labels are up to 2 m out along it, so only the sideways part counts. */
+  const outside = (s: number): number => {
+    const label = route.worldS(s);
+    const p = route.spline.sampleAt(s);
+    const m = main.sampleOffset(label, -main.getTrackCentreAt(label));
+    return -((p.x - m.x) * m.pose.rx + (p.z - m.z) * m.pose.rz);
+  };
+  let s = route.turnoutS;
+  while (s > route.turnoutS - 60 && outside(s) > 0.012) s -= 0.5;
+  return Math.round(s / 5) * 5;
+}
+
 const round = (v: number, p = 1e4): number => Math.round(v * p) / p;
 
 /**

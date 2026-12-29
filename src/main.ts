@@ -477,6 +477,13 @@ async function bootstrap(): Promise<void> {
     }
   }
 
+  /** The key, the buttons and the home screen all come here, so that the choice is kept for the next visit. */
+  function toggleMute(): void {
+    sound.setMuted(!sound.isMuted);
+    if (sound.isMuted) finishDoorClosing?.();
+    savePrefs();
+  }
+
   /** `live` is set when the weather comes from outside rather than from the player. */
   function applyWeatherAll(w: WeatherMode, live?: LiveWeatherInfo): void {
     ownWeather = w;
@@ -1096,8 +1103,7 @@ async function bootstrap(): Promise<void> {
     onCycleCamera: () => cycleCamera(),
     onToggleMute: () => {
       sound.unlock();
-      sound.setMuted(!sound.isMuted);
-      if (sound.isMuted) finishDoorClosing?.();
+      toggleMute();
     },
     onOpenMap: () => openMap(),
     onOpenSettings: () => settings.open(),
@@ -1160,8 +1166,7 @@ async function bootstrap(): Promise<void> {
       onStart: (pick) => startTrip('drive', pick),
       onOpenMap: () => openMap(),
       onToggleSound: () => {
-        sound.setMuted(!sound.isMuted);
-        savePrefs();
+        toggleMute();
         return sound.isMuted;
       },
     }
@@ -1396,8 +1401,9 @@ async function bootstrap(): Promise<void> {
       diwali = buildDiwaliScene({
         rig, spline: forwardSpline, stations: allStations, houses: scenery.houses, jetty: landmarks.jetty, river: scenery.kit.water,
         people: stations3d.riders(), coaches: train3d.coaches, sound: bangs, reducedMotion,
-        dimLights: (windows, coachLights) => {
+        dimLights: (windows, coachLights, platforms) => {
           scenery.setWindowLight(windows);
+          stations3d.setLampLight(platforms);
           trainKit.setCabinLight(coachLights);
         },
       });
@@ -1788,8 +1794,7 @@ async function bootstrap(): Promise<void> {
         chooseLine('pink');
         break;
       case 'KeyM':
-        sound.setMuted(!sound.isMuted);
-        if (sound.isMuted) finishDoorClosing?.();
+        toggleMute();
         break;
       case 'KeyG':
         toggleGameMap();

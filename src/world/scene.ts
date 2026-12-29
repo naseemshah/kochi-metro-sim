@@ -40,8 +40,8 @@ export interface SceneRig {
   setStorm: (to: { rain: number; sightM: number | null } | null, dt: number, atOnce?: boolean) => number;
   /** The darkest night of the month: no moon, and the two main lights are free for fireworks. */
   setNewMoon: (on: boolean) => void;
-  /** Points those two lights at the brightest bursts. Only while there is no moon. */
-  lightFromBursts: (bursts: readonly [BurstLight, BurstLight]) => void;
+  /** Points those two lights at the brightest bursts. Only while there is no moon. `open` is 1 under the sky and 0 under a roof. */
+  lightFromBursts: (bursts: readonly [BurstLight, BurstLight], open: number) => void;
   applyGraphics: (g: GraphicsSettings) => void;
   attachTerrain: (geo: LoadedGeoLayers, spline: TrackSpline, cut?: (material: THREE.Material) => void, corridor?: GroundCorridor) => void;
   updateEnvironment: (dt: number, focusPos: THREE.Vector3, elapsedSec: number) => void;
@@ -838,13 +838,13 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   }
 
   const toBurst = new THREE.Vector3();
-  function lightFromBursts([first, second]: readonly [BurstLight, BurstLight]): void {
+  function lightFromBursts([first, second]: readonly [BurstLight, BurstLight], open: number): void {
     if (!newMoon) return;
     const glow = skyUniforms.uBurst.value;
     glow.setRGB(0, 0, 0);
-    sunLight.intensity = first.power * 1.9;
+    sunLight.intensity = first.power * 1.9 * open;
     // Nothing to cast shadows with between bursts
-    renderer.shadowMap.autoUpdate = first.power > 0.02;
+    renderer.shadowMap.autoUpdate = first.power * open > 0.02;
     if (first.power > 0) {
       sunLight.color.copy(first.colour);
       toBurst.copy(first.at).sub(camera.position).normalize();
@@ -855,7 +855,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       glow.copy(first.colour).multiplyScalar(first.power);
     }
     // This one casts no shadows and would shine through roofs
-    fillLight.intensity = second.power * 0.7;
+    fillLight.intensity = second.power * 0.7 * open;
     if (second.power > 0) {
       fillLight.color.copy(second.colour);
       fillLight.position.copy(second.at).sub(camera.position).normalize().multiplyScalar(60);

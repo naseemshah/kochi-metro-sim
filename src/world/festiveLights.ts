@@ -86,6 +86,8 @@ export function lightsMaterial(): THREE.ShaderMaterial {
         // Smaller than a pixel or two: keep the size and dim it with distance instead
         float wide = max(px, uThin);
         k *= clamp(px / uThin, 0.62, 1.0) * (1.0 - smoothstep(900.0, 1500.0, away) * 0.8);
+        // Far off, thousands of them share a few pixels, and would add up to a white bar on the horizon
+        k *= pow(min(1.0, 500.0 / away), 3.0);
         vCol = aCol * k;
         vKind = kind; vPx = wide; vSeed = seed;
         gl_PointSize = min(wide * (kind < 1.5 ? 3.2 : 4.0), 220.0);

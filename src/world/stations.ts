@@ -40,6 +40,8 @@ export interface StationsSystem {
   setWeather: (mode: WeatherMode) => void;
   /** The lights of the stations: 1 as usual, 0 while the supply is gone. */
   setPower: (k: number) => void;
+  /** Only the two real lamps over the platforms: 1 as usual. */
+  setLampLight: (k: number) => void;
   updateLights: (worldS: number, weather: WeatherMode) => void;
   loadPassengers: () => Promise<void>;
   /** People for the inside of the trains, once loaded. */
@@ -1130,7 +1132,7 @@ export function buildStations(
       }
     }
     if (opts.lamps && best >= 260) return;
-    const k = (near.under || isNight(weather) ? 46 : isRain(weather) ? 16 : 0) * power;
+    const k = (near.under || isNight(weather) ? 46 : isRain(weather) ? 16 : 0) * power * lampLight;
     lamps.forEach((l, i) => {
       l.intensity = best < 260 ? k : 0;
       const s = near.from + (near.to - near.from) * (i ? 0.73 : 0.27);
@@ -1140,6 +1142,7 @@ export function buildStations(
   }
 
   let power = 1;
+  let lampLight = 1;
   let weatherNow: WeatherMode = 'day';
   function setPower(k: number): void {
     if (k === power) return;
@@ -1203,5 +1206,5 @@ export function buildStations(
     signTextures.forEach((t) => t.dispose());
   }
 
-  return { group, lamps, setWeather, setPower, updateLights, loadPassengers: people.load, riders: people.riders, loadFaces: people.loadFaces, updatePassengers, dispose };
+  return { group, lamps, setWeather, setPower, setLampLight: (k) => { lampLight = k; }, updateLights, loadPassengers: people.load, riders: people.riders, loadFaces: people.loadFaces, updatePassengers, dispose };
 }

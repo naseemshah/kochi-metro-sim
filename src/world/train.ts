@@ -69,6 +69,8 @@ export interface TrainSystem {
   toggleSwitch: (name: CabSwitch) => void;
   setTrainset: (info: TrainsetInfo) => void;
   setWeather: (mode: WeatherMode) => void;
+  /** Below the street the headlights come on by day and the wipers stop. */
+  setUnderground: (on: boolean) => void;
   update: (input: TrainUpdateInput, spline: TrackSpline) => void;
   renderLiveCctv: (
     renderer: THREE.WebGLRenderer,
@@ -642,12 +644,13 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   }
 
   let weather: WeatherMode = 'day';
+  let underground = false;
   const switches: Record<CabSwitch, boolean> = { headlight: false, cabLight: true, wiper: false };
 
   function applyHeadlights(): void {
     const on = switches.headlight;
-    coneMat.uniforms.uOpacity.value = !on ? 0 : isNight(weather) ? 0.22 : isRain(weather) ? 0.15 : 0.03;
-    headlightSpot.intensity = !on ? 0 : isNight(weather) ? 24 : 14;
+    coneMat.uniforms.uOpacity.value = !on ? 0 : isNight(weather) || underground ? 0.22 : isRain(weather) ? 0.15 : 0.03;
+    headlightSpot.intensity = !on ? 0 : isNight(weather) || underground ? 24 : 14;
   }
 
   function toggleSwitch(name: CabSwitch): void {
@@ -658,10 +661,21 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   /** A change of weather resets headlights and wiper; the cab light stays as the driver left it. */
   function setWeather(mode: WeatherMode): void {
     weather = mode;
-    switches.headlight = isNight(mode) || isRain(mode);
-    switches.wiper = isRain(mode);
     cab.setWeather(mode);
+    setSwitches();
+  }
+
+  function setSwitches(): void {
+    switches.headlight = underground || isNight(weather) || isRain(weather);
+    switches.wiper = !underground && isRain(weather);
     applyHeadlights();
+  }
+
+  /** So does going into a tunnel, or coming out. */
+  function setUnderground(on: boolean): void {
+    if (on === underground) return;
+    underground = on;
+    setSwitches();
   }
 
   function update(input: TrainUpdateInput, spline: TrackSpline): void {
@@ -732,6 +746,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     toggleSwitch,
     setTrainset,
     setWeather,
+    setUnderground,
     update,
     renderLiveCctv,
     prewarmCctv,

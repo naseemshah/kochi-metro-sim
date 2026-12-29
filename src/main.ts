@@ -70,6 +70,7 @@ import { buildAirportLine, type AirportLine } from './sim/airportLine';
 import { ALUVA_CROSSOVER, PINK_CENTRE, TRIPUNITHURA_CROSSOVER, buildPinkLine, pinkGroundAt } from './sim/pinkLine';
 import { DWELL_SEC, POINTS_SEC, createTrips, standingAt, toNonStopStations, type JlnLine, type StartedTrip, type Trip } from './sim/trips';
 import { buildAirportWorld, cutTrench, darknessAt, trenchOf, type AirportWorld } from './world/airportWorld';
+import { airportTunnel, type TunnelTrack } from './world/tunnelCamera';
 import { buildAirportScenery, type AirportScenery } from './world/airportScenery';
 import { buildPinkGround } from './world/pinkGround';
 import { buildPinkViaduct } from './world/pinkViaduct';
@@ -265,6 +266,12 @@ async function bootstrap(): Promise<void> {
   let elapsedRenderSec = 0;
   /** Nose of the train one physics step ago, for drawing between steps. */
   let prevSimS = 0;
+  /** On the airport line: where the trip runs below the street, for the views from outside. */
+  let tunnelFor: { trip: Trip; track?: TunnelTrack } | undefined;
+  const tunnel = (): TunnelTrack | undefined => {
+    if (tunnelFor?.trip !== trip) tunnelFor = { trip, track: trip.airC && airportTunnel(airLine, trip.spline, trip.airC, trip.scope === 'airport') };
+    return tunnelFor.track;
+  };
 
   // Core simulation engines
   const cbtc = new CbtcController();
@@ -541,6 +548,7 @@ async function bootstrap(): Promise<void> {
     activeStations = trip.stations;
     yardLocking()?.reset();
     sim = createInitialPhysicsState(start.s);
+    rig.cutCamera();
     prevSimS = sim.s;
     targetStationIdx = Math.min(activeStations.length - 1, start.targetIdx);
     scoredStationIndices.clear();
@@ -716,8 +724,8 @@ async function bootstrap(): Promise<void> {
         manualNotch = -3;
         if (st.isTurnback) {
           // The driver walks to the other cab and the train sets off back to the platform
-          beginTrip(trips.fromTurnback(sim.s));
-          currentPick = LINKED_TRIPS.pinkReturn;
+          beginTrip(trips.fromTurnback(trip, sim.s));
+          currentPick = LINKED_TRIPS[trip.scope];
           holdForPoints();
           return;
         }
@@ -1174,6 +1182,7 @@ async function bootstrap(): Promise<void> {
     activeStations = trip.stations;
     scenery.setKeepOut(on.keepOut ?? null);
     sim = createInitialPhysicsState(s);
+    rig.cutCamera();
     prevSimS = s;
     scoredStationIndices.clear();
     awaitingSignalGreen = false;
@@ -1608,6 +1617,7 @@ async function bootstrap(): Promise<void> {
     },
     reposition: (s) => {
       sim.s = s;
+      rig.cutCamera();
       prevSimS = s;
       sim.speedMs = 0;
       sim.accelMs2 = 0;
@@ -1859,7 +1869,7 @@ async function bootstrap(): Promise<void> {
     rig.camera.position.set(bootMid.x + Math.sin(0.55) * 54, bootMid.y + 18, bootMid.z - Math.cos(0.55) * 45.9);
     rig.camera.lookAt(bootMid.x, bootMid.y + 2.5, bootMid.z + 6);
   } else {
-    rig.updateCamera(cameraMode, 0.016, bootLead, bootMid, sim.speedMs, placeInCab);
+    rig.updateCamera(cameraMode, 0.016, bootLead, bootMid, sim.speedMs, placeInCab, Boolean(trip.tow), tunnel());
   }
   rig.updateEnvironment(0.016, rig.camera.position, 0);
   train3d.update(
@@ -2204,7 +2214,11 @@ async function bootstrap(): Promise<void> {
     const airS = onAir ? airLine.out.sAt(airC) : -1e6;
     const airUp = trip.scope !== 'airportReturn';
     const airI = airStations.findIndex((st) => st.code === curTarget.code);
-    const airIdx = airI < 0 ? airLine.out.stations.length : airUp ? airI + 1 : airStations.length - airI;
+    // Aluva comes before those, and the turnback after them
+    const airIdx = !airUp ? airStations.length - 1 - airI : airI < 0 ? airLine.out.stations.length : airI + 1;
+    /** How dark it is round the train itself. */
+    const trainDark = onAir ? darknessAt(airLine, airC) : 0;
+    train3d.setUnderground(trainDark > 0.2);
     const called = scoredStationIndices.has(targetStationIdx);
     viaduct.updateSignals(
       worldS,
@@ -2319,7 +2333,9 @@ async function bootstrap(): Promise<void> {
     if (!inLaunch && sky && sky.rain > 0 !== isRain(currentWeather)) showWeather(sky.rain > 0 ? 'day-rain' : 'day');
     const rainK = rig.setStorm(sky, simDt, skyAtOnce);
     skyAtOnce = false;
-    train3d.cab.setRain(rainK);
+    // The rain stays outside the tunnel
+    const rainHere = rainK * (1 - trainDark);
+    train3d.cab.setRain(rainHere);
     if (trainUpdatePayload.camera) rescueWorld().couplerView(couplerCamera.from, couplerCamera.look);
 
     cabControls.noTip = challenges.unprotected;
@@ -2393,7 +2409,7 @@ async function bootstrap(): Promise<void> {
         sim.speedMs,
         placeInCab,
         Boolean(trip.tow),
-        onAir ? (s) => airLine.railAt(trip.airC!(s)) < -0.75 : undefined
+        tunnel()
       );
       raceScene?.shakeCamera(rig.camera, cameraMode === 'cab');
     }
@@ -2423,7 +2439,9 @@ async function bootstrap(): Promise<void> {
     rig.updateEnvironment(frameDt, rig.camera.position, elapsedRenderSec);
     if (onAir) {
       const eyeAirC = inLaunch || freeCam ? airC : trip.airC!(cameraTrackS);
-      rig.setTunnelDarkness(darknessAt(airLine, eyeAirC));
+      const dark = darknessAt(airLine, eyeAirC);
+      rig.setTunnelDarkness(dark);
+      airportWorld().setUnderground(dark > 0.5);
     } else {
       rig.setTunnelDarkness(0);
     }
@@ -2443,7 +2461,7 @@ async function bootstrap(): Promise<void> {
         regenMs2: (sim.regenKn * 1000) / sim.massKg,
         brakeBar: sim.brakeCylinderBar,
       },
-      rainK,
+      rainHere,
       !inLaunch && (latestCbtc.overspeedWarning || latestCbtc.interventionActive),
       !inLaunch && !isPaused && !runFinished && sim.sliding
     );

@@ -10,7 +10,7 @@ import type { WeatherMode } from '../types';
 import { GeoBatch, at, frameAt, type PathLike, type Profile } from './geoKit';
 import type { MallSystem } from './malls';
 import type { OsmCorridorData } from './scenery';
-import { APPROACH_M, BRIDGE_ENDS, CARRIAGEWAY_HALF, DECK_Y, HIGHWAY_END, ROAD_Y, deckHeight, type NorthRoad, type Side } from './northRoad';
+import { APPROACH_M, BRIDGE_ENDS, BRIDGE_HALF, CARRIAGEWAY_HALF, DECK_Y, HIGHWAY_END, ROAD_Y, deckHeight, type NorthRoad, type Side } from './northRoad';
 import { heightCanvasToNormalMap } from './pbrTextures';
 import { SiteMaterials, grain, word, type Ctx } from './siteKit';
 import { hashCell, smoothstep, valueNoise } from './vegRandom';
@@ -556,7 +556,7 @@ export function buildPeriyar(road: NorthRoad, metro: TrackSpline, map: OsmCorrid
       const { rib, wide, deep, rise, key } = q;
       const span = (q.to - q.from) / SPANS;
       const all = steps(q.from, q.to, 6);
-      const edge = rib + wide / 2 + 1.5;
+      const edge = BRIDGE_HALF[q.side];
       // Deck, tie beams, cross beams and the footways outside the ribs
       b.ribbon(key, way, all, block(-rib, rib, -0.4, -0.03), { closed: true, caps: true });
       for (const side of [-1, 1]) {

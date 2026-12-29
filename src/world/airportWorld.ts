@@ -12,7 +12,8 @@ import { isNight, isRain } from '../sim/weather';
 import { DEAD_END_M } from './aluva';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
 import { buildLineSigns, type LineSigns } from './lineSigns';
-import { CARRIAGEWAY_HALF, deckHeight, type NorthRoad } from './northRoad';
+import { PLAIN_ROAD_FROM_C, planAirportPiers, type AirportPier } from './airportPiers';
+import { CARRIAGEWAY_HALF, type NorthRoad } from './northRoad';
 import { STATION_CEILING, buildStations, type StationsSystem } from './stations';
 import {
   BRACKET_SPACING_M,
@@ -21,7 +22,6 @@ import {
   GIRDER_BOTTOM,
   HALF_GAUGE,
   HANDRAIL_UPS,
-  PIER_SPACING_M,
   THIRD_RAIL_M,
   bracketGeometry,
   clipGeometry,
@@ -62,8 +62,6 @@ const HIGHWAY_ON: ReadonlyArray<readonly [number, number]> = [
   [2256, -5932], [2262, -5966], [2262, -5984], [2260, -6031], [2260, -6052], [2262, -6080], [2268, -6106], [2281, -6140],
   [2292, -6164], [2306, -6188], [2314, -6206],
 ];
-/** The drawn highway past Aluva ends here, and a plain one carries on. */
-const PLAIN_ROAD_FROM_C = 716;
 
 /** Upper half of the tunnel, from the foot of the right wall over the top to the foot of the left one. */
 export function vaultProfile(grow = 0): Profile {
@@ -267,38 +265,17 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   const column = columnGeometry();
   const columnFar = columnGeometry(7);
   const mural = muralGeometry();
-  /** Where the line passes slantwise over a carriageway: its middle, from the middle of the deck. */
-  const overRoad = (c: number): { r: number; y: number } | null => {
-    if (!road || c > PLAIN_ROAD_FROM_C) return null;
-    const p = line.pointAt(c);
-    const o = road.line.sampleAt(0);
-    const a = (p.x - o.x) * o.rz - (p.z - o.z) * o.rx;
-    for (const side of ['south', 'north'] as const) {
-      const q = road.carriageway(side).sampleAt(a);
-      const r = (q.x - p.x) * p.rx + (q.z - p.z) * p.rz;
-      if (Math.abs(r) < CARRIAGEWAY_HALF + 1.3) return { r, y: deckHeight(side, a) };
-    }
-    return null;
-  };
-  const piers: number[] = [];
-  for (let c = startC + 20; c < line.rampC - 6; c += PIER_SPACING_M) if (!zoneAt(c)) piers.push(c);
-  const addPier = (b: GeoBatch, c: number, far: boolean): void => {
+  const piers = planAirportPiers(line, road, startC).filter((p) => !zoneAt(p.c));
+  const addPier = (b: GeoBatch, { c, legs, beam }: AirportPier, far: boolean): void => {
     const y = line.railAt(c);
     const m = frameAt(M, c, 0, 0);
     const foot = (r: number): THREE.Matrix4 => m.clone().multiply(at(r, -y, 0));
-    const legs = ((): number[] => {
-      const over = overRoad(c);
-      return over ? [-1, 1].map((k) => over.r + k * (CARRIAGEWAY_HALF + 1.5)) : [0];
-    })();
     // Feet go deep enough for the river bed
-    const DEEP = 4.5;
-    if (legs.length === 1) b.add('concrete', head, m.clone().multiply(at(0, GIRDER_BOTTOM, 0)));
-    else {
-      const [lo, hi] = [Math.min(legs[0], -3.6) - 1.1, Math.max(legs[1], 3.6) + 1.1];
-      b.box('concrete', hi - lo, 1.5, 2.1, m.clone().multiply(at((lo + hi) / 2, GIRDER_BOTTOM - 0.75, 0)));
-    }
+    const DEEP = 6;
+    if (beam) b.box('concrete', beam.to - beam.from, beam.top - beam.bottom, 2.1, m.clone().multiply(at((beam.from + beam.to) / 2, (beam.top + beam.bottom) / 2, 0)));
+    else b.add('concrete', head, m.clone().multiply(at(0, GIRDER_BOTTOM, 0)));
     for (const r of legs) {
-      const h = y + GIRDER_BOTTOM - 1.4;
+      const h = y + (beam ? beam.bottom + 0.1 : GIRDER_BOTTOM - 1.4);
       b.add('concrete', far ? columnFar : column, foot(r).multiply(at(0, -DEEP, 0)).multiply(new THREE.Matrix4().makeScale(1, h + DEEP, 1)));
       if (far) continue;
       b.add('mural', mural, foot(r));
@@ -397,7 +374,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
         }
       }
     }
-    for (const c of piers) if (c >= from && c < to) addPier(b, c, far);
+    for (const p of piers) if (p.c >= from && p.c < to) addPier(b, p, far);
     const within = (c: number): boolean => c >= from && c < to;
     if (within(line.mouthC)) {
       const pm = frameAt(M, line.mouthC);

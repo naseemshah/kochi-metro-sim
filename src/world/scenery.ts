@@ -30,7 +30,8 @@ import { buildFrontage } from './frontage';
 import { planFrontage, type FrontageData, type FrontagePlan } from './frontagePlan';
 import type { PathLike } from './geoKit';
 import type { NorthRoad } from './northRoad';
-import { INNER_LANE_M, LANE_M, MEDIAN_HALF_M, ROAD_CENTRE_M, roadHalfAt, spreadAt } from './roadPlan';
+import { INNER_LANE_M, LANE_M, MEDIAN_HALF_M, ROAD_CENTRE_M, hasRoad, roadHalfAt } from './roadPlan';
+import { DETOUR, NO_MEDIAN, buildSouthRoad } from './southRoad';
 import { createRoadSurface } from './roadSurface';
 import { createTrafficFlow } from './traffic';
 import type { PeriyarSystem } from './periyar';
@@ -359,7 +360,10 @@ export function buildScenery(
 ): ScenerySystem {
   /** The line with the highway past Aluva as its continuation; the same as the track from 0 on. */
   const land = north?.road.line ?? spline;
-  const mapData = north ? north.road.withMap(osmData) : osmData;
+  /** The streets that traffic takes round the railway beside Ernakulam Junction. */
+  const south = buildSouthRoad(spline);
+  const osm = osmData && { ...osmData, roads: [...osmData.roads, ...south.joints] };
+  const mapData = north ? north.road.withMap(osm) : osm;
   /** The river is drawn with its own banks, so its land-cover squares count as wooded bank. */
   const cover = geoLayers?.sampleLandCover;
   const landCover = cover && north
@@ -454,7 +458,7 @@ export function buildScenery(
     }
     const cx = (minX + maxX) / 2;
     const cz = (minZ + maxZ) / 2;
-    if (isExcluded(cx, cz)) return;
+    if (isExcluded(cx, cz) || south.isBlocking(flat)) return;
     let best = 0;
     let bestD = Infinity;
     for (let i = 0; i < line.length; i += 6) {
@@ -479,28 +483,28 @@ export function buildScenery(
 
   for (const [, h, cidx, flat] of north?.road.data.buildings ?? []) addBuilding(h, cidx, null, flat);
   for (const r of north?.road.data.roads ?? []) pushChunk(roadByChunk, r[0], r);
-  if (osmData) {
-    for (const [, h, cidx, flat] of osmData.buildings) {
+  if (osm) {
+    for (const [, h, cidx, flat] of osm.buildings) {
       const known = north?.road.look(flat);
       if (known) addBuilding(known[0], known[1], known[2], flat);
       else addBuilding(h, cidx, null, flat);
     }
-    for (const r of osmData.roads) {
+    for (const r of osm.roads) {
       if (north?.road.isReplaced(r)) continue;
-      pushChunk(roadByChunk, r[0], r);
+      for (const piece of south.onGround(r)) pushChunk(roadByChunk, piece[0], piece);
       const p = spline.sampleAt(r[0]);
       for (let i = 0; i + 3 < r[3].length; i += 2) {
         const dx = r[3][i + 2] - r[3][i];
         const dz = r[3][i + 3] - r[3][i + 1];
         const across = Math.abs(dx * p.rx + dz * p.rz) / (Math.hypot(dx, dz) || 1);
-        if (across > 0.6) barriers.addRoad(r[3].slice(i, i + 4), r[1]);
+        if (across > 0.6 || south.joints.includes(r)) barriers.addRoad(r[3].slice(i, i + 4), r[1]);
       }
     }
-    for (const w of osmData.waters) {
+    for (const w of osm.waters) {
       pushChunk(waterByChunk, w[0], w);
       barriers.addPolygon(w[1]);
     }
-    for (const pk of osmData.parks) pushChunk(parkByChunk, pk[0], pk);
+    for (const pk of osm.parks) pushChunk(parkByChunk, pk[0], pk);
   }
   for (const [, h, cidx, roofStyle, flat] of geoLayers?.msBuildings ?? []) addBuilding(h, cidx, roofStyle, flat);
 
@@ -665,8 +669,8 @@ export function buildScenery(
     isBlocked: footprints.isBlocked,
     cutGround: north?.periyar.cut,
     median: {
-      centreOffset: ROAD_CENTRE_M, halfWidth: MEDIAN_HALF_M, topY: 0.32,
-      isClear: (s) => clearOfPier(s) && Math.abs(s - STALL.s) > 5 && !platforms.some((z) => s > z.from && s < z.to),
+      centreOffset: ROAD_CENTRE_M, halfWidth: MEDIAN_HALF_M, topY: 0.32, gap: NO_MEDIAN,
+      isClear: (s) => !(s > NO_MEDIAN.from - 1 && s < NO_MEDIAN.to + 1) && clearOfPier(s) && Math.abs(s - STALL.s) > 5 && !platforms.some((z) => s > z.from && s < z.to),
     },
     fixed: [...blueTrees(spline), ...(front?.plan.trees ?? [])],
     isNoted,
@@ -687,6 +691,7 @@ export function buildScenery(
   });
   /** Way over the river for each direction, by lane. */
   const northLane = (dir: 1 | -1): PathLike[] => [0, 1].map((k) => north!.road.lane(dir, ROAD_CENTRE_M - dir * (INNER_LANE_M + LANE_M * k)));
+  const southLanes = { south: south.lane(1), north: south.lane(-1) };
   const northLanes = north ? { south: northLane(1), north: northLane(-1) } : null;
 
   // Trains on the other track, calling at every station
@@ -943,8 +948,10 @@ export function buildScenery(
     const lampCount = 20;
     const poleInst = new THREE.InstancedMesh(poleGeo, lampPoleMat, lampCount);
     const bulbInst = new THREE.InstancedMesh(bulbGeo, lampBulbMat, lampCount);
+    let lamps = 0;
     for (let i = 0; i < lampCount; i++) {
       const s = sStart + (i + 0.5) * (CHUNK_SIZE_M / lampCount);
+      if (!hasRoad(s)) continue;
       const pose = spline.sampleAt(Math.min(sEnd, s));
       const side = i % 2 === 0 ? 1 : -1;
       const out = side * (roadHalfAt(Math.min(sEnd, s)) + 0.4) + ROAD_CENTRE_M;
@@ -954,12 +961,13 @@ export function buildScenery(
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      poleInst.setMatrixAt(i, dummy.matrix);
+      poleInst.setMatrixAt(lamps, dummy.matrix);
 
       dummy.position.set(lx - pose.rx * side * 0.7, 7.25, lz - pose.rz * side * 0.7);
       dummy.updateMatrix();
-      bulbInst.setMatrixAt(i, dummy.matrix);
+      bulbInst.setMatrixAt(lamps++, dummy.matrix);
     }
+    poleInst.count = bulbInst.count = lamps;
     poleInst.instanceMatrix.needsUpdate = true;
     bulbInst.instanceMatrix.needsUpdate = true;
     cg.add(poleInst, bulbInst);
@@ -967,7 +975,7 @@ export function buildScenery(
 
   let building: { index: number; work: Generator<void, void> } | null = null;
 
-  /** Draws the traffic, which past Aluva follows the highway over the river. */
+  /** Draws the traffic, which past Aluva follows the highway over the river, and goes round Ernakulam Junction. */
   function updateTraffic(trainS: number, dt: number): void {
     flow.update(trainS, dt);
     flow.cars.forEach((car, i) => {
@@ -986,9 +994,16 @@ export function buildScenery(
         const k = out / LANE_M;
         body.position.set(inner.x + (outer.x - inner.x) * k, inner.y, inner.z + (outer.z - inner.z) * k);
         body.rotation.set(-Math.atan2(climb * dir, 4), Math.atan2(inner.rz, -inner.rx) + turn, 0, 'YXZ');
+      } else if (s > DETOUR.from && s < DETOUR.to) {
+        const path = dir === 1 ? southLanes.south : southLanes.north;
+        const p = path.sampleAt(s);
+        const slope = path.sampleAt(s + 2).y - path.sampleAt(s - 2).y;
+        const right = -dir * car.drift;
+        body.position.set(p.x + p.rx * right, p.y, p.z + p.rz * right);
+        body.rotation.set(-Math.atan2(slope * dir, 4), Math.atan2(p.rz, -p.rx) + turn, 0, 'YXZ');
       } else {
         const pose = land.sampleAt(s);
-        const right = ROAD_CENTRE_M - dir * (INNER_LANE_M + out + spreadAt(s));
+        const right = ROAD_CENTRE_M - dir * (INNER_LANE_M + out);
         body.position.set(pose.x + pose.rx * right, 0.14, pose.z + pose.rz * right);
         body.rotation.set(0, pose.yaw + turn, 0, 'YXZ');
       }

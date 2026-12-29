@@ -1,0 +1,48 @@
+/* The satellite map. The lines run north to south, so the map is a little taller than wide, with the key
+   beside it. Sizes are taken from the overlay, not the window: a phone held upright is drawn turned. */
+#satellite-map {
+  container-type: size;
+}
+
+#satellite-map-card {
+  --key: 236px;
+  --h: min(94cqh, 1100px, calc((100cqw - var(--key)) / 0.92));
+  display: flex;
+  height: var(--h);
+}
+
+#satellite-map-key {
+  width: var(--key);
+}
+
+#satellite-map-view {
+  width: calc(var(--h) * 0.92);
+}
+
+/* Little height: a phone held sideways */
+@container (max-height: 420px) {
+  #satellite-map-card {
+    --key: 212px;
+    --h: min(100cqh, calc((100cqw - var(--key)) / 0.92));
+  }
+}
+
+/* Much taller than wide: the key goes under the map */
+@container (max-aspect-ratio: 4 / 5) {
+  #satellite-map-card {
+    --w: min(100cqw, 640px, calc((100cqh - 230px) * 0.92));
+    flex-direction: column-reverse;
+    width: var(--w);
+    height: auto;
+    max-height: 100cqh;
+  }
+
+  #satellite-map-key {
+    width: 100%;
+  }
+
+  #satellite-map-view {
+    width: 100%;
+    height: min(calc(var(--w) / 0.8), calc(100cqh - 230px));
+  }
+}

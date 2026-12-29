@@ -1,18 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { pointIn } from '../phone';
+import './satelliteMap.css';
+import { PHONE, pointIn } from '../phone';
+import {
+  boundsOf, fitView, keepWithin, placeLabels, type LabelRequest, type MapBounds, type MapPoint, type MapView,
+} from './satelliteMapView';
 
-interface MapPoint {
-  x: number;
-  z: number;
-}
-
-const TILE_MIN_ZOOM = 9;
+const TILE_MIN_ZOOM = 10;
 const TILE_MAX_ZOOM = 14;
 const TILE_SIZE = 256;
+/** The whole area at this zoom is a handful of tiles. They are kept, to stand in while sharper ones load. */
+const BASE_ZOOM = 11;
+/** Sharper tiles kept in memory, about 0.25 MB each. More than any one view needs. */
+const MAX_TILES = 200;
 const WEB_MERCATOR_CIRCUMFERENCE = 2 * Math.PI * 6378137;
 const MAP_EARTH_RADIUS = 6371000;
 const MAP_ORIGIN_LAT = 10.1102298;
 const MAP_ORIGIN_LON = 76.3493897;
+/** Room round the lines when they are all in view, px. */
+const FIT_PADDING = 36;
+/** The satellite picture fades out over this much at its edges, px. */
+const EDGE_FADE = 28;
+const BACKGROUND = '22, 49, 39';
+const TRAIN_SCALE = 0.075;
+/** From this scale every station with room for it is named. */
+const ALL_NAMES_SCALE = 0.04;
 const MAP_ORIGIN_COS_LAT = Math.cos((MAP_ORIGIN_LAT * Math.PI) / 180);
 
 interface MapStation extends MapPoint {
@@ -29,13 +40,6 @@ export interface SatelliteMapRoute {
   stations: readonly MapStation[];
 }
 
-export interface SatelliteMapBounds {
-  xMin: number;
-  xMax: number;
-  zMin: number;
-  zMax: number;
-}
-
 export interface SatelliteTrainPose extends MapPoint {
   tx: number;
   tz: number;
@@ -46,13 +50,24 @@ export class SatelliteMapModal {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly statusEl: HTMLElement;
+  private readonly fitBtn: HTMLButtonElement;
+  private readonly trainBtn: HTMLButtonElement;
+  private readonly zoomInBtn: HTMLButtonElement;
+  private readonly zoomOutBtn: HTMLButtonElement;
   private readonly tileImages = new Map<string, HTMLImageElement>();
   private readonly failedTiles = new Set<string>();
   private isOpen = false;
   private train: SatelliteTrainPose = { x: 0, z: 0, tx: 0, tz: 1 };
-  private centerX = 0;
-  private centerZ = 0;
-  private pxPerM = 0.02;
+  // The view (MapView)
+  centerX = 0;
+  centerZ = 0;
+  pxPerM = 0.02;
+  /** What the view was last asked to show; null once the player has moved it. */
+  private shows: 'all' | 'train' | null = 'all';
+  private renderQueued = false;
+  private readonly routesBounds: MapBounds;
+  /** Ends of lines, and stations where another line starts. */
+  private readonly majorStations = new Set<MapStation>();
   private dragging = false;
   private readonly pointers = new Map<number, [number, number]>();
   private dragStartX = 0;
@@ -66,10 +81,24 @@ export class SatelliteMapModal {
   constructor(
     container: HTMLElement,
     private readonly tilesBaseUrl: string,
-    private readonly imageBounds: SatelliteMapBounds,
+    private readonly imageBounds: MapBounds,
     private readonly routes: readonly SatelliteMapRoute[]
   ) {
+    this.routesBounds = boundsOf(routes.flatMap((route) => [...route.path, ...route.stations]));
+    for (const route of routes) {
+      const { stations } = route;
+      this.majorStations.add(stations[0]).add(stations[stations.length - 1]);
+      for (const other of routes) {
+        const start = other.path[0];
+        const change = stations.find((st) => Math.hypot(st.x - start.x, st.z - start.z) < 300);
+        if (other !== route && change) this.majorStations.add(change);
+      }
+      // A line that starts at another line's station has its own first stop further on
+      if (route !== routes[0]) this.majorStations.delete(stations[0]);
+    }
+
     this.root = document.createElement('div');
+    this.root.id = 'satellite-map';
     this.root.className =
       'pointer-events-auto fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-sm';
     this.root.innerHTML = this.template();
@@ -78,57 +107,67 @@ export class SatelliteMapModal {
     this.canvas = this.root.querySelector('#satellite-map-canvas')!;
     this.ctx = this.canvas.getContext('2d')!;
     this.statusEl = this.root.querySelector('#satellite-map-status')!;
+    this.fitBtn = this.root.querySelector('#satellite-map-fit')!;
+    this.trainBtn = this.root.querySelector('#satellite-map-center')!;
+    this.zoomInBtn = this.root.querySelector('#satellite-map-zoom-in')!;
+    this.zoomOutBtn = this.root.querySelector('#satellite-map-zoom-out')!;
     this.bind();
   }
 
   private template(): string {
+    const button = 'cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 aria-pressed:border-slate-900 aria-pressed:bg-slate-900 aria-pressed:text-white';
+    const zoomButton = 'cursor-pointer h-9 w-9 rounded-xl border border-slate-200 bg-white/95 text-lg font-bold text-slate-800 shadow-lg hover:bg-slate-100 disabled:cursor-default disabled:opacity-50';
     return /* html */ `
-      <section class="relative overflow-hidden rounded-2xl border border-white/80 bg-slate-900 shadow-2xl" style="width:min(92vw,170.2vh,1440px);aspect-ratio:1.85;">
-        <canvas id="satellite-map-canvas" class="absolute inset-0 block h-full w-full touch-none cursor-grab active:cursor-grabbing"></canvas>
-      <header class="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-start justify-between gap-2">
-        <div class="pointer-events-auto flex min-w-0 max-w-[60vw] items-center gap-3 rounded-xl border border-slate-200/80 bg-white/80 px-3 py-2 shadow-xl backdrop-blur-md">
-          <span class="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0"></span>
-          <div class="min-w-0">
-            <div class="text-sm font-extrabold text-slate-900 tracking-tight truncate">Kochi Metro · Satellite Map</div>
-            <div class="hidden text-[11px] text-slate-500 truncate sm:block">G or Esc to close · Drag to pan · Scroll to zoom</div>
+      <section id="satellite-map-card" role="dialog" aria-label="Satellite map" class="overflow-hidden rounded-2xl border border-white/80 bg-slate-100 shadow-2xl">
+        <aside id="satellite-map-key" class="flex shrink-0 flex-col gap-3 overflow-y-auto p-3.5 text-[11px] font-semibold text-slate-800">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="text-sm font-extrabold leading-tight tracking-tight text-slate-900">Kochi Metro</div>
+              <div class="text-slate-500">Satellite map</div>
+            </div>
+            <button id="satellite-map-close" class="${button}">Close</button>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="satellite-map-fit" class="${button}">Fit all</button>
+            <button id="satellite-map-center" class="${button}">Train</button>
+          </div>
+          <div class="space-y-2 border-t border-slate-300 pt-3">
+            ${this.routes.map((route) => `
+              <div class="flex items-center gap-2">
+                <svg class="shrink-0" width="24" height="8" aria-hidden="true">
+                  <path d="M2 4H22" stroke="#0f172a" stroke-width="7" stroke-linecap="round"/>
+                  <path d="M2 4H22" stroke="${route.color}" stroke-width="4" ${route.dash ? 'stroke-dasharray="6 4"' : 'stroke-linecap="round"'}/>
+                </svg>
+                <span><b>${route.phase}</b><span class="text-slate-500"> · ${route.status}</span></span>
+              </div>
+            `).join('')}
+            <div class="flex items-center gap-2">
+              <svg class="shrink-0" width="24" height="16" viewBox="-12 -8 24 16" aria-hidden="true">
+                <path d="M8 0L-6 -6L-3 0L-6 6Z" fill="#facc15" stroke="#1e293b" stroke-width="1.5" stroke-linejoin="round"/>
+              </svg>
+              <span>Your train</span>
+            </div>
+          </div>
+          <div class="mt-auto space-y-1.5 text-[10px] font-medium leading-snug text-slate-500">
+            <p>${PHONE ? 'Drag to pan, pinch to zoom.' : 'Drag to pan, scroll to zoom. G or Esc closes the map.'}</p>
+            <p>Contains modified Copernicus Sentinel data 2026. Phase alignments are game representations.</p>
+          </div>
+        </aside>
+        <div id="satellite-map-view" class="relative min-h-0 shrink-0">
+          <canvas id="satellite-map-canvas" class="absolute inset-0 block h-full w-full touch-none cursor-grab active:cursor-grabbing"></canvas>
+          <div id="satellite-map-status" role="status" class="hidden absolute left-3 bottom-3 z-10 max-w-[70%] rounded-xl border border-amber-300 bg-white/95 px-3 py-2 text-xs text-amber-900 shadow-lg"></div>
+          <div class="absolute left-3 top-3 z-10 flex flex-col gap-1.5">
+            <button id="satellite-map-zoom-in" aria-label="Zoom in" class="${zoomButton}">+</button>
+            <button id="satellite-map-zoom-out" aria-label="Zoom out" class="${zoomButton}">−</button>
           </div>
         </div>
-        <div class="pointer-events-auto flex shrink-0 items-center gap-1 rounded-xl border border-slate-200/80 bg-white/80 p-1.5 shadow-xl backdrop-blur-md">
-          <button id="satellite-map-center" class="cursor-pointer rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-slate-700">Train</button>
-          <button id="satellite-map-fit" class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100">Fit all</button>
-          <button id="satellite-map-close" class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100">Close</button>
-        </div>
-      </header>
-      <div class="absolute left-3 top-[4.25rem] z-10 space-y-2 rounded-2xl border border-slate-200/80 bg-white/80 p-3 text-[11px] font-semibold text-slate-800 shadow-xl backdrop-blur-md">
-        ${this.routes.map((route) => `
-          <div class="flex items-center gap-2">
-            <span class="inline-block w-5 border-t-[3px]" style="border-color:${route.color};box-shadow:0 0 0 1px rgba(15,23,42,.3);${route.dash ? 'border-top-style:dashed' : ''}"></span>
-            <span><b>${route.phase}</b><span class="text-slate-500"> · ${route.status}</span></span>
-          </div>
-        `).join('')}
-        <div class="flex items-center gap-2 border-t border-slate-200 pt-2">
-          <span class="inline-block w-3 h-3 rounded-full bg-amber-400 border-2 border-white shadow-[0_0_0_1px_#334155]"></span>
-          <span>Current train location</span>
-        </div>
-      </div>
-      <div id="satellite-map-status" class="hidden absolute right-3 top-16 z-10 rounded-xl border border-amber-300 bg-white/95 px-3 py-2 text-xs text-amber-900 shadow-lg"></div>
-      <div class="absolute bottom-3 right-3 z-10 flex flex-col gap-1.5">
-        <button id="satellite-map-zoom-in" class="cursor-pointer h-9 w-9 rounded-xl border border-slate-200 bg-white/95 text-lg font-bold text-slate-800 shadow-lg hover:bg-slate-100">+</button>
-        <button id="satellite-map-zoom-out" class="cursor-pointer h-9 w-9 rounded-xl border border-slate-200 bg-white/95 text-lg font-bold text-slate-800 shadow-lg hover:bg-slate-100">−</button>
-      </div>
-      <footer class="absolute bottom-3 left-3 z-10 max-w-[80vw] rounded-lg border border-slate-200/70 bg-white/75 px-2.5 py-1.5 text-center text-[10px] text-slate-600 shadow-md backdrop-blur-md">
-        Contains modified Copernicus Sentinel data 2026 · Phase alignments are game representations
-      </footer>
       </section>
     `;
   }
 
   private bind(): void {
     this.root.querySelector('#satellite-map-close')?.addEventListener('click', () => this.close());
-    this.root.querySelector('#satellite-map-fit')?.addEventListener('click', () => {
-      this.fitBounds();
-      this.render();
-    });
+    this.root.querySelector('#satellite-map-fit')?.addEventListener('click', () => this.showAll());
     this.root.querySelector('#satellite-map-center')?.addEventListener('click', () => this.centerOnTrain());
     this.root.querySelector('#satellite-map-zoom-in')?.addEventListener('click', () => this.zoom(1.4));
     this.root.querySelector('#satellite-map-zoom-out')?.addEventListener('click', () => this.zoom(1 / 1.4));
@@ -169,30 +208,38 @@ export class SatelliteMapModal {
       if (this.pointers.size >= 2) {
         const [first, second] = [...this.pointers.values()];
         const distance = Math.hypot(second[0] - first[0], second[1] - first[1]);
-        this.pxPerM = this.clampScale(this.pinchStartScale * (distance / Math.max(1, this.pinchStartDistance)));
+        this.pxPerM = this.pinchStartScale * (distance / Math.max(1, this.pinchStartDistance));
+        this.constrain();
         const midpointX = (first[0] + second[0]) / 2;
         const midpointY = (first[1] + second[1]) / 2;
-        this.centerX = this.pinchAnchor[0] - (midpointX - (this.canvas.clientWidth || 1000) / 2) / this.pxPerM;
-        this.centerZ = this.pinchAnchor[1] - (midpointY - (this.canvas.clientHeight || 600) / 2) / this.pxPerM;
+        this.centerX = this.pinchAnchor[0] - (midpointX - this.size()[0] / 2) / this.pxPerM;
+        this.centerZ = this.pinchAnchor[1] - (midpointY - this.size()[1] / 2) / this.pxPerM;
       } else if (this.dragging) {
         this.centerX = this.dragCenterX - (point.x - this.dragStartX) / this.pxPerM;
         this.centerZ = this.dragCenterZ - (point.y - this.dragStartY) / this.pxPerM;
       } else {
         return;
       }
-      this.constrainCenter();
-      this.render();
+      this.shows = null;
+      this.constrain();
+      this.queueRender();
     });
     this.canvas.addEventListener(
       'wheel',
       (event) => {
         event.preventDefault();
         const point = pointIn(this.canvas, event);
-        this.zoom(event.deltaY < 0 ? 1.2 : 1 / 1.2, [point.x, point.y]);
+        // A mouse wheel sends a few large steps, a trackpad many small ones
+        const px = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 33 : 1);
+        this.zoom(Math.exp(-Math.max(-120, Math.min(120, px)) * 0.002), [point.x, point.y]);
       },
       { passive: false }
     );
-    window.addEventListener('resize', () => this.render());
+    new ResizeObserver(() => {
+      if (!this.isOpen) return;
+      if (this.shows === 'all') this.showAll();
+      else this.render();
+    }).observe(this.canvas);
   }
 
   private startDrag(x: number, y: number): void {
@@ -203,50 +250,26 @@ export class SatelliteMapModal {
     this.dragCenterZ = this.centerZ;
   }
 
-  private fitBounds(): void {
-    const points = this.routes.flatMap((route) => [...route.path, ...route.stations]);
-    const bounds = points.reduce(
-      (acc, point) => ({
-        xMin: Math.min(acc.xMin, point.x),
-        xMax: Math.max(acc.xMax, point.x),
-        zMin: Math.min(acc.zMin, point.z),
-        zMax: Math.max(acc.zMax, point.z),
-      }),
-      { xMin: Infinity, xMax: -Infinity, zMin: Infinity, zMax: -Infinity }
-    );
-    const width = this.canvas.clientWidth || 1000;
-    const height = this.canvas.clientHeight || 600;
-    const padding = 48;
-    this.centerX = (bounds.xMin + bounds.xMax) / 2;
-    this.centerZ = (bounds.zMin + bounds.zMax) / 2;
-    this.pxPerM = Math.max(
-      this.minimumScale(),
-      Math.min(
-        this.maximumScale(),
-        Math.min(
-          (width - padding * 2) / Math.max(1000, bounds.xMax - bounds.xMin),
-          (height - padding * 2) / Math.max(1000, bounds.zMax - bounds.zMin)
-        )
-      )
-    );
-    this.constrainCenter();
+  private size(): [number, number] {
+    return [this.canvas.clientWidth || 600, this.canvas.clientHeight || 650];
+  }
+
+  private fit(): MapView {
+    return fitView(this.routesBounds, ...this.size(), FIT_PADDING);
+  }
+
+  private showAll(): void {
+    Object.assign(this, this.fit());
+    this.shows = 'all';
+    this.render();
   }
 
   private centerOnTrain(): void {
     this.centerX = this.train.x;
     this.centerZ = this.train.z;
-    this.pxPerM = Math.max(this.minimumScale(), Math.min(0.075, this.maximumScale()));
-    this.constrainCenter();
+    this.pxPerM = TRAIN_SCALE;
+    this.shows = 'train';
     this.render();
-  }
-
-  private minimumScale(): number {
-    const width = this.canvas.clientWidth || 1000;
-    const height = this.canvas.clientHeight || 600;
-    return Math.max(
-      width / (this.imageBounds.xMax - this.imageBounds.xMin),
-      height / (this.imageBounds.zMax - this.imageBounds.zMin)
-    );
   }
 
   private maximumScale(): number {
@@ -255,39 +278,32 @@ export class SatelliteMapModal {
     return Math.min(0.1, tileResolution);
   }
 
-  private clampScale(scale: number): number {
-    return Math.max(this.minimumScale(), Math.min(this.maximumScale(), scale));
-  }
-
-  private constrainCenter(): void {
-    const width = this.canvas.clientWidth || 1000;
-    const height = this.canvas.clientHeight || 600;
-    const halfWidth = width / (2 * this.pxPerM);
-    const halfHeight = height / (2 * this.pxPerM);
-    const minX = this.imageBounds.xMin + halfWidth;
-    const maxX = this.imageBounds.xMax - halfWidth;
-    const minZ = this.imageBounds.zMin + halfHeight;
-    const maxZ = this.imageBounds.zMax - halfHeight;
-    this.centerX = minX > maxX ? (this.imageBounds.xMin + this.imageBounds.xMax) / 2 : Math.max(minX, Math.min(maxX, this.centerX));
-    this.centerZ = minZ > maxZ ? (this.imageBounds.zMin + this.imageBounds.zMax) / 2 : Math.max(minZ, Math.min(maxZ, this.centerZ));
+  private constrain(): void {
+    Object.assign(this, keepWithin(this, this.fit(), ...this.size(), this.maximumScale()));
   }
 
   private zoom(factor: number, anchor?: [number, number]): void {
     const worldAnchor = anchor ? this.screenToWorld(anchor[0], anchor[1]) : null;
-    this.pxPerM = this.clampScale(this.pxPerM * factor);
+    this.pxPerM *= factor;
+    this.constrain();
     if (anchor && worldAnchor) {
       const nextAnchor = this.screenToWorld(anchor[0], anchor[1]);
       this.centerX += worldAnchor[0] - nextAnchor[0];
       this.centerZ += worldAnchor[1] - nextAnchor[1];
+      this.constrain();
     }
-    this.constrainCenter();
-    this.render();
+    this.shows = null;
+    this.queueRender();
+  }
+
+  private dpr(): number {
+    return Math.min(window.devicePixelRatio || 1, 2);
   }
 
   private tileZoom(): number {
     const zoom = Math.round(
       Math.log2(
-        (this.pxPerM * WEB_MERCATOR_CIRCUMFERENCE * MAP_ORIGIN_COS_LAT) / TILE_SIZE
+        (this.pxPerM * this.dpr() * WEB_MERCATOR_CIRCUMFERENCE * MAP_ORIGIN_COS_LAT) / TILE_SIZE
       )
     );
     return Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, zoom));
@@ -312,7 +328,7 @@ export class SatelliteMapModal {
     );
   }
 
-  private tileMapBounds(zoom: number, tileX: number, tileY: number): SatelliteMapBounds {
+  private tileMapBounds(zoom: number, tileX: number, tileY: number): MapBounds {
     const tilesAtZoom = 2 ** zoom;
     const westLon = (tileX / tilesAtZoom) * 360 - 180;
     const eastLon = ((tileX + 1) / tilesAtZoom) * 360 - 180;
@@ -330,78 +346,147 @@ export class SatelliteMapModal {
     };
   }
 
-  private drawTiles(): { drawn: number; pending: number; failed: number } {
+  private tile(zoom: number, tileX: number, tileY: number): HTMLImageElement {
+    const key = `${zoom}/${tileX}/${tileY}`;
+    let tile = this.tileImages.get(key);
+    if (tile) {
+      // Last in the map is last used
+      this.tileImages.delete(key);
+      this.tileImages.set(key, tile);
+    } else {
+      tile = new Image();
+      tile.decoding = 'async';
+      this.tileImages.set(key, tile);
+      tile.onload = () => this.queueRender();
+      tile.onerror = () => {
+        this.failedTiles.add(key);
+        this.queueRender();
+      };
+      tile.src = `${this.tilesBaseUrl}${key}.jpg`;
+    }
+    return tile;
+  }
+
+  /** The tiles covering a part of the ground, as far as there is a picture of it. */
+  private tileRange(zoom: number, xMin: number, xMax: number, zMin: number, zMax: number): [number, number, number, number] {
+    // A metre in from the edge, which is itself the edge of a tile
+    const west = Math.max(this.imageBounds.xMin + 1, xMin);
+    const east = Math.min(this.imageBounds.xMax - 1, xMax);
+    const north = Math.max(this.imageBounds.zMin + 1, zMin);
+    const south = Math.min(this.imageBounds.zMax - 1, zMax);
+    return [
+      this.tileXForLon(this.localXToLon(west), zoom),
+      this.tileXForLon(this.localXToLon(east), zoom),
+      this.tileYForLat(this.localZToLat(north), zoom),
+      this.tileYForLat(this.localZToLat(south), zoom),
+    ];
+  }
+
+  private loadBase(): void {
+    const { xMin, xMax, zMin, zMax } = this.imageBounds;
+    const [x0, x1, y0, y1] = this.tileRange(BASE_ZOOM, xMin, xMax, zMin, zMax);
+    for (let y = y0; y <= y1; y += 1) for (let x = x0; x <= x1; x += 1) this.tile(BASE_ZOOM, x, y);
+  }
+
+  /** Forgets the tiles used longest ago. */
+  private dropOldTiles(): void {
+    let extra = this.tileImages.size - MAX_TILES;
+    for (const key of this.tileImages.keys()) {
+      if (extra <= 0) break;
+      if (key.startsWith(`${BASE_ZOOM}/`)) continue;
+      this.tileImages.delete(key);
+      extra -= 1;
+    }
+  }
+
+  private drawTiles(): { pending: number; failed: number } {
     const zoom = this.tileZoom();
-    const tilesAtZoom = 2 ** zoom;
-    const viewHalfWidth = (this.canvas.clientWidth || 1000) / (2 * this.pxPerM);
-    const viewHalfHeight = (this.canvas.clientHeight || 600) / (2 * this.pxPerM);
-    const west = this.localXToLon(Math.max(this.imageBounds.xMin, this.centerX - viewHalfWidth));
-    const east = this.localXToLon(Math.min(this.imageBounds.xMax, this.centerX + viewHalfWidth));
-    const north = this.localZToLat(Math.max(this.imageBounds.zMin, this.centerZ - viewHalfHeight));
-    const south = this.localZToLat(Math.min(this.imageBounds.zMax, this.centerZ + viewHalfHeight));
-    const minTileX = Math.max(0, this.tileXForLon(west, zoom));
-    const maxTileX = Math.min(tilesAtZoom - 1, this.tileXForLon(east, zoom));
-    const minTileY = Math.max(0, this.tileYForLat(north, zoom));
-    const maxTileY = Math.min(tilesAtZoom - 1, this.tileYForLat(south, zoom));
-    let drawn = 0;
+    const [width, height] = this.size();
+    const [viewWest, viewNorth] = this.screenToWorld(0, 0);
+    const [viewEast, viewSouth] = this.screenToWorld(width, height);
+    const [minTileX, maxTileX, minTileY, maxTileY] = this.tileRange(zoom, viewWest, viewEast, viewNorth, viewSouth);
+    // Tiles end on whole screen pixels, or a dark hairline shows where two of them meet
+    const dpr = this.dpr();
+    const snap = (px: number): number => Math.round(px * dpr) / dpr;
     let pending = 0;
     let failed = 0;
 
     for (let tileY = minTileY; tileY <= maxTileY; tileY += 1) {
       for (let tileX = minTileX; tileX <= maxTileX; tileX += 1) {
-        const key = `${zoom}/${tileX}/${tileY}`;
-        if (this.failedTiles.has(key)) {
-          failed += 1;
-          continue;
-        }
-        let tile = this.tileImages.get(key);
-        if (!tile) {
-          tile = new Image();
-          this.tileImages.set(key, tile);
-          tile.onload = () => {
-            this.render();
-          };
-          tile.onerror = () => {
-            this.failedTiles.add(key);
-            this.render();
-          };
-          tile.src = `${this.tilesBaseUrl}${key}.jpg`;
-        }
-
-        if (!tile.complete || tile.naturalWidth === 0) {
-          pending += 1;
-          continue;
+        const tile = this.tile(zoom, tileX, tileY);
+        const ready = tile.complete && tile.naturalWidth > 0;
+        if (!ready) {
+          if (this.failedTiles.has(`${zoom}/${tileX}/${tileY}`)) failed += 1;
+          else pending += 1;
         }
         const bounds = this.tileMapBounds(zoom, tileX, tileY);
-        const [left, top] = this.worldToScreen(bounds.xMin, bounds.zMin);
-        const [right, bottom] = this.worldToScreen(bounds.xMax, bounds.zMax);
-        this.ctx.drawImage(tile, left, top, right - left, bottom - top);
-        drawn += 1;
+        const [left, top] = this.worldToScreen(bounds.xMin, bounds.zMin).map(snap);
+        const [right, bottom] = this.worldToScreen(bounds.xMax, bounds.zMax).map(snap);
+        if (ready) {
+          this.ctx.drawImage(tile, left, top, right - left, bottom - top);
+          continue;
+        }
+        // Until it is here, the same ground from the sharpest coarser tile that is
+        for (let up = 1; zoom - up >= TILE_MIN_ZOOM; up += 1) {
+          const span = 2 ** up;
+          const coarse = this.tileImages.get(`${zoom - up}/${Math.floor(tileX / span)}/${Math.floor(tileY / span)}`);
+          if (!coarse?.complete || coarse.naturalWidth === 0) continue;
+          const part = TILE_SIZE / span;
+          this.ctx.drawImage(
+            coarse, (tileX % span) * part, (tileY % span) * part, part, part, left, top, right - left, bottom - top
+          );
+          break;
+        }
       }
     }
 
-    return { drawn, pending, failed };
+    this.dropOldTiles();
+    return { pending, failed };
+  }
+
+  /** Where an odd window shape reaches past the picture, it fades out instead of stopping at a hard edge. */
+  private fadeEdges(left: number, top: number, right: number, bottom: number): void {
+    const ctx = this.ctx;
+    const [width, height] = this.size();
+    const edge = (x0: number, y0: number, x1: number, y1: number, x: number, y: number, w: number, h: number): void => {
+      const fade = ctx.createLinearGradient(x0, y0, x1, y1);
+      fade.addColorStop(0, `rgb(${BACKGROUND})`);
+      fade.addColorStop(1, `rgba(${BACKGROUND}, 0)`);
+      ctx.fillStyle = fade;
+      ctx.fillRect(x, y, w, h);
+    };
+    if (top > 0) edge(0, top, 0, top + EDGE_FADE, 0, top - 1, width, EDGE_FADE + 1);
+    if (bottom < height) edge(0, bottom, 0, bottom - EDGE_FADE, 0, bottom - EDGE_FADE, width, EDGE_FADE + 1);
+    if (left > 0) edge(left, 0, left + EDGE_FADE, 0, left - 1, 0, EDGE_FADE + 1, height);
+    if (right < width) edge(right, 0, right - EDGE_FADE, 0, right - EDGE_FADE, 0, EDGE_FADE + 1, height);
   }
 
   private worldToScreen(x: number, z: number): [number, number] {
-    const width = this.canvas.clientWidth || 1000;
-    const height = this.canvas.clientHeight || 600;
+    const [width, height] = this.size();
     return [width / 2 + (x - this.centerX) * this.pxPerM, height / 2 + (z - this.centerZ) * this.pxPerM];
   }
 
   private screenToWorld(x: number, y: number): [number, number] {
-    const width = this.canvas.clientWidth || 1000;
-    const height = this.canvas.clientHeight || 600;
+    const [width, height] = this.size();
     return [this.centerX + (x - width / 2) / this.pxPerM, this.centerZ + (y - height / 2) / this.pxPerM];
+  }
+
+  private queueRender(): void {
+    if (this.renderQueued) return;
+    this.renderQueued = true;
+    requestAnimationFrame(() => {
+      this.renderQueued = false;
+      this.render();
+    });
   }
 
   private render(): void {
     if (!this.isOpen) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const width = this.canvas.clientWidth || 1000;
-    const height = this.canvas.clientHeight || 600;
-    this.pxPerM = this.clampScale(this.pxPerM);
-    this.constrainCenter();
+    const dpr = this.dpr();
+    const [width, height] = this.size();
+    this.constrain();
+    const zoomedOut = this.pxPerM <= this.fit().pxPerM * 1.001;
+    if (zoomedOut) this.shows = 'all';
     if (this.canvas.width !== Math.round(width * dpr) || this.canvas.height !== Math.round(height * dpr)) {
       this.canvas.width = Math.round(width * dpr);
       this.canvas.height = Math.round(height * dpr);
@@ -409,7 +494,7 @@ export class SatelliteMapModal {
 
     const ctx = this.ctx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#163127';
+    ctx.fillStyle = `rgb(${BACKGROUND})`;
     ctx.fillRect(0, 0, width, height);
 
     ctx.save();
@@ -420,31 +505,34 @@ export class SatelliteMapModal {
     ctx.clip();
     const tileState = this.drawTiles();
     ctx.restore();
+    this.fadeEdges(left, top, right, bottom);
 
-    if (tileState.failed > 0) {
-      this.statusEl.textContent = 'Some offline satellite map tiles could not be loaded.';
-      this.statusEl.classList.remove('hidden');
-    } else if (tileState.drawn === 0 && tileState.pending > 0) {
-      this.statusEl.textContent = 'Loading offline satellite map tiles…';
-      this.statusEl.classList.remove('hidden');
-    } else {
-      this.statusEl.classList.add('hidden');
-    }
+    this.statusEl.classList.toggle('hidden', tileState.failed === 0 && tileState.pending === 0);
+    this.statusEl.textContent = tileState.failed > 0
+      ? 'Some of the satellite picture could not be loaded.'
+      : 'Loading the satellite picture…';
 
-    const labelBounds: Array<[number, number, number, number]> = [];
-    for (const route of this.routes) this.drawRoute(route, labelBounds);
+    this.fitBtn.setAttribute('aria-pressed', String(this.shows === 'all'));
+    this.trainBtn.setAttribute('aria-pressed', String(this.shows === 'train'));
+    this.zoomInBtn.disabled = this.pxPerM >= this.maximumScale() * 0.999;
+    this.zoomOutBtn.disabled = zoomedOut;
+
+    // All lines, then all stations, then all names, so that no line runs over a name. Phase 1 on top.
+    const upwards = [...this.routes].reverse();
+    for (const route of upwards) this.drawLine(route);
+    for (const route of upwards) this.drawStations(route);
     this.drawTrain();
+    this.drawNames();
   }
 
-  private drawRoute(route: SatelliteMapRoute, labelBounds: Array<[number, number, number, number]>): void {
+  private drawLine(route: SatelliteMapRoute): void {
     if (route.path.length < 2) return;
     const ctx = this.ctx;
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.setLineDash(route.dash ?? []);
     ctx.strokeStyle = 'rgba(15, 23, 42, 0.95)';
-    ctx.lineWidth = 8;
+    ctx.lineWidth = 7;
     ctx.beginPath();
     route.path.forEach((point, index) => {
       const [x, y] = this.worldToScreen(point.x, point.z);
@@ -452,70 +540,86 @@ export class SatelliteMapModal {
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
+    if (route.dash) {
+      ctx.lineCap = 'butt';
+      ctx.setLineDash(route.dash);
+    }
     ctx.strokeStyle = route.color;
     ctx.lineWidth = 4;
     ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.restore();
+  }
 
-    const every = this.pxPerM >= 0.1 ? 1 : route.phase === 'Phase 1' ? 5 : 4;
-    route.stations.forEach((station, index) => {
+  private drawStations(route: SatelliteMapRoute): void {
+    const ctx = this.ctx;
+    for (const station of route.stations) {
+      const major = this.majorStations.has(station);
       const [x, y] = this.worldToScreen(station.x, station.z);
-      ctx.fillStyle = '#0b1216';
-      ctx.strokeStyle = route.color;
+      ctx.fillStyle = major ? '#fff' : '#0b1216';
+      ctx.strokeStyle = major ? '#0b1216' : route.color;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+      ctx.arc(x, y, major ? 5 : 3.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      if (index % every === 0 || index === route.stations.length - 1) {
-        const label = station.name;
-        const align = index % 2 === 0 ? 'left' : 'right';
-        const offset = align === 'left' ? 7 : -7;
-        ctx.textAlign = align;
-        ctx.textBaseline = 'middle';
-        ctx.font = this.pxPerM >= 0.075 ? '600 11px system-ui, sans-serif' : '600 9px system-ui, sans-serif';
-        const labelX = x + offset;
-        const labelY = y - 7;
-        const labelWidth = ctx.measureText(label).width;
-        const left = align === 'left' ? labelX : labelX - labelWidth;
-        const right = left + labelWidth;
-        const top = labelY - 7;
-        const bottom = labelY + 7;
-        if (labelBounds.some(([x0, y0, x1, y1]) => left < x1 + 4 && right + 4 > x0 && top < y1 + 2 && bottom + 2 > y0)) {
-          return;
-        }
-        labelBounds.push([left, top, right, bottom]);
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.95)';
-        ctx.strokeText(label, labelX, labelY);
-        ctx.fillStyle = '#fff';
-        ctx.fillText(label, labelX, labelY);
+    }
+  }
+
+  private drawNames(): void {
+    const ctx = this.ctx;
+    const [width, height] = this.size();
+    const close = this.pxPerM >= ALL_NAMES_SCALE;
+    const fontFor = (major: boolean): string => `${major ? 700 : 600} ${close || major ? 11 : 10}px system-ui, sans-serif`;
+    const avoid: Array<[number, number]> = [this.worldToScreen(this.train.x, this.train.z)];
+    const wanted: LabelRequest[] = [];
+    ctx.save();
+    for (const route of this.routes) {
+      let last: [number, number] | null = null;
+      for (const point of route.path) {
+        const at = this.worldToScreen(point.x, point.z);
+        if (last && Math.hypot(at[0] - last[0], at[1] - last[1]) < 5) continue;
+        last = at;
+        if (at[0] > -200 && at[0] < width + 200 && at[1] > -50 && at[1] < height + 50) avoid.push(at);
       }
-    });
+      for (const station of route.stations) {
+        const major = this.majorStations.has(station);
+        const [x, y] = this.worldToScreen(station.x, station.z);
+        ctx.font = fontFor(major);
+        wanted.push({ text: station.name, x, y, width: ctx.measureText(station.name).width, height: 12, major });
+      }
+    }
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.95)';
+    ctx.fillStyle = '#fff';
+    for (const label of placeLabels(wanted, avoid, width, height)) {
+      ctx.font = fontFor(label.major);
+      ctx.strokeText(label.text, label.left, label.top + label.height / 2);
+      ctx.fillText(label.text, label.left, label.top + label.height / 2);
+    }
     ctx.restore();
   }
 
   private drawTrain(): void {
     const [x, y] = this.worldToScreen(this.train.x, this.train.z);
-    const [aheadX, aheadY] = this.worldToScreen(
-      this.train.x + this.train.tx * 80,
-      this.train.z + this.train.tz * 80
-    );
     const ctx = this.ctx;
     ctx.save();
     ctx.translate(x, y);
-    ctx.rotate(Math.atan2(aheadY - y, aheadX - x));
+    ctx.rotate(Math.atan2(this.train.tz, this.train.tx));
     ctx.fillStyle = 'rgba(250, 204, 21, 0.38)';
     ctx.beginPath();
-    ctx.arc(0, 0, 14, 0, Math.PI * 2);
+    ctx.arc(0, 0, 16, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#facc15';
     ctx.strokeStyle = '#1e293b';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(11, 0);
-    ctx.lineTo(-7, -6);
-    ctx.lineTo(-7, 6);
+    ctx.moveTo(12, 0);
+    ctx.lineTo(-8, -8);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-8, 8);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
@@ -526,10 +630,11 @@ export class SatelliteMapModal {
     this.train = train;
     this.isOpen = true;
     this.root.classList.remove('hidden');
-    this.statusEl.textContent = 'Loading offline satellite map tiles…';
-    this.statusEl.classList.remove('hidden');
-    this.fitBounds();
-    this.render();
+    // Another try for tiles that did not load last time
+    for (const key of this.failedTiles) this.tileImages.delete(key);
+    this.failedTiles.clear();
+    this.loadBase();
+    this.showAll();
   }
 
   close(): void {

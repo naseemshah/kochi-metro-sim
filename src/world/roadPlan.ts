@@ -35,7 +35,7 @@ export const TWO_LANE: readonly RoadStretch[] = [
   { from: 5680, to: 6340 },
   // Kalamassery, where the line cuts the corner of the highway
   { from: 7080, to: 7400 },
-  // From M. G. Road past Ernakulam South and over the railway
+  // From M. G. Road past Ernakulam South, and beyond the railway
   { from: 18700, to: 19880 },
   // Vyttila hub to Thykoodam
   { from: 22430, to: 23700 },
@@ -47,23 +47,15 @@ export function isTwoLane(s: number): boolean {
   return TWO_LANE.some((z) => s >= z.from && s <= z.to);
 }
 
-/** The long span over the railway stands on two walls wider than the median; both lanes keep off them. */
-const WIDE_PIERS: RoadStretch = { from: 19386, to: 19510 };
-const SPREAD_M = 1.2;
+/** Beside Ernakulam Junction the line stands among the railway's tracks, with no road under it; see southRoad.ts. */
+export const NO_ROAD: RoadStretch = { from: 19168, to: 19748 };
 
-/** How far the lanes and kerbs of each direction move outwards to pass a pier wider than the median. */
-export function spreadAt(s: number): number {
-  const off = Math.max(WIDE_PIERS.from - s, s - WIDE_PIERS.to, 0);
-  return SPREAD_M * (1 - smoothstep(0, 1, (off - 8) / TAPER_M));
+export function hasRoad(s: number): boolean {
+  return s <= NO_ROAD.from || s >= NO_ROAD.to;
 }
 
 /** From the middle of the road to its kerb. */
 export function roadHalfAt(s: number): number {
-  return waysHalfAt(s) + spreadAt(s);
-}
-
-/** The same without the room for wide piers. */
-export function waysHalfAt(s: number): number {
   const z = TWO_LANE.find((r) => s >= r.from && s <= r.to);
   if (!z) return FOUR_LANE_HALF_M;
   const t = smoothstep(0, 1, Math.min(s - z.from, z.to - s) / TAPER_M);

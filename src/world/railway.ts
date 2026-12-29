@@ -19,6 +19,7 @@ import type { Line } from './yardGeometry';
 import { CANTILEVER_SPAN, longSpanDepth } from './corridor';
 import { GIRDER_BOTTOM } from './trackShapes';
 import { ROAD_CENTRE_M, roadHalfAt } from './roadPlan';
+import { overbridgeCeiling } from './southRoad';
 
 /**
  * The Indian Railways main line that keeps the metro company: beside it from Pulinchodu to
@@ -360,8 +361,8 @@ export function* buildRailwaySteps(
   };
 
   /**
-   * Highest the overhead wires may hang at a point: under the metro they are drawn in close below its
-   * girders, and they slope back to their usual height on both sides.
+   * Highest the overhead wires may hang at a point: under the metro and S. A. Road they are drawn in close
+   * below the girders, and they slope back to their usual height on both sides.
    */
   const wireCeiling = (x: number, z: number, hint: number): number => {
     let best = { s: hint, d: Infinity };
@@ -373,7 +374,7 @@ export function* buildRailwaySteps(
     }
     const long = best.s > CANTILEVER_SPAN.from && best.s < CANTILEVER_SPAN.to;
     const under = metro.sampleAt(best.s).y + (long ? -0.7 - longSpanDepth(best.s) : GIRDER_BOTTOM);
-    return under - 0.12 + Math.max(0, best.d - 7) * 0.1;
+    return Math.min(under - 0.12 + Math.max(0, best.d - 7) * 0.1, overbridgeCeiling(x, z));
   };
 
   const blocks = new Map<number, { batch: GeoBatch; group: THREE.Group | null }>();
@@ -482,7 +483,7 @@ export function* buildRailwaySteps(
         prev = { c, m };
         if (k === spans && to < path.length - 1) continue;
         const side = mastSide(path, s);
-        // No mast fits under the metro's deck
+        // No mast fits under the metro's deck, nor under the road's
         if (!side || (near.d < 160 && wireCeiling(f.elements[12], f.elements[14], near.s) < RAIL_TOP + 6.9)) continue;
         const X = side * 2.75;
         b.box('paint', 0.24, 8.1, 0.2, f.clone().multiply(at(X, 3.95, 0)), 0x9aa3a6);

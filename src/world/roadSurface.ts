@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import { canvasTexture, ribbonSteps, seededRandom } from './geoKit';
 import { heightCanvasToNormalMap } from './pbrTextures';
-import { FOUR_LANE_HALF_M, INNER_LANE_M, LANES_FROM_M, LANE_M, ROAD_CENTRE_M, TWO_LANE, isTwoLane, spreadAt, waysHalfAt } from './roadPlan';
+import { FOUR_LANE_HALF_M, INNER_LANE_M, LANES_FROM_M, LANE_M, NO_ROAD, ROAD_CENTRE_M, TWO_LANE, hasRoad, isTwoLane, roadHalfAt } from './roadPlan';
 
 /** One tile: the full width of the four-lane road by one dash and gap of its lane line. */
 const TILE_W_M = FOUR_LANE_HALF_M * 2;
@@ -69,27 +69,21 @@ export function createRoadSurface(spline: TrackSpline): RoadSurface {
   });
 
   function build(from: number, to: number): THREE.Mesh[] {
-    const cuts = [from, ...TWO_LANE.flatMap((z) => [z.from, z.to]).filter((s) => s > from && s < to).sort((a, b) => a - b), to];
+    const cuts = [from, ...[...TWO_LANE, NO_ROAD].flatMap((z) => [z.from, z.to]).filter((s) => s > from && s < to).sort((a, b) => a - b), to];
     const v0 = Math.floor(from / TILE_L_M) * TILE_L_M;
-    return cuts.slice(0, -1).map((a, i) => {
-      const b = cuts[i + 1];
+    return cuts.slice(0, -1).map((a, i) => [a, cuts[i + 1]]).filter(([a, b]) => hasRoad((a + b) / 2)).map(([a, b]) => {
       const pos: number[] = [];
       const uv: number[] = [];
       const idx: number[] = [];
       ribbonSteps(spline, a, b, 8).forEach((s, n) => {
         const p = spline.sampleAt(s);
-        const half = waysHalfAt(s);
-        const spread = spreadAt(s);
-        // The two directions, and between them the gap that opens around a wide pier
-        for (const [r, out] of [[-half, -spread], [0, -spread], [0, spread], [half, spread]]) {
-          const right = ROAD_CENTRE_M + r + out;
+        const half = roadHalfAt(s);
+        for (const r of [-half, half]) {
+          const right = ROAD_CENTRE_M + r;
           pos.push(p.x + p.rx * right, Y, p.z + p.rz * right);
           uv.push(0.5 + r / TILE_W_M, (s - v0) / TILE_L_M);
         }
-        for (let k = 0; k < 3 && n > 0; k++) {
-          const [a0, b0] = [n * 4 - 4 + k, n * 4 + k];
-          idx.push(a0, b0 + 1, b0, a0, a0 + 1, b0 + 1);
-        }
+        if (n > 0) idx.push(n * 2 - 2, n * 2 + 1, n * 2, n * 2 - 2, n * 2 - 1, n * 2 + 1);
       });
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));

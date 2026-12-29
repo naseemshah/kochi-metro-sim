@@ -5,18 +5,18 @@ import { buildAirportLine } from '../../sim/airportLine';
 import { buildPinkLine } from '../../sim/pinkLine';
 import { TrackSpline } from '../../sim/spline';
 import type { StationData, TrackData } from '../../types';
-import { DEAD_END_M, extendedLine } from '../aluva';
+import { DEAD_END_M } from '../aluva';
 import { COLUMN_R, planAirportPiers } from '../airportPiers';
 import { platformZone } from '../corridor';
 import { buildNorthRoad, type NorthData } from '../northRoad';
 import { PINK_OVER_PIERS, columnsBesideBlue } from '../pinkViaduct';
 import {
-  FOUR_LANE_HALF_M, INNER_LANE_M, LANES_FROM_M, LANE_M, ROAD_CENTRE_M, TWO_LANE, TWO_LANE_HALF_M, isTwoLane, outerLaneLeft, roadHalfAt, spreadAt,
+  FOUR_LANE_HALF_M, INNER_LANE_M, LANES_FROM_M, LANE_M, ROAD_CENTRE_M, TWO_LANE, TWO_LANE_HALF_M, hasRoad, isTwoLane, outerLaneLeft, roadHalfAt,
 } from '../roadPlan';
 import { HIGHWAY_START } from '../periyar';
 import { STATION_PIER_HALF_M } from '../stations';
 import { bridgeRoadLine } from '../streetscape';
-import { LONG_PIER_HALF, pierSpots } from '../viaduct';
+import { pierSpots } from '../viaduct';
 
 const read = <T>(f: string): T => JSON.parse(readFileSync(`public/data/${f}`, 'utf8')) as T;
 const blue = new TrackSpline(read<TrackData>('track_blue_line.json'));
@@ -26,16 +26,13 @@ const VEHICLE_M = 1.25 + 0.28;
 /** Half the footing of a round pier. */
 const FOOTING_M = 1.7;
 
-/** Room between the lanes beside the median, each side of the middle of the road. */
-const free = (s: number): number => LANES_FROM_M + spreadAt(s);
-
 describe('road under the viaduct', () => {
   it('fits its lanes between the median and the kerb', () => {
     expect(LANES_FROM_M + 2 * LANE_M).toBeLessThan(FOUR_LANE_HALF_M);
     expect(LANES_FROM_M + LANE_M).toBeLessThan(TWO_LANE_HALF_M);
     for (let s = 0; s < blue.totalLengthM; s += 5) {
       const lanes = outerLaneLeft(s, 1) === 0 ? 1 : 2;
-      expect(roadHalfAt(s) - spreadAt(s), `kerb at ${s}`).toBeGreaterThan(INNER_LANE_M + (lanes - 1) * LANE_M + VEHICLE_M);
+      expect(roadHalfAt(s), `kerb at ${s}`).toBeGreaterThan(INNER_LANE_M + (lanes - 1) * LANE_M + VEHICLE_M);
     }
   });
 
@@ -57,18 +54,9 @@ describe('metro pillars and the lanes', () => {
   const middle = (s: number): number => Math.abs(-blue.getTrackCentreAt(s) / 2 - ROAD_CENTRE_M);
 
   it('keeps the piers of the viaduct in the median', () => {
-    const line = extendedLine(blue);
     for (const p of pierSpots(blue, stations)) {
-      let half = FOOTING_M;
-      if (p.kind === 'long') {
-        half = LONG_PIER_HALF[p.along === undefined ? 0 : 1];
-        if (p.along !== undefined) {
-          const q = line.sampleAt(p.s);
-          const across = Math.abs(Math.cos(p.along) * q.rx + Math.sin(p.along) * q.rz);
-          half = half * across + 1.5 * Math.sqrt(1 - across * across);
-        }
-      }
-      expect(middle(p.s) + half, `pier at ${p.s}`).toBeLessThan(free(p.s));
+      if (!hasRoad(p.s)) continue;
+      expect(middle(p.s) + FOOTING_M, `pier at ${p.s}`).toBeLessThan(LANES_FROM_M);
     }
   });
 
@@ -76,7 +64,7 @@ describe('metro pillars and the lanes', () => {
     for (const st of stations) {
       const z = platformZone(st, blue);
       // Planted cladding stands out 0.1 m
-      for (let s = z.from; s <= z.to; s += 5) expect(middle(s) + STATION_PIER_HALF_M + 0.1, `${st.code} at ${s}`).toBeLessThan(free(s));
+      for (let s = z.from; s <= z.to; s += 5) expect(middle(s) + STATION_PIER_HALF_M + 0.1, `${st.code} at ${s}`).toBeLessThan(LANES_FROM_M);
     }
   });
 

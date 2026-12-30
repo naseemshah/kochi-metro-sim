@@ -10,12 +10,12 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 | | |
 | --- | --- |
-| ![Cab view approaching Edappally and LuLu Mall](docs/screenshots/cab-edappally.png)<br>Cab view approaching Edappally | ![Night cab view on MG Road past Centre Square Mall](docs/screenshots/night-cab.png)<br>Night cab view past Centre Square Mall |
-| ![Edappally station, skywalk, LuLu Mall, and Kochi Marriott](docs/screenshots/edappally-lulu.png)<br>Edappally station, skywalk, and LuLu Mall | ![Train crossing the steel truss bridge before Thrippunithura](docs/screenshots/truss-bridge.png)<br>Steel truss bridge and Choice Paradise |
-| ![Muttom Yard train washer and depot sheds](docs/screenshots/muttom-yard.png)<br>Muttom Yard spur and train washer | ![Aluva dead-end spur and glazed footbridge](docs/screenshots/aluva.png)<br>Aluva dead end and highway footbridge |
+| ![Cab view approaching Edappally and LuLu Mall](docs/screenshots/cab-edappally.jpg)<br>Cab view approaching Edappally | ![Night cab view on MG Road past Centre Square Mall](docs/screenshots/night-cab.jpg)<br>Night cab view past Centre Square Mall |
+| ![Edappally station, skywalk, LuLu Mall, and Kochi Marriott](docs/screenshots/edappally-lulu.jpg)<br>Edappally station, skywalk, and LuLu Mall | ![Train crossing the steel truss bridge before Thrippunithura](docs/screenshots/truss-bridge.jpg)<br>Steel truss bridge and Choice Paradise |
+| ![Muttom Yard train washer and depot sheds](docs/screenshots/muttom-yard.jpg)<br>Muttom Yard spur and train washer | ![Aluva dead-end spur and glazed footbridge](docs/screenshots/aluva.jpg)<br>Aluva dead end and highway footbridge |
 | ![NH 544 crossing the Periyar on the Marthanda Varma bridges](docs/screenshots/river-bridge.jpg)<br>Marthanda Varma bridges over the Periyar | ![Cab view in the monsoon with a train passing](docs/screenshots/monsoon-cab.jpg)<br>Monsoon cab view with a passing train |
 
-![Interactive corridor map with layer toggles](docs/screenshots/map.png)
+![Interactive corridor map with layer toggles](docs/screenshots/map.jpg)
 
 ## What's in it
 

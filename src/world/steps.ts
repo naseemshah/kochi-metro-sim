@@ -41,13 +41,41 @@ export async function inSlices<T>(job: Generator<void, T>, onSlice?: () => void)
   }
 }
 
+/**
+ * Waits until the graphics chip has done all it was given. Any question to it before then would hold the
+ * page until the answer comes, for seconds on a slow one.
+ */
+export async function graphicsCaughtUp(renderer: THREE.WebGLRenderer): Promise<void> {
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!done) return;
+  gl.flush();
+  while (!gl.isContextLost() && gl.getSyncParameter(done, gl.SYNC_STATUS) !== gl.SIGNALED) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  gl.deleteSync(done);
+}
+
+/**
+ * Finishes the shaders that have been asked for, one a step. Where the browser cannot say whether they are
+ * ready, each holds the page at its first use, and the first drawing would use them all.
+ */
+export function* finishShadersSteps(renderer: THREE.WebGLRenderer): Generator<void, void> {
+  for (const program of [...(renderer.info.programs ?? [])]) {
+    program.getUniforms();
+    yield;
+  }
+}
+
 /** Hands the pictures on everything in sight to the graphics chip, one a step. The first drawing would send them all at once. */
 export function* uploadTexturesSteps(renderer: THREE.WebGLRenderer, scene: THREE.Scene): Generator<void, void> {
   const textures = new Set<THREE.Texture>();
   scene.traverseVisible((o) => {
     const m = (o as THREE.Mesh).material;
     for (const material of Array.isArray(m) ? m : m ? [m] : []) {
-      for (const v of Object.values(material)) {
+      // Some are only known to the shader, which has them once it is prepared
+      const { uniforms = {} } = renderer.properties.get(material) as { uniforms?: Record<string, THREE.IUniform> };
+      for (const v of [...Object.values(material), ...Object.values(uniforms).map((u) => u.value as unknown)]) {
         if (v instanceof THREE.Texture && v.image && !v.isRenderTargetTexture) textures.add(v);
       }
     }

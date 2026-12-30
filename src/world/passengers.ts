@@ -120,6 +120,41 @@ export interface PassengerSystem {
   dispose: () => void;
 }
 
+/**
+ * A picture unpacked away from the page, which a large one would otherwise hold up on its way to the graphics
+ * chip. Older versions of Safari cannot turn it the right way up, so they load it the plain way.
+ */
+async function loadPicture(url: string): Promise<THREE.Texture> {
+  const safari = /^((?!chrome|android).)*version\/(\d+).*safari/i.exec(navigator.userAgent)?.[2];
+  if (typeof createImageBitmap === 'undefined' || (safari && Number(safari) < 17)) return new THREE.TextureLoader().loadAsync(url);
+  const file = await fetch(url);
+  if (!file.ok) throw new Error(`${url}: ${file.status}`);
+  const texture = new THREE.Texture(
+    await createImageBitmap(await file.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+  );
+  texture.flipY = false;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+let pictures: Promise<[THREE.Texture, THREE.Texture]> | null = null;
+/** Colour and relief of all people. The stations of every line share them, so they are kept once loaded. */
+function peoplePictures(base: string): Promise<[THREE.Texture, THREE.Texture]> {
+  pictures ??= Promise.all([loadPicture(`${base}people_colour.webp`), loadPicture(`${base}people_normal.webp`)]).then(
+    ([map, normalMap]) => {
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = 4;
+      return [map, normalMap];
+    },
+    (err: unknown) => {
+      // The next line to be built tries again
+      pictures = null;
+      throw err;
+    }
+  );
+  return pictures;
+}
+
 /** Degrees each of these holds the head down, over a phone; the rest look about level. */
 const LOOKS_DOWN: Record<string, number> = { man_phone: 24, woman_kurta: 24, sit_phone: 24 };
 
@@ -388,25 +423,17 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
 
   async function load(): Promise<void> {
     const base = `${import.meta.env.BASE_URL}people/`;
-    const textures = new THREE.TextureLoader();
-    const [index, bin, map, normalMap] = await Promise.all([
+    const [index, bin, [map, normalMap]] = await Promise.all([
       fetch(`${base}people.json`).then((r) => r.json() as Promise<{ people: PersonInfo[] }>),
       fetch(`${base}people.bin`).then((r) => r.arrayBuffer()),
-      textures.loadAsync(`${base}people_colour.webp`),
-      textures.loadAsync(`${base}people_normal.webp`),
+      peoplePictures(base),
     ]);
-    if (disposed) {
-      map.dispose();
-      normalMap.dispose();
-      return;
-    }
+    if (disposed) return;
     people = index.people;
-    map.colorSpace = THREE.SRGBColorSpace;
-    map.anisotropy = 4;
     const still = new THREE.MeshStandardMaterial({ map, normalMap, roughness: 0.8, metalness: 0 });
     const moving = new THREE.MeshStandardMaterial({ map, normalMap, roughness: 0.8, metalness: 0, vertexColors: false });
     shade(still, true);
-    disposables.push(map, normalMap, still, moving);
+    disposables.push(still, moving);
 
     const posed = people.map((p, i) => ({ p, i })).filter(({ p }) => !p.walk);
     const geos = posed.map(({ p }) => p.lod.map((l) => readGeometry(bin, l)));
@@ -483,8 +510,8 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       const [list, raw, skin, bumps] = await Promise.all([
         fetch(`${base}faces.json`).then((r) => r.json() as Promise<{ faces: FaceInfo[] }>),
         fetch(`${base}faces.bin`).then((r) => r.arrayBuffer()),
-        textures.loadAsync(`${base}faces_colour.webp`),
-        textures.loadAsync(`${base}faces_normal.webp`),
+        loadPicture(`${base}faces_colour.webp`),
+        loadPicture(`${base}faces_normal.webp`),
       ]);
       skin.colorSpace = THREE.SRGBColorSpace;
       skin.anisotropy = 8;

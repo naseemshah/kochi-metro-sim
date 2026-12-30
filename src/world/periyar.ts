@@ -49,7 +49,7 @@ function rippleNormals(): THREE.CanvasTexture {
   const size = 256;
   const c = document.createElement('canvas');
   c.width = c.height = size;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
   const img = ctx.createImageData(size, size);
   const waves = Array.from({ length: 46 }, (_, i) => {
     const k = 2 + Math.pow(hashCell(i, 1, 91), 1.6) * 24;

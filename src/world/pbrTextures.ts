@@ -13,6 +13,9 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/** Heights are read back to work out the slopes, which takes far longer from the graphics chip's memory. */
+const HEIGHTS: CanvasRenderingContext2DSettings = { willReadFrequently: true };
+
 /**
  * Generates a tileable tangent-space normal map from a scalar height canvas (Sobel kernel).
  * Zero external files needed — pure GPU-ready PBR surface relief!
@@ -23,7 +26,7 @@ export function heightCanvasToNormalMap(
 ): THREE.CanvasTexture {
   const w = heightCanvas.width;
   const h = heightCanvas.height;
-  const hCtx = heightCanvas.getContext('2d')!;
+  const hCtx = heightCanvas.getContext('2d', HEIGHTS)!;
   const src = hCtx.getImageData(0, 0, w, h).data;
 
   const outCanvas = document.createElement('canvas');
@@ -33,32 +36,27 @@ export function heightCanvasToNormalMap(
   const img = oCtx.createImageData(w, h);
   const dst = img.data;
 
-  const sample = (x: number, y: number): number => {
-    const wx = ((x % w) + w) % w;
-    const wy = ((y % h) + h) % h;
-    return src[(wy * w + wx) * 4] / 255;
-  };
-
   for (let y = 0; y < h; y++) {
+    // The rows above and below, and the columns to either side, run on over the edges
+    const row = y * w;
+    const up = ((y + h - 1) % h) * w;
+    const down = ((y + 1) % h) * w;
     for (let x = 0; x < w; x++) {
-      const tl = sample(x - 1, y - 1);
-      const t = sample(x, y - 1);
-      const tr = sample(x + 1, y - 1);
-      const l = sample(x - 1, y);
-      const r = sample(x + 1, y);
-      const bl = sample(x - 1, y + 1);
-      const b = sample(x, y + 1);
-      const br = sample(x + 1, y + 1);
+      const left = (x + w - 1) % w;
+      const right = (x + 1) % w;
+      const tl = src[(up + left) * 4];
+      const tr = src[(up + right) * 4];
+      const bl = src[(down + left) * 4];
+      const br = src[(down + right) * 4];
 
-      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
-      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
-      const dz = 1.0;
-      const invLen = 1.0 / Math.hypot(dx, dy, dz);
+      const dx = ((tr + 2 * src[(row + right) * 4] + br - (tl + 2 * src[(row + left) * 4] + bl)) * strength) / 255;
+      const dy = ((bl + 2 * src[(down + x) * 4] + br - (tl + 2 * src[(up + x) * 4] + tr)) * strength) / 255;
+      const invLen = 1.0 / Math.sqrt(dx * dx + dy * dy + 1);
 
-      const idx = (y * w + x) * 4;
+      const idx = (row + x) * 4;
       dst[idx] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
       dst[idx + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
-      dst[idx + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
       dst[idx + 3] = 255;
     }
   }
@@ -104,7 +102,7 @@ export function makeConcretePbrSet(size = 256): PbrMapSet {
   cAlb.width = cH.width = cR.width = size;
   cAlb.height = cH.height = cR.height = size;
   const a = cAlb.getContext('2d')!;
-  const h = cH.getContext('2d')!;
+  const h = cH.getContext('2d', HEIGHTS)!;
   const r = cR.getContext('2d')!;
 
   a.fillStyle = '#c8cdcb';
@@ -181,7 +179,7 @@ export function makeAsphaltPbrSet(size = 256): PbrMapSet {
   cAlb.width = cH.width = cR.width = size;
   cAlb.height = cH.height = cR.height = size;
   const a = cAlb.getContext('2d')!;
-  const h = cH.getContext('2d')!;
+  const h = cH.getContext('2d', HEIGHTS)!;
   const r = cR.getContext('2d')!;
 
   a.fillStyle = '#2d333a';
@@ -269,7 +267,7 @@ export function makeBuildingFacadePbrSet(
   cAlb.width = cH.width = cR.width = cE.width = size;
   cAlb.height = cH.height = cR.height = cE.height = size;
   const a = cAlb.getContext('2d')!;
-  const h = cH.getContext('2d')!;
+  const h = cH.getContext('2d', HEIGHTS)!;
   const r = cR.getContext('2d')!;
   const e = cE.getContext('2d')!;
 
@@ -394,7 +392,7 @@ export function makeTerraceRoofPbrSet(size = 128): PbrMapSet {
   cAlb.width = cH.width = cR.width = size;
   cAlb.height = cH.height = cR.height = size;
   const a = cAlb.getContext('2d')!;
-  const h = cH.getContext('2d')!;
+  const h = cH.getContext('2d', HEIGHTS)!;
   const r = cR.getContext('2d')!;
   a.fillStyle = '#b9bdb8';
   a.fillRect(0, 0, size, size);
@@ -447,7 +445,7 @@ export function makeTileRoofPbrSet(size = 128): PbrMapSet {
   cAlb.width = cH.width = cR.width = size;
   cAlb.height = cH.height = cR.height = size;
   const a = cAlb.getContext('2d')!;
-  const h = cH.getContext('2d')!;
+  const h = cH.getContext('2d', HEIGHTS)!;
   const r = cR.getContext('2d')!;
 
   const rand = mulberry32(7070);
@@ -492,7 +490,7 @@ export function makeTileRoofPbrSet(size = 128): PbrMapSet {
 export function makeWaterNormalMap(size = 256): THREE.CanvasTexture {
   const cH = document.createElement('canvas');
   cH.width = cH.height = size;
-  const ctx = cH.getContext('2d')!;
+  const ctx = cH.getContext('2d', HEIGHTS)!;
   const img = ctx.createImageData(size, size);
   const data = img.data;
   for (let y = 0; y < size; y++) {

@@ -122,7 +122,7 @@ export function driveChallenge(rules: ChallengeRules, setup: RunSetup, d: Driver
     const under = trip.spline.profileUnderTrain(sim.s, TRAIN_CONSTANTS.lengthM);
     stepPhysics(sim, {
       notch: notch as Notch, grade: under.grade, radiusM: under.radius,
-      atpIntervention: cb.interventionActive, monsoon: false, grip: trouble?.grip, maxS: trip.spline.totalLengthM,
+      atpIntervention: cb.interventionActive && !setup.noAutoBrake, monsoon: false, grip: trouble?.grip, maxS: trip.spline.totalLengthM,
     }, FIXED_DT);
     if (sim.sliding) slideSec += FIXED_DT;
     const status = rules.step(ctx(), FIXED_DT);

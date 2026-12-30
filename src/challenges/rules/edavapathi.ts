@@ -81,7 +81,7 @@ export class EdavapathiRules implements ChallengeRules {
 
   trouble(ctx: RulesContext): TrainTrouble {
     const { grip } = LEGS[this.legAt(ctx)];
-    // The protection counts on what B1 can do on this rail, so its speed is always one that can be kept
+    // The speed on the dial counts on what B1 can do on this rail, so it is always one that can be kept
     return { grip, atpShare: (grip * 0.65) / 0.85 / 1.1 };
   }
 
@@ -188,7 +188,7 @@ export class EdavapathiRules implements ChallengeRules {
     else if (ctx.called) note = s.open >= EDAVAPATHI.boardSec ? 'Everyone is in. Press E.' : leg.call;
     else if (s.over > 1 && ctx.sim.speedMs === 0) note = 'Past the board. Open the doors: backing up wins nothing.';
     else if (s.since < EDAVAPATHI.callSec) note = leg.call;
-    else if (leg.sightM && ctx.stations[ctx.targetIdx].s - ctx.sim.s < 700) note = 'Keep under the ATP speed on the dial. It brings you to the platform.';
+    else if (leg.sightM && ctx.stations[ctx.targetIdx].s - ctx.sim.s < 700) note = 'Keep under the ATP speed on the dial. The train will not brake by itself.';
     return { rows, note };
   }
 

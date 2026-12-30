@@ -149,6 +149,8 @@ export interface RunSetup {
   closed?: boolean;
   /** The automatic protection is switched off: nothing holds the train to a speed. */
   unprotected?: boolean;
+  /** The protection still shows its speed and warns, but never brakes the train: that is left to the player. */
+  noAutoBrake?: boolean;
 }
 
 /** What the rules do to the train itself. */

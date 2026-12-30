@@ -882,8 +882,9 @@ export async function startGame(home: Home): Promise<void> {
     return kmh ? { ...c, permittedSpeedKmh: Math.min(c.permittedSpeedKmh, kmh + 3.2) } : c;
   }
 
-  /** With the protection switched off only the boards at the track are left. */
+  /** With the protection switched off only the boards at the track are left. It may also just warn, and not brake. */
   function protection(c: CbtcStatus): CbtcStatus {
+    if (challenges.noAutoBrake) return { ...c, interventionActive: false };
     if (!challenges.unprotected) return c;
     return { ...c, permittedSpeedKmh: c.staticLimitKmh, overspeedWarning: false, brakeSoon: false, interventionActive: false };
   }
@@ -1104,6 +1105,7 @@ export async function startGame(home: Home): Promise<void> {
 
   function backToLaunch(): void {
     inLaunch = true;
+    sound.quiet();
     phoneStage?.leave();
     syncPhoneStage();
     director = null;
@@ -1237,6 +1239,7 @@ export async function startGame(home: Home): Promise<void> {
   /** The live scene with no home screen, no HUD and no train running. */
   function openStage(): void {
     inLaunch = true;
+    sound.quiet();
     runFinished = false;
     stageCab = false;
     stageTea = false;
@@ -2572,7 +2575,8 @@ export async function startGame(home: Home): Promise<void> {
         regenMs2: (sim.regenKn * 1000) / sim.massKg,
         brakeBar: sim.brakeCylinderBar,
       },
-      rainHere,
+      // Rain is heard in the game only, not on the first screens or in the stories before a run
+      inLaunch ? 0 : rainHere,
       !inLaunch && (latestCbtc.overspeedWarning || latestCbtc.interventionActive),
       !inLaunch && !isPaused && !runFinished && sim.sliding
     );

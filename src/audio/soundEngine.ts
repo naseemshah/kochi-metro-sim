@@ -278,6 +278,11 @@ export class SoundEngine {
     this.onCaption?.(null);
   }
 
+  /** Fades out the train and the rain. The first screen may stop drawing, and then nothing else turns them down. */
+  quiet(): void {
+    this.update(0, { effortMs2: 0, regenMs2: 0, brakeBar: 0 }, 0, false);
+  }
+
   /** `rain` is how hard it falls, 0 to 1. */
   update(speedMs: number, drive: DriveState, rain: number, atpWarning: boolean, sliding = false): void {
     if (

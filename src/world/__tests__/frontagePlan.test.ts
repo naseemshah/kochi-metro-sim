@@ -6,7 +6,7 @@ import { platformZone } from '../corridor';
 import { buildCorridorFootprints, createFootprintIndex } from '../footprints';
 import { Batch, buildFrontBuilding, buildFrontEdge, buildFrontThing, type FrontBatches } from '../frontageModels';
 import { planFrontage, wallHeight, type FrontageData } from '../frontagePlan';
-import { boardText } from '../frontageTextures';
+import { FRONT_LAYER, boardText } from '../frontageTextures';
 import { getLandmarkExclusionZones } from '../landmarks';
 import { ROAD_BRIDGES, ROAD_CENTRE_M, onRoadBridge, roadHalfAt, roadRiseAt } from '../roadPlan';
 
@@ -142,6 +142,33 @@ describe('front row of the Blue Line', () => {
       }
     }
     expect(near).toBeGreaterThan(500);
+  });
+
+  it('paints murals behind the windows, not in one plane with them', () => {
+    const painted = plan.buildings.filter((b) => b.look.g.includes('mural'));
+    expect(painted.length).toBeGreaterThan(5);
+    let murals = 0;
+    for (const b of painted) {
+      const out: FrontBatches = { mass: new Batch(), trim: new Batch(), boards: new Batch() };
+      buildFrontBuilding(out, b, letters);
+      const { pos, nor, look } = out.trim;
+      // Upright panels: which way they face, how far out they are, and the stretch of wall they cover
+      const panels = Array.from({ length: pos.length / 12 }, (_, q) => {
+        const [nx, ny, nz] = nor.slice(q * 12, q * 12 + 3);
+        const at = [0, 3, 6, 9].map((i) => pos.slice(q * 12 + i, q * 12 + i + 3));
+        const us = at.map(([x, , z]) => z * nx - x * nz);
+        const ys = at.map((p) => p[1]);
+        return { nx, ny, nz, out: at[0][0] * nx + at[0][2] * nz, u0: Math.min(...us), u1: Math.max(...us), y0: Math.min(...ys), y1: Math.max(...ys), layer: look[q * 8] };
+      }).filter((p) => Math.abs(p.ny) < 0.01);
+      for (const m of panels) {
+        if (m.layer !== FRONT_LAYER.flat || m.u1 - m.u0 < 3 || m.y1 - m.y0 < 1.5) continue;
+        murals++;
+        const clash = panels.filter((p) => p !== m && p.nx * m.nx + p.nz * m.nz > 0.999 && Math.abs(p.out - m.out) < 0.01
+          && Math.min(p.u1, m.u1) - Math.max(p.u0, m.u0) > 0.05 && Math.min(p.y1, m.y1) - Math.max(p.y0, m.y0) > 0.05);
+        expect(clash.length, `${b.look.t} at ${Math.round(b.s)}`).toBe(0);
+      }
+    }
+    expect(murals).toBeGreaterThan(5);
   });
 
   it('puts a board on each shop that fits what it sells', () => {

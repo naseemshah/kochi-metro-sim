@@ -31,6 +31,8 @@ export interface TrainUpdateInput {
   markKmh?: number | null;
   /** The supply is gone: the cab lamp is out. */
   dark?: boolean;
+  /** The third rail is dead and the train runs on its battery: the left screen says so. */
+  supplyLost?: boolean;
   boardingPct: number | null;
   /** False on runs to or from the yard, which carry nobody. */
   inService: boolean;
@@ -209,8 +211,8 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillStyle = '#e8edf2';
     ctx.fillRect(0, 0, 512, 360);
 
-    // Header
-    ctx.fillStyle = '#0f3f4c';
+    // Header, red while the supply is gone
+    ctx.fillStyle = input.supplyLost ? '#b91c1c' : '#0f3f4c';
     ctx.fillRect(0, 0, 512, 44);
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 21px Inter, sans-serif';
@@ -218,9 +220,9 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     const destName = input.upcomingStations[input.upcomingStations.length - 1]?.name ?? 'Thrippunithura';
     ctx.fillText(`To ${destName}`, 16, 29, 340);
     ctx.textAlign = 'right';
-    ctx.fillStyle = input.atoActive ? '#6ee7b7' : '#bae6fd';
+    ctx.fillStyle = input.supplyLost ? '#ffffff' : input.atoActive ? '#6ee7b7' : '#bae6fd';
     ctx.font = '700 17px Inter, sans-serif';
-    ctx.fillText(input.atoActive ? 'ATO On' : 'On time', 494, 29);
+    ctx.fillText(input.supplyLost ? 'Supply lost' : input.atoActive ? 'ATO On' : 'On time', 494, 29);
 
     // Left vertical Blue Line route list (up to 6 upcoming stations)
     const list = input.upcomingStations.slice(0, 6);

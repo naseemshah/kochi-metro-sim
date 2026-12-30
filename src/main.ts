@@ -37,7 +37,6 @@ import { FAILED_AT, buildRescueTrack } from './sim/rescueTrack';
 import { buildTeaStall, type TeaStall } from './world/teaStall';
 import { buildFirstTrainScene, type FirstTrainScene } from './world/firstTrainScene';
 import type { FaceKit } from './world/passengers';
-import { buildPowerCutScene, emergencyLight, type PowerCutScene } from './world/powerCutScene';
 import { VIEWS, buildDiwaliScene, type DiwaliScene, type DiwaliView } from './world/diwaliScene';
 import { buildRaceScene, type RaceScene } from './world/raceScene';
 import { buildStreetscape } from './world/streetscape';
@@ -76,7 +75,7 @@ import { DIWALI } from './challenges/rules/diwali';
 import { FirstTrainRules } from './challenges/rules/firsttrain';
 import { FriendRace } from './challenges/friendRace';
 import { GhostBook } from './challenges/ghost';
-import { NoPowerRules } from './challenges/rules/nopower';
+import { NoPowerRules, emergencyLight } from './challenges/rules/nopower';
 import { RaceRules, bendsOf, startLights } from './challenges/rules/race';
 import { TeaRules } from './challenges/rules/tea';
 import type { RulesContext, SkyState, StoryShot, TrainTrouble } from './challenges/types';
@@ -1111,27 +1110,23 @@ async function bootstrap(): Promise<void> {
   /** No Power: seconds since the lights went in a story shot, and whether the station in it is dark. */
   let stageCut: number | null = null;
   let stageDark = false;
-  let powerCut: PowerCutScene | null = null;
   let coachLight = 1;
+  let supplyLost = false;
   /** Beyond this the lights of M. G. Road come into sight. */
   const DARK_TO_S = 16_420;
-  /** The lights, and the staff who come out to a train that stands between stations. */
+  /** The lights of the train and of the closed station. */
   function updatePowerCut(simDt: number, worldS: number): void {
     const rules = !inLaunch && challenges.rules instanceof NoPowerRules ? challenges.rules : null;
     if (inLaunch && stageCut !== null) stageCut += simDt;
     const since = rules ? sim.elapsedSec : inLaunch ? stageCut : null;
     const light = since === null ? 1 : emergencyLight(since);
+    supplyLost = since !== null && since >= 0.35;
     if (inLaunch && stageCut !== null) trainKit.setLookUp(smooth01(Math.min(1, Math.max(0, (stageCut - 0.4) / 1.3))));
     if (light !== coachLight) {
       coachLight = light;
       trainKit.setCabinLight(light);
     }
     stations3d.setPower((rules?.darkTownHall && worldS < DARK_TO_S) || (inLaunch && stageDark) ? 0 : 1);
-    if (rules && !powerCut) {
-      powerCut = buildPowerCutScene(forwardSpline, stations3d.riders());
-      rig.scene.add(powerCut.group);
-    }
-    powerCut?.update(rules?.helpers ?? null, worldS, elapsedRenderSec);
   }
 
   let teaStall: TeaStall | null = null;
@@ -2050,6 +2045,7 @@ async function bootstrap(): Promise<void> {
       camera: onRescue && !trip.tow && distToStopM < 62 ? couplerCamera : undefined,
       markKmh: inLaunch ? null : challenges.markKmh(rulesContext()),
       dark: coachLight < 0.5,
+      supplyLost,
     };
     if (onRescue) rescueWorld().update({ trip, s: renderS, clear: (id) => (id !== 'RS1' || !awaitingSignalGreen) && challenges.signalClear(id), elapsedSec: elapsedRenderSec });
     else rescueScene?.update(null);

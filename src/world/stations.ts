@@ -33,13 +33,13 @@ import {
   within,
   type Range,
 } from './stationAccess';
-import { isNight, isRain } from '../sim/weather';
+import { byWeather, isNight, isRain, mix, rainOf } from '../sim/weather';
 import { finish } from './steps';
 
 export interface StationsSystem {
   group: THREE.Group;
   lamps: THREE.PointLight[];
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   /** The lights of the stations: 1 as usual, 0 while the supply is gone. */
   setPower: (k: number) => void;
   /** Only the two real lamps over the platforms: 1 as usual. */
@@ -1183,7 +1183,7 @@ export function* buildStationsSteps(
       }
     }
     if (opts.lamps && best >= 260) return;
-    const k = (near.under || isNight(weather) ? 46 : isRain(weather) ? 16 : 0) * power * lampLight;
+    const k = (near.under || isNight(weather) ? 46 : isRain(weather) ? 16 * wetNow : 0) * power * lampLight;
     lamps.forEach((l, i) => {
       l.intensity = best < 260 ? k : 0;
       const s = near.from + (near.to - near.from) * (i ? 0.73 : 0.27);
@@ -1195,25 +1195,25 @@ export function* buildStationsSteps(
   let power = 1;
   let lampLight = 1;
   let weatherNow: WeatherMode = 'day';
+  let wetNow = 0;
   function setPower(k: number): void {
     if (k === power) return;
     power = k;
     people.setWaiting(k > 0);
-    setWeather(weatherNow);
+    setWeather(weatherNow, wetNow);
   }
 
-  function setWeather(mode: WeatherMode): void {
+  function setWeather(mode: WeatherMode, wet = rainOf(mode)): void {
     weatherNow = mode;
-    const night = isNight(mode);
-    const wet = isRain(mode);
-    people.setWeather(mode);
-    for (const m of litMats) m.emissiveIntensity = night ? 0.03 + 0.17 * power : wet ? 0.08 : 0.05;
-    mats.led.emissiveIntensity = movingMats.led.emissiveIntensity = (night ? 2.6 : wet ? 1.9 : 1.1) * power;
-    mats.way.emissiveIntensity = (night ? 0.8 : wet ? 0.45 : 0.3) * power;
-    mats.roofIn.emissiveIntensity = night ? 0.03 : wet ? 0.4 : 0.85;
-    mats.glass.emissiveIntensity = (night ? 0.75 : wet ? 0.3 : 0.02) * power;
-    signMats.forEach((m) => (m.emissiveIntensity = (night ? 0.85 : wet ? 0.5 : 0.3) * power));
-    mats.panel.roughness = wet ? 0.2 : 0.42;
+    wetNow = wet;
+    people.setWeather(mode, wet);
+    for (const m of litMats) m.emissiveIntensity = byWeather(mode, wet, 0.05, 0.08, 0.03 + 0.17 * power);
+    mats.led.emissiveIntensity = movingMats.led.emissiveIntensity = byWeather(mode, wet, 1.1, 1.9, 2.6) * power;
+    mats.way.emissiveIntensity = byWeather(mode, wet, 0.3, 0.45, 0.8) * power;
+    mats.roofIn.emissiveIntensity = byWeather(mode, wet, 0.85, 0.4, 0.03);
+    mats.glass.emissiveIntensity = byWeather(mode, wet, 0.02, 0.3, 0.75) * power;
+    signMats.forEach((m) => (m.emissiveIntensity = byWeather(mode, wet, 0.3, 0.5, 0.85) * power));
+    mats.panel.roughness = mix(0.42, 0.2, wet);
   }
 
   function updatePassengers(

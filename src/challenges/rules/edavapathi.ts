@@ -3,6 +3,7 @@
 // Edavapathi: the first day of the monsoon, Edappally to Town Hall. Each leg has its own rain, and
 // its own grip on the rail.
 import { stopPoints } from '../../sim/scoring';
+import { skyBetween } from '../../sim/weather';
 import type { StationData } from '../../types';
 import type {
   ChallengeHudState, ChallengeResult, ChallengeRules, RulesContext, RulesStatus, SkyState, TrainTrouble,
@@ -41,10 +42,19 @@ export const EDAVAPATHI = {
   signalM: 14,
   boardSec: 12,
   callSec: 11,
+  /** The next weather comes over this many metres of a leg, or this share of a short one. It is there well before the platform. */
+  turnsM: 700,
+  turnsShare: 0.55,
   /** Shares of all the points. */
   medals: { bronze: 0.6, silver: 0.75, gold: 0.9 },
 };
 export const MAX_POINTS = PER_STOP * EDAVAPATHI.weight.reduce((a, b) => a + b, 0);
+
+/** The weather a leg ends in. Before the first there is only its own dark sky. */
+const skyOf = (leg: number): SkyState => {
+  const { rain, sightM } = LEGS[Math.max(0, leg)];
+  return { rain, sightM };
+};
 
 interface State {
   points: Array<number | null>;
@@ -76,9 +86,12 @@ export class EdavapathiRules implements ChallengeRules {
   }
 
   sky(ctx: RulesContext): SkyState {
-    // The rain of the last leg stays until the train has left
-    const leg = LEGS[ctx.called && this.st.left ? Math.max(0, ctx.targetIdx - 1) : this.legAt(ctx)];
-    return { rain: leg.rain, sightM: leg.sightM };
+    // The rain of the last leg stays until the train has left, and then turns into the next on the way
+    if (ctx.called) return skyOf(this.st.left ? ctx.targetIdx - 1 : this.legAt(ctx));
+    const i = this.legAt(ctx);
+    const from = ctx.stations[i].s;
+    const turnsM = Math.min(EDAVAPATHI.turnsM, (ctx.stations[i + 1].s - from) * EDAVAPATHI.turnsShare);
+    return skyBetween(skyOf(i - 1), skyOf(i), (ctx.sim.s - from) / turnsM);
   }
 
   step(ctx: RulesContext, dt: number): RulesStatus {

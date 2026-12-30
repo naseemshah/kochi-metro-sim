@@ -243,7 +243,7 @@ export interface JlnRound {
   groups: THREE.Group[];
   /** Seats a few still people, once the people have loaded. */
   addDiners: (make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry, material: THREE.Material) => void;
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   update: (eye: THREE.Vector3) => void;
   dispose: () => void;
 }
@@ -615,7 +615,7 @@ export function buildJlnRound(y: number, groundAt: (x: number, z: number) => num
       diners = new THREE.Mesh(make(seats.map((matrix) => ({ matrix, seated: true })), 77), material);
       ringGroup.add(diners);
     },
-    setWeather: (mode) => site.setWeather(mode),
+    setWeather: (mode, wet) => site.setWeather(mode, wet),
     update: (eye) => {
       const d = Math.hypot(eye.x - cx, eye.z - cz);
       cars.group.visible = d < 520;

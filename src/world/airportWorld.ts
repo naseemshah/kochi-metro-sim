@@ -8,7 +8,7 @@ import { AIRPORT_STOPS, type AirportLine } from '../sim/airportLine';
 import { PLATFORM_LENGTH_M } from '../sim/berth';
 import { smooth01 } from '../sim/yardRoute';
 import type { WeatherMode } from '../types';
-import { isRain } from '../sim/weather';
+import { isRain, rainOf } from '../sim/weather';
 import { DEAD_END_M } from './aluva';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
 import { buildLineSigns, type LineSigns } from './lineSigns';
@@ -624,12 +624,12 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   function setUnderground(on: boolean): void {
     if (on === underground) return;
     underground = on;
-    stations.setWeather(on ? 'night' : weather);
+    stations.setWeather(on ? 'night' : weather, rainOf(weather));
   }
 
   function setWeather(mode: WeatherMode): void {
     weather = mode;
-    stations.setWeather(underground ? 'night' : mode);
+    stations.setWeather(underground ? 'night' : mode, rainOf(mode));
     const wet = isRain(mode);
     own.asphalt.roughness = wet ? 0.35 : 0.9;
   }

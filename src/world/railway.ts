@@ -2,8 +2,8 @@
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
-import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, seededRandom, type PathLike, type Profile } from './geoKit';
-import { isNight, isRain } from '../sim/weather';
+import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, mixHex, seededRandom, type PathLike, type Profile } from './geoKit';
+import { byWeather, isNight, mix, rainOf } from '../sim/weather';
 import {
   TrackProximityIndex,
   clippedBallastProfile,
@@ -40,7 +40,7 @@ export interface RailwaySystem {
   /** True within `margin` metres of a railway track or platform. */
   isNear: (x: number, z: number, margin: number) => boolean;
   update: (worldS: number) => void;
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   dispose: () => void;
 }
 
@@ -727,14 +727,15 @@ export function* buildRailwaySteps(
   }
 
   let weather: WeatherMode = 'day';
-  function setWeather(mode: WeatherMode): void {
+  let wetNow = 0;
+  function setWeather(mode: WeatherMode, wet = rainOf(mode)): void {
     weather = mode;
+    wetNow = wet;
     const night = isNight(mode);
-    const wet = isRain(mode);
-    mats.lamp.emissiveIntensity = night ? 2.2 : wet ? 0.6 : 0;
+    mats.lamp.emissiveIntensity = byWeather(mode, wet, 0, 0.6, 2.2);
     for (const k of Object.keys(mats)) if (k.startsWith('sign-')) mats[k].emissiveIntensity = night ? 0.4 : 0.05;
-    mats.paving.roughness = wet ? 0.35 : 0.9;
-    mats.track.color.setHex(wet ? 0xa8a5a0 : 0xffffff);
+    mats.paving.roughness = mix(0.9, 0.35, wet);
+    mixHex(mats.track.color, 0xffffff, 0xa8a5a0, wet);
   }
 
   /** Builds at most one block a frame; blocks out of sight are only hidden. */
@@ -748,7 +749,7 @@ export function* buildRailwaySteps(
         group.add(b.group);
         b.batch = new GeoBatch();
         built = true;
-        setWeather(weather);
+        setWeather(weather, wetNow);
       }
       if (b.group) b.group.visible = show;
     }

@@ -109,12 +109,13 @@ export class ChallengesPage {
 
   private card(c: ChallengeInfo): string {
     const rec = this.store.get(c.id);
-    const state = c.play
+    const open = c.play && !c.unavailable;
+    const state = open
       ? medalDiscs(c, rec.medal, 12, true, rec.seen)
-      : '<span class="shrink-0 rounded-full bg-[#d5e4e4] px-2 py-0.5 text-[11px] font-bold text-[#3b5a62]">Coming soon</span>';
+      : '<span class="shrink-0 rounded-full bg-[#d5e4e4] px-2 py-0.5 text-[11px] font-bold text-[#3b5a62]">' + (c.unavailable ? 'Unavailable' : 'Coming soon') + '</span>';
     return /* html */ `
       <button data-card="${c.id}" class="group block w-full cursor-pointer overflow-hidden rounded-[10px] border-2 border-[#a3bfbf] bg-white text-left text-[#08212b] shadow-sm transition hover:border-[#00696e] aria-pressed:border-[#00696e] aria-pressed:bg-[#eef5f5] aria-pressed:shadow-md ${LIGHT_FOCUS}">
-        <span class="block h-14 overflow-hidden bg-[#d5e4e4]"><img src="${pictureOf(c)}" alt="" loading="lazy" onerror="this.remove()" class="h-full w-full object-cover ${c.play ? '' : 'opacity-65 grayscale'}" /></span>
+        <span class="block h-14 overflow-hidden bg-[#d5e4e4]"><img src="${pictureOf(c)}" alt="" loading="lazy" onerror="this.remove()" class="h-full w-full object-cover ${open ? '' : 'opacity-65 grayscale'}" /></span>
         <span class="block px-3.5 pb-2.5 pt-2">
           <span class="flex items-center justify-between gap-2"><span class="truncate text-[16px] font-bold leading-snug text-[#08212b]">${c.name}</span>${state}</span>
           <span class="block truncate text-[13px] text-[#08212b]">${c.line}</span>
@@ -149,11 +150,12 @@ export class ChallengesPage {
           (m) => `<li class="flex items-center gap-2"><span class="h-2.5 w-2.5 shrink-0 rounded-full border border-[#08212b]/30" style="background:${MEDAL_FILL[m]}"></span><span class="w-14 font-bold text-[#08212b]">${MEDAL_NAME[m]}</span><span class="text-[#3b5a62]">${c.medals![m]}</span></li>`
         ).join('')}</ul></div>`
       : `<p class="text-sm text-[#3b5a62]">No medals and no score.${rec.seen ? ' <strong class="text-[#08212b]">Seen.</strong>' : ''}</p>`;
-    const main = !c.play ? 'Coming soon' : rec.storySeen ? (c.medals ? 'Drive' : 'Ride') : 'Read the story';
-    const second = !c.play ? '' : rec.storySeen ? 'Read the story again' : `Skip the story and ${c.medals ? 'drive' : 'ride'}`;
+    const open = c.play && !c.unavailable;
+    const main = c.unavailable ? 'Unavailable for now' : !c.play ? 'Coming soon' : rec.storySeen ? (c.medals ? 'Drive' : 'Ride') : 'Read the story';
+    const second = !open ? '' : rec.storySeen ? 'Read the story again' : `Skip the story and ${c.medals ? 'drive' : 'ride'}`;
     this.panel.innerHTML = /* html */ `
       <div class="relative h-28 shrink-0 overflow-hidden bg-[#d5e4e4]">
-        <img src="${pictureOf(c)}" alt="" onerror="this.remove()" class="h-full w-full object-cover ${c.play ? '' : 'opacity-70 grayscale'}" />
+        <img src="${pictureOf(c)}" alt="" onerror="this.remove()" class="h-full w-full object-cover ${open ? '' : 'opacity-70 grayscale'}" />
         <button data-close aria-label="Close" class="absolute right-2 top-2 h-9 w-9 cursor-pointer rounded-full border-2 border-[#a3bfbf] bg-white/90 text-lg font-bold leading-none text-[#08212b] lg:hidden ${LIGHT_FOCUS}">×</button>
       </div>
       <div class="flex min-h-0 flex-col gap-3 overflow-y-auto p-4 slim-scroll">
@@ -167,15 +169,16 @@ export class ChallengesPage {
         ${medals}${best}
       </div>
       <div class="flex shrink-0 flex-col gap-2 border-t border-[#d5e4e4] bg-[#eef5f5] p-3">
-        <button data-main class="${TRIP_BTN_MAIN}" ${c.play ? '' : 'disabled'}>${main}</button>
-        ${c.friend ? `<button data-friend class="${TRIP_BTN_SUB}">Race a friend</button>` : ''}
+        <button data-main class="${TRIP_BTN_MAIN}" ${open ? '' : 'disabled'}>${main}</button>
+        ${c.friend ? `<button data-friend disabled class="${TRIP_BTN_SUB} disabled:cursor-not-allowed disabled:bg-[#e3eceb] disabled:text-[#3b5a62] disabled:opacity-60">Race a friend · Unavailable for now</button>` : ''}
         ${second ? `<button data-second class="${TRIP_BTN_SUB}">${second}</button>` : ''}
       </div>`;
     const story = (): void => this.cb.onStory(id);
     const drive = (): void => this.cb.onDrive(id);
     this.panel.querySelector('[data-main]')!.addEventListener('click', rec.storySeen ? drive : story);
     this.panel.querySelector('[data-second]')?.addEventListener('click', rec.storySeen ? story : drive);
-    this.panel.querySelector('[data-friend]')?.addEventListener('click', () => this.cb.onFriend());
+    // Multiplayer is unavailable for now. To bring it back, use this line again and take `disabled` off the button above.
+    // this.panel.querySelector('[data-friend]')?.addEventListener('click', () => this.cb.onFriend());
     this.panel.querySelector('[data-close]')!.addEventListener('click', () => {
       this.sheet(false);
       this.root.querySelector<HTMLElement>(`[data-card="${id}"]`)?.focus({ preventScroll: true });

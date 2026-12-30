@@ -4,8 +4,9 @@
 // aboard. One boat can leave. Built in the hub's own frame: x runs away from the line, z along it
 // towards Thrippunithura.
 import * as THREE from 'three';
+import { mixHex } from './geoKit';
 import { BOAT_DOOR_Z, BOAT_L, BOAT_W, waterMetroBoat } from './waterMetroBoat';
-import { isNight, isRain } from '../sim/weather';
+import { byWeather, isNight, mix, rainOf } from '../sim/weather';
 import type { WeatherMode } from '../types';
 
 export interface JettySystem {
@@ -16,7 +17,7 @@ export interface JettySystem {
   /** Both boats lie at the jetty again. */
   reset: () => void;
   update: (elapsedSec: number) => void;
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   dispose: () => void;
 }
 
@@ -288,12 +289,11 @@ export function buildVyttilaJetty(sign: THREE.Material): JettySystem {
       sail(t);
       other.position.y = WATER_Y + Math.sin(elapsedSec * 1.3 + 1.9) * 0.05;
     },
-    setWeather: (mode) => {
+    setWeather: (mode, wet = rainOf(mode)) => {
       const night = isNight(mode);
-      const rain = isRain(mode);
-      water.color.setHex(night ? 0x0a1c22 : rain ? 0x4a4c3a : 0x23514c);
-      water.roughness = rain ? 0.28 : 0.1;
-      glass.emissiveIntensity = night ? 1.1 : rain ? 0.25 : 0;
+      mixHex(water.color, night ? 0x0a1c22 : 0x23514c, night ? 0x0a1c22 : 0x4a4c3a, wet);
+      water.roughness = mix(0.1, 0.28, wet);
+      glass.emissiveIntensity = byWeather(mode, wet, 0, 0.25, 1.1);
     },
     dispose: () => {
       geos.forEach((g) => g.dispose());

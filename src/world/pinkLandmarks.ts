@@ -14,7 +14,7 @@ import { PLANE, SiteMaterials, grain, type Ctx } from './siteKit';
 export interface PinkLandmarks {
   group: THREE.Group;
   update: (c: number) => void;
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   dispose: () => void;
 }
 
@@ -920,7 +920,7 @@ export function buildPinkLandmarks(plan: PinkPlan, heightAt: (x: number, z: numb
     update: (c) => {
       for (const g of groups) g.group.visible = c > g.from - VIEW_M && c < g.to + VIEW_M;
     },
-    setWeather: (mode) => site.setWeather(mode),
+    setWeather: (mode, wet) => site.setWeather(mode, wet),
     dispose: () => {
       groups.forEach((g) => disposeGroup(g.group));
       site.dispose();

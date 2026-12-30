@@ -847,7 +847,7 @@ export function buildBlueSites(spline: TrackSpline): BlueSites {
 
   return {
     groups,
-    setWeather: (mode) => site.setWeather(mode),
+    setWeather: (mode, wet) => site.setWeather(mode, wet),
     update,
     dispose: () => {
       groups.forEach((g) => g.traverse((o) => (o as THREE.Mesh).isMesh && (o as THREE.Mesh).geometry.dispose()));

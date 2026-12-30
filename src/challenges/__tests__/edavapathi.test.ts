@@ -6,10 +6,10 @@ import { CLEAR_SIGHT_M } from '../../sim/weather';
 import type { Notch } from '../../types';
 import { challenge } from '../registry';
 import { EDAVAPATHI, EdavapathiRules, LEGS, MAX_POINTS } from '../rules/edavapathi';
-import type { RulesContext, RunSetup } from '../types';
+import type { RulesContext } from '../types';
 import { DRIVERS, driveChallenge, trips } from './driver';
 
-const setup: RunSetup = { from: 'EDAP', to: 'LSSE', north: false, weather: 'day', doorsOpen: true };
+const setup = challenge('edavapathi').play!.setup!;
 const RATE: Record<string, number> = { B1: 0.374, B2: 0.737, B3: 1.1, P1: 0.36, P2: 0.68, P3: 1 };
 
 describe('Edavapathi', () => {
@@ -31,6 +31,22 @@ describe('Edavapathi', () => {
       const medal = rules.result().medal;
       expect(typeof r.status === 'object' || medal === null || medal === 'bronze', `${JSON.stringify(r)} ${medal}`).toBe(true);
     }
+  });
+
+  it('leaves the braking to the driver', () => {
+    // How fast one who never brakes passes the red signal after the first leg
+    const passes = (noAutoBrake: boolean): number => {
+      const rules = new EdavapathiRules();
+      let kmh = 0;
+      const step = rules.step.bind(rules);
+      rules.step = (c, dt) => {
+        kmh = c.sim.speedMs * 3.6;
+        return step(c, dt);
+      };
+      driveChallenge(rules, { ...setup, noAutoBrake }, { ...DRIVERS.good, brakes: 0 });
+      return kmh;
+    };
+    expect(passes(true)).toBeGreaterThan(passes(false) + 30);
   });
 
   it('tells the truth about the notches that hold', () => {
@@ -137,6 +153,6 @@ describe('Edavapathi', () => {
   });
 
   it('can be played', () => {
-    expect(challenge('edavapathi').play?.setup).toMatchObject({ from: 'EDAP', to: 'LSSE', doorsOpen: true });
+    expect(challenge('edavapathi').play?.setup).toMatchObject({ from: 'EDAP', to: 'LSSE', doorsOpen: true, noAutoBrake: true });
   });
 });

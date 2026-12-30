@@ -388,11 +388,11 @@ export const CHALLENGES: ChallengeInfo[] = [
         rules: [
           'The grip bar shows what the rail will hold. Ask for more, power or brake, and the wheels slide.',
           'A sliding train brakes worse, not better. Ease the lever until the wheels hold.',
-          'You will not see the platform. Stay under the ATP speed on the dial: it knows the grip, and brings you in.',
+          'You will not see the platform. The ATP speed on the dial knows the grip: stay under it. The train will not brake by itself.',
         ],
         keys: [['W / S', 'Power and brake'], ['X', 'Lever to 0'], ['E', 'Doors']],
       },
-      setup: { from: 'EDAP', to: 'LSSE', north: false, weather: 'day', doorsOpen: true },
+      setup: { from: 'EDAP', to: 'LSSE', north: false, weather: 'day', doorsOpen: true, noAutoBrake: true },
       createRules: () => new EdavapathiRules(),
       outro: (r) => [
         {

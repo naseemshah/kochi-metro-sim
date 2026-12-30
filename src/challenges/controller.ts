@@ -112,6 +112,11 @@ export class ChallengeController {
     return this.playing && !!this.run!.play.setup?.unprotected;
   }
 
+  /** The protection shows its speed and warns, but does not brake the train. */
+  get noAutoBrake(): boolean {
+    return this.playing && !!this.run!.play.setup?.noAutoBrake;
+  }
+
   /** The speed the driver keeps when the player leaves the train to them; null where there is no driver. */
   get autoKmh(): number | null {
     return (this.playing && this.run!.play.setup?.autoKmh) || null;

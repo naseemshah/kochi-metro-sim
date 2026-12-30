@@ -100,5 +100,16 @@ describe('incremental performance helpers', () => {
     expect(r.value).toBe(syncRemoved);
     expect(incScene.innerGeo.getIndex()!.count).toBe(incInnerIdxCount);
     expect(incScene.wallGeo.getIndex()!.count).toBe(syncScene.wallGeo.getIndex()!.count);
+
+    // Signs share their shapes, so a cut beside one would show on all of them
+    const signScene = makeScene();
+    const signs = new THREE.Group();
+    signs.userData.keepWhole = true;
+    const signGeo = signScene.wallGeo.clone();
+    const signIdxCount = signGeo.getIndex()!.count;
+    signs.add(new THREE.Mesh(signGeo));
+    signScene.root.add(signs);
+    expect(cutViaductForTracks(signScene.root, main, [branch], [20, 80])).toBe(syncRemoved);
+    expect(signGeo.getIndex()!.count).toBe(signIdxCount);
   });
 });

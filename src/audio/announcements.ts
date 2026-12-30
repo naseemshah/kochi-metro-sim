@@ -59,11 +59,6 @@ const STATION_LANDMARKS: Record<string, { en: string; ml: string; hi: string }> 
     ml: 'വൈറ്റില ഹബ്ബിലേക്കും വൈറ്റില വാട്ടർ മെട്രോ സ്റ്റേഷനിലേക്കും ഇവിടെ ഇറങ്ങുക.',
     hi: 'वैटिला हब और वैटिला वॉटर मेट्रो स्टेशन के लिए यहां उतरें।',
   },
-  MGRD: {
-    en: 'Central commercial district.',
-    ml: 'എം ജി റോഡ് വാണിജ്യ മേഖല.',
-    hi: 'मुख्य व्यावसायिक क्षेत्र।',
-  },
   ARLY: {
     en: 'Alight for Nedumbassery Airport Railway Station.',
     ml: 'നെടുമ്പാശ്ശേരി എയർപോർട്ട് റെയിൽവേ സ്റ്റേഷനിലേക്ക് ഇവിടെ ഇറങ്ങുക.',

@@ -83,6 +83,8 @@ export function buildLineSigns(
   { boardLateralM = 4.0, boardsFrom = 0, turnback = false }: LineSignOptions = {}
 ): LineSigns {
   const group = new THREE.Group();
+  // All boards share one disc: opening the edge wall beside one of them would cut a piece out of every one
+  group.userData.keepWhole = true;
   const centre = (s: number) => -spline.getTrackCentreAt(s) * 0.5;
   const platforms = stations.map((st) => platformZone(st, spline));
   const geometries: THREE.BufferGeometry[] = [];

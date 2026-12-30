@@ -161,6 +161,7 @@ export function insidePolygon(x: number, z: number, poly: Array<{ x: number; z: 
  * It works on whatever meshes the viaduct built: triangles near the depot tracks are split until
  * they are small, then those inside the train's clearance are removed. Only the edge of the deck
  * (more than `EDGE_M` from its centre) is touched, so rails, track bed and walkway stay whole.
+ * Whatever has `userData.keepWhole` is left alone, with all that is in it.
  */
 /**
  * Incremental generator version of `cutViaductForTracks`, yielding periodically so large cuts can be
@@ -305,7 +306,12 @@ export function* cutViaductForTracksSteps(
   root.updateMatrixWorld(true);
 
   const objects: THREE.Object3D[] = [];
-  root.traverse((o) => objects.push(o));
+  const collect = (o: THREE.Object3D): void => {
+    if (o.userData.keepWhole) return;
+    objects.push(o);
+    o.children.forEach(collect);
+  };
+  collect(root);
 
   for (const o of objects) {
     if (o instanceof THREE.InstancedMesh) {

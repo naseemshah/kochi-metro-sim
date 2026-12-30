@@ -3,59 +3,56 @@
 // The Chaya Test: a full glass of tea on the desk, from Town Hall to Vyttila.
 import { clock, type ChallengeHudState, type ChallengeResult, type ChallengeRules, type RulesContext, type RulesStatus } from '../types';
 import type { StationData } from '../../types';
+import { cabShakePush } from '../../sim/cabShake';
+import { overflow, stepSurface, type Surface } from '../../sim/teaSlosh';
 
 export const TEA = {
-  /** How the surface swings after a push: its rate in radians per second, and how soon it settles. */
-  swing: 2 * Math.PI * 0.8,
-  damping: 0.35,
   /** Share of the sideways push of a curve that the banked track does not take up. */
   lean: 0.7,
-  /** Tilt in radians at which a full glass spills, and what each per cent already gone adds to it. */
-  spillAt: 0.086,
-  spillSlack: 0.0004,
-  /** Per cent of the glass lost each second, for each radian over that. */
-  spillRate: 80,
   /** Seconds from the first departure until the tea is no longer hot, and no longer warm. */
   hotSec: 13 * 60 + 20,
   warmSec: 16 * 60,
   boardSec: 14,
-  medals: { bronze: 40, silver: 70, gold: 90 },
-  /** Charged for a leg that is left out. */
-  passed: { tea: 15, sec: 150 },
+  /**
+   * A glass spills only down to where the tea no longer reaches the rim, so even a rough ride leaves most of it.
+   * Per cent left.
+   */
+  medals: { bronze: 81, silver: 86, gold: 91 },
+  /** Charged for a leg that is left out: more than a rough driver spills on one, taken over the whole run. */
+  passed: { tea: 5, sec: 150 },
 };
 
 export type TeaHeat = 'Hot' | 'Warm' | 'Cold';
 type Cause = 'power' | 'brake' | 'curve';
 
-interface State {
+interface State extends Surface {
   tea: number;
-  /** Tilt and its rate, along the train (back is positive) and across it (left is positive). */
-  along: number;
-  alongRate: number;
-  across: number;
-  acrossRate: number;
   /** Seconds since the doors shut at Town Hall; null until then. */
   t: number | null;
   /** Seconds the doors have been open at this stop. */
   open: number;
   arrivedAt: number | null;
-  spilling: boolean;
+  /** Per cent of the glass that goes over the rim each second, just now. */
+  flow: number;
+  /** Seconds since the last of it that could be seen did. Each swing brings only a splash, and the warning must not flicker. */
+  dry: number;
   lost: Record<Cause, number>;
 }
 
+/** As it is shown, and as the medals count it. */
+const shown = (tea: number): number => Math.round(tea * 10) / 10;
 export const teaHeat = (sec: number): TeaHeat => (sec <= TEA.hotSec ? 'Hot' : sec <= TEA.warmSec ? 'Warm' : 'Cold');
-export const spillLimit = (tea: number): number => TEA.spillAt + (100 - tea) * TEA.spillSlack;
 
 export class TeaRules implements ChallengeRules {
   private st: State = {
-    tea: 100, along: 0, alongRate: 0, across: 0, acrossRate: 0, t: null, open: 0, arrivedAt: null, spilling: false,
+    tea: 100, along: 0, alongRate: 0, across: 0, acrossRate: 0, t: null, open: 0, arrivedAt: null, flow: 0, dry: Infinity,
     lost: { power: 0, brake: 0, curve: 0 },
   };
 
   /** What the glass on the desk shows. */
-  get glass(): { tea: number; along: number; across: number; spilling: boolean; heat: number } {
-    const { tea, along, across, spilling, t } = this.st;
-    return { tea, along, across, spilling, heat: Math.max(0, 1 - (t ?? 0) / TEA.warmSec) };
+  get glass(): { tea: number; along: number; across: number; flow: number; heat: number } {
+    const { tea, along, across, flow, t } = this.st;
+    return { tea, along, across, flow, heat: Math.max(0, 1 - (t ?? 0) / TEA.warmSec) };
   }
 
   step(ctx: RulesContext, dt: number): RulesStatus {
@@ -75,18 +72,15 @@ export class TeaRules implements ChallengeRules {
     const s = this.st;
     const v = ctx.sim.speedMs;
     const r = ctx.bendM ?? Infinity;
-    const toAlong = v > 0 ? ctx.sim.demandMs2 / 9.81 : 0;
-    const toAcross = (Math.sign(r) * TEA.lean * v * v) / Math.max(100, Math.abs(r)) / 9.81;
-    const { swing: w, damping: z } = TEA;
-    s.alongRate += (w * w * (toAlong - s.along) - 2 * z * w * s.alongRate) * dt;
-    s.along += s.alongRate * dt;
-    s.acrossRate += (w * w * (toAcross - s.across) - 2 * z * w * s.acrossRate) * dt;
-    s.across += s.acrossRate * dt;
+    const shake = cabShakePush(ctx.cabSec ?? 0, v);
+    const back = v > 0 ? ctx.sim.demandMs2 : 0;
+    const left = (Math.sign(r) * TEA.lean * v * v) / Math.max(100, Math.abs(r));
+    stepSurface(s, s.tea, { back: back + shake.back, left: left + shake.left }, dt);
 
-    const over = Math.hypot(s.along, s.across) - spillLimit(s.tea);
-    s.spilling = over > 0 && s.tea > 0;
-    if (!s.spilling) return;
-    const lost = Math.min(s.tea, over * TEA.spillRate * dt);
+    s.flow = overflow(s, s.tea);
+    s.dry = s.flow > 0.03 ? 0 : s.dry + dt;
+    if (!s.flow) return;
+    const lost = Math.min(s.tea, s.flow * dt);
     s.tea -= lost;
     s.lost[Math.abs(s.across) > Math.abs(s.along) ? 'curve' : s.along > 0 ? 'power' : 'brake'] += lost;
   }
@@ -129,15 +123,16 @@ export class TeaRules implements ChallengeRules {
     const s = this.st;
     const t = s.t ?? 0;
     const heat = teaHeat(t);
-    const tea = Math.round(s.tea);
+    const tea = shown(s.tea);
+    const spilling = s.dry < 0.7;
     const rows: ChallengeHudState['rows'] = [
-      { label: 'Tea left', value: `${tea}%`, tone: s.spilling ? 'bad' : tea >= TEA.medals.gold ? 'good' : tea >= TEA.medals.bronze ? 'warn' : 'bad' },
+      { label: 'Tea left', value: `${tea.toFixed(1)}%`, tone: spilling ? 'bad' : tea >= TEA.medals.gold ? 'good' : tea >= TEA.medals.bronze ? 'warn' : 'bad' },
       { label: 'The tea is', value: heat, tone: heat === 'Hot' ? 'good' : heat === 'Warm' ? 'warn' : 'bad' },
     ];
     if (heat === 'Hot') rows.push({ label: 'Stays hot for', value: clock(TEA.hotSec - t), tone: TEA.hotSec - t < 60 ? 'warn' : undefined });
     let note: string | undefined;
     if (s.t === null) note = 'Press E to shut the doors. The tea starts to cool then.';
-    else if (s.spilling) note = 'It is spilling. Ease off.';
+    else if (spilling) note = 'It is spilling. Ease off.';
     else if (ctx.called && ctx.sim.doorTarget === 1 && s.open >= TEA.boardSec) note = 'Everyone is in. Press E.';
     return { rows, note };
   }
@@ -147,14 +142,14 @@ export class TeaRules implements ChallengeRules {
     const at = s.arrivedAt ?? s.t ?? 0;
     const heat = teaHeat(at);
     // What the card shows and what the medal needs are the same number
-    const tea = Math.round(s.tea);
+    const tea = shown(s.tea);
     const { bronze, silver, gold } = TEA.medals;
     const medal = tea >= gold && heat === 'Hot' ? 'gold' : tea >= silver ? 'silver' : tea >= bronze ? 'bronze' : null;
     const [worst, most] = (Object.entries(s.lost) as Array<[Cause, number]>).reduce((a, b) => (b[1] > a[1] ? b : a));
     const where = { power: 'pulling away', brake: 'braking', curve: 'on the curves' }[worst];
     const details = [
       `${heat === 'Hot' ? 'Still hot' : heat === 'Warm' ? 'Only warm' : 'Cold'}, after ${clock(at)}`,
-      most >= 0.5 ? `Most of what spilled went ${where}` : 'Hardly a drop on the saucer',
+      most >= 0.2 ? `Most of what spilled went ${where}` : 'Hardly a drop on the saucer',
     ];
     const tip = medal === 'gold' ? 'He drank it standing up. He says it needs more sugar.'
       : tea >= gold ? 'Not a drop wasted, but it went cold. Keep to P2, and shut the doors as soon as everyone is in.'
@@ -163,7 +158,7 @@ export class TeaRules implements ChallengeRules {
           brake: 'Brake early with B1, then B2. B3 throws it over the edge.',
           curve: 'Take the 40 km/h curves with the lever at 0, and slow down before them.',
         }[worst];
-    return { medal, figure: `${tea}%`, caption: 'of the tea is left', details, tip, score: tea * 1000 + Math.max(0, TEA.warmSec - at) };
+    return { medal, figure: `${tea.toFixed(1)}%`, caption: 'of the tea is left', details, tip, score: tea * 10000 + Math.max(0, TEA.warmSec - at) };
   }
 
   save(): unknown {

@@ -23,6 +23,34 @@ const corridorMedal = (m: Medal): string => `${clock(CORRIDOR.medals[m].sec)}, b
 
 export const CHALLENGES: ChallengeInfo[] = [
   {
+    id: 'diwali', name: 'Diwali Sky', group: 'easy',
+    line: 'Ride under the fireworks.',
+    place: 'Thrippunithura to Ernakulam South', minutes: '12 min', skill: 'Just watch',
+    hard: ['Nothing is hard here', 'Sit back and look out', 'Or take the photographs'],
+    tale: 'Diwali, 8 pm. The driver has the train. You have the window.',
+    stretch: ['ERNS', 'TRPT'], medals: null, sources: [12, 13, 14],
+    play: {
+      story: [
+        {
+          lines: ['Diwali, 8 pm.', 'The driver has the train. You have the window.'],
+          weather: 'night', trainS: 21765, trainMs: 8, sec: 13, cue: 'lamp-balcony',
+          from: [21803.9, -16.7, 12.15], to: [21803.3, -16.3, 11.95], look: [21798.2, -12.6, 12], lookTo: [21798.2, -12.2, 12.05],
+        },
+      ],
+      briefing: {
+        goal: 'Eight kilometres to Ernakulam South, with no stops. There is nothing to win. Look out.',
+        rules: [
+          'Fireworks go up all the way, and drones draw in the sky. Drag to look around, or tap the sky to add a firework.',
+          'Press P for a picture. The album at the end holds six.',
+          `The driver keeps to ${DIWALI.autoKmh} km/h. You can take the lever at any time, and give it back.`,
+        ],
+        keys: [['C', 'Another view'], ['P', 'Picture'], ['A', 'Take or give back the lever']],
+      },
+      setup: { from: 'TRPT', to: 'ERNS', north: true, weather: 'night', doorsOpen: false, nonStop: true, autoKmh: DIWALI.autoKmh },
+      createRules: () => new DiwaliRules(),
+    },
+  },
+  {
     id: 'boat', name: 'Catch the Boat', group: 'easy',
     line: 'Beat the ferry at Vyttila.',
     place: 'M. G. Road to Vyttila', minutes: '10 min', skill: 'Timing',
@@ -73,7 +101,68 @@ export const CHALLENGES: ChallengeInfo[] = [
     },
   },
   {
-    id: 'tea', name: 'The Chaya Test', group: 'easy',
+    id: 'firsttrain', name: 'First Train Out', group: 'easy',
+    line: 'Find what the storm left.',
+    place: 'Aluva to Muttom', minutes: '10 min', skill: 'Sharp eyes',
+    hard: ['You can only see so far', 'Too fast and you cannot stop', 'Too slow and the line opens late'],
+    tale: 'The storm went out to sea at four. Nobody has seen the track since. You are the inspection.',
+    stretch: ['ALVA', 'MUTT'],
+    medals: { bronze: 'Under 14:00', silver: 'Under 11:30', gold: 'Under 10:00, all six found' }, sources: [11],
+    play: {
+      story: [
+        {
+          lines: ['Aluva, 5.45 am, wet platform, first grey light.', 'The storm went out to sea at four. Nobody has seen the track since.'],
+          weather: 'night', trainS: 128.33, sec: 13, sightM: 120,
+          from: [158, -9.5, 20], to: [140, -8.7, 19.5], look: [122, -6.3, 18.4],
+        },
+        {
+          lines: ['Cab, headlights on the rail.', 'Your train is empty. You are the inspection.'],
+          weather: 'night', trainS: 128.33, sec: 11, cab: true, sightM: 120,
+          from: [100, 10, 14], to: [120, 7, 13.5], look: [200, 0, 12.5],
+        },
+        {
+          lines: ['A clock at the platform.', 'The first passengers are already on the stairs.'],
+          weather: 'night', trainS: 128.33, sec: 12, sightM: 135,
+          from: [131, -7.2, 19.8], to: [122, -6.8, 19.6], look: [96, -6.4, 18.6],
+        },
+      ],
+      briefing: {
+        goal: 'Inspect the line from Aluva to Muttom before opening time. Report all six storm hazards and stop at Muttom within 10:00 for gold.',
+        rules: [
+          'Sight starts at 120 m in the pre-dawn mist and grows to 300 m by Muttom. Damp rail cuts B3 to 0.9 m/s².',
+          'Hazards can be on your track, on the other track or beside the line. Slow to below 15 km/h, put the cursor on one and press H. You need not stop.',
+          'A report on your own track takes 25 s to clear. Hitting it adds 20 s and puts you 300 m back. Passing any other unreported adds 15 s.',
+        ],
+        keys: [['W / S', 'Power and brake'], ['Cursor + H', 'Report hazard'], ['R', 'Forward / reverse, when stopped']],
+      },
+      setup: {
+        from: 'ALVA',
+        to: 'MUTT',
+        north: false,
+        weather: 'night',
+        doorsOpen: false,
+        nonStop: true,
+        empty: true,
+        alone: true,
+        brakeFactor: FIRST_TRAIN.dampBrakeFactor,
+      },
+      createRules: () => new FirstTrainRules(),
+      outro: (r) => [
+        {
+          lines: [
+            r.medal === 'gold'
+              ? 'Line clear at Muttom. The first passenger train pulls onto the platform.'
+              : 'Inspection complete at Muttom.',
+            `Total time: ${r.figure}.`,
+          ],
+          weather: 'day', trainS: 4798.93, sec: 13, sightM: 300,
+          from: [4765, 15, 16.5], to: [4820, 12, 14.8], look: [4795, 0, 13],
+        },
+      ],
+    },
+  },
+  {
+    id: 'tea', name: 'The Chaya Test', group: 'medium',
     line: 'Keep the tea in the glass.',
     place: 'Town Hall to Vyttila', minutes: '13 min', skill: 'Steady hands',
     hard: ['Three 40 km/h curves', 'Every notch moves the tea', 'It also goes cold'],
@@ -121,34 +210,6 @@ export const CHALLENGES: ChallengeInfo[] = [
           from: [22822, 4.4, 15], to: [22817, 4.2, 14.8], look: [22801, 2.6, 13.9],
         },
       ],
-    },
-  },
-  {
-    id: 'diwali', name: 'Diwali Sky', group: 'easy',
-    line: 'Ride under the fireworks.',
-    place: 'Thrippunithura to Ernakulam South', minutes: '12 min', skill: 'Just watch',
-    hard: ['Nothing is hard here', 'Sit back and look out', 'Or take the photographs'],
-    tale: 'Diwali, 8 pm. The driver has the train. You have the window.',
-    stretch: ['ERNS', 'TRPT'], medals: null, sources: [12, 13, 14],
-    play: {
-      story: [
-        {
-          lines: ['Diwali, 8 pm.', 'The driver has the train. You have the window.'],
-          weather: 'night', trainS: 21765, trainMs: 8, sec: 13, cue: 'lamp-balcony',
-          from: [21803.9, -16.7, 12.15], to: [21803.3, -16.3, 11.95], look: [21798.2, -12.6, 12], lookTo: [21798.2, -12.2, 12.05],
-        },
-      ],
-      briefing: {
-        goal: 'Eight kilometres to Ernakulam South, with no stops. There is nothing to win. Look out.',
-        rules: [
-          'Fireworks go up all the way, and drones draw in the sky. Drag to look around, or tap the sky to add a firework.',
-          'Press P for a picture. The album at the end holds six.',
-          `The driver keeps to ${DIWALI.autoKmh} km/h. You can take the lever at any time, and give it back.`,
-        ],
-        keys: [['C', 'Another view'], ['P', 'Picture'], ['A', 'Take or give back the lever']],
-      },
-      setup: { from: 'TRPT', to: 'ERNS', north: true, weather: 'night', doorsOpen: false, nonStop: true, autoKmh: DIWALI.autoKmh },
-      createRules: () => new DiwaliRules(),
     },
   },
   {
@@ -229,7 +290,75 @@ export const CHALLENGES: ChallengeInfo[] = [
     },
   },
   {
-    id: 'edavapathi', name: 'Edavapathi', group: 'medium',
+    id: 'rescue', name: 'Rescue from CUSAT', group: 'medium',
+    line: 'Tow a failed train home.',
+    place: 'Yard, CUSAT, yard', minutes: '25 min', skill: 'Heavy train',
+    hard: ['Two trains, one set of brakes', 'Signals that may be red', 'A ramp where B1 will not hold'],
+    tale: 'A train has lost its brakes and cannot move. Yours is the only one that can reach it. Touch it softly.',
+    stretch: ['MUTT', 'CCUV'],
+    medals: { bronze: 'Bring it home', silver: `${RESCUE.silver} points`, gold: `${RESCUE.gold} points in ${clock(RESCUE.goldSec)}` }, sources: [7],
+    play: {
+      story: [
+        {
+          lines: ['7.40 am. A train has lost its brakes at CUSAT.', 'Everyone is off. It cannot move.'],
+          weather: 'day', on: 'rescueOut', trainS: 4556, sec: 14, // behind the camera, so the track here is built in full
+          from: [8098.4, 9.3, 17.6], to: [8115.4, 5.8, 15], look: [8133.4, 0, 14],
+        },
+        {
+          lines: ['Behind it, the whole line is waiting.', 'In Muttom yard, one train has a driver.'],
+          weather: 'day', on: 'rescueOut', trainS: 397, sec: 14,
+          from: [3930, -284, 7], to: [3912, -290, 3.4], look: [3882, -299, 2.2],
+        },
+        {
+          lines: ['Yours is the only train that can reach it.', 'Touch it softly.'],
+          weather: 'day', on: 'rescueOut', trainS: 397, sec: 12,
+          from: [3891, -291.5, 2.5], to: [3888, -294.5, 1.9], look: [3882.3, -298.8, 1.5],
+        },
+      ],
+      briefing: {
+        goal: 'Drive from the yard to CUSAT without a stop at the stations, couple up to the failed train, and tow it home. Four parts, 25 points each.',
+        rules: [
+          'Going over a limit by more than 3 km/h costs 5 points. Some signals are red: stop before them and wait for green. Passing one at red ends the try.',
+          'Stop 20 to 35 m short of the train and sound the horn (H) to call control. Then touch it at 2 km/h or less.',
+          'Towing, you have half the power and half the brakes. On the ramp, B1 will not hold you. Stop at the 3C board and press E.',
+        ],
+        keys: [['W / S', 'Power and brake'], ['H', 'Horn: call control'], ['E', 'Secure the trains']],
+      },
+      createRules: ({ rescue }) => new RescueRules(rescue),
+      parts: ['the yard', 'the last 250 m', 'where you called control', 'the start of the tow'],
+      scenes: {
+        coupled: [
+          {
+            lines: ['Coupled. The staff test the brakes.', 'Only yours work.'],
+            weather: 'day', on: 'rescueTow', trainS: 445.47, sec: 10,
+            from: [8125.4, 5.8, 14.9], to: [8127.4, 4.5, 14.3], look: [8132.2, 0, 13.3],
+          },
+          {
+            lines: ['You walk through to the other cab.', 'Now it is two trains. Home is past two stations and down the ramp.'],
+            weather: 'day', on: 'rescueTow', trainS: 445.47, sec: 12,
+            from: [8050.4, 7.3, 17.1], to: [8044.4, 5.3, 16.1], look: [8097.4, 0, 14.1],
+          },
+        ],
+      },
+      outro: () => [
+        {
+          lines: ['Both trains are home.', 'On the line, the first train in half an hour pulls away.'],
+          weather: 'day', on: 'rescueTow', trainS: 5163, sec: 14,
+          from: [3724, -419.2, 6], to: [3707.5, -427.3, 3.4], look: [3662, -446.9, 2.4],
+        },
+      ],
+    },
+  },
+  {
+    id: 'flood', name: 'The Flood Day', group: 'medium',
+    line: 'Bring people out on 16 August 2018.',
+    place: 'Aluva to Muttom', minutes: '13 min', skill: 'Story and care',
+    hard: ['Weak power from far away', '25 km/h, held by hand', 'A full train and a dark platform'],
+    tale: 'The water reached the yard at Muttom and the metro stopped. The next day, at 4 pm, the trains start again.',
+    stretch: ['ALVA', 'MUTT'], medals: null, sources: [3, 4, 5, 6],
+  },
+  {
+    id: 'edavapathi', name: 'Edavapathi', group: 'hard',
     line: 'Stop on wet rails.',
     place: 'Edappally to Town Hall', minutes: '10 min', skill: 'Grip',
     hard: ['The first drizzle is the slipperiest', 'Full brake makes the wheels slide', 'The stop board hides in the rain'],
@@ -277,75 +406,6 @@ export const CHALLENGES: ChallengeInfo[] = [
         },
       ],
     },
-  },
-  {
-    id: 'firsttrain', name: 'First Train Out', group: 'medium',
-    line: 'Find what the storm left.',
-    place: 'Aluva to Muttom', minutes: '10 min', skill: 'Sharp eyes',
-    hard: ['You can only see so far', 'Too fast and you cannot stop', 'Too slow and the line opens late'],
-    tale: 'The storm went out to sea at four. Nobody has seen the track since. You are the inspection.',
-    stretch: ['ALVA', 'MUTT'],
-    medals: { bronze: 'Under 14:00', silver: 'Under 11:30', gold: 'Under 10:00, all six found' }, sources: [11],
-    play: {
-      story: [
-        {
-          lines: ['Aluva, 5.45 am, wet platform, first grey light.', 'The storm went out to sea at four. Nobody has seen the track since.'],
-          weather: 'night', trainS: 128.33, sec: 13, sightM: 120,
-          from: [158, -9.5, 20], to: [140, -8.7, 19.5], look: [122, -6.3, 18.4],
-        },
-        {
-          lines: ['Cab, headlights on the rail.', 'Your train is empty. You are the inspection.'],
-          weather: 'night', trainS: 128.33, sec: 11, cab: true, sightM: 120,
-          from: [100, 10, 14], to: [120, 7, 13.5], look: [200, 0, 12.5],
-        },
-        {
-          lines: ['A clock at the platform.', 'The first passengers are already on the stairs.'],
-          weather: 'night', trainS: 128.33, sec: 12, sightM: 135,
-          from: [131, -7.2, 19.8], to: [122, -6.8, 19.6], look: [96, -6.4, 18.6],
-        },
-      ],
-      briefing: {
-        goal: 'Inspect the line from Aluva to Muttom before opening time. Report all six storm hazards and stop at Muttom within 10:00 for gold.',
-        rules: [
-          'Sight starts at 120 m in the pre-dawn mist and grows to 300 m by Muttom. Damp rail cuts B3 to 0.9 m/s².',
-          'Hazards can be on your track, on the other track or beside the line. Slow to below 15 km/h, put the cursor on one and press H. You need not stop.',
-          'A report on your own track takes 25 s to clear. Hitting it adds 20 s and puts you 300 m back. Passing any other unreported adds 15 s.',
-        ],
-        keys: [['W / S', 'Power and brake'], ['Cursor + H', 'Report hazard'], ['R', 'Forward / reverse, when stopped']],
-      },
-      setup: {
-        from: 'ALVA',
-        to: 'MUTT',
-        north: false,
-        weather: 'night',
-        doorsOpen: false,
-        nonStop: true,
-        empty: true,
-        alone: true,
-        brakeFactor: FIRST_TRAIN.dampBrakeFactor,
-      },
-      createRules: () => new FirstTrainRules(),
-      outro: (r) => [
-        {
-          lines: [
-            r.medal === 'gold'
-              ? 'Line clear at Muttom. The first passenger train pulls onto the platform.'
-              : 'Inspection complete at Muttom.',
-            `Total time: ${r.figure}.`,
-          ],
-          weather: 'day', trainS: 4798.93, sec: 13, sightM: 300,
-          from: [4765, 15, 16.5], to: [4820, 12, 14.8], look: [4795, 0, 13],
-        },
-      ],
-    },
-  },
-  {
-    id: 'flood', name: 'The Flood Day', group: 'medium',
-    line: 'Bring people out on 16 August 2018.',
-    place: 'Aluva to Muttom', minutes: '13 min', skill: 'Story and care',
-    hard: ['Weak power from far away', '25 km/h, held by hand', 'A full train and a dark platform'],
-    tale: 'The water reached the yard at Muttom and the metro stopped. The next day, at 4 pm, the trains start again.',
-    stretch: ['ALVA', 'MUTT'], medals: null, sources: [3, 4, 5, 6],
   },
   {
     id: 'corridor', name: 'Green Corridor', group: 'hard',
@@ -404,66 +464,6 @@ export const CHALLENGES: ChallengeInfo[] = [
     tale: 'The line sleeps. The yard does not. A train cannot leave through another.',
     stretch: ['MUTT', 'MUTT'],
     medals: { bronze: 'Two shifts by 5 am', silver: 'All three', gold: 'All three, fewest moves, no hints' },
-  },
-  {
-    id: 'rescue', name: 'Rescue from CUSAT', group: 'hard',
-    line: 'Tow a failed train home.',
-    place: 'Yard, CUSAT, yard', minutes: '25 min', skill: 'Heavy train',
-    hard: ['Two trains, one set of brakes', 'Signals that may be red', 'A ramp where B1 will not hold'],
-    tale: 'A train has lost its brakes and cannot move. Yours is the only one that can reach it. Touch it softly.',
-    stretch: ['MUTT', 'CCUV'],
-    medals: { bronze: 'Bring it home', silver: `${RESCUE.silver} points`, gold: `${RESCUE.gold} points in ${clock(RESCUE.goldSec)}` }, sources: [7],
-    play: {
-      story: [
-        {
-          lines: ['7.40 am. A train has lost its brakes at CUSAT.', 'Everyone is off. It cannot move.'],
-          weather: 'day', on: 'rescueOut', trainS: 4556, sec: 14, // behind the camera, so the track here is built in full
-          from: [8098.4, 9.3, 17.6], to: [8115.4, 5.8, 15], look: [8133.4, 0, 14],
-        },
-        {
-          lines: ['Behind it, the whole line is waiting.', 'In Muttom yard, one train has a driver.'],
-          weather: 'day', on: 'rescueOut', trainS: 397, sec: 14,
-          from: [3930, -284, 7], to: [3912, -290, 3.4], look: [3882, -299, 2.2],
-        },
-        {
-          lines: ['Yours is the only train that can reach it.', 'Touch it softly.'],
-          weather: 'day', on: 'rescueOut', trainS: 397, sec: 12,
-          from: [3891, -291.5, 2.5], to: [3888, -294.5, 1.9], look: [3882.3, -298.8, 1.5],
-        },
-      ],
-      briefing: {
-        goal: 'Drive from the yard to CUSAT without a stop at the stations, couple up to the failed train, and tow it home. Four parts, 25 points each.',
-        rules: [
-          'Going over a limit by more than 3 km/h costs 5 points. Some signals are red: stop before them and wait for green. Passing one at red ends the try.',
-          'Stop 20 to 35 m short of the train and sound the horn (H) to call control. Then touch it at 2 km/h or less.',
-          'Towing, you have half the power and half the brakes. On the ramp, B1 will not hold you. Stop at the 3C board and press E.',
-        ],
-        keys: [['W / S', 'Power and brake'], ['H', 'Horn: call control'], ['E', 'Secure the trains']],
-      },
-      createRules: ({ rescue }) => new RescueRules(rescue),
-      parts: ['the yard', 'the last 250 m', 'where you called control', 'the start of the tow'],
-      scenes: {
-        coupled: [
-          {
-            lines: ['Coupled. The staff test the brakes.', 'Only yours work.'],
-            weather: 'day', on: 'rescueTow', trainS: 445.47, sec: 10,
-            from: [8125.4, 5.8, 14.9], to: [8127.4, 4.5, 14.3], look: [8132.2, 0, 13.3],
-          },
-          {
-            lines: ['You walk through to the other cab.', 'Now it is two trains. Home is past two stations and down the ramp.'],
-            weather: 'day', on: 'rescueTow', trainS: 445.47, sec: 12,
-            from: [8050.4, 7.3, 17.1], to: [8044.4, 5.3, 16.1], look: [8097.4, 0, 14.1],
-          },
-        ],
-      },
-      outro: () => [
-        {
-          lines: ['Both trains are home.', 'On the line, the first train in half an hour pulls away.'],
-          weather: 'day', on: 'rescueTow', trainS: 5163, sec: 14,
-          from: [3724, -419.2, 6], to: [3707.5, -427.3, 3.4], look: [3662, -446.9, 2.4],
-        },
-      ],
-    },
   },
   {
     id: 'race', name: 'Night Race', group: 'hard',

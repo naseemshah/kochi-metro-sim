@@ -19,6 +19,7 @@ import type { Line } from './yardGeometry';
 import { CANTILEVER_SPAN, longSpanDepth } from './corridor';
 import { GIRDER_BOTTOM } from './trackShapes';
 import { buildHighway } from './nh544';
+import { bridgeCeiling } from './roadBridges';
 import { ROAD_CENTRE_M, hasRoad, roadHalfAt } from './roadPlan';
 import { overbridgeCeiling } from './southRoad';
 
@@ -363,7 +364,7 @@ export function* buildRailwaySteps(
 
   const highway = buildHighway(metro);
   /**
-   * Highest the overhead wires may hang at a point: under the metro, S. A. Road and NH 544 they are drawn in close
+   * Highest the overhead wires may hang at a point: under the metro and the road bridges they are drawn in close
    * below the girders, and they slope back to their usual height on both sides.
    */
   const wireCeiling = (x: number, z: number, hint: number): number => {
@@ -376,7 +377,7 @@ export function* buildRailwaySteps(
     }
     const long = best.s > CANTILEVER_SPAN.from && best.s < CANTILEVER_SPAN.to;
     const under = metro.sampleAt(best.s).y + (long ? -0.7 - longSpanDepth(best.s) : GIRDER_BOTTOM);
-    return Math.min(under - 0.12 + Math.max(0, best.d - 7) * 0.1, overbridgeCeiling(x, z), highway.ceiling(x, z));
+    return Math.min(under - 0.12 + Math.max(0, best.d - 7) * 0.1, bridgeCeiling(best.s, best.d), overbridgeCeiling(x, z), highway.ceiling(x, z));
   };
 
   const blocks = new Map<number, { batch: GeoBatch; group: THREE.Group | null }>();

@@ -60,6 +60,34 @@ export function hasRoad(s: number): boolean {
   return ROAD_GAPS.every((z) => s <= z.from || s >= z.to);
 }
 
+/**
+ * Where the road goes over the railway on a bridge below the metro: its middle, how far each way it is
+ * level, and the length of its ramps. Beside Ernakulam Town; see roadBridges.ts. The track profile in
+ * scripts/build-track-data.ts rises to leave room above it. At Kalamassery the highway crosses the railway
+ * beside the metro instead; see nh544.ts.
+ */
+export interface RoadBridge {
+  mid: number;
+  level: number;
+  ramp: number;
+}
+export const ROAD_BRIDGES: readonly RoadBridge[] = [
+  { mid: 16048, level: 8, ramp: 130 },
+];
+/** Height of the carriageway on it above the road at ground level. */
+export const BRIDGE_RISE_M = 7.4;
+
+/** Height of the road above ground level: 0 but for the bridges. */
+export function roadRiseAt(s: number): number {
+  const b = ROAD_BRIDGES.find((q) => Math.abs(s - q.mid) < q.level + q.ramp);
+  return b ? BRIDGE_RISE_M * (1 - smoothstep(0, 1, (Math.abs(s - b.mid) - b.level) / b.ramp)) : 0;
+}
+
+/** Whether the road stands on a bridge or its ramps, with parapets for kerbs and no footpath beside it. */
+export function onRoadBridge(s: number): boolean {
+  return roadRiseAt(s) > 0.12;
+}
+
 /** From the middle of the road to its kerb. */
 export function roadHalfAt(s: number): number {
   const z = TWO_LANE.find((r) => s >= r.from && s <= r.to);

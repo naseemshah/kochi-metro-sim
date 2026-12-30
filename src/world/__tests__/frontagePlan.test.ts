@@ -8,7 +8,7 @@ import { Batch, buildFrontBuilding, buildFrontEdge, buildFrontThing, type FrontB
 import { planFrontage, wallHeight, type FrontageData } from '../frontagePlan';
 import { boardText } from '../frontageTextures';
 import { getLandmarkExclusionZones } from '../landmarks';
-import { ROAD_CENTRE_M, roadHalfAt } from '../roadPlan';
+import { ROAD_BRIDGES, ROAD_CENTRE_M, onRoadBridge, roadHalfAt, roadRiseAt } from '../roadPlan';
 
 const load = (name: string) => JSON.parse(readFileSync(`public/data/${name}`, 'utf8'));
 const spline = new TrackSpline(load('track_blue_line.json'));
@@ -36,6 +36,8 @@ function across(x: number, z: number, s: number): { r: number; s: number } {
   }
   return best;
 }
+
+const letters = { texture: null as never, find: () => ({ u0: 0, v0: 0, u1: 1, v1: 1, aspect: 5 }) };
 
 describe('front row of the Blue Line', () => {
   it('covers both sides from Aluva to Thrippunithura without long gaps', () => {
@@ -102,7 +104,6 @@ describe('front row of the Blue Line', () => {
   });
 
   it('gives sound geometry for everything on it', () => {
-    const letters = { texture: null as never, find: () => ({ u0: 0, v0: 0, u1: 1, v1: 1, aspect: 5 }) };
     let triangles = 0;
     for (const b of plan.buildings) {
       const out: FrontBatches = { mass: new Batch(), trim: new Batch(), boards: new Batch() };
@@ -121,6 +122,26 @@ describe('front row of the Blue Line', () => {
     for (const t of plan.things) buildFrontThing(out, t);
     expect([...out.mass.pos, ...out.trim.pos].every(Number.isFinite)).toBe(true);
     console.log('triangles per building', Math.round(triangles / plan.buildings.length));
+  });
+
+  it('keeps balconies, signs and awnings out of the traffic on the road bridges', () => {
+    let near = 0;
+    for (const b of plan.buildings) {
+      const bridge = ROAD_BRIDGES.find((q) => Math.abs(b.s - q.mid) < q.level + q.ramp + 20);
+      if (!bridge) continue;
+      const out: FrontBatches = { mass: new Batch(), trim: new Batch(), boards: new Batch() };
+      buildFrontBuilding(out, b, letters);
+      for (const { pos } of [out.mass, out.trim, out.boards]) {
+        for (let i = 0; i < pos.length; i += 3) {
+          const at = across(pos[i], pos[i + 2], b.s);
+          if (!onRoadBridge(at.s) || Math.abs(at.r) > 40) continue;
+          near++;
+          if (pos[i + 1] < roadRiseAt(at.s) - 0.5) continue;
+          expect(Math.abs(at.r), `${b.look.trade} at ${Math.round(at.s)}, ${pos[i + 1].toFixed(1)} m up`).toBeGreaterThan(roadHalfAt(at.s));
+        }
+      }
+    }
+    expect(near).toBeGreaterThan(500);
   });
 
   it('puts a board on each shop that fits what it sells', () => {

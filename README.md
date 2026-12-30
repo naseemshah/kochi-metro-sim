@@ -39,7 +39,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 ```bash
 npm install
-npm test      # Vitest suite (65 files, 459 tests)
+npm test      # Vitest suite (66 files, 469 tests)
 npm run build # TypeScript check + production bundle
 npm run dev   # Local dev server
 ```

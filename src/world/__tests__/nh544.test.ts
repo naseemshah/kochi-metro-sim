@@ -6,6 +6,7 @@ import type { StationData, TrackData } from '../../types';
 import { DECK_HALF, FLYOVERS, OWN_COURSE, buildHighway, onOwnCourse, portalLegs, wayHeight, wayRight } from '../nh544';
 import { CARRIAGEWAY_HALF, ROAD_Y, WAY_MID_M, buildNorthRoad, type NorthData, type Side } from '../northRoad';
 import type { RailwayData } from '../railway';
+import { roadsBesideBridges } from '../roadBridges';
 import { ROAD_CENTRE_M, ROAD_GAPS, hasRoad } from '../roadPlan';
 import type { OsmCorridorData } from '../scenery';
 import { GIRDER_BOTTOM } from '../trackShapes';
@@ -17,7 +18,7 @@ const stations = read<StationData[]>('stations.json');
 const osm = read<OsmCorridorData>('osm_corridor.json');
 const rails = read<RailwayData>('railway.json').lines;
 const highway = buildHighway(blue);
-const ground = [...osm.roads.flatMap(highway.onGround), ...highway.roads];
+const ground = [...osm.roads.flatMap(roadsBesideBridges(blue)).flatMap(highway.onGround), ...highway.roads];
 const spots = pierSpots(blue, stations);
 const SIDES = ['south', 'north'] as const;
 const COLUMN_R = 0.95;
@@ -165,6 +166,24 @@ describe('mapped roads beside NH 544', () => {
       if (r[1] < 18) continue;
       for (let i = 0; i < r[3].length; i += 2) expect(Math.min(...ways.map((w) => Math.hypot(w.x - r[3][i], w.z - r[3][i + 1])))).toBeGreaterThan(9);
     }
+  });
+
+  it('lays no road across the tracks at Kalamassery', () => {
+    const c = blue.sampleAt(7250);
+    const near = rails.filter((l) => toLine(l.p, c.x, c.z) < 400);
+    let seen = 0;
+    for (const [, , , f] of ground) {
+      for (let i = 0; i + 3 < f.length; i += 2) {
+        const n = Math.ceil(Math.hypot(f[i + 2] - f[i], f[i + 3] - f[i + 1])) || 1;
+        for (let k = 0; k <= n; k++) {
+          const [x, z] = [f[i] + ((f[i + 2] - f[i]) * k) / n, f[i + 1] + ((f[i + 3] - f[i + 1]) * k) / n];
+          if (Math.hypot(x - c.x, z - c.z) > 300) continue;
+          seen++;
+          expect(Math.min(...near.map((l) => toLine(l.p, x, z))), `road at ${Math.round(x)}, ${Math.round(z)}`).toBeGreaterThan(1.5);
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(300);
   });
 
   it('shows both carriageways on the map', () => {

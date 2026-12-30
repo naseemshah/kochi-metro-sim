@@ -154,6 +154,15 @@ export function notchDemand(notch: Notch, monsoon: boolean, brakeFactor?: number
   return -c.maxServiceBrakeMs2 * frac * bf;
 }
 
+/**
+ * Where the lever stands, for the cab and the displays. A train held at a red signal or by its doors
+ * gets no power, but the lever still stays where the driver put it. When the train brakes by itself,
+ * the lever shows that instead.
+ */
+export function leverNotch(chosen: Notch, applied: Notch): Notch {
+  return applied === 0 && chosen > 0 ? chosen : applied;
+}
+
 /** Most acceleration the motors can give at this speed: constant force, then constant power. */
 export function tractionLimitMs2(speedMs: number): number {
   const c = TRAIN_CONSTANTS;

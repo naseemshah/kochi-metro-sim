@@ -197,7 +197,7 @@
 #touch .t-signal {
   position: absolute;
   right: calc(max(48px, var(--sr)) + 126px);
-  top: calc(27px + var(--st));
+  top: calc(74px + var(--st));
   display: none;
   align-items: center;
   gap: 8px;
@@ -253,6 +253,38 @@
 }
 #touch #touch-horn {
   right: calc(max(48px, var(--sr)) + 62px);
+}
+#touch #touch-speed {
+  right: calc(max(48px, var(--sr)) + 124px);
+}
+#touch .t-times {
+  position: relative;
+  display: block;
+  padding-top: 5px;
+  font-size: 21px;
+  line-height: 1;
+  text-align: center;
+  text-shadow: 0 1px 2px rgb(var(--ink) / 0.9);
+}
+#touch .t-times small {
+  display: block;
+  margin-top: -2px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+#touch .t-times small:empty {
+  display: none;
+}
+#touch #touch-speed.set .t-face {
+  background: #fff;
+}
+#touch #touch-speed.set .t-times {
+  color: rgb(var(--ink));
+  text-shadow: none;
+}
+#touch #touch-speed[aria-disabled='true'] {
+  opacity: 0.55;
 }
 #touch .t-small {
   width: 84px;
@@ -372,6 +404,7 @@
 #touch #touch-coast:active .t-face,
 #touch #touch-camera:active .t-face,
 #touch #touch-direction:active .t-face,
+#touch #touch-speed:active .t-face,
 #touch #touch-menu:active .t-face {
   background: rgb(255 255 255 / 0.5);
 }

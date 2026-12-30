@@ -43,6 +43,8 @@ export interface TrainUpdateInput {
   dwellRemainingSec: number | null;
   weather: WeatherMode;
   elapsedSec: number;
+  /** Seconds as the player lives them, also when the game runs faster. */
+  playerSec: number;
   runElapsedSec: number;
   /** A picture for the right screen in place of the platform cameras. */
   camera?: { from: THREE.Vector3; look: THREE.Vector3; title: string };
@@ -213,6 +215,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   let currentTrainset = initialTrainset;
   let lastDrawTime = -999;
   let lastCabSec = 0;
+  let lastPlayerSec = 0;
   let lastDestCode = 'TRPT';
 
   function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
@@ -611,8 +614,8 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     }
 
     // Throttle live CCTV re-render to ~10 Hz so main viewport stays silky 60 FPS
-    if (input.elapsedSec - lastCctvRender < 0.095 && cctvScreenMat.map === cctvRT.texture) return;
-    lastCctvRender = input.elapsedSec;
+    if (input.playerSec - lastCctvRender < 0.095 && cctvScreenMat.map === cctvRT.texture) return;
+    lastCctvRender = input.playerSec;
 
     updateCctvOverlay(input);
     aimCctvCam(spline, input.s, input.camera);
@@ -701,10 +704,12 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
           cabLight: switches.cabLight && !input.dark,
           elapsedSec: input.elapsedSec,
         },
-        Math.min(0.1, Math.max(0, input.elapsedSec - lastCabSec))
+        Math.min(0.1, Math.max(0, input.elapsedSec - lastCabSec)),
+        Math.min(0.1, Math.max(0, input.playerSec - lastPlayerSec))
       );
     }
     lastCabSec = input.elapsedSec;
+    lastPlayerSec = input.playerSec;
     lead.visible = !inCab;
 
     const dest = input.inService ? input.nextStation.code : 'DEPOT';
@@ -714,8 +719,8 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     }
 
     // Refresh cockpit displays cleanly at ~8 Hz when in Cab view
-    if (inCab && input.elapsedSec - lastDrawTime > 0.12) {
-      lastDrawTime = input.elapsedSec;
+    if (inCab && input.playerSec - lastDrawTime > 0.12) {
+      lastDrawTime = input.playerSec;
       drawTcmsScreen(input);
       drawSpeedoScreen(input);
       if (!cameraAtPlatform(input.distToNextM) && !input.doorsOpen && !input.camera) {

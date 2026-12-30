@@ -73,7 +73,8 @@ export interface CabCockpit {
   setWeather: (mode: WeatherMode) => void;
   /** Rain on the windscreen, 0 to 1. */
   setRain: (k: number) => void;
-  update: (state: CabState, dt: number) => void;
+  /** `dt` is the time of the world, for wiper and rain; `handDt` the player's own, for what they work. */
+  update: (state: CabState, dt: number, handDt: number) => void;
   /** Stands a glass of tea on the desk, or takes it away. */
   setTea: (tea: TeaGlassState | null, dt: number) => void;
   /** Where the glass stands, in the world. */
@@ -1066,9 +1067,9 @@ export function buildCabCockpit(
     lampMat.color.setHex(on ? 0xfff4e2 : 0x2c3032);
   }
 
-  function update(st: CabState, dt: number): void {
+  function update(st: CabState, dt: number, handDt: number): void {
     setLamps(st.cabLight);
-    const k = 1 - Math.exp(-dt * 16);
+    const k = 1 - Math.exp(-handDt * 16);
     leverAngle += ((-LEVER_ANGLE[st.notch] * Math.PI) / 180 - leverAngle) * k;
     lever.rotation.x = leverAngle;
 
@@ -1085,7 +1086,7 @@ export function buildCabCockpit(
     };
     for (const [action, c] of controls) {
       const down = pressed === action || (action === 'emergency' && st.notch === -4);
-      c.t += ((down ? 1 : 0) - c.t) * (1 - Math.exp(-dt * 30));
+      c.t += ((down ? 1 : 0) - c.t) * (1 - Math.exp(-handDt * 30));
       c.press?.(c.t);
       for (const m of c.mats) m.mat.emissiveIntensity = (lit[action] ? m.lit : m.base) + (hover === action ? 0.3 : 0);
     }

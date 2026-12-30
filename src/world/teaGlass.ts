@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// A glass of chaya on a steel saucer, for the cab desk. The surface leans with the train, touches the
-// rim when it spills, and what is lost runs down the outside and stays on the saucer.
+// A glass of chaya on a steel saucer, for the cab desk. The surface is the one the rules work out: tea goes
+// over where it stands above the rim. A little clings to the glass and runs down that side of it; thrown hard, it
+// pours over as a sheet that thins and tears on its way to the saucer.
 import * as THREE from 'three';
+import { GLASS, SLOSH, glassRadius as radiusAt, teaLevel } from '../sim/teaSlosh';
 import { canvasTexture, seededRandom } from './geoKit';
 
 export interface TeaGlassState {
   /** Per cent left. */
   tea: number;
-  /** Tilt in radians: back towards the driver, and to the left. */
+  /** Slope of the surface: up towards the driver, and up towards the left. */
   along: number;
   across: number;
-  spilling: boolean;
+  /** Per cent of the glass going over the rim each second. */
+  flow: number;
   /** 1 just poured, 0 cold. */
   heat: number;
 }
@@ -23,17 +26,20 @@ export interface TeaGlass {
   dispose: () => void;
 }
 
-const H = 0.125;
-const BASE = 0.012;
-const FLOOR_Y = BASE + 0.009;
-const RIM_Y = BASE + H;
-/** Height of a full glass: a finger's breadth is missing at the top. */
-const FULL_Y = RIM_Y - 0.009;
-const radiusAt = (y: number): number => 0.033 + 0.012 * ((y - BASE) / H);
+const { footY: BASE, floorY: FLOOR_Y, rimY: RIM_Y } = GLASS;
+const H = RIM_Y - BASE;
 const SEG = 40;
-/** The tilt that really spills is only a few millimetres, so it is drawn larger than it is. */
-const SHOW = 2.3;
-const DROPS = 28;
+/** Steps down the outside of the glass, for tea on its way to the saucer. */
+const DOWN = 12;
+const DROPS = 48;
+/** The pouring sheet: rows from the rim to the saucer, and how often what leaves the rim is noted, per second. */
+const FALL_ROWS = 18;
+const STRIPS = 96;
+const FALL_RATE = 60;
+/** Tea standing higher than this over the rim, m, lets go of the glass instead of clinging to it. */
+const CLINGS = 0.0011;
+/** Size of the saucer against the one drawn below: wide enough to catch what a wide rim pours. */
+const SAUCER = 1.05;
 const PUFFS = 9;
 
 export function buildTeaGlass(std: (p: THREE.MeshStandardMaterialParameters) => THREE.MeshStandardMaterial): TeaGlass {
@@ -51,16 +57,16 @@ export function buildTeaGlass(std: (p: THREE.MeshStandardMaterialParameters) => 
   const lathe = (pts: Array<[number, number]>): THREE.LatheGeometry => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), SEG);
 
   // Rubber mat, then the saucer
-  add(new THREE.CylinderGeometry(0.083, 0.083, 0.003, SEG), std({ color: 0x16191b, roughness: 0.95 })).position.y = 0.0015;
+  add(new THREE.CylinderGeometry(0.083 * SAUCER, 0.083 * SAUCER, 0.003, SEG), std({ color: 0x16191b, roughness: 0.95 })).position.y = 0.0015;
   add(
-    lathe([[0, 0.006], [0.044, 0.006], [0.05, 0.007], [0.07, 0.0125], [0.076, 0.0165], [0.0775, 0.0158], [0.071, 0.0105], [0.05, 0.004], [0, 0.003]]),
+    lathe([[0, 0.006], [0.044, 0.006], [0.05, 0.007], [0.07, 0.0125], [0.076, 0.0165], [0.0775, 0.0158], [0.071, 0.0105], [0.05, 0.004], [0, 0.003]]).scale(SAUCER, 1, SAUCER),
     std({ color: 0xd3d8da, roughness: 0.24, metalness: 0.85, side: THREE.DoubleSide })
   );
   const teaColor = 0xb06a34;
   const puddle = add(new THREE.CircleGeometry(1, SEG).rotateX(-Math.PI / 2), std({ color: 0x9c5a2a, roughness: 0.12 }));
 
   // The tea: a side wall and a top, both reshaped every frame
-  const RINGS = 4;
+  const RINGS = 8;
   const body = new THREE.BufferGeometry();
   const bodyPos = new THREE.BufferAttribute(new Float32Array((SEG + 1) * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage);
   const bodyNor = new Float32Array((SEG + 1) * 2 * 3);
@@ -84,7 +90,7 @@ export function buildTeaGlass(std: (p: THREE.MeshStandardMaterialParameters) => 
   topCol.set(deep.toArray(), 0);
   for (let r = 0; r < RINGS; r++) {
     for (let i = 0; i < SEG; i++) {
-      c.copy(deep).lerp(froth, Math.min(1, [0.1, 0.3, 0.75, 1][r] * (0.75 + rnd() * 0.5)));
+      c.copy(deep).lerp(froth, Math.min(1, (0.08 + 0.92 * ((r + 1) / RINGS) ** 2.4) * (0.75 + rnd() * 0.5)));
       topCol.set(c.toArray(), (1 + r * SEG + i) * 3);
       const j = (i + 1) % SEG;
       if (r === 0) topIdx.push(0, 1 + j, 1 + i);
@@ -138,21 +144,61 @@ export function buildTeaGlass(std: (p: THREE.MeshStandardMaterialParameters) => 
     }
   });
   texs.push(glint, runs);
-  const wrap = (lift: number): THREE.CylinderGeometry =>
-    new THREE.CylinderGeometry(radiusAt(RIM_Y) + lift, radiusAt(BASE) + lift, H, SEG, 1, true).translate(0, BASE + H / 2, 0);
+  const wrap = (lift: number, down = 1): THREE.CylinderGeometry =>
+    new THREE.CylinderGeometry(radiusAt(RIM_Y) + lift, radiusAt(BASE) + lift, H, SEG, down, true).translate(0, BASE + H / 2, 0);
   add(wrap(0.0024), std({ map: glint, transparent: true, opacity: 0.55, roughness: 0.1, depthWrite: false }), 9);
-  const runMat = std({ map: runs, transparent: true, opacity: 0, roughness: 0.15, depthWrite: false });
-  add(wrap(0.0028), runMat, 9);
+  // Each strip of the outside is wet as far down as the tea has run there
+  const runGeo = wrap(0.0028, DOWN);
+  const runPos = runGeo.getAttribute('position');
+  const runCol = new THREE.BufferAttribute(new Float32Array(runPos.count * 4).fill(1), 4).setUsage(THREE.DynamicDrawUsage);
+  runGeo.setAttribute('color', runCol);
+  const runOf = Array.from({ length: runPos.count }, (_, i) => ({
+    strip: Math.round((Math.atan2(runPos.getZ(i), runPos.getX(i)) / (Math.PI * 2)) * SEG + SEG) % SEG,
+    down: (RIM_Y - runPos.getY(i)) / H,
+  }));
+  add(runGeo, std({ map: runs, vertexColors: true, transparent: true, roughness: 0.15, depthWrite: false }), 9);
+  /** For each strip: how much tea went over there, 0 to 1, and how far down it has come. */
+  const wet = new Float32Array(SEG);
+  const front = new Float32Array(SEG);
+
+  // The pouring sheet. Each row shows what left the rim that long ago, so it falls away when the flow stops.
+  const stripX = Array.from({ length: STRIPS }, (_, i) => Math.cos((i / STRIPS) * Math.PI * 2));
+  const stripZ = Array.from({ length: STRIPS }, (_, i) => Math.sin((i / STRIPS) * Math.PI * 2));
+  const fallSec = Math.sqrt((2 * (RIM_Y - 0.011)) / SLOSH.gravity);
+  const NOTES = Math.ceil(fallSec * FALL_RATE) + 3;
+  const depthNote = new Float32Array(NOTES * STRIPS);
+  const speedNote = new Float32Array(NOTES * STRIPS).fill(0.04);
+  let noteAt = 0;
+  let noteDue = 0;
+  let falling = 0;
+  const sheet = new THREE.BufferGeometry();
+  const sheetPos = new THREE.BufferAttribute(new Float32Array(STRIPS * FALL_ROWS * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  const sheetCol = new THREE.BufferAttribute(new Float32Array(STRIPS * FALL_ROWS * 4).fill(1), 4).setUsage(THREE.DynamicDrawUsage);
+  const sheetIdx: number[] = [];
+  for (let k = 0; k < FALL_ROWS - 1; k++) {
+    for (let i = 0; i < STRIPS; i++) {
+      const j = (i + 1) % STRIPS;
+      const [a, b] = [k * STRIPS, (k + 1) * STRIPS];
+      sheetIdx.push(a + i, a + j, b + i, a + j, b + j, b + i);
+    }
+  }
+  sheet.setAttribute('position', sheetPos);
+  sheet.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(STRIPS * FALL_ROWS * 3), 3));
+  sheet.setAttribute('color', sheetCol);
+  sheet.setIndex(sheetIdx);
+  const sheetMesh = add(sheet, std({ color: 0xb8713a, vertexColors: true, transparent: true, roughness: 0.18, side: THREE.DoubleSide, depthWrite: false }), 9);
+  sheetMesh.frustumCulled = false;
+  sheetMesh.visible = false;
 
   // Drops over the rim
-  const dropGeo = new THREE.SphereGeometry(0.0026, 8, 6);
+  const dropGeo = new THREE.SphereGeometry(0.0022, 8, 6);
   geos.push(dropGeo);
   const drops = new THREE.InstancedMesh(dropGeo, std({ color: teaColor, roughness: 0.15 }), DROPS);
   drops.frustumCulled = false;
   group.add(drops);
-  const drop = Array.from({ length: DROPS }, () => ({ p: new THREE.Vector3(0, -9, 0), v: new THREE.Vector3(), on: false }));
+  const drop = Array.from({ length: DROPS }, () => ({ p: new THREE.Vector3(0, -9, 0), v: new THREE.Vector3(), size: 1, on: false }));
   let nextDrop = 0;
-  let sinceDrop = 0;
+  let dropsDue = 0;
 
   // Steam
   const soft = canvasTexture(64, 64, (g) => {
@@ -175,64 +221,178 @@ export function buildTeaGlass(std: (p: THREE.MeshStandardMaterialParameters) => 
   const n = new THREE.Vector3();
   let time = 0;
   let shownLoss = 0;
+  let lastLost = 0;
+  let runsDrawn = true;
+  /** Unrest of the surface, 0 to 1: how fast it has been moving. */
+  let chop = 0;
+  let wasX = 0;
+  let wasZ = 0;
 
   function update(st: TeaGlassState, dt: number): void {
     time += dt;
-    const level = FLOOR_Y + (FULL_Y - FLOOR_Y) * (st.tea / 100);
+    const level = teaLevel(st.tea);
     // The surface is high towards the driver under power, and on the left in a right-hand curve
-    const sx = -Math.tan(Math.max(-0.4, Math.min(0.4, st.across * SHOW)));
-    const sz = Math.tan(Math.max(-0.4, Math.min(0.4, st.along * SHOW)));
+    const sx = -st.across;
+    const sz = st.along;
+    if (dt > 0) {
+      const moving = Math.min(1, Math.hypot(sx - wasX, sz - wasZ) / dt / 1.2);
+      chop += (moving - chop) * Math.min(1, dt * (moving > chop ? 8 : 1.6));
+      [wasX, wasZ] = [sx, sz];
+    }
     const full = st.tea > 0.5;
     bodyMesh.visible = topMesh.visible = full;
     if (full) {
-      const at = (x: number, z: number): number => Math.max(FLOOR_Y + 0.0005, Math.min(RIM_Y + 0.0006, level + x * sx + z * sz));
-      n.set(-sx, 1, -sz).normalize();
       for (let i = 0; i <= SEG; i++) {
         const r0 = radiusAt(FLOOR_Y) - 0.0006;
-        const guess = radiusAt(level) - 0.0006;
-        const y = at(cos[i] * guess, sin[i] * guess);
-        const r = radiusAt(y) - 0.0006;
+        const lean = cos[i] * sx + sin[i] * sz;
+        // Where the leaning surface meets the wall, which widens upwards
+        let y = level;
+        for (let k = 0; k < 4; k++) y = level + lean * radiusAt(Math.min(RIM_Y, y));
+        const over = Math.max(0, y - RIM_Y);
+        y = Math.max(FLOOR_Y + 0.0005, Math.min(RIM_Y, y));
+        const wall = radiusAt(y) - 0.0006;
         bodyPos.setXYZ(i * 2, cos[i] * r0, FLOOR_Y, sin[i] * r0);
-        bodyPos.setXYZ(i * 2 + 1, cos[i] * r, y, sin[i] * r);
+        bodyPos.setXYZ(i * 2 + 1, cos[i] * wall, y, sin[i] * wall);
         if (i === SEG) continue;
+        // Over the rim it bulges and laps across the edge, to where it runs down
+        const lap = Math.min(1, over / 0.0012);
         for (let k = 0; k < RINGS; k++) {
-          const q = (r * (k + 1)) / RINGS;
-          topPos.setXYZ(1 + k * SEG + i, cos[i] * q, at(cos[i] * q, sin[i] * q), sin[i] * q);
-          topNor.setXYZ(1 + k * SEG + i, n.x, n.y, n.z);
+          const q = (k + 1) / RINGS;
+          const edge = k === RINGS - 1 ? lap : 0;
+          const r = wall * q + edge * 0.0036;
+          // Steeper in the middle and flatter at the wall, as a swinging surface is
+          const bend = 1.25 - 0.25 * q * q;
+          const h = level + lean * wall * q * bend;
+          const at = 1 + k * SEG + i;
+          topPos.setXYZ(at, cos[i] * r, Math.max(FLOOR_Y + 0.0005, Math.min(RIM_Y + 0.0018 * lap * q, h)), sin[i] * r);
+          // Small waves are only seen in how the light falls on them
+          const wave = chop * 0.16 * (Math.sin(q * 9 - time * 15 + 2 * Math.sin(i * 0.47)) + 0.6 * Math.sin(q * 5 + time * 11 + i * 0.314));
+          const out = -0.5 * q * q * lean + wave;
+          n.set(-sx * bend - cos[i] * out, 1, -sz * bend - sin[i] * out).normalize();
+          topNor.setXYZ(at, n.x, n.y, n.z);
         }
       }
-      topPos.setXYZ(0, 0, at(0, 0), 0);
+      topPos.setXYZ(0, 0, level, 0);
+      n.set(-sx * 1.25, 1, -sz * 1.25).normalize();
       topNor.setXYZ(0, n.x, n.y, n.z);
       bodyPos.needsUpdate = topPos.needsUpdate = topNor.needsUpdate = true;
     }
 
     // What has gone is on the outside of the glass and in the saucer; a new try starts clean
     const lost = 100 - st.tea;
-    shownLoss = lost < shownLoss - 0.5 ? lost : shownLoss + (lost - shownLoss) * Math.min(1, dt * 1.5);
-    runMat.opacity = Math.min(0.95, shownLoss / 14);
-    const pool = Math.min(1, Math.sqrt(shownLoss / 35));
-    puddle.visible = shownLoss > 0.3;
-    puddle.scale.setScalar(0.034 + 0.035 * pool);
+    if (lost < lastLost - 0.05) {
+      wet.fill(0);
+      front.fill(0);
+      shownLoss = lastLost = 0;
+      drop.forEach((d) => (d.on = false));
+      depthNote.fill(0);
+    }
+    // Lost while nobody was looking: before a checkpoint, or on a leg left out
+    if (lost > lastLost + 0.5 && !st.flow) {
+      for (let i = 0; i < SEG; i++) {
+        wet[i] = Math.max(wet[i], Math.min(1, lost / 6) * (0.5 + 0.5 * Math.sin(i * 1.7)));
+        front[i] = 1;
+      }
+    }
+    lastLost = lost;
+    const gap = RIM_Y - level;
+    let anyWet = false;
+    for (let i = 0; i < SEG; i++) {
+      const over = st.flow > 0 ? (cos[i] * sx + sin[i] * sz) * GLASS.rimR - gap : 0;
+      if (over > 0) wet[i] = Math.min(1, wet[i] + (0.25 + over * 900) * dt * 6);
+      // It runs down in a moment, and leaves a film that dries very slowly
+      else if (wet[i] > 0.3) wet[i] -= dt * 0.05;
+      if (wet[i] > 0) {
+        front[i] = Math.min(1, front[i] + dt * (0.7 + 1.4 * wet[i]));
+        anyWet = true;
+      }
+    }
+    if (anyWet || runsDrawn) {
+      runsDrawn = anyWet;
+      runOf.forEach(({ strip, down }, i) => {
+        const w = (wet[(strip + SEG - 1) % SEG] + 2 * wet[strip] + wet[(strip + 1) % SEG]) / 4;
+        runCol.setW(i, w * Math.max(0, Math.min(1, (front[strip] * 1.15 - down) * 7)));
+      });
+      runCol.needsUpdate = true;
+    }
+    // The saucer fills when it gets there
+    shownLoss += (lost - shownLoss) * Math.min(1, dt * 1.8);
+    const pool = Math.min(1, Math.sqrt(shownLoss / 9));
+    puddle.visible = shownLoss > 0.05;
+    puddle.scale.setScalar((0.034 + 0.035 * pool) * SAUCER);
     puddle.position.y = 0.0075 + 0.0045 * pool;
 
-    sinceDrop += dt;
-    const dir = Math.atan2(sz, sx);
-    if (st.spilling && sinceDrop > 0.045) {
-      sinceDrop = 0;
-      const d = drop[nextDrop++ % DROPS];
-      const a = dir + (Math.random() - 0.5) * 0.9;
-      const r = radiusAt(RIM_Y) + 0.004;
-      d.p.set(Math.cos(a) * r, RIM_Y, Math.sin(a) * r);
-      d.v.set(Math.cos(a) * 0.06, 0.05 + Math.random() * 0.1, Math.sin(a) * 0.06);
-      d.on = true;
+    // What lets go of the rim, noted at an even rate
+    const steep = Math.hypot(sx, sz);
+    const most = st.flow > 0 ? steep * GLASS.rimR - gap : 0;
+    for (noteDue += dt * FALL_RATE; noteDue >= 1; noteDue--) {
+      noteAt = (noteAt + 1) % NOTES;
+      for (let i = 0; i < STRIPS; i++) {
+        const over = most > CLINGS ? Math.max(0, (stripX[i] * sx + stripZ[i] * sz) * GLASS.rimR - gap - CLINGS * 0.5) : 0;
+        depthNote[noteAt * STRIPS + i] = over;
+        if (over > 0) speedNote[noteAt * STRIPS + i] = Math.min(0.11, 0.02 + 0.5 * Math.sqrt(2 * SLOSH.gravity * over));
+        else speedNote[noteAt * STRIPS + i] = 0.03;
+      }
+      falling = most > CLINGS ? NOTES : falling - 1;
+    }
+    sheetMesh.visible = falling > 0;
+    if (falling > 0) {
+      for (let k = 0; k < FALL_ROWS; k++) {
+        // Even steps down rather than in time, which would leave the lower half coarse
+        const age = fallSec * Math.sqrt(k / (FALL_ROWS - 1));
+        const back = Math.min(NOTES - 2, age * FALL_RATE + noteDue);
+        const whole = Math.floor(back);
+        const part = back - whole;
+        const now = ((noteAt - whole + NOTES) % NOTES) * STRIPS;
+        const before = ((noteAt - whole - 1 + NOTES) % NOTES) * STRIPS;
+        const down = k / (FALL_ROWS - 1);
+        const left = (time - age) * 9;
+        for (let i = 0; i < STRIPS; i++) {
+          const deep = depthNote[now + i] * (1 - part) + depthNote[before + i] * part;
+          const speed = speedNote[now + i] * (1 - part) + speedNote[before + i] * part;
+          // Leaning inwards at first, along the wall it has just left
+          const r = GLASS.rimR + 0.003 + speed * age - 0.0022 * Math.sin(Math.min(1, down * 2.2) * Math.PI);
+          sheetPos.setXYZ(k * STRIPS + i, stripX[i] * r, RIM_Y + 0.0012 - 0.5 * SLOSH.gravity * age * age, stripZ[i] * r);
+          // It gathers into strands as it falls, thick in the middle and gone between them
+          const turn = (i / STRIPS) * Math.PI * 2;
+          const strand = 0.6 * Math.sin(turn * 11 + left * 0.35) + 0.4 * Math.sin(turn * 19 - left * 0.6);
+          const thick = deep > 0 ? deep / 0.0022 + strand * (0.12 + 0.85 * Math.sqrt(down)) - 0.25 * down : 0;
+          const a = Math.max(0, Math.min(1, (thick - 0.1) / 0.2));
+          const shade = 0.8 + 0.28 * Math.max(0, Math.min(1, thick * 0.8));
+          sheetCol.setXYZW(k * STRIPS + i, shade, shade, shade, 0.94 * a);
+        }
+      }
+      sheetPos.needsUpdate = sheetCol.needsUpdate = true;
+      sheet.computeVertexNormals();
+    }
+
+    // Drops: one now and then from a trickle, more off a sheet, and splashes where that lands
+    if (st.flow > 0.02 && dt > 0) {
+      const pours = most > CLINGS;
+      dropsDue += dt * (pours ? Math.min(45, 8 + st.flow * 5) : 2.5);
+      // Only the arc that stands above the rim
+      const arc = Math.acos(Math.min(1, gap / Math.max(gap, steep * GLASS.rimR)));
+      for (; dropsDue >= 1; dropsDue--) {
+        const d = drop[nextDrop++ % DROPS];
+        const a = Math.atan2(sz, sx) + (Math.random() * 2 - 1) * arc;
+        const splash = pours && falling === NOTES && Math.random() < 0.6;
+        const away = 0.02 + 0.05 * Math.random() + 0.04 * chop;
+        const r = GLASS.rimR + (splash ? 0.004 + 0.014 * Math.random() : 0.004);
+        d.p.set(Math.cos(a) * r, splash ? 0.014 : RIM_Y + 0.001, Math.sin(a) * r);
+        d.v.set(Math.cos(a) * away, splash ? 0.14 + 0.2 * Math.random() : 0.05 * chop * Math.random(), Math.sin(a) * away);
+        d.size = splash ? 0.25 + Math.random() * 0.4 : 0.45 + Math.random() * 0.75;
+        d.on = true;
+      }
     }
     drop.forEach((d, i) => {
       if (d.on) {
-        d.v.y -= 2.4 * dt; // slower than real, so that it can be seen
+        d.v.y -= SLOSH.gravity * dt;
         d.p.addScaledVector(d.v, dt);
-        if (d.p.y < 0.012) d.on = false;
+        if (d.p.y < 0.012 && d.v.y < 0) d.on = false;
       }
-      mat4.makeScale(d.on ? 1 : 0, d.on ? 1.5 : 0, d.on ? 1 : 0).setPosition(d.p);
+      const k = d.on ? d.size : 0;
+      // Falling draws a drop out
+      mat4.makeScale(k, k * (1 + Math.min(1.6, Math.abs(d.v.y) * 2.2)), k).setPosition(d.p);
       drops.setMatrixAt(i, mat4);
     });
     drops.instanceMatrix.needsUpdate = true;
@@ -240,7 +400,7 @@ export function buildTeaGlass(std: (p: THREE.MeshStandardMaterialParameters) => 
     for (const p of puffs) {
       const t = (p.at + time * 0.23) % 1;
       const w = 0.03 + 0.055 * t;
-      p.mesh.position.set(Math.sin(time * 0.9 + p.turn) * 0.012 * (0.4 + t) + st.across * -0.12 * t, level + 0.008 + t * 0.15, 0.004 + Math.cos(p.turn) * 0.01);
+      p.mesh.position.set(Math.sin(time * 0.9 + p.turn) * 0.012 * (0.4 + t) + st.across * -0.05 * t, level + 0.008 + t * 0.15, 0.004 + Math.cos(p.turn) * 0.01);
       p.mesh.scale.set(w, w * 1.7, 1);
       p.mesh.rotation.z = p.turn + time * 0.2;
       (p.mesh.material as THREE.MeshBasicMaterial).opacity = full ? 0.5 * st.heat * Math.sin(Math.PI * t) ** 1.2 : 0;

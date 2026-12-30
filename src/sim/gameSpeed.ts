@@ -50,26 +50,31 @@ export function worldTime(frameSec: number, pace: number): number {
 
 /** Deals out the time of each frame in steps of FIXED_DT, and keeps what is left over for the next one. */
 export class StepClock {
-  private left = 0;
+  private rest = 0;
 
   add(sec: number): void {
-    this.left += sec;
+    this.rest += sec;
   }
 
   /** Sets what is still to be run: nothing, or what another clock says. */
   reset(sec = 0): void {
-    this.left = sec;
+    this.rest = sec;
   }
 
   /** Takes one step, if there is time for it. */
   step(): boolean {
-    if (this.left < FIXED_DT) return false;
-    this.left -= FIXED_DT;
+    if (this.rest < FIXED_DT) return false;
+    this.rest -= FIXED_DT;
     return true;
+  }
+
+  /** Seconds not yet run. */
+  get left(): number {
+    return this.rest;
   }
 
   /** How far the picture is between the last two steps, 0 to 1. */
   get between(): number {
-    return Math.min(1, this.left / FIXED_DT);
+    return Math.min(1, this.rest / FIXED_DT);
   }
 }

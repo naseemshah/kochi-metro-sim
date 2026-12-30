@@ -117,7 +117,7 @@ const LINKED_TRIPS: Record<string, TripPick> = {
 };
 /** Two trains standing side by side, before a race. */
 const STILL = { push: 0, liftAt: 3, shake: 0, flats: 0, sliding: false, lifting: false, sway: 0 };
-const FRESH_TEA = { tea: 100, along: 0, across: 0, spilling: false, heat: 1 };
+const FRESH_TEA = { tea: 100, along: 0, across: 0, flow: 0, heat: 1 };
 
 const DEFAULT_GRAPHICS: GraphicsSettings = {
   quality: 'balanced',
@@ -236,6 +236,7 @@ export async function startGame(home: Home): Promise<void> {
   let elapsedRenderSec = 0;
   /** The same for the player, whatever the speed of the game: for the driver's head and the redrawing of screens. */
   let elapsedPlayerSec = 0;
+  const steps = new StepClock();
   /** Nose of the train one physics step ago, for drawing between steps. */
   let prevSimS = 0;
   /** On the airport line: where the trip runs below the street, for the views from outside. */
@@ -895,6 +896,8 @@ export async function startGame(home: Home): Promise<void> {
       sim, stations: activeStations, targetIdx: targetStationIdx,
       called: scoredStationIndices.has(targetStationIdx), waiting: awaitingSignalGreen, protecting,
       bendM: activeSpline.bendAt(sim.s), limitKmh: activeSpline.limitAt(sim.s),
+      // The view shakes by the same clock. Several steps may still be due before the next picture
+      cabSec: elapsedPlayerSec - steps.left,
     };
   }
 
@@ -2023,7 +2026,6 @@ export async function startGame(home: Home): Promise<void> {
 
   // Fixed-timestep 60 Hz simulation loop with user-configurable FPS cap / Power Saver
   let lastFrameMs = performance.now();
-  const steps = new StepClock();
   const couplerCamera = { from: new THREE.Vector3(), look: new THREE.Vector3(), title: 'Coupler' };
   let lastHudUpdate = 0;
   let freeCam: (() => void) | null = null;

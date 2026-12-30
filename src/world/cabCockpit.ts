@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { Notch, WeatherMode } from '../types';
 import { createCabLight } from './cabLight';
 import { GeoBatch, at, canvasTexture, disposeGroup, seededRandom } from './geoKit';
+import { cabShake } from '../sim/cabShake';
 import { buildTeaGlass, type TeaGlass, type TeaGlassState } from './teaGlass';
 import { buildWindscreenRain } from './windscreenRain';
 import { FLOOR, NOSE_Z, halfWidth, noseReach, noseZ } from './metroTrain';
@@ -1144,9 +1145,10 @@ export function buildCabCockpit(
       // The head moves with the gaze, which is what makes near things slide against far ones
       const side = Math.sin(look.yaw);
       const down = Math.max(0, CAB_REST_PITCH - look.pitch);
+      const shake = cabShake(t, speedMs);
       eye.set(
-        -side * 0.17 + Math.sin(t * 7.2) * Math.min(0.006, speedMs * 0.00028),
-        EYE_Y + Math.sin(t * 5.4) * Math.min(0.004, speedMs * 0.00018) - down * 0.05,
+        -side * 0.17 + shake.x,
+        EYE_Y + shake.y - down * 0.05,
         -Math.abs(side) * 0.05 - down * 0.16
       );
       camera.position.copy(eye).applyMatrix4(cab.matrixWorld);

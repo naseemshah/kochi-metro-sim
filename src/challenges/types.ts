@@ -207,6 +207,8 @@ export interface RulesContext {
   protecting?: boolean;
   /** Radius of the curve at the cab in metres, negative where it turns left. */
   bendM?: number;
+  /** The clock that the shake of the cab goes by, seconds. */
+  cabSec?: number;
   /** The speed limit where the train is, km/h. */
   limitKmh?: number;
   /** What the cursor is on, for rules that ask the player to point at things. */

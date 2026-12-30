@@ -190,8 +190,8 @@ export const CHALLENGES: ChallengeInfo[] = [
       briefing: {
         goal: `Bring the glass to Vyttila with as much tea in it as you can. It stays hot for ${clock(TEA.hotSec)}.`,
         rules: [
-          'Watch the glass on the desk. Power throws the tea back, brakes throw it forward, curves lean it over.',
-          'P1, P2, B1 and B2 are safe, one notch at a time. P3 and B3 spill it.',
+          'Watch the glass on the desk. Power throws the tea back, brakes throw it forward, curves lean it over, and at speed the cab shakes it.',
+          'P1 and B1 keep it under the brim. P2 and B2 spill a little once the cab shakes. P3 and B3 throw it over.',
           'Too slow and it goes cold. Press E as soon as boarding is done.',
         ],
         keys: [['W / S', 'Power and brake'], ['X', 'Lever to 0'], ['E', 'Doors']],

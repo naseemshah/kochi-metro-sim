@@ -72,7 +72,8 @@ export function driveChallenge(rules: ChallengeRules, setup: RunSetup, d: Driver
   setDoorCommand(sim, true);
   sim.doorsOpen = true;
   sim.doorProgress = 1;
-  const ctx = (): RulesContext => ({ sim, stations: trip.stations, targetIdx: idx, called, bendM: trip.spline.bendAt(sim.s) });
+  let cabSec = 0;
+  const ctx = (): RulesContext => ({ sim, stations: trip.stations, targetIdx: idx, called, bendM: trip.spline.bendAt(sim.s), cabSec });
 
   for (let tick = 0; tick < 60 * 60 * 30; tick++) {
     const st = trip.stations[idx];
@@ -125,6 +126,7 @@ export function driveChallenge(rules: ChallengeRules, setup: RunSetup, d: Driver
       atpIntervention: cb.interventionActive && !setup.noAutoBrake, monsoon: false, grip: trouble?.grip, maxS: trip.spline.totalLengthM,
     }, FIXED_DT);
     if (sim.sliding) slideSec += FIXED_DT;
+    cabSec += FIXED_DT;
     const status = rules.step(ctx(), FIXED_DT);
     if (status !== 'running') return { status, stops, atp: cbtc.interventionCount, slideSec };
   }

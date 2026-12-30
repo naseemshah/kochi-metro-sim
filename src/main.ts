@@ -58,6 +58,7 @@ import { CabControls } from './ui/cabControls';
 import { HudController, type HudCallbacks, type HudUpdateData } from './ui/hud';
 import { TouchControls } from './ui/touchControls';
 import { PHONE, PhoneStage, viewPoint, viewSize } from './phone';
+import { buildHighway } from './world/nh544';
 import { buildNorthRoad, loadNorthData } from './world/northRoad';
 import { buildPeriyar } from './world/periyar';
 import { buildApproachPlanes, type ApproachPlanesSystem } from './world/approachPlanes';
@@ -439,7 +440,8 @@ async function bootstrap(): Promise<void> {
   // The highway past Aluva and the river it crosses
   const northRoad = northData ? buildNorthRoad(forwardSpline, northData) : null;
   const periyar = northRoad ? buildPeriyar(northRoad, forwardSpline, osmData) : null;
-  const mapData = northRoad ? northRoad.withMap(osmData) : osmData;
+  const roadData = northRoad ? northRoad.withMap(osmData) : osmData;
+  const mapData = roadData && buildHighway(forwardSpline).withMap(roadData);
   const pinkGround = buildPinkGround(blueDistance(forwardSpline));
   const airOpenings = groundOpenings(airLine);
   const airGroundPts = Array.from({ length: Math.ceil(airLine.endC / 40) + 1 }, (_, i) => {

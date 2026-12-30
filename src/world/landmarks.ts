@@ -293,7 +293,7 @@ function placeAlongSpline(
 export function getLandmarkExclusionZones(spline: TrackSpline): Array<{ x: number; z: number; r: number }> {
   const pts: Array<[number, number, number]> = [
     [4420, -78, 92], // Muttom Depot yard
-    [7180, 48, 48], // Kalamassery industrial west
+    [7180, 92, 44], // Kalamassery industrial west
     [8200, -48, 46], // CUSAT east
     [12160, 48, 46], // Changampuzha Park
     [16100, 56, 48], // Lisie Hospital
@@ -484,7 +484,7 @@ export function buildCorridorLandmarks(
   // #4 Kalamassery Industrial Warehouse (s = 7180m, west/right; HMT itself sits far inland off the line)
   // =========================================================================
   {
-    const { g: gw } = placeAlongSpline(spline, 7180, 48, 0);
+    const { g: gw } = placeAlongSpline(spline, 7180, 92, 0);
     const wh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(36, 9.5, 78)), steelMat);
     wh.position.y = 4.75;
     gw.add(wh);

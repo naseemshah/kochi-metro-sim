@@ -28,6 +28,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 - **Gameplay map:** press `G` during a regular run for an offline Sentinel-2 satellite map of the metro region, rendered from local zoom-level tiles and centered on the lines, with the phase legend and controls in a side panel, Phase 1, Phase 2, and proposed Phase 3 corridors, station markers, and a direction-aware current-train marker. Drag, pinch, or scroll to explore; zooming runs from the whole network to the imagery's native detail. The Train button recenters on the train, and Fit all brings back the whole network. The map pauses the run. The separate home-page corridor map remains the trip picker.
 - **Weather:** day or night, each with or without rain.
 - **North of Aluva:** NH 544 continues past the terminus to the Periyar and over the two arched Marthanda Varma bridges (1940 and 2002), with slip roads, crossings, signs, river banks, and the far bank.
+- **Aluva to Kalamassery:** NH 544 follows its mapped course where it leaves the viaduct: the twin flyover beside Aluva station, the Container Road junction past Muttom, and the two bridges over the railway at Kalamassery. The viaduct stands on portal piers where the southbound carriageway passes below it.
 - **Aluva & Muttom Yard:** Extended Aluva dead-end spur on its own pier with buffer stops and the glazed highway footbridge. Drivable Muttom Yard spur over the railway, ramp, drive-through train washer, OSM track centrelines, sheds, solar canopies, and 10 parked trainsets.
 - **Landmarks along the line:** LuLu Mall, Kochi Marriott, and the Edappally metro-coach skywalk; Ginger hotel and Njalakam Juma Masjid (Kalamassery); Kinder Hospital (Pathadipalam); Pothys (Kaloor); Seematti; ibis hotel and Centre Square Mall (MG Road); The Chennai Silks; Malayala Manorama (Manorama Junction); Choice Paradise; Changampuzha Park, CUSAT gate, JLN Stadium (at its mapped place and size, with its ring of eateries, parked cars and autos, the Stadium Road arch, and the golden football), Lisie Hospital, Maharaja's College, GCDA and Rajiv Gandhi Indoor Stadium, Vyttila Mobility Hub with Water Metro jetty, and Kaniyampuzha River bridge.
 - **Track & surroundings:** Steel truss bridge before Thrippunithura, the Ernakulam South cantilever curve, 750 V DC third-rail hood, M-headed starter signals, and the mapped Indian Railways main line alongside and under the viaduct with electrification, stations, and parked trains. The first line of buildings, walls, trees and ground on both sides of the Blue Line, of the Pink Line from Palarivattom to Infopark, and of the airport line from Aluva to past Kariyad, follows notes made by eye ([docs/front-row.md](docs/front-row.md)); landmarks keep their names and ordinary shops have invented ones. Behind it, infill houses/shops/sheds and procedural grass, bushes, and trees keep clear of buildings, stations, and tracks.
@@ -38,7 +39,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 ```bash
 npm install
-npm test      # Vitest suite (60 files, 431 tests)
+npm test      # Vitest suite (65 files, 459 tests)
 npm run build # TypeScript check + production bundle
 npm run dev   # Local dev server
 ```
@@ -89,6 +90,7 @@ npm run dev
 - `scripts/fetch-osm-corridor.py` — fetches OSM buildings, roads, waterways, and parks along the corridor.
 - `scripts/fetch-osm-yard.py` — pulls Muttom Yard track centrelines from OSM.
 - `scripts/build-aluva-north.py` — builds the highway, bridges, and Periyar north of Aluva from OSM.
+- `scripts/build-nh544.py` — builds the course of NH 544 between Aluva and Kalamassery from OSM.
 - `scripts/build-railway-data.py` — builds Indian Railways lines, platforms, and stations from OSM.
 - `scripts/fetch-geo-layers.py` — bakes Copernicus GLO-30 DEM, ESA WorldCover 10 m, and Microsoft ML building footprints into `public/data/`.
 - `scripts/build-satellite-map.sh` — color-composites Sentinel-2 imagery into an offline Web Mercator tile pyramid (requires GDAL).

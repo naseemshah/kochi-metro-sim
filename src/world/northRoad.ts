@@ -20,8 +20,10 @@ export interface NorthData {
   pitches: number[][];
 }
 
-/** Where the highway's own drawing stops and the mapped road along the viaduct takes over. */
-export const HIGHWAY_END = 260;
+/** Where this drawing of the highway stops, at the foot of Aluva's flyover, and that of nh544Road.ts takes over. */
+export const HIGHWAY_END = 120;
+/** The mapped highway is left out as far as this; the rest of it is nh544.ts's to replace. */
+const MAPPED_END = 260;
 /** Middle between the two lanes of one direction, from the middle of the road under the viaduct. */
 export const WAY_MID_M = INNER_LANE_M + LANE_M / 2;
 /** Half of a two-lane carriageway, kerb to kerb. */
@@ -173,7 +175,7 @@ function replaced(road: OsmCorridorData['roads'][number], o: { x: number; z: num
   const f = road[3];
   let max = -Infinity;
   for (let i = 0; i < f.length; i += 2) max = Math.max(max, (f[i] - o.x) * tx + (f[i + 1] - o.z) * tz);
-  return max < HIGHWAY_END + 2;
+  return max < MAPPED_END + 2;
 }
 
 export async function loadNorthData(): Promise<NorthData | null> {

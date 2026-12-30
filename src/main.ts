@@ -18,6 +18,7 @@ import {
   FIXED_DT,
   TRAIN_CONSTANTS,
   createInitialPhysicsState,
+  leverNotch,
   setDoorCommand,
   stepPhysics,
   toggleDirection,
@@ -2486,11 +2487,12 @@ async function bootstrap(): Promise<void> {
           : Math.min(100, (dwellElapsed / Math.max(1, dwellSecTotal - 2)) * 100)
         : null;
 
+    const lever = inLaunch || currentMode === 'ato' ? sim.notch : leverNotch(manualNotch, sim.notch);
     const trainUpdatePayload = {
       s: renderS,
       speedMs: sim.speedMs,
       permittedKmh: latestCbtc.permittedSpeedKmh,
-      notch: sim.notch,
+      notch: lever,
       direction: sim.direction,
       doorsOpen: sim.doorsOpen,
       doorClosingAnnouncing,
@@ -2689,7 +2691,7 @@ async function bootstrap(): Promise<void> {
         interventionActive: latestCbtc.interventionActive,
         direction: sim.direction,
         nextRestriction: latestCbtc.nextRestriction,
-        notch: sim.notch,
+        notch: lever,
         atoEnabled: currentMode === 'ato',
         doorsOpen: sim.doorsOpen,
         canOpenDoors: sim.speedMs <= 0.25 && Math.abs(distToStopM) <= 45,

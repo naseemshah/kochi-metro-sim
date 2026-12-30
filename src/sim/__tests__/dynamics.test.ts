@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Notch, TrackData } from '../../types';
 import { CbtcController } from '../cbtc';
-import { FIXED_DT, TRAIN_CONSTANTS, createInitialPhysicsState, stepPhysics } from '../physics';
+import { FIXED_DT, TRAIN_CONSTANTS, createInitialPhysicsState, leverNotch, stepPhysics } from '../physics';
 import { TrackSpline } from '../spline';
 
 const track = JSON.parse(readFileSync('public/data/track_blue_line.json', 'utf8')) as TrackData;
@@ -134,5 +134,18 @@ describe('Track data', () => {
       }
     }
     expect(changes).toBeLessThan(70);
+  });
+});
+
+describe('where the lever stands', () => {
+  it('stays where the driver put it while the train is held at a red signal', () => {
+    for (const n of [1, 2, 3] as Notch[]) expect(leverNotch(n, 0)).toBe(n);
+    expect(leverNotch(0, 0)).toBe(0);
+  });
+
+  it('follows the brakes, also when the train applies them by itself', () => {
+    expect(leverNotch(-2, -2)).toBe(-2);
+    expect(leverNotch(3, -4)).toBe(-4);
+    expect(leverNotch(0, -3)).toBe(-3);
   });
 });

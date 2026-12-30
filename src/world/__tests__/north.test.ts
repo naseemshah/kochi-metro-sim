@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { TrackSpline } from '../../sim/spline';
 import type { TrackData } from '../../types';
-import { BRIDGE_ENDS, buildNorthRoad, deckHeight, type NorthData, type Side } from '../northRoad';
+import { BRIDGE_ENDS, DECK_Y, buildNorthRoad, deckHeight, type NorthData, type Side } from '../northRoad';
 import { ChunkFrame } from '../vegPlacement';
 
 const read = <T>(f: string): T => JSON.parse(readFileSync(`public/data/${f}`, 'utf8')) as T;
@@ -20,6 +20,18 @@ function inside(ring: number[], x: number, z: number): boolean {
 }
 
 describe('the highway past Aluva', () => {
+  it('raises the Aluva viaduct above the NH 544 bridge and eases back smoothly', () => {
+    const railY = spline.sampleAt(0).y;
+    const bridgeCrownY = DECK_Y + 9.4 + 0.625;
+    expect(railY - 2.3 - bridgeCrownY).toBeGreaterThan(2.9);
+    expect(spline.sampleAt(150).y).toBeCloseTo(17, 0);
+    expect(spline.sampleAt(750).y).toBeCloseTo(9, 0);
+    for (const p of spline.samples) {
+      if (p.s > 750) break;
+      expect(Math.abs(p.grade)).toBeLessThan(0.03);
+    }
+  });
+
   it('carries the line on without a jump and reaches past the bridges', () => {
     expect(road.line.startM).toBeLessThan(-600);
     let p = road.line.sampleAt(20);

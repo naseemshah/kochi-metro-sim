@@ -46,7 +46,8 @@ export function walkPath(p: WalkPlan, doorS: number): PathPoint[] {
       { s: doorS, d: ABOARD_M },
       { s: doorS, d: STAND_BACK_M },
       { s: doorS, d: EXIT_CLEAR_M },
-      { s: doorS + p.drift * 2, d: 2.6 },
+      // Along the glass around the stairs and escalators, not over it
+      { s: doorS + p.drift * 2, d: 2.3 },
     ];
   }
   const side = p.drift > 0 ? 1 : -1;

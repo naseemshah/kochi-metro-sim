@@ -13,7 +13,7 @@ export interface TeaStall {
   dispose: () => void;
 }
 
-/** On the forward Blue Line, metres to the right of the driving track. */
+/** On the forward Blue Line, metres to the right of the surveyed track. */
 export const STALL = { s: 15905, right: -1.85, y: 0.3 };
 
 type People = { make: MakeRiders; material: THREE.Material } | null;

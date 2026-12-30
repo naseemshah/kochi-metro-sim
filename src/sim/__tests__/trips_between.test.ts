@@ -6,7 +6,7 @@ import { PLATFORM_MESSAGES, platformClips } from '../../audio/platformPa';
 import { announcementClips, buildAnnouncement } from '../../audio/announcements';
 import { buildPinkLine } from '../pinkLine';
 import { serviceAt } from '../service';
-import { TrackSpline, buildReversedStations, buildReversedTrackData } from '../spline';
+import { TrackSpline, buildNorthboundTrackData, buildReversedStations, buildSouthboundTrackData } from '../spline';
 import { createPickRules, type PickSide, type PickState } from '../tripPick';
 import { createTrips } from '../trips';
 import { isNight, isRain, parseWeather, weatherOf } from '../weather';
@@ -22,7 +22,7 @@ const blue = new TrackSpline(data);
 const north = buildReversedStations(south, blue.totalLengthM);
 const pink = buildPinkLine(blue, south);
 const yard = buildYardRoute(blue, south);
-const trips = createTrips(blue, new TrackSpline(buildReversedTrackData(data)), south, north, yard, pink, buildYardExit(blue, south, yard));
+const trips = createTrips(new TrackSpline(buildSouthboundTrackData(data)), new TrackSpline(buildNorthboundTrackData(data)), south, north, yard, pink, buildYardExit(blue, south, yard));
 const B = south.map((st) => st.code);
 const P = pink.out.stations.slice(1).map((st) => st.code);
 const rules = createPickRules(B, P);
@@ -196,7 +196,7 @@ describe('In-train destination announcements', () => {
     expect(new Set(stops.map((st) => st.code)).size).toBe(35);
     for (const st of stops) {
       for (const kind of ['next', 'arriving'] as const) {
-        const said = buildAnnouncement(kind, { ...st, isTerminal: true }, 'right');
+        const said = buildAnnouncement(kind, { ...st, isTerminal: true }, 'left');
         for (const clip of [...announcementClips(said, false), ...announcementClips(said, true)]) {
           expect(fs.existsSync(path.resolve(`public/audio/${clip}.mp3`)), clip).toBe(true);
         }
@@ -212,16 +212,16 @@ describe('In-train destination announcements', () => {
   it('appends the terminal notice clip when arriving at the last stop of the trip, whichever it is', () => {
     const klmtTrip = trips.between('ALVA', 'KLMT')!;
     const klmtTerm = klmtTrip.stations.at(-1)!;
-    const aKlmtTerm = buildAnnouncement('arriving', klmtTerm, 'right');
+    const aKlmtTerm = buildAnnouncement('arriving', klmtTerm, 'left');
     expect(aKlmtTerm.customAudioKey).toBe('stations/KLMT_arrive');
     expect(aKlmtTerm.extraAudioKeys).toEqual(['terminal']);
     expect(aKlmtTerm.captionEn).toContain('This is the terminal station.');
 
     const fullTrip = trips.between('ALVA', 'TRPT')!;
     const klmtMid = fullTrip.stations.find((st) => st.code === 'KLMT')!;
-    expect(buildAnnouncement('arriving', klmtMid, 'right').extraAudioKeys).toBeUndefined();
+    expect(buildAnnouncement('arriving', klmtMid, 'left').extraAudioKeys).toBeUndefined();
 
     const trpt = fullTrip.stations.at(-1)!;
-    expect(buildAnnouncement('arriving', trpt, 'right').extraAudioKeys).toEqual(['terminal']);
+    expect(buildAnnouncement('arriving', trpt, 'left').extraAudioKeys).toEqual(['terminal']);
   });
 });

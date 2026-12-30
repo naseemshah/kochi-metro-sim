@@ -148,7 +148,7 @@ export class HudController {
   private template(): string {
     return /* html */ `
       <!-- Top-Left Minimal Brand / Score Chip -->
-      <div class="fixed top-4 left-4 flex items-center gap-2">
+      <div id="hud-brand" class="fixed top-4 left-4 flex items-center gap-2">
         <div class="glass-pill rounded-full px-3.5 py-1.5 flex items-center gap-2.5 text-xs font-bold">
           <span class="w-2 h-2 rounded-full bg-teal-400"></span>
           <span class="text-white tracking-tight">Kochi Metro</span>
@@ -165,7 +165,7 @@ export class HudController {
 
       <!-- Top-Center Route Progress Pill (Reference Style with Dotted Station Rail!) -->
       <div class="fixed top-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 max-w-[460px] w-[92vw] sm:w-auto">
-        <div class="relative glass-pill rounded-2xl px-4 py-2.5 min-w-[300px] sm:min-w-[420px]">
+        <div id="hud-next" class="relative glass-pill rounded-2xl px-4 py-2.5 min-w-[300px] sm:min-w-[420px]">
           <div class="flex items-center justify-between gap-4 text-[11px] font-medium text-slate-300/90 mb-0.5 h-4">
             <span class="flex min-w-0 items-center gap-2">
               <span id="hud-way" role="status" title="R when stopped"></span>

@@ -50,6 +50,9 @@ export interface VegetationOptions {
   groundReach?: number;
   /** Plant growth by chainage. */
   lush?: (s: number) => number;
+  /** Ground whose plants and grass were noted by eye; see `PlacementSource`. */
+  isNoted?: PlacementSource['isNoted'];
+  notedGreen?: PlacementSource['notedGreen'];
   /** Reused foliage textures from another VegetationSystem so they are only drawn once. */
   textures?: FoliageTextures;
 }
@@ -275,6 +278,8 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
     isBlocked: opts.isBlocked,
     seed: opts.seed ?? 1,
     fixed: opts.fixed,
+    isNoted: opts.isNoted,
+    notedGreen: opts.notedGreen,
     heightAt: opts.relief?.heightAt,
     lush: opts.lush,
   };
@@ -389,7 +394,9 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
       // Kerb, soil, kerb: a shallow raised strip that skips crossings.
       const rows = [[-1, 0, -1], [-1, 1, -1], [-0.88, 1, -1], [-0.88, 1, 0.86], [0.88, 1, 0.86], [0.88, 1, -1], [1, 1, -1], [1, 0, -1]];
       let prev = -1;
-      for (let s = frame.from; ; s = Math.min(frame.to, s + 6)) {
+      const gaps = med.gaps ?? [];
+      const ends = [...gaps.flatMap((z) => [z.from, z.to]), frame.to];
+      for (let s = frame.from; ; s = Math.min(s + 6, ...ends.filter((e) => e > s))) {
         const p = opts.spline.sampleAt(s);
         const base = veg.length / 2;
         for (const [o, h, green] of rows) {
@@ -397,7 +404,7 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
           pos.push(p.x + p.rx * off, heightAt(p.x, p.z) + (h ? med.topY : 0), p.z + p.rz * off);
           veg.push(green, 1);
         }
-        if (prev >= 0) {
+        if (prev >= 0 && !gaps.some((z) => s > z.from && s <= z.to)) {
           for (let k = 0; k + 1 < rows.length; k++) {
             if (k === 2 || k === 4) continue;
             idx.push(prev + k, prev + k + 1, base + k, prev + k + 1, base + k + 1, base + k);

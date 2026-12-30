@@ -18,6 +18,10 @@ import {
 import type { Line } from './yardGeometry';
 import { CANTILEVER_SPAN, longSpanDepth } from './corridor';
 import { GIRDER_BOTTOM } from './trackShapes';
+import { buildHighway } from './nh544';
+import { bridgeCeiling } from './roadBridges';
+import { ROAD_CENTRE_M, hasRoad, roadHalfAt } from './roadPlan';
+import { overbridgeCeiling } from './southRoad';
 
 /**
  * The Indian Railways main line that keeps the metro company: beside it from Pulinchodu to
@@ -274,11 +278,11 @@ export async function loadRailwayData(): Promise<RailwayData | null> {
   }
 }
 
-export function buildRailway(
+export function* buildRailwaySteps(
   data: RailwayData,
   metro: TrackSpline,
   ground: (x: number, z: number) => number
-): RailwaySystem {
+): Generator<void, RailwaySystem> {
   const group = new THREE.Group();
   group.name = 'railway';
   const tex = {
@@ -314,9 +318,12 @@ export function buildRailway(
   };
   const signs: THREE.Texture[] = [];
 
-  const lines = data.lines
-    .map((l) => ({ path: new RailPath(l.p, ground), yard: l.y === 1 }))
-    .sort((a, b) => Number(a.yard) - Number(b.yard) || b.path.length - a.path.length);
+  const lines: Array<{ path: RailPath; yard: boolean }> = [];
+  for (const l of data.lines) {
+    lines.push({ path: new RailPath(l.p, ground), yard: l.y === 1 });
+    yield;
+  }
+  lines.sort((a, b) => Number(a.yard) - Number(b.yard) || b.path.length - a.path.length);
 
   // Snap branch endpoints tangentially onto parent lines before building ballast and rails
   const snapIndex = new TrackProximityIndex(16);
@@ -355,9 +362,10 @@ export function buildRailway(
     return best;
   };
 
+  const highway = buildHighway(metro);
   /**
-   * Highest the overhead wires may hang at a point: under the metro they are drawn in close below its
-   * girders, and they slope back to their usual height on both sides.
+   * Highest the overhead wires may hang at a point: under the metro and the road bridges they are drawn in close
+   * below the girders, and they slope back to their usual height on both sides.
    */
   const wireCeiling = (x: number, z: number, hint: number): number => {
     let best = { s: hint, d: Infinity };
@@ -369,7 +377,7 @@ export function buildRailway(
     }
     const long = best.s > CANTILEVER_SPAN.from && best.s < CANTILEVER_SPAN.to;
     const under = metro.sampleAt(best.s).y + (long ? -0.7 - longSpanDepth(best.s) : GIRDER_BOTTOM);
-    return under - 0.12 + Math.max(0, best.d - 7) * 0.1;
+    return Math.min(under - 0.12 + Math.max(0, best.d - 7) * 0.1, bridgeCeiling(best.s, best.d), overbridgeCeiling(x, z), highway.ceiling(x, z));
   };
 
   const blocks = new Map<number, { batch: GeoBatch; group: THREE.Group | null }>();
@@ -407,8 +415,9 @@ export function buildRailway(
     }
   }
   const laidIndex = new TrackProximityIndex(16);
-  lines.forEach(({ path, yard }, li) => {
+  for (const [li, { path, yard }] of lines.entries()) {
     for (let from = 0; from < path.length - 0.5; from += 200) {
+      yield;
       const to = Math.min(path.length, from + 200);
       const mid = path.sampleAt((from + to) / 2);
       const near = nearestS(mid.x, mid.z);
@@ -477,7 +486,7 @@ export function buildRailway(
         prev = { c, m };
         if (k === spans && to < path.length - 1) continue;
         const side = mastSide(path, s);
-        // No mast fits under the metro's deck
+        // No mast fits under the metro's deck, nor under the road's
         if (!side || (near.d < 160 && wireCeiling(f.elements[12], f.elements[14], near.s) < RAIL_TOP + 6.9)) continue;
         const X = side * 2.75;
         b.box('paint', 0.24, 8.1, 0.2, f.clone().multiply(at(X, 3.95, 0)), 0x9aa3a6);
@@ -488,7 +497,7 @@ export function buildRailway(
       }
     }
     laidIndex.addSampled(li, (d) => path.sampleAt(d), 0, path.length, 3);
-  });
+  }
 
   // --- Stations -------------------------------------------------------------------------------------
   const coach = (b: GeoBatch, path: RailPath, s: number, kind: 'lhb' | 'icf') => {
@@ -553,6 +562,7 @@ export function buildRailway(
   }
 
   for (const [key, info] of Object.entries(NAMES)) {
+    yield;
     // The metro has stations of the same name; the railway's is the one that stands apart from the line
     const at0 = data.stations.filter((s) => s.name === key).sort((a, b) => b.d - a.d)[0];
     if (!at0) continue;
@@ -591,14 +601,22 @@ export function buildRailway(
     const last = offsets[offsets.length - 1];
     slabs.push({ path: main, s0, s1, a: last + PLATFORM_GAP, b: last + PLATFORM_GAP + 6 });
     slabs.push({ path: main, s0, s1, a: offsets[0] - PLATFORM_GAP - 6, b: offsets[0] - PLATFORM_GAP });
-    // Side platforms may not run into tracks that peel away further along
+    // The road under the metro, where it passes the station
+    const street: Array<{ x: number; z: number; half: number }> = [];
+    for (let s = 0; s < metro.totalLengthM; s += 5) {
+      const p = metro.sampleAt(s);
+      if (!hasRoad(s) || Math.hypot(p.x - at0.x, p.z - at0.z) > half + 60) continue;
+      street.push({ x: p.x + p.rx * ROAD_CENTRE_M, z: p.z + p.rz * ROAD_CENTRE_M, half: roadHalfAt(s) });
+    }
+    // Side platforms may not run into that road, nor into tracks that peel away further along
     const usable = slabs.filter((sl) => {
       for (let s = sl.s0; s <= sl.s1; s += 20) {
         const p = main.sampleAt(s);
         const m = (sl.a + sl.b) / 2;
         const x = p.x + p.rx * m;
         const z = p.z + p.rz * m;
-        if (through.some((l) => l.path !== main && l.path.project(x, z).d < (sl.b - sl.a) / 2 + 1.2)) {
+        const w = (sl.b - sl.a) / 2;
+        if (through.some((l) => l.path !== main && l.path.project(x, z).d < w + 1.2) || street.some((q) => Math.hypot(q.x - x, q.z - z) < w + q.half + 0.5)) {
           if (Math.abs(s - c.s) < 60) return false;
           if (s < c.s) sl.s0 = s + 20;
           else {

@@ -121,6 +121,11 @@ export function createFireworkSound(mixer: () => { ctx: AudioContext; out: Audio
         src.stop(to + 0.1);
         return;
       }
+      if (sh.kind === 'fan') {
+        // Nine comets leave their tubes, and nothing bursts
+        for (let i = 0; i < 9; i++) burst(k, t + Math.max(0, sh.launchAt - now) + i * 0.17 * sh.slow + late, 0.3, 900, 0.5 * near * sh.loud, 0.01);
+        return;
+      }
       // The mortar, then the burst
       if (away < 420) burst(k, t + Math.max(0, sh.launchAt - now) + late, 0.22, 260, 0.4 * near * sh.loud);
       const at = t + Math.max(0, sh.burstAt - now) + late;
@@ -138,8 +143,10 @@ export function createFireworkSound(mixer: () => { ctx: AudioContext; out: Audio
       boom.stop(at + 0.65);
       if (sh.kind === 'crackle' && away < 700) {
         for (let i = 0; i < 26; i++) burst(k, at + 0.75 * sh.slow + Math.random() * 1.7, 0.035, 5200, 0.34 * strength * (0.4 + Math.random()), 0.002);
-      } else if (sh.kind === 'willow' && away < 500) {
-        burst(k, at + 0.5, 3.4, 4200, 0.09 * strength, 0.9);
+      } else if (sh.kind === 'crossette' && away < 700) {
+        for (let i = 0; i < 9; i++) burst(k, at + 0.8 * sh.slow + Math.random() * 0.12, 0.07, 3600, 0.4 * strength, 0.002);
+      } else if ((sh.kind === 'willow' || sh.kind === 'chrysanthemum' || sh.kind === 'strobe') && away < 500) {
+        burst(k, at + 0.5, sh.kind === 'willow' ? 3.4 : 2.2, 4200, 0.09 * strength, 0.9);
       }
     },
     place: (inside, echo, crowd) => {

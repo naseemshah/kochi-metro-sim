@@ -4,6 +4,7 @@ import { buildLineSigns, type LineSigns } from './lineSigns';
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
+import { portalLegs } from './nh544';
 import { makeConcretePbrSet } from './pbrTextures';
 import { BLUE_WALLS, CANTILEVER_SPAN, LONG_SPAN_PIERS, TRUSS_BRIDGE, longSpanDepth, platformZone, type Zone } from './corridor';
 import {
@@ -23,6 +24,7 @@ import {
   CLIP_SPACING_M,
   GIRDER_BOTTOM,
   HALF_GAUGE,
+  HAMMERHEAD_W,
   HANDRAIL_UPS,
   PIER_FIRST_M,
   PIER_SPACING_M,
@@ -46,6 +48,7 @@ import {
 } from './trackShapes';
 import { isNight, isRain } from '../sim/weather';
 import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
+import { addWallCables, type WallOpening } from './wallCables';
 
 /** A track that crosses from one side of the deck to the other, followed by forward chainage. */
 export interface CrossoverPath extends Zone {
@@ -62,6 +65,8 @@ export interface ViaductSystem {
   updateSignals: LineSigns['update'];
   /** Hides Aluva's north buffer stops when carrying on onto the Airport line. */
   setNorthOpen: (open: boolean) => void;
+  /** Leaves the edge wall out where other tracks leave the deck. Call before the first `update`. */
+  openWalls: (openings: WallOpening[]) => void;
   /** Called with every piece of full-detail viaduct as it is built, before it is shown. May yield. */
   onChunkBuilt: (fn: (piece: THREE.Group, fromS: number, toS: number) => void | Generator<void, void>) => void;
   dispose: () => void;
@@ -191,10 +196,16 @@ const inside = (z: Zone, s: number): boolean => s >= z.from && s <= z.to;
 
 export interface PierSpot {
   s: number;
-  kind: 'round' | 'long';
+  /** `portal`: two columns with a beam across, where the highway passes under the line. */
+  kind: 'round' | 'long' | 'portal';
+  /** Columns of a portal, in metres right of the driving track. */
+  legs?: readonly [number, number];
   /** Bearing that a pier between railway tracks runs along. */
   along?: number;
 }
+
+/** Depth of the beam across a portal's columns. */
+export const PORTAL_BEAM_H = 1.6;
 
 /** Half length of the walls under the long span: across the deck, and between the railway tracks. */
 export const LONG_PIER_HALF = [2.7, 3.6] as const;
@@ -208,7 +219,8 @@ export function pierSpots(spline: TrackSpline, stations: StationData[]): PierSpo
     if (s === null) continue;
     if (platforms.some((z) => inside(z, s))) continue;
     if ([TRUSS_BRIDGE, CANTILEVER_SPAN].some((z) => s > z.from - 10 && s < z.to + 10)) continue;
-    out.push({ s, kind: 'round' });
+    const legs = portalLegs(s);
+    out.push(legs ? { s, kind: 'portal', legs } : { s, kind: 'round' });
   }
   for (const s of [TRUSS_BRIDGE.from - 1.2, TRUSS_BRIDGE.to + 1.2]) out.push({ s, kind: 'round' });
   for (const p of LONG_SPAN_PIERS) out.push({ ...p, kind: 'long' });
@@ -276,7 +288,7 @@ export function buildViaduct(
   spline: TrackSpline,
   stations: StationData[] = [],
   crossovers: CrossoverPath[] = [],
-  /** Stretch of the Aluva-bound track whose outer rail is a moving switch blade, drawn elsewhere. */
+  /** Stretch of the Aluva-bound track, the surveyed one, whose outer rail is a moving switch blade, drawn elsewhere. */
   blade: Zone | null = null
 ): ViaductSystem {
   const group = new THREE.Group();
@@ -332,6 +344,16 @@ export function buildViaduct(
         : inside(CANTILEVER_SPAN, s)
           ? 'cantilever'
           : 'open';
+  let openings: WallOpening[] = [];
+  /** Is there an edge wall on this side here? */
+  const wallAt = (side: 1 | -1, s: number): boolean => {
+    const kind = kindAt(s);
+    return (kind === 'open' || kind === 'cantilever') && !openings.some((o) => o.side === side && inside(o, s));
+  };
+  /** Does the wall end here, seen from its own side, with nothing to lead its cables on? */
+  const wallEnds = (side: 1 | -1, s: number, beyond: number): boolean =>
+    s > -DEAD_END_M + 0.1 && s < total - 0.1 && !wallAt(side, s + beyond) &&
+    !openings.some((o) => o.side === side && Math.abs(o[o.joined] - s) < 0.01);
   /** The cable trough and the third rails leave a gap where a crossover passes between the tracks. */
   const onCrossover = (s: number) => crossovers.some((z) => inside(z, s));
   const zoneEdges = [...platforms, TRUSS_BRIDGE, CANTILEVER_SPAN, ...BLUE_WALLS, ...crossovers].flatMap((z) => [z.from, z.to]);
@@ -416,6 +438,18 @@ export function buildViaduct(
     const m = frameAt(line, s, centre(s), 0);
     const ground = m.clone().multiply(at(0, -y, 0));
     const top = GIRDER_BOTTOM;
+    if (spot.legs) {
+      // A beam long enough for both columns and for the deck above
+      const [r0, r1] = spot.legs.map((r) => r - centre(s));
+      const [a, c] = [Math.min(r0 - 1.15, -HAMMERHEAD_W / 2), Math.max(r1 + 1.15, HAMMERHEAD_W / 2)];
+      b.box('concrete', c - a, PORTAL_BEAM_H, 2.1, m.clone().multiply(at((a + c) / 2, top - PORTAL_BEAM_H / 2, 0)));
+      for (const r of [r0, r1]) {
+        const foot = ground.clone().multiply(at(r, 0, 0));
+        b.add('concrete', far ? columnFar : column, foot.clone().multiply(new THREE.Matrix4().makeScale(1, y + top - PORTAL_BEAM_H + 0.05, 1)));
+        if (!far) b.add('mural', muralRing, foot);
+      }
+      return;
+    }
     b.add('concrete', hammerhead, m.clone().multiply(at(0, top, 0)));
     const h = y + top - 1.55;
     b.add('concrete', far ? columnFar : column, ground.clone().multiply(new THREE.Matrix4().makeScale(1, h, 1)));
@@ -468,19 +502,29 @@ export function buildViaduct(
       b.ribbon('deck', line, steps, slab, endCaps);
       if (sec.kind === 'open' || sec.kind === 'cantilever') {
         for (const side of [1, -1] as const) {
-          b.ribbon('concrete', line, steps, parapetAt(4.24, side), endCaps);
           const [rail, color] = blueAt(side, sec) ? ['paint', WHITE] : ['galv', undefined];
-          for (const u of HANDRAIL_UPS) b.ribbon(rail, line, steps, tube(side * 4.37, u, 0.045), { ...C, color });
-          for (const u of CABLE_UPS) b.ribbon('cable', line, steps, tube(side * 4.19, u, 0.07), C);
+          for (const run of openings.filter((o) => o.side === side).reduce((runs, o) => runs.flatMap((r) => stepsOutside(r, o)), [steps])) {
+            const [a, z] = [run[0], run[run.length - 1]];
+            b.ribbon('concrete', line, run, parapetAt(4.24, side), endCaps);
+            for (const u of HANDRAIL_UPS) b.ribbon(rail, line, run, tube(side * 4.37, u, 0.045), { ...endCaps, color });
+            addWallCables(b, { path: line, steps: run, side, wall: 4.24, ups: CABLE_UPS, offset: centre, ends: [wallEnds(side, a, -0.05), wallEnds(side, z, 0.05)] });
+            // A post where the wall opens, so that the railing does not end in the air
+            for (const [s, inward] of [[a, 0.03], [z, -0.03]]) {
+              if (openings.some((o) => o.side === side && (o.from === s || o.to === s))) {
+                b.box(rail, 0.05, 0.86, 0.05, frameAt(line, s + inward, centre(s) + side * 4.37, 1.45), color);
+              }
+            }
+          }
         }
         for (let s = Math.ceil(sec.from / 2) * 2; s < sec.to; s += 2) {
-          for (const side of [1, -1]) {
+          for (const side of [1, -1] as const) {
+            if (!wallAt(side, s)) continue;
             const [post, color] = blueAt(side, sec) ? ['paint', WHITE] : ['galv', undefined];
             b.box(post, 0.05, 0.86, 0.05, frameAt(line, s, centre(s) + side * 4.37, 1.45), color);
           }
         }
         for (let s = Math.ceil(sec.from / 25) * 25; s < sec.to; s += 25) {
-          for (const side of [1, -1]) b.box('lamp', 0.1, 0.07, 0.3, frameAt(line, s, centre(s) + side * 4.18, 0.88));
+          for (const side of [1, -1] as const) if (wallAt(side, s)) b.box('lamp', 0.1, 0.07, 0.3, frameAt(line, s, centre(s) + side * 4.18, 0.88));
         }
       }
       if (sec.kind === 'open') {
@@ -494,7 +538,7 @@ export function buildViaduct(
       for (const [off, inner] of [[undefined, -1], [opposite, 1]] as const) {
         for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
           b.ribbon('plinth', line, steps, plinthAt(r), { closed: true, offset: off });
-          for (const run of blade && off && r < 0 ? stepsOutside(steps, blade) : [steps]) {
+          for (const run of blade && !off && r > 0 ? stepsOutside(steps, blade) : [steps]) {
             b.ribbon('railWeb', line, run, railWeb(r), { closed: true, offset: off });
             b.ribbon('railHead', line, run, railTop(r), { offset: off });
           }
@@ -780,6 +824,7 @@ export function buildViaduct(
     setNorthOpen: (open) => {
       northBuffer.visible = !open;
     },
+    openWalls: (list) => (openings = list),
     onChunkBuilt: (fn) => (chunkBuilt = fn),
     dispose,
   };

@@ -11,7 +11,7 @@ import { GeoBatch, at, disposeGroup, frameAt } from './geoKit';
 import { noseZ, type MetroTrainKit } from './metroTrain';
 
 /** Staff stand between the two tracks, just ahead of the failed train. */
-const STAFF = [{ ahead: 2.6, side: -2.0, turn: 0.5 }, { ahead: -3.4, side: -2.05, turn: 0.1 }];
+const STAFF = [{ ahead: 2.6, side: 2.0, turn: -0.5 }, { ahead: -3.4, side: 2.05, turn: -0.1 }];
 
 export interface RescueFrame {
   trip: RescueTrack['out'];
@@ -161,9 +161,10 @@ export function buildRescueScene(kit: MetroTrainKit, info: TrainsetInfo, track: 
 
   const post = new GeoBatch();
   const lens = new THREE.CircleGeometry(0.13, 20);
-  // On the driver's left, facing the way out
+  // Facing the way out, on the outer side: to the driver's left on the spur, and to the right on the main
+  // line, where the other track is on the left
   const signals = track.signals.out.map(({ id, s }) => {
-    const signalM = frameAt(path, track.mirror(s), 2.45, 0, Math.PI);
+    const signalM = frameAt(path, track.mirror(s), id === 'RS3' ? -2.45 : 2.45, 0, Math.PI);
     const on = (x: number, y: number, z: number): THREE.Matrix4 => signalM.clone().multiply(at(x, y, z));
     post.box('paint', 0.1, 3.2, 0.1, on(0, 1.1, 0), 0x8d9599);
     post.box('paint', 0.42, 1, 0.18, on(0, 2.95, 0), 0x14181b);
@@ -220,7 +221,7 @@ export function buildRescueScene(kit: MetroTrainKit, info: TrainsetInfo, track: 
     const mid = track.failedS + COUPLED_GAP_M / 2;
     const p = path.sampleAt(mid + 2.2);
     const q = path.sampleAt(mid + 0.5);
-    from.set(p.x + p.rx * 2.3, p.y + 1.9, p.z + p.rz * 2.3);
+    from.set(p.x - p.rx * 2.3, p.y + 1.9, p.z - p.rz * 2.3);
     look.set(q.x, q.y + 0.72, q.z);
   }
 

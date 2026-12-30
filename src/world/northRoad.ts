@@ -7,6 +7,7 @@ import type { TrackSpline } from '../sim/spline';
 import type { SplinePose } from '../types';
 import type { PathLike } from './geoKit';
 import type { OsmCorridorData } from './scenery';
+import { INNER_LANE_M, LANE_M, ROAD_CENTRE_M } from './roadPlan';
 import { smoothstep } from './vegRandom';
 
 export interface NorthData {
@@ -19,14 +20,18 @@ export interface NorthData {
   pitches: number[][];
 }
 
-/** Where the highway's own drawing stops and the mapped road along the viaduct takes over. */
-export const HIGHWAY_END = 260;
+/** Where this drawing of the highway stops, at the foot of Aluva's flyover, and that of nh544Road.ts takes over. */
+export const HIGHWAY_END = 120;
+/** The mapped highway is left out as far as this; the rest of it is nh544.ts's to replace. */
+const MAPPED_END = 260;
+/** Middle between the two lanes of one direction, from the middle of the road under the viaduct. */
+export const WAY_MID_M = INNER_LANE_M + LANE_M / 2;
 /** Half of a two-lane carriageway, kerb to kerb. */
 export const CARRIAGEWAY_HALF = 4.6;
 /** The road under the station swings over to the highway between these distances. */
 const SWING = [-24, -130] as const;
 /** Its two slip roads reach the carriageways between these, before the climb to the bridges. */
-const SLIP = [-1, -70] as const;
+const SLIP = [-11, -80] as const;
 
 /** Hotel Periyar: along and right of the first stretch of track. */
 export const HOTEL = [-94, 94] as const;
@@ -35,6 +40,8 @@ export type Side = 'south' | 'north';
 
 /** The two bridges over the Periyar, as distances along the carriageways. */
 export const BRIDGE_ENDS: Record<Side, readonly [number, number]> = { north: [-245, -106], south: [-250, -102] };
+/** From the middle of a bridge's road to the outside of its footways, which lie beyond the arches. */
+export const BRIDGE_HALF: Record<Side, number> = { north: 6.35, south: 7.225 };
 export const ROAD_Y = 0.15;
 /** The bridge decks stand this much above the streets, reached over this length. */
 export const DECK_Y = 1.7;
@@ -141,7 +148,7 @@ export function buildNorthRoad(spline: TrackSpline, data: NorthData): NorthRoad 
     carriageway,
     halfGap,
     lane: (dir, underViaduct) => {
-      const outer = Math.abs(underViaduct + 1.85) - 6.55;
+      const outer = Math.abs(underViaduct - ROAD_CENTRE_M) - WAY_MID_M;
       const r = (a: number): number => {
         const k = smoothstep(0, 1, (a - SLIP[0]) / (SLIP[1] - SLIP[0]));
         return underViaduct * (1 - k) + (right(a, 'mid') - dir * (halfGap(a) + outer)) * k;
@@ -168,7 +175,7 @@ function replaced(road: OsmCorridorData['roads'][number], o: { x: number; z: num
   const f = road[3];
   let max = -Infinity;
   for (let i = 0; i < f.length; i += 2) max = Math.max(max, (f[i] - o.x) * tx + (f[i + 1] - o.z) * tz);
-  return max < HIGHWAY_END + 2;
+  return max < MAPPED_END + 2;
 }
 
 export async function loadNorthData(): Promise<NorthData | null> {

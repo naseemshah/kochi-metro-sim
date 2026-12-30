@@ -47,7 +47,7 @@ export function buildRaceScene(opts: {
   group.add(train.group, sparks.object, glow);
   group.visible = false;
 
-  const other = (s: number): number => -spline.getTrackCentreAt(s);
+  const other = (s: number): number => spline.getTrackCentreAt(s);
   let shake = 0;
   let clock = 0;
   let near = 0;

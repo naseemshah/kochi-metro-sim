@@ -7,6 +7,7 @@ import { buildCabCockpit, type CabCockpit } from './cabCockpit';
 import type { MetroTrainKit } from './metroTrain';
 import { isNight, isRain } from '../sim/weather';
 import { layoutTcmsRoute } from './tcmsRoute';
+import { cameraAtPlatform, platformCameraShot } from './platformCamera';
 
 export interface TrainUpdateInput {
   s: number;
@@ -26,6 +27,7 @@ export interface TrainUpdateInput {
   nextStation: StationData;
   routeStations: StationData[];
   stoppingStations: StationData[];
+  /** To the next stop; below zero once the nose has passed it. */
   distToNextM: number;
   /** The board is out of sight in the rain, so no display says how far it is. */
   boardHidden?: boolean;
@@ -33,6 +35,8 @@ export interface TrainUpdateInput {
   markKmh?: number | null;
   /** The supply is gone: the cab lamp is out. */
   dark?: boolean;
+  /** The third rail is dead and the train runs on its battery: the left screen says so. */
+  supplyLost?: boolean;
   boardingPct: number | null;
   /** False on runs to or from the yard, which carry nobody. */
   inService: boolean;
@@ -69,6 +73,8 @@ export interface TrainSystem {
   toggleSwitch: (name: CabSwitch) => void;
   setTrainset: (info: TrainsetInfo) => void;
   setWeather: (mode: WeatherMode) => void;
+  /** Below the street the headlights come on by day and the wipers stop. */
+  setUnderground: (on: boolean) => void;
   update: (input: TrainUpdateInput, spline: TrackSpline) => void;
   renderLiveCctv: (
     renderer: THREE.WebGLRenderer,
@@ -76,8 +82,8 @@ export interface TrainSystem {
     input: TrainUpdateInput,
     spline: TrackSpline
   ) => void;
-  /** Pre-compiles shaders for the live CCTV render target behind the loading screen. */
-  prewarmCctv: (renderer: THREE.WebGLRenderer, scene: THREE.Scene, spline: TrackSpline, s: number) => void;
+  /** Prepares the shaders for the live CCTV picture while the page stays free, then draws it once. */
+  prewarmCctv: (renderer: THREE.WebGLRenderer, scene: THREE.Scene, spline: TrackSpline, s: number) => Promise<void>;
   dispose: () => void;
 }
 
@@ -224,8 +230,8 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillStyle = '#e8edf2';
     ctx.fillRect(0, 0, 512, 360);
 
-    // Header
-    ctx.fillStyle = '#0f3f4c';
+    // Header, red while the supply is gone
+    ctx.fillStyle = input.supplyLost ? '#b91c1c' : '#0f3f4c';
     ctx.fillRect(0, 0, 512, 44);
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 18px Inter, sans-serif';
@@ -234,9 +240,9 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     const destName = input.routeStations[input.routeStations.length - 1]?.name ?? 'Thrippunithura';
     ctx.fillText(fitText(ctx, `From ${originName} to ${destName}`, 348), 14, 29);
     ctx.textAlign = 'right';
-    ctx.fillStyle = input.atoActive ? '#6ee7b7' : '#bae6fd';
+    ctx.fillStyle = input.supplyLost ? '#ffffff' : input.atoActive ? '#6ee7b7' : '#bae6fd';
     ctx.font = '700 17px Inter, sans-serif';
-    ctx.fillText(input.atoActive ? 'ATO On' : 'On time', 494, 29);
+    ctx.fillText(input.supplyLost ? 'Supply lost' : input.atoActive ? 'ATO On' : 'On time', 494, 29);
 
     // Keep every station in view by following the train through a bounded itinerary window.
     const route = layoutTcmsRoute(input.routeStations, input.stoppingStations, input.s, input.speedMs);
@@ -541,7 +547,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillStyle = '#f8fafc';
     ctx.font = '700 17px Inter, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(input.camera?.title ?? `${input.nextStation.name}, right side`, 14, 24);
+    ctx.fillText(input.camera?.title ?? `${input.nextStation.name}, left side`, 14, 24);
     ctx.textAlign = 'right';
     ctx.fillStyle = input.doorsOpen ? '#fbbf24' : '#34d399';
     ctx.fillText(input.doorsOpen && input.inService ? '● BOARDING' : '● LIVE', 498, 24);
@@ -549,26 +555,12 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   }
 
   function aimCctvCam(spline: TrackSpline, s: number, override?: { from: THREE.Vector3; look: THREE.Vector3 }): void {
-    const camPose = spline.sampleAt(Math.max(12, s - 2.0));
-    const lookPose = spline.sampleAt(Math.max(0, s - 42.0));
-    // Mount CCTV on the right platform overhang looking back down the flank of the train + commuters!
-    cctvCam.position.set(
-      camPose.x + camPose.rx * 2.55,
-      camPose.y + 3.15,
-      camPose.z + camPose.rz * 2.55
-    );
-    cctvCam.lookAt(
-      lookPose.x + lookPose.rx * 1.9,
-      lookPose.y + 1.85,
-      lookPose.z + lookPose.rz * 1.9
-    );
-    if (override) {
-      cctvCam.position.copy(override.from);
-      cctvCam.lookAt(override.look);
-    }
+    const shot = override ?? platformCameraShot(spline, s);
+    cctvCam.position.copy(shot.from);
+    cctvCam.lookAt(shot.look);
   }
 
-  function renderToCctvTarget(renderer: THREE.WebGLRenderer, scene: THREE.Scene, compileFirst = false): void {
+  function renderToCctvTarget(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
     // Temporarily reveal lead coach exterior & hide cab overlay during CCTV render pass!
     const prevCabVis = cab.group.visible;
     const prevLeadVis = lead.visible;
@@ -579,13 +571,15 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     const prevShadow = renderer.shadowMap.autoUpdate;
     renderer.shadowMap.autoUpdate = false;
     renderer.setRenderTarget(cctvRT);
-    if (compileFirst) renderer.compile(scene, cctvCam);
-    // The sky is beyond the camera's reach, and its place would stay black
+    // The sky is beyond the camera's reach: haze takes its place, once the scene's own dark background is out of the way
+    const { background } = scene;
+    scene.background = null;
     renderer.getClearColor(prevClear);
     const prevAlpha = renderer.getClearAlpha();
     if (scene.fog) renderer.setClearColor(scene.fog.color, 1);
     renderer.clear();
     renderer.render(scene, cctvCam);
+    scene.background = background;
     renderer.setRenderTarget(prevTarget);
     renderer.setClearColor(prevClear, prevAlpha);
     renderer.shadowMap.autoUpdate = prevShadow;
@@ -606,7 +600,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     spline: TrackSpline
   ): void {
     const inCab = input.cameraMode === 'cab';
-    const atStation = Math.abs(input.distToNextM) <= 55 || input.doorsOpen;
+    const atStation = cameraAtPlatform(input.distToNextM) || input.doorsOpen;
     if (!inCab || !(atStation || input.camera)) {
       if (cctvScreenMat.map !== cctvTex) {
         cctvScreenMat.map = cctvTex;
@@ -631,9 +625,15 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     cctvOverlayMesh.visible = true;
   }
 
-  function prewarmCctv(renderer: THREE.WebGLRenderer, scene: THREE.Scene, spline: TrackSpline, s: number): void {
+  async function prewarmCctv(renderer: THREE.WebGLRenderer, scene: THREE.Scene, spline: TrackSpline, s: number): Promise<void> {
     aimCctvCam(spline, s);
-    renderToCctvTarget(renderer, scene, true);
+    // A picture drawn into a texture needs its own version of each shader
+    const prevTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(cctvRT);
+    const compiled = renderer.compileAsync(scene, cctvCam);
+    renderer.setRenderTarget(prevTarget);
+    await compiled;
+    renderToCctvTarget(renderer, scene);
   }
 
   function setTrainset(info: TrainsetInfo): void {
@@ -642,12 +642,13 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   }
 
   let weather: WeatherMode = 'day';
+  let underground = false;
   const switches: Record<CabSwitch, boolean> = { headlight: false, cabLight: true, wiper: false };
 
   function applyHeadlights(): void {
     const on = switches.headlight;
-    coneMat.uniforms.uOpacity.value = !on ? 0 : isNight(weather) ? 0.22 : isRain(weather) ? 0.15 : 0.03;
-    headlightSpot.intensity = !on ? 0 : isNight(weather) ? 24 : 14;
+    coneMat.uniforms.uOpacity.value = !on ? 0 : isNight(weather) || underground ? 0.22 : isRain(weather) ? 0.15 : 0.03;
+    headlightSpot.intensity = !on ? 0 : isNight(weather) || underground ? 24 : 14;
   }
 
   function toggleSwitch(name: CabSwitch): void {
@@ -658,10 +659,21 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   /** A change of weather resets headlights and wiper; the cab light stays as the driver left it. */
   function setWeather(mode: WeatherMode): void {
     weather = mode;
-    switches.headlight = isNight(mode) || isRain(mode);
-    switches.wiper = isRain(mode);
     cab.setWeather(mode);
+    setSwitches();
+  }
+
+  function setSwitches(): void {
+    switches.headlight = underground || isNight(weather) || isRain(weather);
+    switches.wiper = !underground && isRain(weather);
     applyHeadlights();
+  }
+
+  /** So does going into a tunnel, or coming out. */
+  function setUnderground(on: boolean): void {
+    if (on === underground) return;
+    underground = on;
+    setSwitches();
   }
 
   function update(input: TrainUpdateInput, spline: TrackSpline): void {
@@ -706,7 +718,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
       lastDrawTime = input.elapsedSec;
       drawTcmsScreen(input);
       drawSpeedoScreen(input);
-      if (Math.abs(input.distToNextM) > 55 && !input.doorsOpen && !input.camera) {
+      if (!cameraAtPlatform(input.distToNextM) && !input.doorsOpen && !input.camera) {
         drawCctvStandby();
       }
     }
@@ -732,6 +744,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     toggleSwitch,
     setTrainset,
     setWeather,
+    setUnderground,
     update,
     renderLiveCctv,
     prewarmCctv,

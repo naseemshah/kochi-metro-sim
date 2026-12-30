@@ -9,25 +9,28 @@ import { CbtcController } from '../cbtc';
 import { FIXED_DT, TRAIN_CONSTANTS, createInitialPhysicsState, setDoorCommand, stepPhysics } from '../physics';
 import { buildPinkLine } from '../pinkLine';
 import { scoreStationStop } from '../scoring';
-import { TrackSpline, buildReversedStations, buildReversedTrackData } from '../spline';
+import { TrackSpline, buildNorthboundTrackData, buildReversedStations, buildSouthboundTrackData } from '../spline';
 import { createPickRules, type PickSide, type PickState } from '../tripPick';
 import { DWELL_SEC, createTrips, type StartedTrip } from '../trips';
 import { buildYardExit } from '../yardExit';
 import { buildYardRoute } from '../yardRoute';
 import type { Notch, StationData, TrackData } from '../../types';
+import { BRIDGE_ENDS, DECK_Y, buildNorthRoad, type NorthData } from '../../world/northRoad';
 
 const read = <T>(f: string): T =>
   JSON.parse(fs.readFileSync(path.join(process.cwd(), 'data/processed', f), 'utf8')) as T;
 const trackData = read<TrackData>('track_blue_line.json');
 const south = read<StationData[]>('stations.json');
 const blue = new TrackSpline(trackData);
-const reverse = new TrackSpline(buildReversedTrackData(trackData));
+const southbound = new TrackSpline(buildSouthboundTrackData(trackData));
+const northbound = new TrackSpline(buildNorthboundTrackData(trackData));
 const north = buildReversedStations(south, blue.totalLengthM);
 const pink = buildPinkLine(blue, south);
 const yard = buildYardRoute(blue, south);
 const air = buildAirportLine(blue, south);
-const trips = createTrips(blue, reverse, south, north, yard, pink, buildYardExit(blue, south, yard), air);
+const trips = createTrips(southbound, northbound, south, north, yard, pink, buildYardExit(blue, south, yard), air);
 const L = TRAIN_CONSTANTS.lengthM;
+const north544 = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'public/data/aluva_north.json'), 'utf8')) as NorthData;
 
 type Driver = 'ato' | 'manual';
 
@@ -96,7 +99,7 @@ describe('airport line track', () => {
     const aluva = platformEnds(south[0]);
     for (let s = 2; s <= aluva.to; s += 8) {
       const c = air.joinC - s;
-      for (const [r, off] of [[air.out, -blue.getTrackCentreAt(s)], [air.back, 0]] as const) {
+      for (const [r, off] of [[air.out, 0], [air.back, -blue.getTrackCentreAt(s)]] as const) {
         const want = blue.sampleOffset(s, off);
         const got = r.spline.sampleAt(r.sAt(c));
         expect(Math.hypot(got.x - want.x, got.z - want.z)).toBeLessThan(0.35);
@@ -121,6 +124,23 @@ describe('airport line track', () => {
     }
   });
 
+  it('stays above the arches of the Periyar bridge', () => {
+    const south = buildNorthRoad(blue, north544).carriageway('south');
+    const archTop = DECK_Y + 9.4 + 0.625;
+    let crossed = 0;
+    for (let c = air.joinC; c < air.stationC('TKKA'); c += 2) {
+      const p = air.pointAt(c);
+      for (let a = BRIDGE_ENDS.south[0]; a <= BRIDGE_ENDS.south[1]; a += 2) {
+        const q = south.sampleAt(a);
+        if (Math.hypot(p.x - q.x, p.z - q.z) > 12) continue;
+        crossed++;
+        // The deck reaches 2.3 m below the rails
+        expect(air.railAt(c) - 2.3 - archTop).toBeGreaterThan(2.9);
+      }
+    }
+    expect(crossed).toBeGreaterThan(0);
+  });
+
   it('keeps the two tracks the same distance apart', () => {
     for (let c = 0; c < air.endC - 10; c += 25) {
       const a = air.out.spline.sampleAt(air.out.sAt(c));
@@ -137,7 +157,9 @@ describe('airport line track', () => {
       expect(air.isUnderground(p.code)).toBe(under);
       for (const d of [-60, 0, 60]) {
         expect(air.structureAt(c + d), p.code).toBe(under ? 'tunnel' : 'viaduct');
-        expect(air.railAt(c + d)).toBeCloseTo(under ? -15 : 12.5, 0);
+        // The first two stations are as high as the Blue Line at Aluva, either side of the Periyar bridge
+        const high = p.code === 'ALVA' || p.code === 'TKKA';
+        expect(air.railAt(c + d), p.code).toBeCloseTo(under ? -15 : high ? blue.sampleAt(0).y : 12.5, 0);
         // Level, and straight enough for a platform
         expect(air.out.spline.sampleAt(air.out.sAt(c + d)).radius, p.code).toBeGreaterThan(400);
         expect(Math.abs(air.out.spline.sampleAt(air.out.sAt(c + d)).grade)).toBeLessThan(0.004);
@@ -178,8 +200,44 @@ describe('airport trips', () => {
     const next = change.start(t.stations.at(-1)!.s);
     expect(next.trip.scope).toBe('full');
     expect(next.s).toBeCloseTo(south[0].s, 0);
-    expect(trips.trackChangeAt(trips.between('ALVA', 'AIRP')!)).toBeNull();
+    expect(trips.trackChangeAt(trips.between('ALVA', 'KRYD')!)).toBeNull();
   });
+
+  it('has its turnback in the tunnel, with a whole train clear of the points and of the buffers', () => {
+    const { crossover: x, turn } = air;
+    expect(x.from).toBeGreaterThan(air.stationC('AIRP') + 70);
+    for (let c = x.from; c <= air.endC; c += 5) expect(air.structureAt(c)).toBe('tunnel');
+    const stop = turn.cAt(turn.stations[1].s);
+    expect(stop - L).toBeGreaterThan(x.to);
+    expect(air.endC - stop).toBeGreaterThan(8);
+    // On the airport-bound track before the points, on the other one after them
+    for (const [c, r] of [[x.from - 2, air.out], [x.to + 2, air.back], [stop, air.back]] as const) {
+      const [a, b] = [turn.spline.sampleAt(turn.sAt(c)), r.spline.sampleAt(r.sAt(c))];
+      expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeLessThan(0.05);
+    }
+  });
+
+  for (const driver of ['ato', 'manual'] as const) {
+    it(`turns back beyond the airport and calls there again: ${driver}`, () => {
+      const from = trips.between('ALVA', 'AIRP')!;
+      const move = trips.trackChangeAt(from)!.start(from.stations.at(-1)!.s);
+      const [p, q] = [from.spline.sampleAt(from.stations.at(-1)!.s), move.trip.spline.sampleAt(move.s)];
+      expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeLessThan(0.05);
+      const r = drive(move, driver);
+      expect(r.stops.map((x) => x.code)).toEqual(['TURN']);
+      expect(r.atp).toBe(0);
+      expect(r.over).toBeLessThan(1);
+      // The coaches stay where they are while the driver changes cabs
+      const next = trips.fromTurnback(move.trip, r.endS);
+      const [a, b] = [move.trip.spline.sampleAt(r.endS - L), next.trip.spline.sampleAt(next.s)];
+      expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeLessThan(0.5);
+      expect(next.trip.scope).toBe('airportReturn');
+      const back = drive(next, driver, false, 1);
+      expect(back.stops.map((x) => x.code)).toEqual(['AIRP', 'ARLY']);
+      expect(back.atp).toBe(0);
+      expect(back.over).toBeLessThan(1);
+    });
+  }
 
   it('puts Aluva at the other end when an airport station is picked', () => {
     const P = pink.out.stations.slice(1).map((st) => st.code);

@@ -4,15 +4,18 @@
 // the ramp past Kariyad, the open cutting, the tunnel and the way into its two stations. It is built
 // the first time a train runs there and shown only then, so the Blue Line keeps its real end at Aluva.
 import * as THREE from 'three';
-import type { AirportLine } from '../sim/airportLine';
+import { AIRPORT_STOPS, type AirportLine } from '../sim/airportLine';
 import { PLATFORM_LENGTH_M } from '../sim/berth';
 import { smooth01 } from '../sim/yardRoute';
 import type { WeatherMode } from '../types';
-import { isNight, isRain } from '../sim/weather';
+import { isRain } from '../sim/weather';
 import { DEAD_END_M } from './aluva';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
 import { buildLineSigns, type LineSigns } from './lineSigns';
-import { CARRIAGEWAY_HALF, deckHeight, type NorthRoad } from './northRoad';
+import { PLAIN_ROAD_FROM_C, planAirportPiers, type AirportPier } from './airportPiers';
+import { HIGHWAY_ON, leavesHighwayC } from './airportRoad';
+import { CARRIAGEWAY_HALF, type NorthRoad } from './northRoad';
+import { PIT } from './stationAccess';
 import { STATION_CEILING, buildStations, type StationsSystem } from './stations';
 import {
   BRACKET_SPACING_M,
@@ -21,7 +24,6 @@ import {
   GIRDER_BOTTOM,
   HALF_GAUGE,
   HANDRAIL_UPS,
-  PIER_SPACING_M,
   THIRD_RAIL_M,
   bracketGeometry,
   clipGeometry,
@@ -39,6 +41,9 @@ import {
   tube,
   type TrackMaterials,
 } from './trackShapes';
+import { TrackProximityIndex, nearAnyRail } from './trackMerge';
+import { addCrossoverRails } from './viaduct';
+import { addWallCables } from './wallCables';
 
 /** Inside of the walls, from the middle of the deck; the same in the cutting and in the tunnel. */
 const WALL_M = 4.6;
@@ -56,14 +61,6 @@ const NEAR_M = 560;
 const FAR_M = 3200;
 const DETAIL_M = 140;
 const SLAB: Profile = [[-4.35, -0.42], [4.35, -0.42], [4.35, -0.7], [-4.35, -0.7]];
-/** The mapped highway leaves the line here [x, z] and turns north at Kariyad. */
-const HIGHWAY_ON: ReadonlyArray<readonly [number, number]> = [
-  [2050, -5795], [2085, -5797], [2115, -5804], [2150, -5820], [2182, -5840], [2206, -5860], [2227, -5884], [2243, -5906],
-  [2256, -5932], [2262, -5966], [2262, -5984], [2260, -6031], [2260, -6052], [2262, -6080], [2268, -6106], [2281, -6140],
-  [2292, -6164], [2306, -6188], [2314, -6206],
-];
-/** The drawn highway past Aluva ends here, and a plain one carries on. */
-const PLAIN_ROAD_FROM_C = 716;
 
 /** Upper half of the tunnel, from the foot of the right wall over the top to the foot of the left one. */
 export function vaultProfile(grow = 0): Profile {
@@ -96,28 +93,50 @@ export function trenchOf(line: AirportLine): Trench {
   return { x: a.x, z: a.z, tx: (b.x - a.x) / length, tz: (b.z - a.z) / length, length, half: WALL_M + WALL_THICK_M / 2 };
 }
 
-/** Leaves the ground out over the cutting. */
-export function cutTrench(material: THREE.Material, t: Trench): void {
+/** Where the entrances of an underground station stand: one each side of the street, as [chainage, right]. */
+const hallsOf = (line: AirportLine, code: string): THREE.Matrix4[] => {
+  const street: PathLike = { sampleAt: (c) => ({ ...line.pointAt(c), y: 0 }) };
+  return [1, -1].map((side) => frameAt(street, line.stationC(code) + side * 26, side * 13));
+};
+
+/** Every opening in the ground of the airport line: the cutting, and the stairs down to the stations. */
+export function groundOpenings(line: AirportLine): Trench[] {
+  const pits = AIRPORT_STOPS.filter((st) => st.underground).flatMap((st) =>
+    hallsOf(line, st.code).map((m): Trench => {
+      const p = new THREE.Vector3(0, 0, PIT.z).applyMatrix4(m);
+      const t = new THREE.Vector3().setFromMatrixColumn(m, 2);
+      return { x: p.x, z: p.z, tx: t.x, tz: t.z, length: PIT.length, half: PIT.half };
+    })
+  );
+  return [trenchOf(line), ...pits];
+}
+
+/** Leaves the ground out over the given openings. */
+export function cutTrenches(material: THREE.Material, openings: readonly Trench[]): void {
   const before = material.onBeforeCompile;
   const key = material.customProgramCacheKey.bind(material);
   const n = (v: number): string => v.toFixed(5);
   material.onBeforeCompile = (shader, renderer) => {
     before.call(material, shader, renderer);
+    // Measured from the first opening, as whole world coordinates would lose the millimetres
+    const o = openings[0];
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vTrenchAt;')
       .replace(
         '#include <project_vertex>',
         `#include <project_vertex>
-        vec2 trenchD = (modelMatrix * vec4(transformed, 1.0)).xz - vec2(${n(t.x)}, ${n(t.z)});
-        vTrenchAt = vec2(dot(trenchD, vec2(${n(t.tx)}, ${n(t.tz)})), dot(trenchD, vec2(${n(-t.tz)}, ${n(t.tx)})));`
+        vTrenchAt = (modelMatrix * vec4(transformed, 1.0)).xz - vec2(${n(o.x)}, ${n(o.z)});`
       );
+    const cuts = openings.map(
+      (t) => `{
+          vec2 d = vTrenchAt - vec2(${n(t.x - o.x)}, ${n(t.z - o.z)});
+          float along = dot(d, vec2(${n(t.tx)}, ${n(t.tz)}));
+          if (along > 0.0 && along < ${n(t.length)} && abs(dot(d, vec2(${n(-t.tz)}, ${n(t.tx)}))) < ${n(t.half)}) discard;
+        }`
+    );
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vTrenchAt;')
-      .replace(
-        '#include <clipping_planes_fragment>',
-        `#include <clipping_planes_fragment>
-        if (vTrenchAt.x > 0.0 && vTrenchAt.x < ${n(t.length)} && abs(vTrenchAt.y) < ${n(t.half)}) discard;`
-      );
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${cuts.join('\n')}`);
   };
   material.customProgramCacheKey = () => `${key()}-trench`;
   material.needsUpdate = true;
@@ -130,6 +149,8 @@ export interface AirportWorld {
   /** `c` is the chainage of the viewpoint. */
   update: (c: number, budget?: number) => void;
   setWeather: (mode: WeatherMode) => void;
+  /** Down in the tunnel the stations are lit as they are at night, whatever the hour. */
+  setUnderground: (on: boolean) => void;
   dispose: () => void;
 }
 
@@ -141,7 +162,16 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   const M: PathLike = { sampleAt: (c) => ({ ...line.pointAt(c), y: line.railAt(c) }) };
   /** The same at street level. */
   const G: PathLike = { sampleAt: (c) => ({ ...line.pointAt(c), y: 0 }) };
-  const stops = line.out.stations.slice(1);
+  /** The two tracks, both seen towards the airport, and the one that crosses between them in the turnback. */
+  const tracks = ([1, -1] as const).map((side): PathLike => ({ sampleAt: (c) => ({ ...line.pointAt(c, side * half), y: line.railAt(c) }) }));
+  const crossing: PathLike = { sampleAt: (c) => line.turn.spline.sampleAt(line.turn.sAt(c)) };
+  const X = line.crossover;
+  /** What lies between the tracks leaves a gap there. */
+  const besideCrossover = (from: number, to: number): Array<[number, number]> =>
+    ([[from, Math.min(to, X.from - 2)], [Math.max(from, X.to + 2), to]] as Array<[number, number]>).filter(([a, z]) => z - a > 0.5);
+  const crossingRails = new TrackProximityIndex(10);
+  crossingRails.addSampled(0, (c) => crossing.sampleAt(c), X.from, X.to, 1);
+  const stops = line.axis.stations.slice(1);
   const zones = stops.map((st) => {
     const c = line.stationC(st.code);
     return { from: c - PLATFORM_LENGTH_M / 2, to: c + PLATFORM_LENGTH_M / 2, under: line.isUnderground(st.code) };
@@ -221,9 +251,6 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     asphalt: std({ map: asphalt, roughness: 0.9 }),
     verge: std({ color: 0x5f7a4a, roughness: 1 }),
     kerb: std({ color: 0xb8b6ad, roughness: 0.9 }),
-    glass: std({ color: 0x35545c, roughness: 0.08, metalness: 0.7, emissive: 0xffe2ab, emissiveIntensity: 0.02 }),
-    panel: std({ color: 0xe3e7e7, roughness: 0.45, metalness: 0.15 }),
-    teal: std({ color: 0x118c8a, roughness: 0.45, metalness: 0.15 }),
     buffer: std({ color: 0xc8202b, roughness: 0.5, metalness: 0.2 }),
   };
   const mats = { ...(track as unknown as Record<string, THREE.Material>), ...own };
@@ -233,7 +260,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     const out = [from];
     let c = from;
     while (c < to - 0.01) {
-      const r = line.out.spline.sampleAt(line.out.sAt(c)).radius;
+      const r = line.axis.spline.sampleAt(line.axis.sAt(c)).radius;
       c = Math.min(to, c + Math.min(max, r < 260 ? 4 : r < 900 ? 6 : max));
       out.push(c);
     }
@@ -256,6 +283,20 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     const top = cuttingTop(c);
     return mirrored([[WALL_M, top], [WALL_M + WALL_THICK_M, top], [WALL_M + WALL_THICK_M, -0.85], [WALL_M, -0.85]], side);
   };
+  /** Lowers what hangs on the walls where the cutting is still too shallow to carry it at tunnel height. */
+  const hung = (c: number, u: number, below: number): number => (c < line.mouthC ? Math.min(u, cuttingTop(c) - below) : u);
+  /** The cables rise from the ramp's wall to their height in the cutting over this length. */
+  const CABLE_JOIN_M = 6;
+  const cableT = (c: number): number => {
+    const t = Math.max(0, Math.min(1, (c - line.cuttingC) / CABLE_JOIN_M));
+    return t * t * (3 - 2 * t);
+  };
+  const hungCables = (c: number): number[] =>
+    [0, 1, 2].map((k) => CABLE_UPS[2 - k] * (1 - cableT(c)) + (hung(c, 1.45, 0.2) - k * 0.25) * cableT(c));
+  const onViaduct = (c: number): boolean => ['viaduct', 'ramp'].includes(line.structureAt(c));
+  /** Do the cables on this side end at `c`? Those on the left go on into the cutting and the tunnel. */
+  const cablesEnd = (side: 1 | -1, c: number, beyond: number): boolean =>
+    c > startC + 0.1 && c < line.endC - 0.1 && (!!zoneAt(c + beyond) || (side === 1 && !onViaduct(c + beyond)));
   const cuttingRail = (side: 1 | -1, lift: number) => (c: number): Profile =>
     tube(side * (WALL_M + WALL_THICK_M / 2), cuttingTop(c) + lift, 0.04);
   const farDeck: Profile = [
@@ -267,38 +308,17 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   const column = columnGeometry();
   const columnFar = columnGeometry(7);
   const mural = muralGeometry();
-  /** Where the line passes slantwise over a carriageway: its middle, from the middle of the deck. */
-  const overRoad = (c: number): { r: number; y: number } | null => {
-    if (!road || c > PLAIN_ROAD_FROM_C) return null;
-    const p = line.pointAt(c);
-    const o = road.line.sampleAt(0);
-    const a = (p.x - o.x) * o.rz - (p.z - o.z) * o.rx;
-    for (const side of ['south', 'north'] as const) {
-      const q = road.carriageway(side).sampleAt(a);
-      const r = (q.x - p.x) * p.rx + (q.z - p.z) * p.rz;
-      if (Math.abs(r) < CARRIAGEWAY_HALF + 1.3) return { r, y: deckHeight(side, a) };
-    }
-    return null;
-  };
-  const piers: number[] = [];
-  for (let c = startC + 20; c < line.rampC - 6; c += PIER_SPACING_M) if (!zoneAt(c)) piers.push(c);
-  const addPier = (b: GeoBatch, c: number, far: boolean): void => {
+  const piers = planAirportPiers(line, road, startC).filter((p) => !zoneAt(p.c));
+  const addPier = (b: GeoBatch, { c, legs, beam }: AirportPier, far: boolean): void => {
     const y = line.railAt(c);
     const m = frameAt(M, c, 0, 0);
     const foot = (r: number): THREE.Matrix4 => m.clone().multiply(at(r, -y, 0));
-    const legs = ((): number[] => {
-      const over = overRoad(c);
-      return over ? [-1, 1].map((k) => over.r + k * (CARRIAGEWAY_HALF + 1.5)) : [0];
-    })();
     // Feet go deep enough for the river bed
-    const DEEP = 4.5;
-    if (legs.length === 1) b.add('concrete', head, m.clone().multiply(at(0, GIRDER_BOTTOM, 0)));
-    else {
-      const [lo, hi] = [Math.min(legs[0], -3.6) - 1.1, Math.max(legs[1], 3.6) + 1.1];
-      b.box('concrete', hi - lo, 1.5, 2.1, m.clone().multiply(at((lo + hi) / 2, GIRDER_BOTTOM - 0.75, 0)));
-    }
+    const DEEP = 6;
+    if (beam) b.box('concrete', beam.to - beam.from, beam.top - beam.bottom, 2.1, m.clone().multiply(at((beam.from + beam.to) / 2, (beam.top + beam.bottom) / 2, 0)));
+    else b.add('concrete', head, m.clone().multiply(at(0, GIRDER_BOTTOM, 0)));
     for (const r of legs) {
-      const h = y + GIRDER_BOTTOM - 1.4;
+      const h = y + (beam ? beam.bottom + 0.1 : GIRDER_BOTTOM - 1.4);
       b.add('concrete', far ? columnFar : column, foot(r).multiply(at(0, -DEEP, 0)).multiply(new THREE.Matrix4().makeScale(1, h + DEEP, 1)));
       if (far) continue;
       b.add('mural', mural, foot(r));
@@ -339,8 +359,8 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
         for (const side of [1, -1] as const) {
           b.ribbon('concrete', M, cs, parapetAt(4.24, side), { closed: true, caps: true });
           if (far) continue;
-          for (const u of HANDRAIL_UPS) b.ribbon('galv', M, cs, tube(side * 4.37, u, 0.045), { closed: true });
-          for (const u of CABLE_UPS) b.ribbon('cable', M, cs, tube(side * 4.19, u, 0.07), { closed: true });
+          for (const u of HANDRAIL_UPS) b.ribbon('galv', M, cs, tube(side * 4.37, u, 0.045), { closed: true, caps: true });
+          addWallCables(b, { path: M, steps: cs, side, wall: 4.24, ups: CABLE_UPS, ends: [cablesEnd(side, sec.from, -0.05), cablesEnd(side, sec.to, 0.05)] });
         }
         if (kind === 'ramp') b.ribbon('concrete', M, cs, fill, { closed: true, caps: true });
         else if (!far) for (const r of [-3.3, -1.1, 1.1, 3.3]) b.ribbon('concrete', M, cs, iGirder(r), { closed: true });
@@ -372,10 +392,15 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
         b.ribbon('deck', M, cs, [[-WALL_M, -0.41], [-4.35, -0.41]]);
         if (far) continue;
         b.ribbon('concrete', M, cs, [[3.85, 0.3], [WALL_M, 0.3], [WALL_M, -0.42], [3.85, -0.42]], { closed: true });
-        for (const u of [0.95, 1.2, 1.45]) b.ribbon('cable', M, cs, tube(-WALL_M + 0.1, u, 0.09), { closed: true });
-        b.ribbon('galv', M, cs, tube(WALL_M - 0.1, 1.3, 0.05), { closed: true });
+        const fine = Array.from({ length: CABLE_JOIN_M }, (_, k) => line.cuttingC + k + 1).filter((c) => c > sec.from && c < sec.to);
+        addWallCables(b, {
+          path: M, side: -1, steps: [...new Set([...cs, ...fine])].sort((p, q) => p - q),
+          wall: (c) => 4.27 + (WALL_M - 4.27) * cableT(c), ups: hungCables, standoff: 0.08, thick: 0.08,
+          ends: [cablesEnd(-1, sec.from, -0.05), cablesEnd(-1, sec.to, 0.05)],
+        });
+        b.ribbon('galv', M, cs, (c) => tube(WALL_M - 0.1, hung(c, 1.3, 0.15), 0.05), { closed: true });
         for (let c = Math.ceil(sec.from / LAMP_SPACING_M) * LAMP_SPACING_M; c < sec.to; c += LAMP_SPACING_M) {
-          for (const side of [1, -1]) b.box(kind === 'tunnel' ? 'tunnelLamp' : 'lamp', 0.1, 0.14, 1.1, frameAt(M, c, side * (WALL_M - 0.14), SPRING_M + 0.45));
+          for (const side of [1, -1]) b.box(kind === 'tunnel' ? 'tunnelLamp' : 'lamp', 0.1, 0.14, 1.1, frameAt(M, c, side * (WALL_M - 0.14), hung(c, SPRING_M + 0.45, 0.2)));
         }
         if (kind === 'tunnel') {
           // NFPA 130 green illuminated emergency exit signs along the evacuation walkway
@@ -397,18 +422,19 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
         }
       }
     }
-    for (const c of piers) if (c >= from && c < to) addPier(b, c, far);
+    for (const p of piers) if (p.c >= from && p.c < to) addPier(b, p, far);
     const within = (c: number): boolean => c >= from && c < to;
     if (within(line.mouthC)) {
       const pm = frameAt(M, line.mouthC);
       b.add('concrete', portal, pm);
       if (!far) {
         // Automatic CIAL flood-portal bulkhead lintel, gate guides & high-water warning beacons
-        b.box('galv', 10.4, 0.68, 1.05, pm.clone().multiply(at(0, CROWN_M + 0.46, 0)));
-        b.box('buffer', 10.46, 0.18, 1.08, pm.clone().multiply(at(0, CROWN_M + 0.34, 0)));
+        // (on the side trains come from: behind the wall it is all under the street)
+        b.box('galv', 10.4, 0.68, 1.05, pm.clone().multiply(at(0, CROWN_M + 0.46, 0.15)));
+        b.box('buffer', 10.46, 0.18, 1.08, pm.clone().multiply(at(0, CROWN_M + 0.34, 0.15)));
         for (const side of [-1, 1]) {
           b.box('galv', 0.24, CROWN_M + 0.7, 0.92, pm.clone().multiply(at(side * (WALL_M + 0.14), (CROWN_M - 0.2) / 2, 0)));
-          b.box('floodAmber', 0.22, 0.22, 0.22, pm.clone().multiply(at(side * 4.85, CROWN_M + 0.46, -0.58)));
+          b.box('floodAmber', 0.22, 0.22, 0.22, pm.clone().multiply(at(side * 4.3, CROWN_M + 0.46, 0.76)));
         }
       }
     }
@@ -432,7 +458,8 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     addStructure(b, from, to, false);
     const cs = steps(from, to, 10);
     const sink = (p: Profile): Profile => p.map(([r, u]) => [r, u - 0.004]);
-    b.ribbon('plinth', M, cs, troughAt(0), { closed: true });
+    const gaps = besideCrossover(from, to).map(([a, z]) => steps(a, z, 10));
+    for (const run of gaps) b.ribbon('plinth', M, run, troughAt(0), { closed: true, caps: true });
     for (const side of [1, -1] as const) {
       const offset = (): number => side * half;
       for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
@@ -440,9 +467,12 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
         b.ribbon('railWeb', M, cs, sink(railWeb(r)), { closed: true, offset });
         b.ribbon('railHead', M, cs, sink(railTop(r)), { offset });
       }
-      b.ribbon('third', M, cs, thirdCover(-side * THIRD_RAIL_M), { closed: true, offset });
-      b.ribbon('railHead', M, cs, contactRail(-side * THIRD_RAIL_M), { closed: true, offset });
+      for (const run of gaps) {
+        b.ribbon('third', M, run, thirdCover(-side * THIRD_RAIL_M), { closed: true, caps: true, offset });
+        b.ribbon('railHead', M, run, contactRail(-side * THIRD_RAIL_M), { closed: true, caps: true, offset });
+      }
     }
+    if (X.from < to && X.to > from) addCrossoverRails(b, crossing, Math.max(from, X.from), Math.min(to, X.to), tracks);
     return b.build(mats, ['railHead', 'cable', 'lamp', 'tunnelLamp', 'lining', 'deck']);
   }
 
@@ -514,26 +544,9 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
       ground.push(g);
       group.add(g);
     };
-    const leavesC = line.stationC('KRYD') + 66;
+    const leavesC = leavesHighwayC(line);
     for (let c = PLAIN_ROAD_FROM_C; c < leavesC; c += 500) lay(G, steps(c, Math.min(leavesC, c + 500), 20));
     lay(north, lens);
-
-    const b = new GeoBatch();
-    for (const z of zones) {
-      if (!z.under) continue;
-      const mid = (z.from + z.to) / 2;
-      for (const side of [1, -1]) {
-        // A glazed hall over the stairs on either side
-        const m = frameAt(G, mid + side * 26, side * 13);
-        b.box('panel', 7, 0.35, 15, m.clone().multiply(at(0, 4.3, 0)));
-        b.box('glass', 6.2, 4.1, 13.6, m.clone().multiply(at(0, 2.1, 0)));
-        b.box('teal', 7.1, 0.5, 15.1, m.clone().multiply(at(0, 3.85, 0)));
-        b.box('kerb', 9, 0.24, 18, m.clone().multiply(at(0, 0.1, 0)));
-      }
-    }
-    const halls = b.build(mats);
-    ground.push(halls);
-    group.add(halls);
   }
 
   // --- Fastenings follow the viewpoint ------------------------------------------------------------------------------
@@ -556,10 +569,17 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     for (let c = Math.ceil(lo / CLIP_SPACING_M) * CLIP_SPACING_M; c < hi; c += CLIP_SPACING_M) {
       const m = frameAt(M, c, 0, -0.098);
       for (const t of [-half, half]) {
-        for (const r of [-HALF_GAUGE, HALF_GAUGE]) if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, m.clone().multiply(at(t + r, 0, 0)));
+        for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
+          if (c > X.from && c < X.to) {
+            const p = line.pointAt(c, t + r);
+            if (nearAnyRail(crossingRails, p.x, p.z)) continue;
+          }
+          if (n < clips.instanceMatrix.count) clips.setMatrixAt(n++, m.clone().multiply(at(t + r, 0, 0)));
+        }
       }
     }
     for (let c = Math.ceil(lo / BRACKET_SPACING_M) * BRACKET_SPACING_M; c < hi; c += BRACKET_SPACING_M) {
+      if (c > X.from - 2 && c < X.to + 2) continue;
       for (const side of [1, -1]) if (k < brackets.instanceMatrix.count) brackets.setMatrixAt(k++, frameAt(M, c, side * (half - THIRD_RAIL_M - 0.12), -0.02));
     }
     clips.count = n;
@@ -568,16 +588,17 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   }
 
   // --- Stations and signs --------------------------------------------------------------------------------------------
-  const spline = line.out.spline;
+  const spline = line.axis.spline;
   const stations = buildStations(spline, stops, {
-    ends: { up: stops[stops.length - 1], down: line.out.stations[0] },
+    ends: { up: stops[stops.length - 1], down: line.axis.stations[0] },
     lamps,
     underground: line.isUnderground,
+    surfaceHalls: (code) => hallsOf(line, code),
     luggageStations: new Set(['ARLY', 'AIRP']),
   });
   group.add(stations.group);
   // With Aluva, whose platform had no signal towards the north
-  const signs = buildLineSigns(spline, line.out.stations, track.galv, { boardsFrom: line.out.sAt(startC) });
+  const signs = buildLineSigns(spline, line.axis.stations, track.galv, { boardsFrom: line.axis.sAt(startC), turnback: true });
   group.add(signs.group);
 
   function update(c0: number, budget = 1): void {
@@ -598,10 +619,18 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     }
   }
 
+  let weather: WeatherMode = 'day';
+  let underground = false;
+  function setUnderground(on: boolean): void {
+    if (on === underground) return;
+    underground = on;
+    stations.setWeather(on ? 'night' : weather);
+  }
+
   function setWeather(mode: WeatherMode): void {
-    stations.setWeather(mode);
-    const [night, wet] = [isNight(mode), isRain(mode)];
-    own.glass.emissiveIntensity = night ? 0.7 : wet ? 0.3 : 0.02;
+    weather = mode;
+    stations.setWeather(underground ? 'night' : mode);
+    const wet = isRain(mode);
     own.asphalt.roughness = wet ? 0.35 : 0.9;
   }
 
@@ -620,7 +649,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     signs.dispose();
   }
 
-  return { group, stations, signs, update, setWeather, dispose };
+  return { group, stations, signs, update, setWeather, setUnderground, dispose };
 }
 
 /** How dark it is round a viewpoint: 0 in the open, 1 well inside the tunnel. */

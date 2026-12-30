@@ -25,23 +25,23 @@ export interface AirportSite {
 
 export const AIRPORT_SITES: readonly AirportSite[] = [
   // --- Aluva -> Thottakkattukara (Periyar north bank & Seminary corridor) ---
-  { key: 'vivanta', c: 545, right: -44, h: 20, size: [42, 24], pad: 4 },
+  { key: 'vivanta', c: 870, right: -48, h: 38, size: [42, 24], pad: 4 },
   { key: 'suzuki', c: 640, right: 48, h: 9.5, way: 935271543, size: [26, 36], pad: 3 },
   { key: 'ather', c: 1700, right: 34, h: 8.5, way: 1354947072, size: [22, 16], pad: 3 },
   { key: 'seminary', c: 1960, right: -163, h: 16, size: [110, 62], turn: 0.15, pad: 8 },
 
   // --- Kunnampuram -> Parambayam (NH 544 Auto Showroom Row & Fortune Hotel) ---
   { key: 'ats_honda', c: 2595, right: -34, h: 9, size: [28, 18], pad: 3 },
-  { key: 'brd_carworld', c: 3015, right: -50, h: 10.5, size: [34, 22], pad: 3 },
-  { key: 'mgf_hyundai', c: 3210, right: 40, h: 10, size: [36, 20], pad: 3 },
-  { key: 'incheon_kia', c: 4160, right: -44, h: 10.5, size: [34, 20], pad: 3 },
+  { key: 'brd_carworld', c: 3025, right: -43, h: 10.5, size: [28, 22], pad: 3 },
+  { key: 'mgf_hyundai', c: 3210, right: 30, h: 10, size: [36, 20], pad: 3 },
+  { key: 'incheon_kia', c: 4165, right: -37, h: 10.5, size: [38, 20], pad: 3 },
   { key: 'fortune_itc', c: 4495, right: 52, h: 22, way: 1460358050, size: [46, 32], pad: 4 },
 
   // --- Nedumbassery -> Athani (BharatBenz, Hotel Al-Reem, Airport hotels & multiplex) ---
-  { key: 'bharatbenz', c: 4840, right: -68, h: 11, clearWay: 583843345, size: [48, 24], pad: 4 },
+  { key: 'bharatbenz', c: 4854, right: -61, h: 11, clearWay: 583843345, size: [34, 24], pad: 4 },
   { key: 'al_reem', c: 5230, right: 34, h: 11.5, size: [32, 22], pad: 3.5 },
   { key: 'airport_grande', c: 6025, right: 179, h: 21, way: 1460337052, size: [42, 28], pad: 4 },
-  { key: 'airlink_castle', c: 6325, right: 46, h: 17, size: [34, 22], pad: 3.5 },
+  { key: 'airlink_castle', c: 6315, right: 40, h: 17, size: [24, 22], pad: 3.5 },
   { key: 'carnival', c: 7755, right: 32, h: 15, size: [42, 26], pad: 4 },
 
   // --- Kariyad -> Nedumbassery Airport Tunnel Surface Complex (CIAL Convention, Courtyard, Taj, Flora) ---

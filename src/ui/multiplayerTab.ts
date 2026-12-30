@@ -58,5 +58,7 @@ export function multiplayerTab(cb: { make: () => void; join: (code: string) => v
     cb.join(code);
   });
   panel.querySelector('#home-make-room')!.addEventListener('click', () => cb.make());
-  return { tab: { id: 'multiplayer', label: 'Multiplayer', note: 'Race a friend', icon: ICON, panel }, wrong };
+  // Multiplayer is unavailable for now. To bring it back, use the first line again in place of the second.
+  // return { tab: { id: 'multiplayer', label: 'Multiplayer', note: 'Race a friend', icon: ICON, panel }, wrong };
+  return { tab: { id: 'multiplayer', label: 'Multiplayer', note: 'Unavailable for now', icon: ICON, panel, unavailable: true }, wrong };
 }

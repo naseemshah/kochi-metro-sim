@@ -141,6 +141,11 @@
   background: #ffffff;
   color: var(--ink);
 }
+#home .home-tab:disabled {
+  background: #d3dcdc;
+  color: #5b6f74;
+  cursor: not-allowed;
+}
 .home-tab small {
   display: block;
   font-size: 16px;

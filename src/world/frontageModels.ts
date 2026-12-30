@@ -541,7 +541,8 @@ export function buildFrontBuilding(out: FrontBatches, b: FrontBuilding, letters:
       }
       box(mass, f, 0, f.len, groundH - 0.3, groundH, 0, 1.6, 'plaster', mix(wall, TRIM, 0.4));
     }
-    if (g.has('mural') && !front && f.len > 5) panel(trim, f, 0.6, f.len - 0.6, 1, h - 0.8, 0.03, 'flat', accent);
+    // Paint lies behind the windows, which stand 3 cm or more off the wall: in one plane the two would flicker
+    if (g.has('mural') && !front && f.len > 5) panel(trim, f, 0.6, f.len - 0.6, 1, h - 0.8, 0.015, 'flat', accent);
     if (g.has('stairs') && front && f.len > 8 && floors > 1) {
       // Stair tower with pierced blocks
       const u = f.len - 1.7;

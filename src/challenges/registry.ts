@@ -180,7 +180,7 @@ export const CHALLENGES: ChallengeInfo[] = [
       briefing: {
         goal: 'The supply dies three times between stations. Each time, roll to the next platform and stop at the board.',
         rules: [
-          'No motors. You cannot speed up again, and every platform is at the top of a climb.',
+          'No motors, and every platform is at the top of a climb. The yellow triangle on the speedometer is the lowest speed that still gets you there. The third time it is not shown.',
           'The brakes use stored air, and harder braking uses it faster. When it is gone they come on by themselves.',
           `Within 3 m of the board is 30 points, within 10 m is 20. Never below ${NO_POWER.airGold} air is ${NO_POWER.airPoints} more. Over a limit by more than ${NO_POWER.slackKmh} km/h costs ${NO_POWER.overCost}.`,
         ],
@@ -188,7 +188,8 @@ export const CHALLENGES: ChallengeInfo[] = [
       },
       setup: { from: 'MUTT', to: 'KLMT', north: false, weather: 'night', doorsOpen: false, alone: true },
       createRules: ({ trip }) => new NoPowerRules(trip),
-      parts: ['the power cut after Muttom', 'the power cut after Town Hall', 'the power cut after Kaloor'],
+      parts: ['Muttom', 'Town Hall', 'Kaloor'],
+      untimed: true,
       scenes: {
         part2: [
           {

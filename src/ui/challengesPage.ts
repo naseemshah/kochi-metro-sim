@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The page where a challenge is picked: three groups of cards, and a panel about the one in focus.
+// The page where a challenge is picked: three groups of cards, and a panel about the one that was clicked.
 import { CHALLENGES, GROUPS, MEDAL_TOTAL, SOURCES } from '../challenges/registry';
 import type { ChallengeStore } from '../challenges/store';
 import { MEDALS, type ChallengeId, type ChallengeInfo } from '../challenges/types';
@@ -22,9 +22,8 @@ export class ChallengesPage {
   private readonly root = document.createElement('div');
   private readonly panel: HTMLElement;
   private readonly keys: KeyTrap;
-  /** The card that stays shown when the pointer leaves. */
-  private selected: ChallengeId = CHALLENGES[0].id;
-  private shown: ChallengeId | null = null;
+  /** The card the panel is about. Only a click or Enter changes it, so the pointer can cross other cards to reach the panel. */
+  private selected: ChallengeId | null = null;
 
   constructor(
     container: HTMLElement,
@@ -74,7 +73,6 @@ export class ChallengesPage {
 
   show(id?: ChallengeId): void {
     if (id) this.selected = id;
-    this.shown = null;
     this.root.querySelector('[data-count]')!.textContent = `${this.store.medalCount()} of ${MEDAL_TOTAL} medals`;
     this.root.querySelector('[data-groups]')!.innerHTML = GROUPS.map(
       (g) => /* html */ `
@@ -85,16 +83,14 @@ export class ChallengesPage {
     ).join('');
     this.cards().forEach((b) => {
       const cid = b.dataset.card as ChallengeId;
-      b.addEventListener('pointerenter', (e) => e.pointerType === 'mouse' && this.detail(cid));
-      b.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && this.detail(this.selected));
-      b.addEventListener('focus', () => this.detail(cid));
       b.addEventListener('click', () => this.select(cid, true));
     });
     this.root.classList.remove('hidden');
     this.keys.set(true);
-    this.select(this.selected, false);
+    if (this.selected) this.select(this.selected, false);
+    else this.empty();
     this.root.scrollTop = 0;
-    this.root.querySelector<HTMLElement>(`[data-card="${this.selected}"]`)?.focus({ preventScroll: true });
+    this.root.querySelector<HTMLElement>(`[data-card="${this.selected ?? CHALLENGES[0].id}"]`)?.focus({ preventScroll: true });
   }
 
   hide(): void {
@@ -139,9 +135,13 @@ export class ChallengesPage {
     this.panel.classList.toggle('max-lg:invisible', !open);
   }
 
+  /** Before the first pick. */
+  private empty(): void {
+    this.panel.innerHTML = '<p class="px-4 py-10 text-center text-[15px] text-[#3b5a62]">Click a challenge to see what it is about.</p>';
+    this.sheet(false);
+  }
+
   private detail(id: ChallengeId): void {
-    if (this.shown === id) return;
-    this.shown = id;
     const c = CHALLENGES.find((x) => x.id === id)!;
     const rec = this.store.get(id);
     const best = rec.best ? `<p class="text-sm text-[#08212b]"><span class="text-[#3b5a62]">Your best:</span> <strong>${rec.best.figure}</strong> ${rec.best.caption}</p>` : '';

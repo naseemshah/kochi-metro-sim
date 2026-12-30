@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import { canvasTexture, ribbonSteps, seededRandom } from './geoKit';
 import { heightCanvasToNormalMap } from './pbrTextures';
-import { FOUR_LANE_HALF_M, INNER_LANE_M, LANES_FROM_M, LANE_M, NO_ROAD, ROAD_CENTRE_M, TWO_LANE, hasRoad, isTwoLane, roadHalfAt } from './roadPlan';
+import { FOUR_LANE_HALF_M, INNER_LANE_M, LANES_FROM_M, LANE_M, NO_ROAD, ROAD_CENTRE_M, TWO_LANE, hasRoad, isTwoLane, roadHalfAt, roadRiseAt } from './roadPlan';
 
 /** One tile: the full width of the four-lane road by one dash and gap of its lane line. */
 const TILE_W_M = FOUR_LANE_HALF_M * 2;
@@ -80,7 +80,7 @@ export function createRoadSurface(spline: TrackSpline): RoadSurface {
         const half = roadHalfAt(s);
         for (const r of [-half, half]) {
           const right = ROAD_CENTRE_M + r;
-          pos.push(p.x + p.rx * right, Y, p.z + p.rz * right);
+          pos.push(p.x + p.rx * right, Y + roadRiseAt(s), p.z + p.rz * right);
           uv.push(0.5 + r / TILE_W_M, (s - v0) / TILE_L_M);
         }
         if (n > 0) idx.push(n * 2 - 2, n * 2 + 1, n * 2, n * 2 - 2, n * 2 - 1, n * 2 + 1);

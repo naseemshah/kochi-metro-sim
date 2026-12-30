@@ -394,7 +394,8 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
       // Kerb, soil, kerb: a shallow raised strip that skips crossings.
       const rows = [[-1, 0, -1], [-1, 1, -1], [-0.88, 1, -1], [-0.88, 1, 0.86], [0.88, 1, 0.86], [0.88, 1, -1], [1, 1, -1], [1, 0, -1]];
       let prev = -1;
-      const ends = [med.gap?.from ?? Infinity, med.gap?.to ?? Infinity, frame.to];
+      const gaps = med.gaps ?? [];
+      const ends = [...gaps.flatMap((z) => [z.from, z.to]), frame.to];
       for (let s = frame.from; ; s = Math.min(s + 6, ...ends.filter((e) => e > s))) {
         const p = opts.spline.sampleAt(s);
         const base = veg.length / 2;
@@ -403,7 +404,7 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
           pos.push(p.x + p.rx * off, heightAt(p.x, p.z) + (h ? med.topY : 0), p.z + p.rz * off);
           veg.push(green, 1);
         }
-        if (prev >= 0 && !(s > ends[0] && s <= ends[1])) {
+        if (prev >= 0 && !gaps.some((z) => s > z.from && s <= z.to)) {
           for (let k = 0; k + 1 < rows.length; k++) {
             if (k === 2 || k === 4) continue;
             idx.push(prev + k, prev + k + 1, base + k, prev + k + 1, base + k + 1, base + k);

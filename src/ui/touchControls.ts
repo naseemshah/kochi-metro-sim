@@ -4,7 +4,7 @@
 // one place at the bottom for what to do next. The look is in touchControls.css.
 import type { CameraMode, Notch, StationScore } from '../types';
 import type { JlnLine } from '../sim/trips';
-import type { HudCallbacks } from './hud';
+import { speedWords, type HudCallbacks } from './hud';
 import { touchPrompt, type TouchData, type TouchNeed } from './touchPrompt';
 
 export interface TouchCallbacks extends HudCallbacks {
@@ -102,6 +102,7 @@ export class TouchControls {
         <div class="t-speed"><div class="t-speed-row"><span><b data-kmh></b> km/h</span><span data-step></span></div>
           <div class="t-line" role="img" data-line-label><i></i><i data-fill></i><b data-limit class="t-sign"></b></div></div>
         <div class="t-signal" data-signal><i></i>Signal red</div>
+        <button type="button" id="touch-speed" class="t-btn t-round"><span class="t-face"></span><span class="t-times"><b>1x</b><small></small></span></button>
         ${round('horn', 'Horn', 'horn')}${round('menu', 'Pause and menu', 'menu')}
         <div class="t-pads">
           ${small('direction', 'Forward', 'direction')}
@@ -149,6 +150,7 @@ export class TouchControls {
     this.press('#touch-horn', () => this.horn(true), () => this.horn(false));
     this.press('#touch-emergency', () => this.emergencyDown(), () => this.emergencyUp());
     this.click('#touch-coast', () => this.cb.onSelectNotch(0));
+    this.click('#touch-speed', () => this.cb.onChangeSpeed());
     this.click('#touch-camera', () => this.cb.onCycleCamera());
     this.click('#touch-direction', () => this.changeDirection());
     this.click('#touch-action', () => (this.shownAction === 'drive' ? this.cb.onToggleAto() : this.cb.onToggleDoors()));
@@ -363,6 +365,13 @@ export class TouchControls {
     const way = d.direction === 1 ? 'Forward' : 'Reverse';
     this.label('#touch-direction', way, `${way}, change direction`);
     this.el('#touch-direction').classList.toggle('off', !still);
+
+    this.text('#touch-speed b', `${d.gameSpeed}x`);
+    this.text('#touch-speed small', !d.speedLock && d.chosenSpeed > d.gameSpeed ? `then ${d.chosenSpeed}x` : '');
+    const speed = this.el('#touch-speed');
+    speed.classList.toggle('set', d.gameSpeed > 1);
+    speed.setAttribute('aria-disabled', String(!!d.speedLock));
+    speed.setAttribute('aria-label', d.speedLock ?? speedWords(d.chosenSpeed));
 
     this.drawPrompt(d);
     this.drawRoute(d);

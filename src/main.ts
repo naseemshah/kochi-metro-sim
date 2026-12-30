@@ -25,6 +25,7 @@ import {
 } from './sim/physics';
 import { CbtcController, type CbtcStatus } from './sim/cbtc';
 import { AtoController } from './sim/ato';
+import { StepClock, cruising, easePace, nextSpeed, worldTime, type GameSpeed } from './sim/gameSpeed';
 import { buildRunSummary, scoreMissedStop, scoreStationStop } from './sim/scoring';
 import { createSceneRig } from './world/scene';
 import { playerTrain } from './sim/describer';
@@ -269,6 +270,10 @@ async function bootstrap(): Promise<void> {
   let protecting = false;
   let doorClosingAnnouncing = false;
   let finishDoorClosing: (() => void) | null = null;
+  /** What the player picked for this trip, to run at between stops; `gameSpeed` is what holds now. */
+  let chosenSpeed: GameSpeed = 1;
+  /** Seconds of the world to a second of the player, on its way to `gameSpeed`. */
+  let pace = 1;
   /** Seconds until the points have moved and locked; the starter signal stays at red until then. */
   let pointsLeft = 0;
   /** Position of the points at JLN Stadium: 0 for Aluva, 1 for Infopark. */
@@ -281,6 +286,8 @@ async function bootstrap(): Promise<void> {
   let pendingDoorOpenTimer = 0;
   let pendingDoorCloseTimer = 0;
   let elapsedRenderSec = 0;
+  /** The same for the player, whatever the speed of the game: for the driver's head and the redrawing of screens. */
+  let elapsedPlayerSec = 0;
   /** Nose of the train one physics step ago, for drawing between steps. */
   let prevSimS = 0;
   /** On the airport line: where the trip runs below the street, for the views from outside. */
@@ -377,7 +384,7 @@ async function bootstrap(): Promise<void> {
     }
     fitScreen();
     lastFrameMs = performance.now();
-    accumulator = 0;
+    steps.reset();
     settingUp = false;
     // Two frames of the game behind it first, so that it lifts on a moving picture
     requestAnimationFrame(() => requestAnimationFrame(() => loader.lift()));
@@ -691,6 +698,7 @@ async function bootstrap(): Promise<void> {
     }
     currentMode = mode;
     currentPick = pick;
+    chosenSpeed = pace = 1;
     beginTrip({ trip: next, s: next.stations[0].s, targetIdx: 1 });
     cameraMode = mode === 'ato' ? 'chase' : 'cab';
     settings.syncState(currentWeather, cameraMode, currentTrainset);
@@ -847,6 +855,7 @@ async function bootstrap(): Promise<void> {
       start.trip.stations = toNonStopStations(start.trip.stations, 0);
       start.targetIdx = 1;
     }
+    chosenSpeed = pace = 1;
     beginTrip(start);
     // Run Again repeats the new trip; a move into the turnback still belongs to the last one
     const last = activeStations[activeStations.length - 1];
@@ -981,6 +990,33 @@ async function bootstrap(): Promise<void> {
       called: scoredStationIndices.has(targetStationIdx), waiting: awaitingSignalGreen, protecting,
       bendM: activeSpline.bendAt(sim.s), limitKmh: activeSpline.limitAt(sim.s),
     };
+  }
+
+  /** Why the speed of the game cannot be changed now, if it cannot. */
+  function speedLock(): string | null {
+    if (challenges.live) return 'A race against a friend runs at normal speed.';
+    return challenges.engaged ? 'Challenges run at normal speed.' : null;
+  }
+
+  /** The speed that the player picked, but only between stops: those are made at normal speed. */
+  function gameSpeed(): GameSpeed {
+    if (chosenSpeed === 1 || inLaunch || runFinished || speedLock()) return 1;
+    const last = activeStations[targetStationIdx - 1];
+    const next = activeStations[targetStationIdx];
+    const between = !!next && cruising({
+      sinceStopM: last ? sim.s - last.s : Infinity,
+      toStopM: next.s - sim.s,
+      speedMs: sim.speedMs,
+      forward: sim.direction === 1,
+      held: sim.doorsOpen || sim.doorTarget === 1 || doorClosingAnnouncing || awaitingSignalGreen,
+    });
+    return between ? chosenSpeed : 1;
+  }
+
+  function changeSpeed(): void {
+    const why = speedLock();
+    if (why) return challenges.say(why);
+    chosenSpeed = nextSpeed(chosenSpeed);
   }
 
   function toggleAto(): void {
@@ -1242,6 +1278,11 @@ async function bootstrap(): Promise<void> {
     onToggleAto: () => {
       sound.unlock();
       toggleAto();
+    },
+    onChangeSpeed: () => {
+      sound.unlock();
+      changeSpeed();
+      sound.playNotchClick();
     },
     onToggleDoors: () => toggleDoorsAction(),
     onHorn: (down) => (down ? hornDown() : sound.hornUp()),
@@ -1821,7 +1862,7 @@ async function bootstrap(): Promise<void> {
     },
   });
   const placeInCab = (camera: THREE.PerspectiveCamera) =>
-    train3d.cab.placeCamera(camera, cabControls.look, sim.speedMs, elapsedRenderSec);
+    train3d.cab.placeCamera(camera, cabControls.look, sim.speedMs, elapsedPlayerSec);
 
   // Keyboard controls
   window.addEventListener('keydown', (e) => {
@@ -2024,6 +2065,7 @@ async function bootstrap(): Promise<void> {
         dwellRemainingSec: null,
         weather: currentWeather,
         elapsedSec: 0,
+        playerSec: 0,
         runElapsedSec: 0,
       },
       activeSpline
@@ -2069,7 +2111,7 @@ async function bootstrap(): Promise<void> {
 
   // Fixed-timestep 60 Hz simulation loop with user-configurable FPS cap / Power Saver
   let lastFrameMs = performance.now();
-  let accumulator = 0;
+  const steps = new StepClock();
   const couplerCamera = { from: new THREE.Vector3(), look: new THREE.Vector3(), title: 'Coupler' };
   let lastHudUpdate = 0;
   let freeCam: (() => void) | null = null;
@@ -2113,8 +2155,14 @@ async function bootstrap(): Promise<void> {
     if (resting) return;
 
     friendRace.frame(sim);
-    const simDt = isPaused ? 0 : frameDt;
+    // Between stops the world runs at the speed the player picked. What the player does does not: the
+    // cameras, the desk and the screens go by `frameDt`
+    const speed = gameSpeed();
+    pace = inLaunch || challenges.engaged ? 1 : easePace(pace, speed, isPaused ? 0 : frameDt);
+    const worldDt = worldTime(frameDt, pace);
+    const simDt = isPaused ? 0 : worldDt;
     elapsedRenderSec += simDt;
+    elapsedPlayerSec += isPaused ? 0 : frameDt;
     if (inLaunch && stageMs) {
       sim.s = prevSimS = sim.s + stageMs * Math.min(0.1, simDt);
       sim.speedMs = stageMs;
@@ -2145,9 +2193,9 @@ async function bootstrap(): Promise<void> {
 
     if (!inLaunch && !runFinished && !isPaused) {
       // Against a friend both trains keep to one clock, also after a slow frame or a hidden tab
-      if (challenges.live) accumulator = Math.max(0, Math.min(3, friendRace.now - (challenges.rules as RaceRules).t));
-      else accumulator += simDt;
-      while (accumulator >= FIXED_DT) {
+      if (challenges.live) steps.reset(Math.max(0, Math.min(3, friendRace.now - (challenges.rules as RaceRules).t)));
+      else steps.add(simDt);
+      while (steps.step()) {
         const st = activeStations[targetStationIdx];
         const under = activeSpline.profileUnderTrain(sim.s, trip.tow?.lengthM ?? TRAIN_CONSTANTS.lengthM);
         yardLocking()?.update(FIXED_DT, sim.s);
@@ -2312,7 +2360,6 @@ async function bootstrap(): Promise<void> {
           FIXED_DT
         );
 
-        accumulator -= FIXED_DT;
         if (challenges.playing) {
           challenges.step(rulesContext(), FIXED_DT);
           if (runFinished) break;
@@ -2321,7 +2368,7 @@ async function bootstrap(): Promise<void> {
     }
 
     // Draw between the last two physics steps, so motion is even at any display refresh rate
-    const alpha = isPaused || inLaunch || runFinished ? 1 : Math.min(1, accumulator / FIXED_DT);
+    const alpha = isPaused || inLaunch || runFinished ? 1 : steps.between;
     const renderS = Math.abs(sim.s - prevSimS) < 2 ? prevSimS + (sim.s - prevSimS) * alpha : sim.s;
 
     // Update 3D world & audio
@@ -2462,6 +2509,7 @@ async function bootstrap(): Promise<void> {
       dwellRemainingSec: Number.isFinite(dwellCountdown) ? dwellCountdown : null,
       weather: currentWeather,
       elapsedSec: elapsedRenderSec,
+      playerSec: elapsedPlayerSec,
       runElapsedSec: sim.elapsedSec,
       camera: onRescue && !trip.tow && distToStopM < 62 ? couplerCamera : undefined,
       markKmh: inLaunch ? null : challenges.markKmh(rulesContext()),
@@ -2589,7 +2637,7 @@ async function bootstrap(): Promise<void> {
         auto: currentMode === 'ato', soft: bangsSoft, pictures: pictures.length, place: diwali?.moment?.name ?? '', driving: diwaliView === 'cab',
       });
     }
-    rig.updateEnvironment(frameDt, rig.camera.position, elapsedRenderSec);
+    rig.updateEnvironment(worldDt, rig.camera.position, elapsedRenderSec);
     if (onAir) {
       const eyeAirC = inLaunch || freeCam ? airC : trip.airC!(cameraTrackS);
       const dark = darknessAt(airLine, eyeAirC);
@@ -2660,6 +2708,9 @@ async function bootstrap(): Promise<void> {
         cameraMode,
         facingDesk: cabControls.facingDesk,
         muted: sound.isMuted,
+        gameSpeed: speed,
+        chosenSpeed,
+        speedLock: speedLock(),
         line: trip.pinkC ? 'Pink Line' : trip.airC ? 'Airport Line' : 'Blue Line',
         gradePct: leadPose.grade * 100,
         weather: currentWeather,
@@ -2692,7 +2743,7 @@ async function bootstrap(): Promise<void> {
     // Dev-only inspection handle (stripped from production builds)
     (window as unknown as Record<string, unknown>).__km = {
       rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkScenery, pinkLine, airLine, airportWorld, chooseLine, changeTrack, challenges, landmarks, sound, hud, THREE, forwardSpline, allStations,
-      get sim() { return sim; },
+      get sim() { return sim; }, get gameSpeed() { return gameSpeed(); }, get pace() { return pace; }, changeSpeed,
       get diwali() { return diwali; }, setDiwaliView, takePicture, launchOwn, get pictures() { return pictures; },
       trips, startTrip, applyWeatherAll, backToLaunch, launch,
       get trip() { return { ...trip, targetStationIdx, stationScores, awaitingSignalGreen }; },

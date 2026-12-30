@@ -5,11 +5,14 @@ import type { AnnouncementPayload } from '../audio/announcements';
 import type { OsmCorridorData } from '../world/scenery';
 import type { LiveWeatherInfo } from '../world/weatherApi';
 import { isNight, isRain } from '../sim/weather';
+import { nextSpeed, type GameSpeed } from '../sim/gameSpeed';
 
 export interface HudCallbacks {
   onSelectNotch: (n: Notch) => void;
   onToggleDirection: () => void;
   onToggleAto: () => void;
+  /** On to the next speed of the game: 1x, 2x, 3x and back to 1x. */
+  onChangeSpeed: () => void;
   onToggleDoors: () => void;
   onHorn: (down: boolean) => void;
   onEmergencyBrake: () => void;
@@ -53,6 +56,11 @@ export interface HudUpdateData {
   /** The cab's own displays are in view, so speed and lever need not be repeated. */
   facingDesk: boolean;
   muted: boolean;
+  /** What the game runs at now, and what the player picked for the stretches between stops. */
+  gameSpeed: GameSpeed;
+  chosenSpeed: GameSpeed;
+  /** Why the speed of the game is fixed at the moment; null while the player may change it. */
+  speedLock: string | null;
   /** The line the train is running on. */
   line: string;
   gradePct: number;
@@ -83,6 +91,12 @@ function fmtCountdown(sec: number): string {
   const m = Math.floor(s / 60);
   const r = s % 60;
   return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+/** What the speed button does, for its tooltip and for screen readers. */
+export function speedWords(chosen: GameSpeed): string {
+  const now = chosen === 1 ? 'Game speed 1x' : `Game speed ${chosen}x between stops, 1x near them`;
+  return `${now}. Change to ${nextSpeed(chosen)}x`;
 }
 
 export class HudController {
@@ -118,6 +132,9 @@ export class HudController {
   private camBtnLabelEl!: HTMLElement;
   private atoBtnEl!: HTMLButtonElement;
   private atoBtnLabelEl!: HTMLElement;
+  private speedBtnEl!: HTMLButtonElement;
+  private speedBtnValEl!: HTMLElement;
+  private speedBtnLabelEl!: HTMLElement;
   private muteBtnEl!: HTMLButtonElement;
   private muteBtnLabelEl!: HTMLElement;
 
@@ -291,6 +308,10 @@ export class HudController {
           <span class="w-4 h-4 rounded-full border border-current text-[9px] font-black flex items-center justify-center">A</span>
           <span id="hud-ato-label" class="text-[9px] font-bold text-slate-300">Off</span>
         </button>
+        <button id="hud-speed-btn" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5">
+          <span id="hud-speed-times" class="h-4 text-sm font-black leading-4 tabular-nums">1x</span>
+          <span id="hud-speed-label" class="whitespace-nowrap text-[9px] font-bold opacity-80">Speed</span>
+        </button>
         <button id="hud-horn-btn" title="Hold to sound the horn (H)" class="pointer-events-auto cursor-pointer select-none touch-none glass-pill hover:bg-white/15 active:bg-amber-400/40 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M3 10v4h4l12 5V5L7 10z"/><path d="M22 10v4"/></svg>
           <span class="text-[9px] font-bold text-slate-300">Horn</span>
@@ -352,6 +373,9 @@ export class HudController {
     this.camBtnLabelEl = q('#hud-cam-label');
     this.atoBtnEl = q('#hud-ato-btn');
     this.atoBtnLabelEl = q('#hud-ato-label');
+    this.speedBtnEl = q('#hud-speed-btn');
+    this.speedBtnValEl = q('#hud-speed-times');
+    this.speedBtnLabelEl = q('#hud-speed-label');
     this.muteBtnEl = q('#hud-mute-btn');
     this.muteBtnLabelEl = q('#hud-mute-label');
 
@@ -368,6 +392,7 @@ export class HudController {
 
     q('#hud-cam-btn').addEventListener('click', () => this.cb.onCycleCamera());
     this.atoBtnEl.addEventListener('click', () => this.cb.onToggleAto());
+    this.speedBtnEl.addEventListener('click', () => this.cb.onChangeSpeed());
     this.muteBtnEl.addEventListener('click', () => this.cb.onToggleMute());
     const horn = q('#hud-horn-btn');
     horn.addEventListener('pointerdown', (e) => {
@@ -711,6 +736,21 @@ export class HudController {
     this.atoBtnEl.className = d.atoEnabled
       ? 'pointer-events-auto cursor-pointer rounded-xl w-12 h-12 flex flex-col items-center justify-center gap-0.5 bg-teal-500/85 border border-teal-200/60 text-slate-950 font-black transition'
       : 'pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5';
+    this.speedBtnValEl.textContent = `${d.gameSpeed}x`;
+    // Near a stop the button shows what the game goes back to
+    this.speedBtnLabelEl.textContent = !d.speedLock && d.chosenSpeed > d.gameSpeed ? `then ${d.chosenSpeed}x` : 'Speed';
+    const speedTip = d.speedLock ?? speedWords(d.chosenSpeed);
+    const speedKey = `${speedTip} ${d.gameSpeed}`;
+    if (this.speedBtnEl.dataset.shown !== speedKey) {
+      this.speedBtnEl.dataset.shown = speedKey;
+      this.speedBtnEl.title = speedTip;
+      this.speedBtnEl.setAttribute('aria-label', speedTip);
+      // Still answers a click, to say why it does nothing
+      this.speedBtnEl.setAttribute('aria-disabled', String(!!d.speedLock));
+      this.speedBtnEl.className = `pointer-events-auto cursor-pointer w-12 h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 transition ${
+        d.gameSpeed > 1 ? 'bg-amber-300/90 border border-amber-100/70 text-slate-950' : 'glass-pill hover:bg-white/15 text-white'
+      }${d.speedLock ? ' opacity-50' : ''}`;
+    }
     this.muteBtnLabelEl.textContent = d.muted ? 'Off' : 'On';
     this.muteBtnEl.style.opacity = d.muted ? '0.55' : '1';
 

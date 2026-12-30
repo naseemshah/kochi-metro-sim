@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The nineteen people. Each entry yields parts: (name, field, box, step, paint, tint, triangles)."""
+"""The people. Each entry yields parts: (name, field, box, step, paint, tint, triangles)."""
 import numpy as np
 from figure import Figure, lin
 from head import Head, smooth
-from sculpt import V, noise, smax
+from sculpt import V, noise, smax, smin
 
 FAIR, MID, DARK, DEEP = (0.43, 0.245, 0.150), (0.34, 0.185, 0.108), (0.24, 0.122, 0.069), (0.155, 0.076, 0.043)
 WHITE = (0.74, 0.73, 0.70)
@@ -13,6 +13,44 @@ def cloth(col, k=0.05):
     def f(p, fig):
         n = noise(p, (900, 260, 900), 5) * k + noise(p, 30, 6) * k * 0.8
         return np.clip(np.array(col, dtype=np.float32) * (1 + n)[..., None], 0, 1)
+    return f
+
+
+def buttoned(under):
+    """A shirt front on top of any cloth: placket seams, buttons and a breast pocket."""
+    def f(p, fig):
+        c = under(p, fig)
+        y, z = p[..., 1], p[..., 2]
+        x = p[..., 0] - fig.at_x(y)
+        front = smooth(0.02, 0.04, z)
+        seam = np.exp(-((np.abs(x) - 0.0135) / 0.0021) ** 2) * smooth(1.40, 1.385, y)
+        w = np.maximum(np.abs(x - 0.078) - 0.040, np.abs(y - 1.235) - 0.048)
+        seam = np.maximum(seam, np.maximum(np.exp(-(w / 0.0021) ** 2), np.exp(-((y - 1.268) / 0.0021) ** 2) * (w < 0)) * 0.9)
+        c = c * (1 - 0.26 * seam * front)[..., None]
+        v = (y - 0.93) / 0.085
+        r = np.sqrt(x ** 2 + ((v - np.round(v)) * 0.085) ** 2)
+        on = (y < 1.385) * front
+        c = c * (1 - 0.38 * np.exp(-((r - 0.0064) / 0.0019) ** 2) * on)[..., None]
+        m = (smooth(0.0060, 0.0052, r) * on * 0.7)[..., None]
+        return np.clip(c * (1 - m) + np.array([.80, .78, .72], dtype=np.float32) * m, 0, 1)
+    return f
+
+
+def yoke(under, trim, stitch=(.86, .80, .62)):
+    """A worked border round the neck of a kurta, and a short placket below it."""
+    def f(p, fig):
+        c = under(p, fig)
+        q = p - V(*(fig.neck + np.array([0, 0.0, 0.022])))
+        r = np.sqrt(q[..., 0] ** 2 + (q[..., 1] * 0.92) ** 2 + q[..., 2] ** 2)
+        x, y = np.abs(p[..., 0] - fig.at_x(p[..., 1])), p[..., 1]
+        th = np.arctan2(q[..., 0], q[..., 2])
+        band = np.where(p[..., 2] > 0.02, np.maximum(x - 0.014, 1.245 - y), 1.0)
+        band = np.minimum(band, r - 0.082)
+        m = (smooth(0.001, -0.001, band) * 0.85)[..., None]
+        c = c * (1 - m) + np.array(trim, dtype=np.float32) * m
+        dots = np.where(r < 0.084, np.hypot((th * 11 - np.round(th * 11)) * 0.007, r - 0.0765), np.hypot(x, ((y / 0.013) - np.round(y / 0.013)) * 0.013))
+        k = (smooth(0.0030, 0.0022, dots) * smooth(0.001, -0.001, band) * 0.9)[..., None]
+        return np.clip(c * (1 - k) + np.array(stitch, dtype=np.float32) * k, 0, 1)
     return f
 
 
@@ -31,7 +69,7 @@ def checks(base, a, b, size=0.034):
         u, v = th / size, p[..., 1] / size
         s = lambda t, w: smooth(w, w * 0.7, np.abs(t - np.round(t)))
         c = np.broadcast_to(np.array(base, dtype=np.float32), p.shape).copy()
-        for w, col, o in ((0.20, a, 0), (0.05, b, 0.5)):
+        for w, col, o in ((0.20, a, 0), (0.09, b, 0.5)):
             for t in (u + o, v + o):
                 m = (s(t, w) * 0.62)[..., None]
                 c = c * (1 - m) + np.array(col, dtype=np.float32) * m
@@ -131,36 +169,45 @@ def parts(fig, garments, low=1.0):
 
     def face(p):
         q = ((p - at) @ R) / k
-        d = np.minimum(H.face(q), 1)
-        from sculpt import smin
-        d = smin(d, H.neck(q, tuple(base_h)), 0.02)
-        return d * k
-
-    def chest(p):
-        d = np.minimum(fig.torso(p, 0.0), fig.shoulders(p, -0.004))
-        from sculpt import smin
-        q = ((p - at) @ R) / k
-        d = smin(d, H.neck(q, tuple(base_h)) * k, 0.03)
-        return smax(smax(d, -hidden(p), 0.002), 1.2 - p[..., 1], 0.002)
+        d = np.ones(p.shape[:-1], dtype=np.float32)
+        # Features only matter near the head, and the trunk only below it
+        near = q[..., 1] > -0.15
+        if near.any():
+            d[near] = np.minimum(H.face(q[near]), 1)
+        d = smin(d, H.neck(q, tuple(base_h)), 0.02) * k
+        low_down = p[..., 1] < fig.neck[1] + 0.10
+        if low_down.any():
+            b = p[low_down]
+            d[low_down] = smin(d[low_down], np.minimum(fig.torso(b, 0.0), fig.shoulders(b, -0.004)), 0.034)
+        return d
 
     c = fig.head_at
     skin = lambda p, f: H.skin_colour(((p - at) @ R) / k)
     plain = lambda p, f: np.clip(np.array(H.skin) * (1 + 0.07 * noise(p, 60, 2) + 0.04 * noise(p, 200, 3))[..., None], 0, 1)
-    # The face mesh stops inside the collar; the chest patch carries on underneath
-    face_cut = lambda p: smax(face(p), (fig.neck[1] - 0.012) - p[..., 1], 0.002)
-    out.append(("head", face_cut, (c - [.10, .19, .13], c + [.10, .14, .14]), .0019, skin, 0, int(1500 * low)))
+    # Head, neck and the skin inside the neckline are one surface, so no seam can show
+    def head(p):
+        d = face(p)
+        low_down = p[..., 1] < fig.neck[1] + 0.05
+        if low_down.any():
+            d[low_down] = smax(d[low_down], -hidden(p[low_down]), 0.002)
+        return smax(d, 1.2 - p[..., 1], 0.002)
+    out.append(("head", head, (np.array([-.2, 1.2, -.16]), np.maximum(c + [.10, .14, .15], [.2, 1.47, .16])), .0019, skin, 0, int(3000 * low)))
+    if fig.female:
+        out.append(("earrings", lambda p: H.earring_sdf(((p - at) @ R) / k) * k, (c - [.10, .07, .04], c + [.10, .0, .04]), .0011,
+                    lambda p, f: np.broadcast_to(np.array((.60, .36, .09), dtype=np.float32), p.shape), 0, int(120 * low)))
+    if H.glasses:
+        out.append(("glasses", lambda p: H.glasses_sdf(((p - at) @ R) / k) * k, (c - [.10, .06, .06], c + [.10, .06, .13]), .0011,
+                    lambda p, f: np.broadcast_to(np.array((.012, .010, .010), dtype=np.float32), p.shape), 0, int(420 * low)))
     if H.hair != "bald":
         lo = [.115, .46 if H.hair in ("braid", "long") else .13, .19]
         out.append(("hair", lambda p: H.hair_sdf(((p - at) @ R) / k) * k, (c - lo, c + [.115, .15, .125]), .0024,
-                    lambda p, f: H.hair_colour(((p - at) @ R) / k), 0, int((620 if H.hair in ("braid", "long") else 460) * low)))
-    out.append(("chest", chest, ([-.2, 1.2, -.14], [.2, 1.47, .16]), .004, plain, 0, int(130 * low)))
+                    lambda p, f: H.hair_colour(((p - at) @ R) / k), 0, int((1250 if H.hair in ("braid", "long") else 950) * low)))
     for s in (1, -1):
         sh, el, wr, _, _ = fig.limbs["arm", s]
         pts = np.array([sh, el, wr])
         def limb(p, s=s):
-            from sculpt import smin
             return smax(smin(fig.arm(p, s), fig.hand(p, s), 0.008), -hidden(p), 0.002)
-        out.append((f"arm{s}", limb, (pts.min(0) - 0.12, np.maximum(pts.max(0), wr) + 0.13), .0030, plain, 0, int(620 * low)))
+        out.append((f"arm{s}", limb, (pts.min(0) - 0.12, np.maximum(pts.max(0), wr) + 0.13), .0028, plain, 0, int(720 * low)))
     outer = []
     for name, fn, bb, step, paint, tint, covers, tris in garments:
         def trimmed(p, fn=fn, over=tuple(outer)):
@@ -338,26 +385,52 @@ def make(name):
         return f, [G("top", lambda p: f.shirt(p, "elbow", False, .014, .80, False), ([-.42, .72, -.27], [.42, 1.5, .32]), cloth(WHITE), 1, True, 1150),
                    G("trousers", lambda p: f.trousers(p, 1.0), LEGS, denim(L(0x223049)), 0, True, 1000)] + feet(f, "shoe", ((.55, .5, .48), (.66, .66, .64)))
     SEAT = ([-.26, .38, -.22], [.26, 1.05, .62])
+    CHEST = ([-.42, .80, -.27], [.42, 1.50, .32])
+    SCARF = ([-.24, .85, -.27], [.24, 1.5, .25])
+    fine = dict(step=.0032)
     if name == "sit_man":
-        f = Figure(name, Head(moustache=.9, beard=.1, age=.55, skin=DARK, full=.3, seed=17), belly=.012, arms=("lap", "lap"), look=(10, 6), sit=True,
+        f = Figure(name, Head(moustache=.9, beard=.1, age=.5, skin=DARK, full=.3, seed=17), belly=.012, arms=("lap", "lap"), look=(10, 4), sit=True,
                    feet={1: (.12, .0, 12), -1: (.12, .03, 12)})
-        return f, [G("shirt", lambda p: f.shirt(p, "short", False, hem=.87), TOP, cloth(WHITE), 1, True, 1000),
+        return f, [G("shirt", lambda p: f.shirt(p, "short", False, hem=.87), CHEST, buttoned(cloth(WHITE, .03)), 1, True, 1500, **fine),
                    G("trousers", lambda p: f.trousers(p, .3), SEAT, cloth(L(0x33363d), .08), 0, True, 850)] + feet(f, "shoe", ((.03, .018, .012), (.012, .01, .01)))
     if name == "sit_phone":
-        f = Figure(name, Head(beard=.4, moustache=.5, age=.05, skin=MID, seed=18), lean=.02, arms=("lap", "phone"), look=(-6, 27), sit=True,
+        f = Figure(name, Head(beard=.45, moustache=.55, age=.05, skin=MID, seed=18, jaw=.97), lean=.02, arms=("lap", "phone"), look=(-6, 24), sit=True,
                    feet={1: (.13, .05, 16), -1: (.11, -.02, 8)})
-        return f, [G("shirt", lambda p: f.shirt(p, "short", False, .017, .87, False), TOP, cloth(WHITE), 1, True, 1000),
+        return f, [G("shirt", lambda p: f.shirt(p, "short", False, .015, .87, False), CHEST, cloth(WHITE, .03), 1, True, 1300, **fine),
                    G("trousers", lambda p: f.trousers(p, .7), SEAT, denim(L(0x2d4364)), 0, True, 850),
                    G("phone", lambda p: f.phone(p, -1), ([-.25, 1.0, .1], [.05, 1.4, .46]), flat((.01, .011, .013)), 0, False, 24, .0025)] + feet(f, "shoe", ((.6, .6, .58), (.7, .7, .68)))
     if name == "sit_woman":
-        f = Figure(name, Head(True, hair="braid", age=.3, full=.3, skin=FAIR, bindi=(.3, .01, .02), seed=19), True, arms=("lap", "lap"), look=(-12, 5), sit=True,
+        f = Figure(name, Head(True, hair="braid", age=.2, full=.3, skin=FAIR, bindi=(.3, .01, .02), seed=19), True, arms=("lap", "lap"), look=(-12, 5), sit=True,
                    feet={1: (.08, .0, 6), -1: (.08, .02, 6)})
-        return f, [G("top", lambda p: f.shirt(p, "elbow", False, .014, .87, False), ([-.42, .72, -.27], [.42, 1.5, .32]), cloth(WHITE), 1, True, 1100),
+        return f, [G("top", lambda p: f.shirt(p, "elbow", False, .013, .87, False), CHEST, cloth(WHITE, .03), 1, True, 1300, **fine),
                    G("trousers", lambda p: f.trousers(p, .6), SEAT, cloth(L(0x3b2f46), .08), 0, True, 800),
-                   G("dupatta", f.dupatta, ([-.24, .85, -.27], [.24, 1.5, .25]), cloth(L(0xb8893a), .1), 0, False, 700)] + feet(f, "sandal", ((.05, .025, .014),))
+                   G("dupatta", f.dupatta, SCARF, cloth(L(0xb8893a), .05), 0, False, 1500, .003)] + feet(f, "sandal", ((.05, .025, .014),))
+    if name == "sit_student":
+        f = Figure(name, Head(beard=.06, age=.0, skin=FAIR, seed=22, wide=.97, jaw=.95, nose=.95), arms=("lap", "lap"), look=(16, 2), sit=True,
+                   feet={1: (.13, .03, 18), -1: (.12, .0, 14)})
+        return f, [G("shirt", lambda p: f.shirt(p, "short", False, .015, .87, False), CHEST, cloth(WHITE, .03), 1, True, 1300, **fine),
+                   G("trousers", lambda p: f.trousers(p, .7), SEAT, denim(L(0x26364f)), 0, True, 850)] + feet(f, "shoe", ((.6, .6, .58), (.7, .7, .68)))
+    if name == "sit_uncle":
+        f = Figure(name, Head(moustache=.8, age=.92, full=.45, skin=MID, seed=23, glasses=True, nose=1.06, wide=1.02), belly=.026, arms=("lap", "lap"), look=(-15, 6), sit=True,
+                   feet={1: (.13, .02, 16), -1: (.13, .0, 16)})
+        return f, [G("shirt", lambda p: f.shirt(p, "short", False, .018, hem=.87), CHEST, buttoned(checks((.66, .65, .62), L(0x7d94ac), L(0x8a6a58))), 1, True, 1500, **fine),
+                   G("trousers", lambda p: f.trousers(p, .2), SEAT, cloth(L(0x57503f), .08), 0, True, 850)] + feet(f, "sandal", ((.045, .022, .012),))
+    if name == "sit_girl":
+        f = Figure(name, Head(True, hair="long", age=.0, skin=MID, seed=24, lips=1.08, eyes=1.05, wide=.98), True, arms=("lap", "lap"), look=(18, 3), sit=True,
+                   feet={1: (.08, .02, 6), -1: (.09, .0, 8)})
+        return f, [G("top", lambda p: f.shirt(p, "elbow", False, .013, .87, False), CHEST,
+                     yoke(printed((.74, .72, .68), (.42, .30, .32), (.60, .50, .30), .036), (.40, .30, .24)), 1, True, 1350, **fine),
+                   G("trousers", lambda p: f.trousers(p, 1.0), SEAT, denim(L(0x26364f)), 0, True, 800)] + feet(f, "shoe", ((.6, .58, .55), (.68, .68, .66)))
+    if name == "sit_aunty":
+        f = Figure(name, Head(True, hair="bun", age=.72, full=.7, skin=DARK, bindi=(.32, .008, .015), seed=25, glasses=True, wide=1.02), True, belly=.014, arms=("lap", "lap"),
+                   look=(-18, 4), sit=True, feet={1: (.09, .0, 8), -1: (.09, .02, 8)})
+        return f, [G("top", lambda p: f.shirt(p, "elbow", False, .016, .87, False), CHEST, cloth(WHITE, .03), 1, True, 1300, **fine),
+                   G("trousers", lambda p: f.trousers(p, .5), SEAT, cloth(L(0x4a2230), .08), 0, True, 800),
+                   G("dupatta", f.dupatta, SCARF, printed((.66, .60, .50), (.42, .10, .14), (.62, .42, .16), .030), 0, False, 1500, .003)] + feet(f, "sandal", ((.04, .02, .012),))
     raise KeyError(name)
 
 
 CAST = ["guard", "man_phone", "man_backpack", "man_mundu", "man_office", "man_checks", "man_tee", "woman_saree", "woman_saree_bag", "woman_kurta",
         "woman_jeans", "woman_churidar", "walk_man", "walk_student", "walk_kurta", "walk_jeans",
-        "sit_man", "sit_phone", "sit_woman", "man_suitcase", "woman_suitcase"]
+        "sit_man", "sit_phone", "sit_woman", "man_suitcase", "woman_suitcase",
+        "sit_student", "sit_uncle", "sit_girl", "sit_aunty"]

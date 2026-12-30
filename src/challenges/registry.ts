@@ -473,6 +473,8 @@ export const CHALLENGES: ChallengeInfo[] = [
     tale: 'The line is closed for the night. Two test trains, two tracks, five tight bends. The other train drives as you did on your best night.',
     stretch: ['MACE', 'VYTL'],
     medals: { bronze: raceClock(RACE.medals.bronze), silver: raceClock(RACE.medals.silver), gold: raceClock(RACE.medals.gold) }, sources: [16], friend: true,
+    // Closed for now, like multiplayer. To bring Night Race back, remove this line.
+    unavailable: true,
     play: {
       story: [
         {
@@ -509,7 +511,7 @@ export const challenge = (id: ChallengeId): ChallengeInfo => CHALLENGES.find((c)
 /** The next one that can be played, in the order they are listed. */
 export function nextChallenge(id: ChallengeId): ChallengeInfo | null {
   const i = CHALLENGES.findIndex((c) => c.id === id);
-  return CHALLENGES.slice(i + 1).find((c) => c.play) ?? null;
+  return CHALLENGES.slice(i + 1).find((c) => c.play && !c.unavailable) ?? null;
 }
 
 export interface Source {

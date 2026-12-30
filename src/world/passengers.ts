@@ -80,6 +80,9 @@ export interface FaceKit {
   material: THREE.Material;
 }
 
+/** The same spots and seed give the same people; `close` gives them the detail to be seen from a few metres. */
+export type MakeRiders = (spots: RiderSpot[], seed: number, close?: boolean) => THREE.BufferGeometry;
+
 export interface PassengerSystem {
   shadowMaterial: THREE.MeshBasicMaterial;
   /** Crowd and guard for one platform. `seats` are where a seated person's hips go. */
@@ -98,7 +101,7 @@ export interface PassengerSystem {
   /** Loads the people; the platforms are usable, just empty, until it finishes. */
   load: () => Promise<void>;
   /** One mesh of low-detail people for the inside of a coach; null until loaded. */
-  riders: () => { make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry; material: THREE.Material } | null;
+  riders: () => { make: MakeRiders; material: THREE.Material } | null;
   /** Heads fine enough to fill the screen. Fetched on the first call, which only a close-up makes. */
   loadFaces: () => Promise<FaceKit | null>;
   setWeather: (mode: WeatherMode, wet?: number) => void;
@@ -118,14 +121,7 @@ export interface PassengerSystem {
 }
 
 /** Degrees each of these holds the head down, over a phone; the rest look about level. */
-const LOOKS_DOWN: Record<string, number> = { man_phone: 24, woman_kurta: 24, sit_phone: 27 };
-
-/** Only three people were modelled sitting, so in a close-up they share the heads of others with the same skin. */
-const HEADS: Record<string, string[]> = {
-  sit_man: ['sit_man', 'man_mundu', 'man_tee'],
-  sit_phone: ['sit_phone', 'man_office', 'man_phone'],
-  sit_woman: ['sit_woman', 'woman_kurta'],
-};
+const LOOKS_DOWN: Record<string, number> = { man_phone: 24, woman_kurta: 24, sit_phone: 24 };
 
 /** The head tipped back about the foot of the neck, with the neck bending in between. */
 function lookingUp(face: THREE.BufferGeometry, info: PersonInfo): THREE.BufferGeometry {
@@ -442,14 +438,22 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       face: THREE.BufferGeometry;
       raised: THREE.BufferGeometry;
     }
-    const seatAll = (b: GeoBatch, spots: RiderSpot[], seed: number, close?: (spot: RiderSpot, p: PersonInfo) => Close | null): void => {
+    const seatAll = (b: GeoBatch, spots: RiderSpot[], seed: number, close?: (spot: RiderSpot, p: PersonInfo) => Close | null, inFull = false): void => {
       const r = seededRandom(seed);
+      const met: string[] = [];
       for (const spot of spots) {
         const pool = spot.seated ? seated : upright;
-        const { p, g: far } = pool[Math.floor(r() * pool.length)];
+        // Nobody sits within sight of their double
+        let k = Math.floor(r() * pool.length);
+        if (spot.seated) {
+          while (met.includes(pool[k].p.name)) k = (k + 1) % pool.length;
+          met.push(pool[k].p.name);
+          if (met.length > Math.min(4, pool.length - 1)) met.shift();
+        }
+        const { p, g: far, full } = pool[k];
         const dye = tintFor(p.name, Math.floor(r() * 1e6));
         const fine = close?.(spot, p);
-        const g = fine?.body ?? far;
+        const g = fine?.body ?? (inFull ? full : far);
         const m = spot.matrix.clone().multiply(at(0, p.sit ? -p.floor : 0, 0));
         const mask = g.attributes.kmMask;
         const col = new Float32Array(mask.count * 3);
@@ -468,9 +472,9 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
         }
       }
     };
-    const make = (spots: RiderSpot[], seed: number): THREE.BufferGeometry => {
+    const make: MakeRiders = (spots, seed, close = false) => {
       const b = new GeoBatch();
-      seatAll(b, spots, seed);
+      seatAll(b, spots, seed, undefined, close);
       return b.geometries(true).get('people')!;
     };
     riderKit = { make, material: aboard };
@@ -505,12 +509,8 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       return {
         make: (spots, seed, near) => {
           const b = new GeoBatch();
-          const met: Record<string, number> = {};
           seatAll(b, spots, seed, (spot, p) => {
-            if (!near(where.setFromMatrixPosition(spot.matrix))) return null;
-            const heads = HEADS[p.name] ?? [p.name];
-            const head = close.get(heads[(met[p.name] = (met[p.name] ?? -1) + 1) % heads.length])!;
-            return { ...head, body: close.get(p.name)!.body };
+            return near(where.setFromMatrixPosition(spot.matrix)) ? close.get(p.name)! : null;
           });
           const made = b.geometries(true);
           const faces = made.get('faces') ?? new THREE.BufferGeometry();

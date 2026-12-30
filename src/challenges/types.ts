@@ -105,6 +105,8 @@ export interface ChallengeInfo {
   play?: ChallengePlay;
   /** It can also be raced against a friend. */
   friend?: boolean;
+  /** Finished, but closed for now: shown in grey, and cannot be started. */
+  unavailable?: boolean;
 }
 
 export interface ChallengePlay {

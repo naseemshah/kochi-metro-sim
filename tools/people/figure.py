@@ -143,7 +143,7 @@ class Figure:
         w = p + 0.030 * np.stack([noise(p, 9, seed + 1), noise(p, 9, seed + 2), noise(p, 9, seed + 3)], -1)
         a = 1 - np.abs(noise(w, f, seed + 4)) * 2
         b = noise(w, tuple(2.1 * v for v in f), seed + 5)
-        return amp * (0.75 * a + 0.35 * b)
+        return amp * (0.80 * a + 0.20 * b)
 
     def head_space(self, p):
         return ((p - V(*self.head_at)) @ self.head_rot.astype(np.float32)) / (0.955 if self.female else 1.0) * self.head_scale
@@ -179,27 +179,44 @@ class Figure:
                 near = np.exp(-(np.linalg.norm(p - V(*el), axis=-1) / 0.085) ** 2)
                 a = a + self.drape(p, 0.0030 + 0.0040 * near, (26, 26, 26), seed + 20)
             pit = np.exp(-(np.linalg.norm(p - V(*(sh + np.array([-s * 0.03, -0.085, 0.02]))), axis=-1) / 0.10) ** 2)
-            d = smin(d, a, 0.030) + 0.0035 * pit * np.sin(np.arctan2(y - sh[1], (p[..., 0] - sh[0]) * s) * 17)
-        # Open neck
-        d = smax(d, -cone(p, self.neck + np.array([0, -0.004, 0.030]), self.neck + np.array([0, 0.09, 0.034]),
-                          .047 if not self.female else .044, .058), 0.004) if collar else smax(
-            d, -cone(p, self.neck + np.array([0, 0.004, 0.022]), self.neck + np.array([0, 0.10, 0.03]),
-                     .060 if not self.female else .064, .068), 0.004)
+            # A few creases run from the armpit towards the chest
+            run = (p[..., 0] - sh[0]) * s * 0.55 + (y - sh[1])
+            d = smin(d, a, 0.030) + 0.0022 * pit * np.sin(run * 120 + 1.6 * noise(p, 14, seed + 9))
+        # Open neck, with a band round the edge that stands clear of the skin
         if collar:
-            c = self.neck + np.array([0, 0.034, 0.004])
-            q = p - V(*c)
-            rr = np.sqrt(q[..., 0] ** 2 + (q[..., 2] * 1.02) ** 2)
-            R = (0.049 if self.female else 0.0605)
-            tilt = q[..., 1] + q[..., 2] * 0.34
-            band = np.maximum(np.abs(rr - R - 0.006 * smooth(0.02, -0.02, tilt)) - 0.0042, np.abs(tilt - 0.004) - 0.021)
-            gap = np.abs(q[..., 0]) - 0.012 - 0.5 * np.maximum(0, tilt + 0.012)
-            band = np.where(q[..., 2] > 0, np.maximum(band, -gap), band)
-            d = smin(d, band, 0.006)
+            cut = cone(p, self.neck + np.array([0, -0.004, 0.030]), self.neck + np.array([0, 0.09, 0.034]),
+                       .047 if not self.female else .044, .058)
+            d = smax(d, -cut, 0.006)
+            d = self.collar(p, d)
+        else:
+            f = self.female
+            cut = cone(p, self.neck + np.array([0, 0.002 if f else 0.006, 0.026 if f else 0.018]),
+                       self.neck + np.array([0, 0.10, 0.03]), .062 if f else .058, .068)
+            d = smax(d - 0.0030 * smooth(0.018, 0.013, cut), -cut, 0.0070)
         if collar:
             z = p[..., 2]
             pl = np.abs(p[..., 0] - self.at_x(y))
             d = d - 0.0018 * smooth(0.017, 0.0145, pl) * smooth(0.02, 0.05, z)
         return d
+
+    def collar(self, p, d):
+        """A shirt collar: the stand round the neck, and two leaves folded over it to a point."""
+        c = self.neck + np.array([0, 0.030, 0.004])
+        q = p - V(*c)
+        rr = np.sqrt(q[..., 0] ** 2 + q[..., 2] ** 2)
+        R = 0.0500 if self.female else 0.0580
+        th = np.abs(np.arctan2(q[..., 0], q[..., 2]))
+        t = q[..., 1] + q[..., 2] * 0.36
+        down = np.maximum(0.017 - t, 0)
+        gap = (0.12 + 5.5 * down - th) * 0.05
+        point = np.exp(-(np.abs(th - 0.50) / 0.24) ** 1.3)
+        stand = np.maximum(np.maximum(np.abs(rr - R) - 0.0030, np.abs(t) - 0.018), gap)
+        shell = np.maximum(np.abs(rr - R - 0.0055 - 0.42 * down) * 0.9 - 0.0026, np.maximum(t - 0.019, -0.022 - t))
+        # Below the fold the leaf lies on the cloth
+        reach = np.sqrt((rr - R) ** 2 + (t - 0.017) ** 2) - (0.038 + 0.044 * point)
+        lying = np.maximum(smax(d - 0.0066, reach, 0.003), np.maximum(t - 0.010, R - 0.004 - rr))
+        leaf = np.maximum(np.minimum(shell, lying), gap)
+        return smin(d, np.minimum(stand, leaf), 0.0025)
 
     def at_x(self, y):
         return self.loft.at(y)[2]
@@ -329,18 +346,21 @@ class Figure:
 
     def dupatta(self, p, seed=81):
         """Worn as a V across the front, both ends down the back."""
-        y = p[..., 1]
-        body = smin(self.torso(p, 0.0215, lo=0.9, hi=1.45), self.shoulders(p, 0.019), 0.03)
+        y, z = p[..., 1], p[..., 2]
+        body = smin(self.torso(p, 0.0225, lo=0.8, hi=1.45), self.shoulders(p, 0.020), 0.03)
         x = np.abs(p[..., 0] - self.at_x(y))
-        line = y - (1.205 + 1.05 * x ** 1.25 + 0.4 * x)
-        pleats = 0.0040 * np.sin(line * 330 + noise(p, 8, seed))
-        front = np.maximum(np.abs(body + pleats) - 0.0040, np.abs(line) - 0.036)
-        front = np.where(p[..., 2] > -0.055, front, 1.0)
-        zz = -np.interp(y, [0.52, 0.9, 1.05, 1.2, 1.36, 1.44], [.176, .160, .140, .134, .122, .062])
-        bx = 0.105
-        fold = 0.0075 * np.sin((x - bx) * 190 + noise(p, 5, seed + 2) * 1.6)
-        back = np.maximum(np.maximum(np.abs(p[..., 2] - zz + fold) * 0.8 - 0.0032, np.abs(x - bx) - 0.040), np.maximum(0.52 - y, y - 1.425))
-        return smin(front, back, 0.012)
+        line = y - (1.190 + 1.70 * x + 1.6 * x * x)
+        wander = noise(p, 7, seed) * 1.3
+        # Gathered at the shoulder, looser and wider over the chest. Solid down to the cloth under it
+        wide = 0.076 + 0.012 * smooth(0.11, 0.03, x)
+        front = smax(np.maximum(body + 0.0040 * np.sin(line * 82 + wander) - 0.0040, -0.022 - body), np.abs(line + 0.004) - wide, 0.005)
+        front = np.where(z > -0.03, front, 1.0)
+        over = smax(np.maximum(body + 0.0040 * np.sin((x - 0.112) * 165 + wander) - 0.0040, -0.022 - body), np.abs(x - 0.112) - 0.044, 0.005)
+        over = np.where((z < 0.0) & (y > 1.10), over, 1.0)
+        zz = -np.interp(y, [0.52, 0.9, 1.05, 1.2], [.176, .160, .146, .138])
+        fold = 0.0065 * np.sin((x - 0.112) * 150 + noise(p, 5, seed + 2) * 1.6)
+        back = np.maximum(np.maximum(np.abs(z - zz + fold) * 0.8 - 0.0044, np.abs(x - 0.112) - 0.043), np.maximum(0.52 - y, y - 1.17))
+        return smin(smin(front, over, 0.010), back, 0.016)
 
     def backpack(self, p):
         y = p[..., 1]

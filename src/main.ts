@@ -416,7 +416,8 @@ async function bootstrap(): Promise<void> {
 
   launch.backdrop.start();
   const roomLink = /^#race=(.+)$/.exec(window.location.hash);
-  if (roomLink) void behindLoader(loaderView({ from: 'MACE', to: 'VYTL' }), () => friendRace.join(roomLink[1]));
+  // While multiplayer is unavailable, a link to a room opens the first screen like any other
+  if (roomLink && !multiplayer.tab.unavailable) void behindLoader(loaderView({ from: 'MACE', to: 'VYTL' }), () => friendRace.join(roomLink[1]));
   else if (qp.get('start') === '1') void startFromLink();
   else {
     void Promise.race([launch.backdrop.ready, new Promise((r) => window.setTimeout(r, 3000))]).then(() => {
@@ -2768,7 +2769,10 @@ window.addEventListener(
   { passive: false }
 );
 
-bootstrap().catch((err) => {
-  console.error(err);
-  loader.fail();
-});
+// On a phone index.html asks for a laptop instead. The phone controls stay in the code, unused for now.
+if (!document.documentElement.classList.contains('use-laptop')) {
+  bootstrap().catch((err) => {
+    console.error(err);
+    loader.fail();
+  });
+}

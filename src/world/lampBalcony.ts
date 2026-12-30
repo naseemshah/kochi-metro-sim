@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import { GeoBatch, at, disposeGroup, frameAt } from './geoKit';
 import { clayBowl, lightsGeometry, lightsMaterial } from './festiveLights';
-import type { RiderSpot } from './metroTrain';
+import type { MakeRiders } from './passengers';
 
 export const BALCONY = { s: 21800, right: -15.5, up: 1.4 };
 const LAMPS = 9;
@@ -20,7 +20,7 @@ export interface LampBalcony {
   dispose: () => void;
 }
 
-export function buildLampBalcony(spline: TrackSpline, people: { make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry; material: THREE.Material } | null): LampBalcony {
+export function buildLampBalcony(spline: TrackSpline, people: { make: MakeRiders; material: THREE.Material } | null): LampBalcony {
   const group = new THREE.Group();
   group.name = 'lamp-balcony';
   group.applyMatrix4(frameAt(spline, BALCONY.s, BALCONY.right, BALCONY.up));
@@ -68,7 +68,7 @@ export function buildLampBalcony(spline: TrackSpline, people: { make: (spots: Ri
   flames.renderOrder = 20;
   group.add(flames);
   if (people) {
-    const g = people.make([{ matrix: at(0.78, 0, 0.35, 0, Math.PI / 2 + 0.35), seated: false }, { matrix: at(0.55, 0, 2.7, 0, Math.PI / 2 - 0.5), seated: false }], 11);
+    const g = people.make([{ matrix: at(0.78, 0, 0.35, 0, Math.PI / 2 + 0.35), seated: false }, { matrix: at(0.55, 0, 2.7, 0, Math.PI / 2 - 0.5), seated: false }], 11, true);
     group.add(new THREE.Mesh(g, people.material));
   }
 

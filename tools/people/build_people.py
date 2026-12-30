@@ -24,8 +24,8 @@ sys.path.insert(0, HERE)
 from cast import CAST, make, parts  # noqa: E402
 from sculpt import mesh  # noqa: E402
 
-TILE = 512
-DENSITY = {"head": 3.0, "hair": 1.15, "arm1": 1.25, "arm-1": 1.25, "cap": 1.5, "chest": 0.8}
+TILE = 640
+DENSITY = {"head": 2.6, "hair": 1.2, "arm1": 1.15, "arm-1": 1.15, "cap": 1.5, "glasses": 0.6, "earrings": 1.2}
 
 
 def to_blender(p):
@@ -74,23 +74,12 @@ def reduce_to(o, tris):
 def face_first(t, y):
     """Layout for a close-up: most of the sheet goes to the front of the face, little to the neck and the back."""
     u = np.sign(t) * np.where(np.abs(t) < 1, np.abs(t) * 2.1, 2.1 + (np.abs(t) - 1) * 0.45)
-    v = np.interp(y, [-1, -0.115, 0.06, 1], [-0.885 * 0.4, 0, 0.175 * 2.1, 0.175 * 2.1 + 0.94 * 0.5])
+    v = np.interp(y, [-1, -0.115, 0.06, 1], [-0.885 * 0.7, 0, 0.175 * 2.1, 0.175 * 2.1 + 0.94 * 0.5])
     return u, v
 
 
-def drop_neck_end(o, fig):
-    """Takes off the underside of the neck, which stands in the collar."""
-    import bmesh
-    end = (fig.neck[1] - 0.012) * fig.scale
-    bm = bmesh.new()
-    bm.from_mesh(o.data)
-    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z < -0.6 and f.calc_center_median().z < end + 0.004], context="FACES")
-    bm.to_mesh(o.data)
-    bm.free()
-
-
 def unwrap(o, name, fig, close=False):
-    """Heads get one cylindrical island with the seam at the back; everything else is split by angle."""
+    """Heads get one island wrapped round them with the seam at the back; everything else is split by angle."""
     me = o.data
     if name == "head":
         uv = me.uv_layers.new(name="UVMap")
@@ -99,16 +88,23 @@ def unwrap(o, name, fig, close=False):
         p = from_blender(co.reshape(-1, 3)) / fig.scale
         q = (p - fig.head_at) @ fig.head_rot
         a = np.arctan2(q[:, 0], q[:, 2] + 0.02)
+        # Down the neck and out over the chest, keep measuring along the skin
+        out = np.maximum(np.hypot(q[:, 0], q[:, 2] + 0.02) - 0.055, 0) * np.clip((-0.10 - q[:, 1]) / 0.03, 0, 1)
+        high = q[:, 1] - 0.9 * out
+        # The nose hangs over its own underside, so there the depth has to count as height
+        x, y, z = np.abs(q[:, 0]), q[:, 1], q[:, 2]
+        under = np.interp(y, [-0.080, -0.045, -0.031, -0.021], [0, 1, 1, 0]) * np.interp(x, [0.016, 0.034], [1, 0])
+        high = high - 0.8 * under * np.clip(0.108 - z, 0, 0.022)
         for poly in me.polygons:
             ang = np.array([a[v] for v in poly.vertices])
             if ang.max() - ang.min() > np.pi:
                 ang = np.where(ang < 0, ang + 2 * np.pi, ang)
             for li, v, t in zip(poly.loop_indices, poly.vertices, ang):
                 if close:
-                    u, w = face_first(t, q[v, 1])
+                    u, w = face_first(t, high[v])
                     uv.data[li].uv = (u * 0.078, w)
                 else:
-                    uv.data[li].uv = (t * 0.078, q[v, 1])
+                    uv.data[li].uv = ((t + 0.55 * np.sin(t)) * 0.078, high[v])
         return
     select([o], o)
     bpy.ops.object.mode_set(mode="EDIT")
@@ -157,6 +153,8 @@ def drop_hidden(objs):
         co = o.data.vertices
         seen_verts = set()
         for p in o.data.polygons:
+            if all(i in seen_verts for i in p.vertices):
+                continue
             a, b, c = (co[i].co for i in p.vertices[:3])
             out = [d for d in dirs if d.dot(p.normal) > 0.03]
             for u, v, w in mix:
@@ -173,7 +171,7 @@ def drop_hidden(objs):
         bm.free()
 
 
-COVERS = {"shirt": ("trousers", "mundu", "chest"), "top": ("trousers", "chest"), "kurta": ("leggings", "chest"), "saree": ("foot1", "foot-1"),
+COVERS = {"shirt": ("trousers", "mundu"), "top": ("trousers",), "kurta": ("leggings",), "saree": ("foot1", "foot-1"),
           "mundu": ("foot1", "foot-1"), "trousers": ("foot1", "foot-1"), "leggings": ("foot1", "foot-1")}
 
 
@@ -223,42 +221,106 @@ def tears(name, low, seated):
     return bad
 
 
-def bake_setup():
+def bake_setup(reach):
     s = bpy.context.scene
     s.render.engine = "CYCLES"
     s.cycles.device = "CPU"
     s.cycles.use_denoising = False
     s.render.bake.use_selected_to_active = True
-    s.render.bake.cage_extrusion = 0.008
-    s.render.bake.max_ray_distance = 0.020
-    s.render.bake.margin = 6
+    # Short, or the rays start beyond a nostril or the crook of an elbow and find the far side of it
+    s.render.bake.cage_extrusion = reach
+    s.render.bake.max_ray_distance = reach * 2.6
+    s.render.bake.margin = 0
     s.render.bake.use_pass_direct = False
     s.render.bake.use_pass_indirect = False
     s.render.bake.use_pass_color = True
 
 
-def bake(hi, low):
-    """Colour, normals and shade of the sculpt, laid out on the reduced mesh."""
+def spread(px, mask, times=8):
+    """Grows the baked islands outwards so that filtering never picks up the gap between them."""
+    px, mask = px * mask[..., None], mask.astype("f4")
+    for _ in range(times):
+        total, weight = np.zeros_like(px), np.zeros_like(mask)
+        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            total += np.roll(px, (dy, dx), (0, 1))
+            weight += np.roll(mask, (dy, dx), (0, 1))
+        new = (mask == 0) & (weight > 0)
+        px[new] = total[new] / weight[new][:, None]
+        mask[new] = 1
+    return px, mask > 0
+
+
+def despeckle(a, bright, dark):
+    """Takes out bright spots up to twice `bright` texels across, then dark ones of twice `dark`."""
+    def grow(x, pick, times):
+        for _ in range(times):
+            for ax in (0, 1):
+                x = pick(x, pick(np.roll(x, 1, ax), np.roll(x, -1, ax)))
+        return x
+    a = grow(grow(a, np.minimum, bright), np.maximum, bright)
+    return grow(grow(a, np.maximum, dark), np.minimum, dark)
+
+
+def bake(hi, low, names, reach):
+    """Bakes each part from its own sculpt only, so a hem never picks up what lies under it."""
     m = bpy.data.materials.new("low")
     m.use_nodes = True
     node = m.node_tree.nodes.new("ShaderNodeTexImage")
     m.node_tree.nodes.active = node
     low.data.materials.clear()
     low.data.materials.append(m)
-    bake_setup()
+    bake_setup(reach)
     bpy.context.scene.world = bpy.data.worlds.new("w")
-    img = {}
-    for kind, samples in (("DIFFUSE", 2), ("NORMAL", 2), ("AO", 20)):
-        im = bpy.data.images.new(kind, TILE, TILE, alpha=False, float_buffer=True)
-        im.colorspace_settings.name = "Non-Color"
-        node.image = im
-        bpy.context.scene.cycles.samples = samples
-        select(hi + [low], low)
-        bpy.ops.object.bake(type=kind)
-        px = np.empty(TILE * TILE * 4, "f4")
-        im.pixels.foreach_get(px)
-        img[kind] = px.reshape(TILE, TILE, 4)[..., :3].copy()
-    return img
+    hi = dict(zip(names, hi))
+    part = np.empty(len(low.data.polygons), "i4")
+    low.data.attributes["part"].data.foreach_get("value", part)
+    out = {k: np.zeros((TILE, TILE, 3), "f4") for k in ("DIFFUSE", "NORMAL", "AO")}
+    done = np.zeros((TILE, TILE), bool)
+    low.hide_render = True
+    import bmesh
+    for i, pname in enumerate(names):
+        if not (part == i).any():
+            continue
+        o = low.copy()
+        o.data = low.data.copy()
+        bpy.context.collection.objects.link(o)
+        o.hide_render = False
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bm.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[bm.faces[k] for k in np.flatnonzero(part != i)], context="FACES")
+        bm.to_mesh(o.data)
+        bm.free()
+        shots = {}
+        for kind, samples in (("DIFFUSE", 1), ("NORMAL", 1), ("AO", 24)):
+            im = bpy.data.images.new(kind, TILE, TILE, alpha=True, float_buffer=True)
+            im.colorspace_settings.name = "Non-Color"
+            im.generated_color = (0, 0, 0, 0)
+            node.image = im
+            bpy.context.scene.cycles.samples = samples
+            select([hi[pname], o], o)
+            bpy.ops.object.bake(type=kind)
+            px = np.empty(TILE * TILE * 4, "f4")
+            im.pixels.foreach_get(px)
+            px = px.reshape(TILE, TILE, 4)
+            # Only the colour pass leaves its alpha clear where nothing was hit. A normal that points inwards
+            # means the ray came out at the back of something: both kinds are filled in from round about
+            if kind == "DIFFUSE":
+                got = (px[..., 3] > 0.5) & ~done
+            elif kind == "NORMAL":
+                got &= px[..., 2] > 0.55
+                done |= got
+            shots[kind] = px[..., :3]
+            bpy.data.images.remove(im)
+        for kind, px in shots.items():
+            out[kind][got] = px[got]
+        bpy.data.objects.remove(o)
+    print(f"COVER {done.mean():.3f}")
+    for k in out:
+        out[k], got = spread(out[k], done)
+        if k == "NORMAL":
+            out[k][~got] = (0.5, 0.5, 1)
+    return out
 
 
 def vertex_rows(o, extra):
@@ -285,6 +347,12 @@ def vertex_rows(o, extra):
     return rows[first], inv.reshape(-1)[np.array([lt.loops for lt in me.loop_triangles])]
 
 
+def number(o, k):
+    """Marks which part of the figure these faces belong to, so that it survives joining."""
+    a = o.data.attributes.new("part", "INT", "FACE")
+    a.data.foreach_set("value", np.full(len(o.data.polygons), k, "i4"))
+
+
 def build(name, out):
     t0 = time.time()
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -309,8 +377,10 @@ def build(name, out):
         a = l.data.attributes.new("tint", "FLOAT", "POINT")
         a.data.foreach_set("value", np.full(len(l.data.vertices), float(tint), "f4"))
         g = l.data.attributes.new("gloss", "FLOAT", "POINT")
-        g.data.foreach_set("value", np.full(len(l.data.vertices), 1.0 if pname == "hair" or pname.startswith("shoe") else 0.0, "f4"))
+        g.data.foreach_set("value", np.full(len(l.data.vertices), 1.0 if pname in ("hair", "glasses", "earrings") or pname.startswith("shoe") else 0.0, "f4"))
+        number(l, len(lo))
         lo.append(l)
+    names = [o.name[3:] for o in hi]
     holes = tears(name, {o.name[3:]: o for o in lo}, fig.sit)
     drop_hidden(lo)
     for l in [o for o in lo if not len(o.data.polygons)]:
@@ -331,10 +401,12 @@ def build(name, out):
     low.data.shade_smooth()
     t1 = time.time()
 
-    img = bake(hi, low)
+    img = bake(hi, low, names, 0.005)
+    # Where one garment lies against another the shade comes out in flecks
+    img["AO"] = np.maximum(despeckle(img["AO"], 3, 2), 0.3)
 
     lods = []
-    for ratio in (1.0, 0.17):
+    for ratio in (1.0, 0.15):
         o = low
         if ratio < 1:
             o = low.copy()
@@ -351,8 +423,9 @@ def build(name, out):
     print(f"BUILT {name} tears {holes} hi {len(lods[0][1])} tris lo {len(lods[1][1])} sculpt {t1 - t0:.0f}s bake {time.time() - t1:.0f}s", flush=True)
 
 
-FACES = [n for n in CAST if n != "guard" and not n.startswith("walk")]
-FACE_TRIS = {"head": 4200, "hair": 2400}
+FACES = [n for n in CAST if n != "guard" and not n.startswith("walk") and not n.endswith("_suitcase")]
+FACE_TRIS = {"head": 5000, "hair": 2400, "glasses": 700, "earrings": 200}
+FACE_STEP = {"head": 0.0013, "hair": 0.0018}
 
 
 def figure_without_head(public, name, near):
@@ -398,21 +471,22 @@ def build_face(name, out, public):
         if pname not in FACE_TRIS:
             continue
         fields.append(fn)
-        pts, quads = mesh(fn, bb[0], bb[1], 0.0013 if pname == "head" else 0.0018)
+        pts, quads = mesh(fn, bb[0], bb[1], FACE_STEP.get(pname, step))
         h = make_obj("hi_" + pname, pts * fig.scale, quads, np.clip(paint(pts.astype("f4"), fig), 0, 1))
         h.data.materials.append(src)
         hi.append(h)
         l = make_obj("lo_" + pname, pts * fig.scale, quads)
         reduce_to(l, FACE_TRIS[pname])
         g = l.data.attributes.new("gloss", "FLOAT", "POINT")
-        g.data.foreach_set("value", np.full(len(l.data.vertices), 1.0 if pname == "hair" else 0.0, "f4"))
+        g.data.foreach_set("value", np.full(len(l.data.vertices), 0.0 if pname == "head" else 1.0, "f4"))
+        number(l, len(lo))
         lo.append(l)
-    drop_neck_end(lo[0], fig)
+    names = [o.name[3:] for o in hi]
     drop_hidden(lo)
     for l in lo:
         unwrap(l, l.name[3:], fig, True)
         l.data.uv_layers.active.name = "UVMap"
-        uv_scale(l, {"head": 5.0, "hair": 1.4}[l.name[3:]])
+        uv_scale(l, {"head": 5.0, "hair": 1.4, "glasses": 0.8, "earrings": 1.4}[l.name[3:]])
     select(lo, lo[0])
     bpy.ops.object.join()
     low = bpy.context.view_layer.objects.active
@@ -422,16 +496,22 @@ def build_face(name, out, public):
     bpy.ops.uv.pack_islands(rotate=True, scale=True, margin=0.006, shape_method="AABB")
     bpy.ops.object.mode_set(mode="OBJECT")
     low.data.shade_smooth()
-    img = bake(hi, low)
+    img = bake(hi, low, names, 0.0025)
+    # Skin only takes a light shade: where it touches a neckline the rays start inside the cloth
+    ao = np.maximum(despeckle(img["AO"], 0, 5), 0.78)
+    for ax in (0, 1):
+        ao = sum(np.roll(ao, k, ax) for k in range(-3, 4)) / 7
+    img["AO"] = ao
     rows, tri = vertex_rows(low, ("gloss",))
-    body = figure_without_head(public, name, lambda p: np.abs(np.minimum(*(f(p / fig.scale) for f in fields))) * fig.scale)
+    body = figure_without_head(public, name, lambda p: np.abs(np.minimum.reduce([f(p / fig.scale) for f in fields])) * fig.scale)
     np.savez_compressed(os.path.join(out, name + "_face.npz"), v=rows, t=tri, body=body, diff=img["DIFFUSE"].astype("f2"),
                         norm=img["NORMAL"].astype("f2"), ao=img["AO"][..., 0].astype("f2"))
     print(f"FACE {name} {len(rows)} points {len(tri)} tris, body {len(body)} tris, {time.time() - t0:.0f}s", flush=True)
 
 
 def pack_faces(out, public):
-    n, rows = 5, 3
+    n = 5
+    rows = (len(FACES) + n - 1) // n
     colour, normal = blank_sheets(n, rows)
     blob, index = bytearray(), {"faces": []}
     for i, name in enumerate(FACES):

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt } from './geoKit';
 import type { RiderSpot } from './metroTrain';
+import type { MakeRiders } from './passengers';
 
 export interface TeaStall {
   group: THREE.Group;
@@ -15,7 +16,7 @@ export interface TeaStall {
 /** On the forward Blue Line, metres to the right of the surveyed track. */
 export const STALL = { s: 15905, right: -1.85, y: 0.3 };
 
-type People = { make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry; material: THREE.Material } | null;
+type People = { make: MakeRiders; material: THREE.Material } | null;
 
 export function buildTeaStall(spline: TrackSpline, people: People): TeaStall {
   const group = new THREE.Group();
@@ -119,7 +120,7 @@ export function buildTeaStall(spline: TrackSpline, people: People): TeaStall {
       { matrix: at(-1.12, 0.06, 0.85, 0, Math.PI * 0.6, 0), seated: false },
       { matrix: at(-1.22, 0.09, 2.0, 0, Math.PI / 2, 0), seated: true },
     ];
-    group.add(new THREE.Mesh(people.make(who, 1508), people.material));
+    group.add(new THREE.Mesh(people.make(who, 1508, true), people.material));
   }
 
   // Steam off the samovar and the pan

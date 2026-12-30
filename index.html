@@ -51,6 +51,34 @@
         /* The first screen is there within a moment; only a slow connection gets to see this */
         animation: km-spin 0.85s linear infinite, km-late 0.3s 1.2s forwards;
       }
+      /* Phones get this in place of the game */
+      #laptop-note {
+        display: none;
+        box-sizing: border-box;
+        max-width: 480px;
+        padding: 24px max(24px, env(safe-area-inset-right)) 24px max(24px, env(safe-area-inset-left));
+        color: #08212b;
+        font-family: 'Manjari', 'Noto Sans Malayalam', system-ui, sans-serif;
+        text-align: center;
+      }
+      .use-laptop #laptop-note { display: block; }
+      .use-laptop .boot-spinner { display: none; }
+      #laptop-note svg { display: block; margin: 0 auto; width: 72px; height: 72px; color: #00696e; }
+      #laptop-note h1 {
+        margin: 12px 0 0;
+        font-size: 32px;
+        line-height: 1.2;
+        font-weight: 700;
+        text-wrap: balance;
+      }
+      #laptop-note p { margin: 12px 0 0; font-size: 18px; line-height: 1.45; text-wrap: balance; }
+      #laptop-note .address {
+        font-weight: 700;
+        color: #00696e;
+        overflow-wrap: anywhere;
+        -webkit-user-select: all;
+        user-select: all;
+      }
       @keyframes km-late {
         to { opacity: 1; }
       }
@@ -58,14 +86,32 @@
         to { transform: rotate(360deg); }
       }
     </style>
+    <script>
+      // A small touch screen, by the same rule as PHONE in src/phone.ts. main.ts does not start the game there.
+      if (matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) <= 540) {
+        document.documentElement.classList.add('use-laptop');
+      }
+    </script>
   </head>
   <body class="text-white overflow-hidden select-none">
     <div id="app" class="relative w-screen h-screen overflow-hidden">
       <canvas id="game-canvas" class="block w-full h-full"></canvas>
       <div id="ui-root" class="pointer-events-none fixed inset-0 z-10"></div>
       <!-- Inside #app, so that it turns with the picture on a phone -->
-      <div id="boot-loader"><div class="boot-spinner"></div></div>
+      <div id="boot-loader">
+        <div class="boot-spinner"></div>
+        <div id="laptop-note">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5" /><path d="M2 19h20" /></svg>
+          <h1>Please open this on a laptop</h1>
+          <p>Metro Driving Experience needs a bigger screen and a keyboard. On your laptop, go to:</p>
+          <p class="address"></p>
+        </div>
+      </div>
     </div>
+    <script>
+      // The whole address, so that a link to a trip or a race still leads there
+      document.querySelector('#laptop-note .address').textContent = (location.host + location.pathname + location.search).replace(/\/$/, '');
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

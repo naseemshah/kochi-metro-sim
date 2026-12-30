@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { noseStopS } from '../sim/berth';
 import * as THREE from 'three';
+import { nextTrain, type PlayerTrain } from '../sim/describer';
 import type { ServiceState } from '../sim/service';
 import type { StationData, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
@@ -44,6 +45,8 @@ export interface StationsSystem {
   /** Only the two real lamps over the platforms: 1 as usual. */
   setLampLight: (k: number) => void;
   updateLights: (worldS: number, weather: WeatherMode) => void;
+  /** Announces the player's train on the platforms it comes to; `reversed` if it runs towards the start of the line. */
+  setPlayerTrain: (train: PlayerTrain | null, reversed: boolean) => void;
   loadPassengers: () => Promise<void>;
   /** People for the inside of the trains, once loaded. */
   riders: PassengerSystem['riders'];
@@ -375,16 +378,49 @@ const REGION = {
 const NAVY = '#171f52';
 const LIME = '#a5c728';
 
+const USUAL_MIN = { pid1: 2, pid2: 5 };
+/** The train after the next one comes this much later. */
+const HEADWAY_MIN = 7;
+
+/** Writes text, made smaller where it would be wider than `max`. */
+const fitText = (ctx: CanvasRenderingContext2D) => (t: string, x: number, y: number, px: number, max: number, w = 700): void => {
+  const font = (size: number) =>
+    `${w} ${size}px Inter, "Noto Sans Malayalam", "Malayalam Sangam MN", "Noto Sans Devanagari", sans-serif`;
+  ctx.font = font(px);
+  const k = Math.min(1, max / ctx.measureText(t).width);
+  ctx.font = font(px * k);
+  ctx.fillText(t, x, y);
+};
+
+/** LED train describer of one platform: amber dots on black. */
+function drawDescriber(ctx: CanvasRenderingContext2D, key: 'pid1' | 'pid2', st: StationData, dest: StationData, min: number): void {
+  const [x0, y, w, h] = REGION[key];
+  const text = fitText(ctx);
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#0b0c0e';
+  ctx.fillRect(x0, y, w, h);
+  ctx.fillStyle = '#ffa526';
+  ctx.shadowColor = '#ff8a00';
+  ctx.shadowBlur = 5;
+  const ends = dest.code === st.code;
+  ctx.textAlign = 'left';
+  text(ends ? 'Train terminates here' : dest.name, 22, y + 42, 42, ends ? 590 : 450, 600);
+  text(ends ? 'ട്രെയിൻ ഇവിടെ അവസാനിപ്പിക്കുന്നു' : dest.nameMl, 22, y + 94, 38, ends ? 590 : 450, 600);
+  if (!ends) {
+    ctx.textAlign = 'right';
+    text(String(min), 618, y + 42, 42, 150, 600);
+    text(String(min + HEADWAY_MIN), 618, y + 94, 42, 150, 600);
+  }
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = 'rgba(8,8,10,0.55)';
+  for (let x = 0; x < w; x += 4) ctx.fillRect(x0 + x, y, 1.3, h);
+  for (let k = 0; k < h; k += 4) ctx.fillRect(x0, y + k, w, 1.3);
+  ctx.textAlign = 'center';
+}
+
 function makeSignSheet(st: StationData, ends: { up: StationData; down: StationData }): THREE.CanvasTexture {
   return canvasTexture(SHEET.w, SHEET.h, (ctx) => {
-    const font = (px: number, w = 700) =>
-      `${w} ${px}px Inter, "Noto Sans Malayalam", "Malayalam Sangam MN", "Noto Sans Devanagari", sans-serif`;
-    const text = (t: string, x: number, y: number, px: number, max: number, w = 700) => {
-      ctx.font = font(px, w);
-      const k = Math.min(1, max / ctx.measureText(t).width);
-      ctx.font = font(px * k, w);
-      ctx.fillText(t, x, y);
-    };
+    const text = fitText(ctx);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
     // Name on the outside of the building
@@ -396,31 +432,9 @@ function makeSignSheet(st: StationData, ends: { up: StationData; down: StationDa
     text(st.name, 512, 72, 84, 960, 800);
     text(`${st.nameMl}   ${st.nameHi}`, 512, 154, 50, 960);
 
-    // LED train describers: amber dots on black, one per direction
-    const led = (y: number, dest: StationData, mins: string) => {
-      ctx.fillStyle = '#0b0c0e';
-      ctx.fillRect(0, y, 640, 130);
-      ctx.fillStyle = '#ffa526';
-      ctx.shadowColor = '#ff8a00';
-      ctx.shadowBlur = 5;
-      const ends0 = dest.code === st.code;
-      ctx.textAlign = 'left';
-      text(ends0 ? 'Train terminates here' : dest.name, 22, y + 42, 42, ends0 ? 590 : 450, 600);
-      text(ends0 ? 'ട്രെയിൻ ഇവിടെ അവസാനിപ്പിക്കുന്നു' : dest.nameMl, 22, y + 94, 38, ends0 ? 590 : 450, 600);
-      if (!ends0) {
-        ctx.textAlign = 'right';
-        text(mins, 618, y + 42, 42, 150, 600);
-        text(String(Number(mins) + 7), 618, y + 94, 42, 150, 600);
-      }
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = 'rgba(8,8,10,0.55)';
-      for (let x = 0; x < 640; x += 4) ctx.fillRect(x, y, 1.3, 130);
-      for (let k = 0; k < 130; k += 4) ctx.fillRect(0, y + k, 640, 1.3);
-      ctx.textAlign = 'center';
-    };
     // Trains keep left, so those on the right-hand track, at platform 1, are bound for the start of the line
-    led(200, ends.down, '2');
-    led(330, ends.up, '5');
+    drawDescriber(ctx, 'pid1', st, ends.down, USUAL_MIN.pid1);
+    drawDescriber(ctx, 'pid2', st, ends.up, USUAL_MIN.pid2);
 
     // Navy name board on posts
     ctx.fillStyle = NAVY;
@@ -557,6 +571,7 @@ export function* buildStationsSteps(
 ): Generator<void, StationsSystem> {
   const group = new THREE.Group();
   group.name = 'stations';
+  const termini = opts.ends ?? { up: stations[stations.length - 1], down: stations[0] };
   const people = buildPassengers(spline);
   group.add(people.group);
 
@@ -651,7 +666,12 @@ export function* buildStationsSteps(
   const T = PLATFORM_TOP_M;
   const W = PLATFORM_WIDTH_M;
   const centre = (s: number) => -spline.getTrackCentreAt(s) * 0.5;
-  type Built = { shell: THREE.Group; detail: THREE.Group; from: number; to: number; under: boolean };
+  type Built = {
+    shell: THREE.Group; detail: THREE.Group; from: number; to: number; under: boolean;
+    st: StationData; signTex: THREE.CanvasTexture;
+    /** What its two train describers say. */
+    shown: { pid1: string; pid2: string };
+  };
 
   function buildStation(st: StationData, i: number): Built {
     const { from, to } = platformZone(st, spline);
@@ -1087,7 +1107,7 @@ export function* buildStationsSteps(
       detail.add('sign', quads.entry, hall.clone().multiply(at(0, 2.62 - rise, front - 0.55)));
     }
     }
-    const signTex = makeSignSheet(st, opts.ends ?? { up: stations[stations.length - 1], down: stations[0] });
+    const signTex = makeSignSheet(st, termini);
     signTextures.push(signTex);
     const sign = std({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.25, roughness: 0.5 });
     signMats.push(sign);
@@ -1099,6 +1119,9 @@ export function* buildStationsSteps(
       from,
       to,
       under,
+      st,
+      signTex,
+      shown: { pid1: `${termini.down.code} ${USUAL_MIN.pid1}`, pid2: `${termini.up.code} ${USUAL_MIN.pid2}` },
     };
     built.detail.add(...parts);
     built.detail.traverse((o) => {
@@ -1125,6 +1148,26 @@ export function* buildStationsSteps(
   const lamps = opts.lamps ?? [new THREE.PointLight(0xfff1dc, 0, 60, 1.5), new THREE.PointLight(0xfff1dc, 0, 60, 1.5)];
   if (!opts.lamps) lamps.forEach((l) => group.add(l));
 
+  let player: PlayerTrain | null = null;
+  let playerReversed = false;
+  function setPlayerTrain(train: PlayerTrain | null, reversed: boolean): void {
+    player = train;
+    playerReversed = reversed;
+  }
+
+  /** Redraws the describers of a station if another train is due there now. */
+  function updateDescribers(b: Built): void {
+    for (const key of ['pid1', 'pid2'] as const) {
+      const usual = { dest: key === 'pid1' ? termini.down : termini.up, min: USUAL_MIN[key] };
+      const { dest, min } = nextTrain(b.st.code, usual, playerReversed === (key === 'pid1') ? player : null);
+      const shown = `${dest.code} ${min}`;
+      if (b.shown[key] === shown) continue;
+      b.shown[key] = shown;
+      drawDescriber((b.signTex.image as HTMLCanvasElement).getContext('2d')!, key, b.st, dest, min);
+      b.signTex.needsUpdate = true;
+    }
+  }
+
   function updateLights(worldS: number, weather: WeatherMode): void {
     let near = built[0];
     let best = Infinity;
@@ -1133,6 +1176,7 @@ export function* buildStationsSteps(
       const d = Math.abs(mid - worldS);
       b.shell.visible = d < 1700;
       b.detail.visible = d < 420;
+      if (b.detail.visible) updateDescribers(b);
       if (d < best) {
         best = d;
         near = b;
@@ -1213,7 +1257,7 @@ export function* buildStationsSteps(
     signTextures.forEach((t) => t.dispose());
   }
 
-  return { group, lamps, setWeather, setPower, setLampLight: (k) => { lampLight = k; }, updateLights, loadPassengers: people.load, riders: people.riders, loadFaces: people.loadFaces, updatePassengers, dispose };
+  return { group, lamps, setWeather, setPower, setLampLight: (k) => { lampLight = k; }, updateLights, setPlayerTrain, loadPassengers: people.load, riders: people.riders, loadFaces: people.loadFaces, updatePassengers, dispose };
 }
 
 export const buildStations = (...args: Parameters<typeof buildStationsSteps>): StationsSystem => finish(buildStationsSteps(...args));

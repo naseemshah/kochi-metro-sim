@@ -346,7 +346,8 @@ export class ChallengeController {
     const pass = r.fails >= 4 && r.rules.pass && next
       ? [{ label: `Go on from ${next}`, run: () => this.pass(r) }]
       : [];
-    this.hud.card(status.failed, `<p class="text-sm text-slate-100">You start again from ${at}. The time you lost is not counted.</p>${tip}${pass.length ? `<p class="mt-3 text-sm text-slate-100">You can also leave this part out. It then ${r.play.parts ? 'brings no points' : 'counts as a slow one'}.</p>` : ''}`, [
+    const again = r.play.untimed ? '' : `<p class="text-sm text-slate-100">You start again from ${at}. The time you lost is not counted.</p>`;
+    this.hud.card(status.failed, `${again}${tip}${pass.length ? `<p class="mt-3 text-sm text-slate-100">You can also leave this part out. It then ${r.play.parts ? 'brings no points' : 'counts as a slow one'}.</p>` : ''}`, [
       { label: `Try again from ${at}`, run: () => this.fromCheckpoint() },
       ...pass,
       { label: 'Back to challenges', run: () => this.quit() },

@@ -188,7 +188,8 @@ export const CHALLENGES: ChallengeInfo[] = [
       },
       setup: { from: 'MUTT', to: 'KLMT', north: false, weather: 'night', doorsOpen: false, alone: true },
       createRules: ({ trip }) => new NoPowerRules(trip),
-      parts: ['the power cut after Muttom', 'the power cut after Town Hall', 'the power cut after Kaloor'],
+      parts: ['Muttom', 'Town Hall', 'Kaloor'],
+      untimed: true,
       scenes: {
         part2: [
           {

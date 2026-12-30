@@ -142,7 +142,7 @@ export class NoPowerRules implements ChallengeRules {
       st.stranded = (st.stranded ?? 0) + dt;
       if (st.stranded < NO_POWER.strandedSec) return 'running';
       return {
-        failed: `Stopped ${Math.round(to)} m short. Staff came to help.`,
+        failed: `Stopped ${Math.round(to)} m short.`,
         tip: st.locked ? 'The air ran out and the brakes came on. Brake once, firmly, and let go.'
           : st.part === 0 ? 'Leave the brake alone until you are on the platform. The climb slows the train for you.'
             : 'Go round the turn at 40 km/h, not less. Below 38 the climb wins.',

@@ -119,6 +119,8 @@ export interface ChallengePlay {
   createRules: (world: ChallengeWorld) => ChallengeRules;
   /** For a run in parts: where each one starts again, as in "from the yard". */
   parts?: string[];
+  /** Time plays no role in the result, so the card after a failure does not speak of it. */
+  untimed?: boolean;
   /** Scenes between parts, by name. */
   scenes?: Record<string, StoryShot[]>;
   /** The scene after the run, before the result. */

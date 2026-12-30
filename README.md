@@ -15,7 +15,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 | ![Muttom Yard train washer and depot sheds](docs/screenshots/muttom-yard.jpg)<br>Muttom Yard spur and train washer | ![Aluva dead-end spur and glazed footbridge](docs/screenshots/aluva.jpg)<br>Aluva dead end and highway footbridge |
 | ![NH 544 crossing the Periyar on the Marthanda Varma bridges](docs/screenshots/river-bridge.jpg)<br>Marthanda Varma bridges over the Periyar | ![Cab view in the monsoon with a train passing](docs/screenshots/monsoon-cab.jpg)<br>Monsoon cab view with a passing train |
 
-![Interactive corridor map with layer toggles](docs/screenshots/map.jpg)
+<img src="docs/screenshots/map.jpg" width="480" alt="Satellite map in the game: the Blue Line, the Pink Line and the proposed airport link, with their stations">
 
 ## What's in it
 

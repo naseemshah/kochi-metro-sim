@@ -60,7 +60,7 @@ describe('the start of the yard spur', () => {
     const northFrom = route.worldS(from) + 10;
     const mat = new THREE.MeshStandardMaterial();
     const mats = Object.fromEntries(
-      ['concrete', 'deck', 'plinth', 'railHead', 'railWeb', 'third', 'galv', 'cable', 'mural', 'lamp', 'clip'].map((k) => [k, mat.clone()])
+      ['concrete', 'deck', 'plinth', 'railHead', 'railWeb', 'third', 'galv', 'cable', 'pier', 'lamp', 'clip'].map((k) => [k, mat.clone()])
     ) as unknown as TrackMaterials;
     const spur = buildYardSpur(
       {

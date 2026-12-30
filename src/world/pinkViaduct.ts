@@ -15,6 +15,7 @@ import {
 import type { TrackSpline } from '../sim/spline';
 import type { StationData } from '../types';
 import { platformZone } from './corridor';
+import { addPierColumn } from './pierLook';
 import { GeoBatch, at, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
 import { buildLineSigns, type LineSigns } from './lineSigns';
 import {
@@ -27,7 +28,6 @@ import {
   clipGeometry,
   columnGeometry,
   contactRail,
-  muralGeometry,
   plinthAt,
   railTop,
   railWeb,
@@ -266,7 +266,6 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
   // --- Piers ---------------------------------------------------------------------------------------
   const column = columnGeometry();
   const columnFar = columnGeometry(8);
-  const mural = muralGeometry();
   const headShape = new THREE.Shape();
   for (const [i, [x, y]] of ([[-3.9, 0], [3.9, 0], [3.9, -0.55], [1.2, -1.7], [-1.2, -1.7], [-3.9, -0.55]] as const).entries()) {
     if (i === 0) headShape.moveTo(x, y);
@@ -283,10 +282,9 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     const foot = m.clone().setPosition(p.x, ground, p.z);
     // The ground slopes, so the column starts a little below street level
     const h = top - ground + 1.2;
-    b.add('concrete', far ? columnFar : column, foot.clone().multiply(at(0, -1.2, 0)).multiply(new THREE.Matrix4().makeScale(1, h, 1)));
+    addPierColumn(b, far ? columnFar : column, foot.clone().multiply(at(0, -1.2, 0)), h, 1.2);
     if (far) return;
-    b.add('mural', mural, foot);
-    b.box('concrete', 3.0, 0.9, 3.0, foot.clone().multiply(at(0, -0.2, 0)));
+    b.box('pier', 3.0, 0.9, 3.0, foot.clone().multiply(at(0, -0.2, 0)));
   };
   const single = (path: PathLike, c: number): void => {
     const p = path.sampleAt(c);
@@ -300,14 +298,14 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
         .makeBasis(new THREE.Vector3(near.rx, 0, near.rz), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-near.rz, 0, near.rx))
         .setPosition(near.x + near.rx * r, y, near.z + near.rz * r);
     const beam = (r0: number, r1: number) => (b: GeoBatch) =>
-      b.box('concrete', r1 - r0, 1.5, 2.0, across((r0 + r1) / 2, top - 0.75));
+      b.box('pier', r1 - r0, 1.5, 2.0, across((r0 + r1) / 2, top - 0.75));
     const stand = (r: number): void => void feet.push({ x: near.x + near.rx * r, z: near.z + near.rz * r });
     if (Math.abs(a.lat) >= ROAD_EDGE_M) {
       feet.push({ x: p.x, z: p.z });
       piers.push({
         c,
         build: (b, far) => {
-          b.add('concrete', head, m.clone().multiply(new THREE.Matrix4().makeScale(0.74, 1, 1)));
+          b.add('pier', head, m.clone().multiply(new THREE.Matrix4().makeScale(0.74, 1, 1)));
           addColumn(b, m, top - 1.5, 0, far);
         },
       });
@@ -341,10 +339,10 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     piers.push({
       c,
       build: (b, far) => {
-        b.add('concrete', head, m.clone().multiply(new THREE.Matrix4().makeScale(wide, 1, 1)));
+        b.add('pier', head, m.clone().multiply(new THREE.Matrix4().makeScale(wide, 1, 1)));
         // Where one track is still a little higher it stands on a pedestal
         for (const [path, p] of [[O, at0], [B, other]] as const) {
-          if (p.y - low > 0.05) b.box('concrete', 2.6, p.y - low, 1.6, frameAt(path, c, 0, SOFFIT - (p.y - low) / 2));
+          if (p.y - low > 0.05) b.box('pier', 2.6, p.y - low, 1.6, frameAt(path, c, 0, SOFFIT - (p.y - low) / 2));
         }
         addColumn(b, m, low + SOFFIT - 1.5, ground, far);
       },
@@ -601,7 +599,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     }
     disposeGroup(end);
     buffer.dispose();
-    [column, columnFar, mural, head, clipGeo, bracketGeo].forEach((g) => g.dispose());
+    [column, columnFar, head, clipGeo, bracketGeo].forEach((g) => g.dispose());
     clips.dispose();
     brackets.dispose();
     points.dispose();

@@ -75,8 +75,6 @@ export function hammerheadGeometry(): THREE.BufferGeometry {
 
 export const columnGeometry = (segments = 20): THREE.BufferGeometry =>
   new THREE.CylinderGeometry(0.95, 0.95, 1, segments, 1, true).translate(0, 0.5, 0);
-export const muralGeometry = (): THREE.BufferGeometry =>
-  new THREE.CylinderGeometry(0.965, 0.965, 2.4, 20, 1, true).translate(0, 1.2, 0);
 
 /** The viaduct's materials that the yard spur also uses. */
 export interface TrackMaterials {
@@ -88,7 +86,7 @@ export interface TrackMaterials {
   third: THREE.MeshStandardMaterial;
   galv: THREE.MeshStandardMaterial;
   cable: THREE.MeshStandardMaterial;
-  mural: THREE.MeshStandardMaterial;
+  pier: THREE.MeshStandardMaterial;
   lamp: THREE.MeshStandardMaterial;
   clip: THREE.MeshStandardMaterial;
 }

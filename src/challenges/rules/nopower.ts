@@ -24,8 +24,8 @@ export const NO_POWER = {
   stop: [[3, 30], [10, 20]] as ReadonlyArray<readonly [number, number]>,
   slackKmh: 3,
   overCost: 5,
-  /** How long a train that stopped short stands there before the card: staff come with lamps. */
-  strandedSec: 6,
+  /** How long a train that stopped short stands there before the card. */
+  strandedSec: 3,
   medals: { bronze: 30, silver: 60, gold: 95 },
 };
 
@@ -33,6 +33,12 @@ const REACH_M = NO_POWER.stop[NO_POWER.stop.length - 1][0];
 const STEP_M = 5;
 /** Where the last platform of Town Hall is behind. */
 const TOWN_HALL_S = 15_860;
+
+/** Brightness of the coach lights `sec` after the supply went: a few slow dips, then the battery lamps. */
+export function emergencyLight(sec: number): number {
+  const steps: Array<[number, number]> = [[0.35, 1], [0.6, 0.25], [1.1, 0.8], [1.45, 0.12], [2, 0.5]];
+  return steps.find(([until]) => sec < until)?.[1] ?? 0.13;
+}
 
 /** The lowest speed (m/s) at each place from which the train still rolls to `endS`, every 5 m from `fromS`. */
 export function coastTable(spline: TrackSpline, fromS: number, endS: number): Float64Array {
@@ -99,11 +105,6 @@ export class NoPowerRules implements ChallengeRules {
 
   trouble(): TrainTrouble {
     return { dead: true, notch: this.st.locked ? -3 : undefined };
-  }
-
-  /** Between 0 and 1: how far the staff with the lamps have come. */
-  get helpers(): number | null {
-    return this.st.stranded === null ? null : Math.min(1, this.st.stranded / (NO_POWER.strandedSec - 1.5));
   }
 
   /** Town Hall is closed and dark in the last part. */
@@ -203,7 +204,7 @@ export class NoPowerRules implements ChallengeRules {
     if (st.over) rows.push({ label: 'Over the limit', value: `${st.over} ×`, tone: 'bad' });
     let note: string | undefined;
     const to = this.toBoard(ctx);
-    if (st.stranded !== null) note = 'The doors stay shut. Staff are coming along the walkway with lamps.';
+    if (st.stranded !== null) note = 'You stopped short of the platform. Staff are coming to help.';
     else if (st.locked) note = 'The air is gone. The brakes have come on by themselves.';
     else if (ctx.sim.speedMs === 0) note = 'You are there. Press E to open the doors.';
     else if (need === null ? to < 230 && kmh < this.neededKmh(ctx.sim.s) : kmh < need) note = 'Too slow to reach the platform.';

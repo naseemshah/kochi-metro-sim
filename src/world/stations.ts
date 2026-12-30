@@ -8,6 +8,7 @@ import type { TrackSpline } from '../sim/spline';
 import { DOOR_OFFSETS_M, PLATFORM_TOP_M, PLATFORM_WIDTH_M, platformEdgeAt, platformZone } from './corridor';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, ribbonSteps, seededRandom, type Profile } from './geoKit';
 import { buildPassengers, type PassengerSystem } from './passengers';
+import { PIER_COLOR } from './pierLook';
 import { EXIT_LANE_HALF_M, QUEUE_M, YELLOW_LINE_M } from './platformRules';
 import {
   LIFT_HALF_M,
@@ -623,6 +624,8 @@ export function* buildStationsSteps(
     clear: std({ color: 0xcfe4e6, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.25, depthWrite: false }),
     garden: std({ map: tex.garden, roughness: 0.95 }),
     concrete: std({ color: 0xb7b4ab, roughness: 0.95 }),
+    // As the piers of the viaduct: see pierLook.ts
+    pier: std({ color: PIER_COLOR, roughness: 0.95 }),
     led: std({ color: 0xffffff, emissive: 0xf4fbff, emissiveIntensity: 1, roughness: 0.4 }),
     blob: people.shadowMaterial,
     yellow: lit({ color: 0xe9bd2c, roughness: 0.6 }),
@@ -1071,24 +1074,24 @@ export function* buildStationsSteps(
     /** Rail above the street. */
     const y = spline.sampleAt(mid).y - (opts.groundAt?.(mid) ?? 0);
     const open = opts.openBelow?.code === st.code ? opts.openBelow : null;
-    if (open) for (const x of [-7.6, 7.6]) shell.box('concrete', 1.3, 1.5, 27, frameAt(spline, mid, centre(mid) + x, -6.75));
+    if (open) for (const x of [-7.6, 7.6]) shell.box('pier', 1.3, 1.5, 27, frameAt(spline, mid, centre(mid) + x, -6.75));
     for (let s = cFrom + 4; s <= cTo - 3; s += 13.3) {
       if (open && Math.abs(s - mid) < 6) continue;
       // One pier in the median with arms to both sides, so that the lanes below stay free
       const m = frameAt(spline, s, centre(s), 0);
-      shell.box('concrete', 2 * STATION_PIER_HALF_M, y - 6, 1.8, m.clone().multiply(at(0, -(y + 6) / 2, 0)));
+      shell.box('pier', 2 * STATION_PIER_HALF_M, y - 6, 1.8, m.clone().multiply(at(0, -(y + 6) / 2, 0)));
       if (Math.round((s - cFrom) / 13.3) % 2 === 0) {
         shell.box('garden', 2 * STATION_PIER_HALF_M + 0.2, 3.6, 2, m.clone().multiply(at(0, -y + 2.2, 0)));
       }
-      shell.box('concrete', 4.4, 0.9, 1.8, m.clone().multiply(at(0, -7.45, 0)));
-      shell.box('concrete', 16.6, 1.1, 1.8, m.clone().multiply(at(0, -6.5, 0)));
+      shell.box('pier', 4.4, 0.9, 1.8, m.clone().multiply(at(0, -7.45, 0)));
+      shell.box('pier', 16.6, 1.1, 1.8, m.clone().multiply(at(0, -6.5, 0)));
     }
     // Open platform ends stand on hammerhead piers
     for (const [a, b] of [[from, cFrom], [cTo, to]]) {
       for (let s = a + 6; s < b - 2; s += 12) {
         const m = frameAt(spline, s, centre(s), 0);
-        shell.box('concrete', 15.6, 1.3, 1.8, m.clone().multiply(at(0, -1.45, 0)));
-        shell.box('concrete', 2 * STATION_PIER_HALF_M, y - 2, 1.8, m.clone().multiply(at(0, -(y + 2) / 2, 0)));
+        shell.box('pier', 15.6, 1.3, 1.8, m.clone().multiply(at(0, -1.45, 0)));
+        shell.box('pier', 2 * STATION_PIER_HALF_M, y - 2, 1.8, m.clone().multiply(at(0, -(y + 2) / 2, 0)));
       }
     }
     // Street entrances: a glazed hall on each side, with stairs, escalators and a lift

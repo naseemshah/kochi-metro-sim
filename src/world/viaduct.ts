@@ -6,6 +6,7 @@ import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
 import { portalLegs } from './nh544';
 import { makeConcretePbrSet } from './pbrTextures';
+import { addPierColumn, makePierTexture, makePlateTexture, plateKit } from './pierLook';
 import { BLUE_WALLS, CANTILEVER_SPAN, LONG_SPAN_PIERS, TRUSS_BRIDGE, longSpanDepth, platformZone, type Zone } from './corridor';
 import {
   GeoBatch,
@@ -37,7 +38,6 @@ import {
   contactRail,
   hammerheadGeometry,
   iGirder,
-  muralGeometry,
   parapetAt,
   plinthAt,
   railTop,
@@ -154,27 +154,6 @@ function makeTrackBedTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
   return tex;
-}
-
-/** Hand-painted geometric mural that KMRL uses around the feet of its piers. */
-function makePierMuralTexture(): THREE.CanvasTexture {
-  return canvasTexture(512, 128, (ctx) => {
-    ctx.fillStyle = '#c9c6bd';
-    ctx.fillRect(0, 0, 512, 128);
-    const rand = seededRandom(5);
-    const cols = ['#2fa8a0', '#e8a33a', '#5b9e4d', '#d7d3c6', '#3d7f9c', '#c8653c'];
-    for (let i = 0; i < 16; i++) {
-      const x = i * 32;
-      ctx.fillStyle = cols[Math.floor(rand() * cols.length)];
-      ctx.beginPath();
-      ctx.moveTo(x, 128);
-      ctx.lineTo(x + 32, 128);
-      ctx.lineTo(x + (i % 2 ? 32 : 0), 34 + rand() * 40);
-      ctx.fill();
-    }
-    ctx.fillStyle = 'rgba(70,62,50,0.16)';
-    for (let i = 0; i < 160; i++) ctx.fillRect(rand() * 512, rand() * 128, 2 + rand() * 12, 1 + rand() * 3);
-  }, true);
 }
 
 /** Cobalt-blue wall panels: 1.5 m wide with thin dark joints. One tile is four panels long. */
@@ -305,7 +284,8 @@ export function buildViaduct(
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
   }
   const trackBedTex = makeTrackBedTexture();
-  const muralTex = makePierMuralTexture();
+  const pierTex = makePierTexture();
+  const plateTex = makePlateTexture();
   const panelTex = makePanelTexture();
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
   const mats = {
@@ -326,7 +306,8 @@ export function buildViaduct(
     third: std({ color: 0x9a9d9a, roughness: 0.55, metalness: 0.25 }),
     galv: std({ color: 0xa8b0b2, roughness: 0.45, metalness: 0.6 }),
     cable: std({ color: 0x23272a, roughness: 0.8, metalness: 0.1 }),
-    mural: std({ map: muralTex, roughness: 0.9, metalness: 0 }),
+    pier: std({ map: pierTex, roughness: 0.95, metalness: 0 }),
+    plate: std({ map: plateTex, roughness: 0.6, metalness: 0 }),
     lamp: std({ color: 0xfff8dc, emissive: 0xffe7a8, emissiveIntensity: 0.2 }),
     clip: std({ color: 0x2c2724, roughness: 0.7, metalness: 0.5 }),
     bridgeSteel: std({ color: 0xc3c6c0, vertexColors: true, roughness: 0.55, metalness: 0.35 }),
@@ -394,8 +375,10 @@ export function buildViaduct(
   const hammerhead = hammerheadGeometry();
   const column = columnGeometry();
   const columnFar = columnGeometry(7);
-  const muralRing = muralGeometry();
-  const geometries: THREE.BufferGeometry[] = [hammerhead, column, columnFar, muralRing];
+  const plates = plateKit();
+  /** Piers are numbered from Aluva. */
+  const pierNumbers = new Map([...piers].sort((p, q) => p.s - q.s).map((p, i) => [p, i + 1]));
+  const geometries: THREE.BufferGeometry[] = [hammerhead, column, columnFar];
 
   /**
    * Pier of the long span: two mint-green blades with yellow edges, a gap between them. They rise
@@ -443,20 +426,20 @@ export function buildViaduct(
       // A beam long enough for both columns and for the deck above
       const [r0, r1] = spot.legs.map((r) => r - centre(s));
       const [a, c] = [Math.min(r0 - 1.15, -HAMMERHEAD_W / 2), Math.max(r1 + 1.15, HAMMERHEAD_W / 2)];
-      b.box('concrete', c - a, PORTAL_BEAM_H, 2.1, m.clone().multiply(at((a + c) / 2, top - PORTAL_BEAM_H / 2, 0)));
+      b.box('pier', c - a, PORTAL_BEAM_H, 2.1, m.clone().multiply(at((a + c) / 2, top - PORTAL_BEAM_H / 2, 0)));
       for (const r of [r0, r1]) {
         const foot = ground.clone().multiply(at(r, 0, 0));
-        b.add('concrete', far ? columnFar : column, foot.clone().multiply(new THREE.Matrix4().makeScale(1, y + top - PORTAL_BEAM_H + 0.05, 1)));
-        if (!far) b.add('mural', muralRing, foot);
+        addPierColumn(b, far ? columnFar : column, foot, y + top - PORTAL_BEAM_H + 0.05);
+        if (!far) plates.add(b, foot, pierNumbers.get(spot)!);
       }
       return;
     }
-    b.add('concrete', hammerhead, m.clone().multiply(at(0, top, 0)));
+    b.add('pier', hammerhead, m.clone().multiply(at(0, top, 0)));
     const h = y + top - 1.55;
-    b.add('concrete', far ? columnFar : column, ground.clone().multiply(new THREE.Matrix4().makeScale(1, h, 1)));
+    addPierColumn(b, far ? columnFar : column, ground, h);
     if (far) return;
-    b.add('mural', muralRing, ground);
-    b.box('concrete', 3.4, 0.5, 3.4, ground.clone().multiply(at(0, 0.25, 0)));
+    plates.add(b, ground, pierNumbers.get(spot)!);
+    b.box('pier', 3.4, 0.5, 3.4, ground.clone().multiply(at(0, 0.25, 0)));
   }
 
   const oppositeLine: PathLike = {
@@ -557,7 +540,7 @@ export function buildViaduct(
       if (z > a) addCrossoverRails(b, x.path, a, z, [line, oppositeLine]);
     }
     yield;
-    return b.build(mats, ['railHead', 'cable', 'lamp', 'deck']);
+    return b.build(mats, ['railHead', 'cable', 'lamp', 'deck', 'plate']);
   }
 
   /**
@@ -788,6 +771,8 @@ export function buildViaduct(
     mats.lamp.emissiveIntensity = byWeather(mode, wet, 0.2, 1.4, 2.8);
     mixHex(mats.concrete.color, 0xc4c1b8, 0x98978f, wet);
     mats.concrete.roughness = mix(1, 0.6, wet);
+    mixHex(mats.pier.color, 0xffffff, 0xc6c4be, wet);
+    mats.pier.roughness = mix(0.95, 0.6, wet);
     mixHex(mats.deck.color, 0xa9a69d, 0x74736d, wet);
     mats.deck.roughness = mix(0.95, 0.35, wet);
     mats.plinth.roughness = mix(0.92, 0.45, wet);
@@ -808,7 +793,9 @@ export function buildViaduct(
     geometries.forEach((g) => g.dispose());
     concretePbr.dispose();
     trackBedTex.dispose();
-    muralTex.dispose();
+    pierTex.dispose();
+    plateTex.dispose();
+    plates.dispose();
     panelTex.dispose();
     buffer.dispose();
     signs.dispose();

@@ -23,7 +23,6 @@ import {
   contactRail,
   hammerheadGeometry,
   iGirder,
-  muralGeometry,
   parapetAt,
   plinthAt,
   railTop,
@@ -33,6 +32,7 @@ import {
   tube,
   type TrackMaterials,
 } from './trackShapes';
+import { addPierColumn } from './pierLook';
 import { addWallCables } from './wallCables';
 import type { Line } from './yardGeometry';
 import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
@@ -210,7 +210,6 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
   }
   const head = hammerheadGeometry();
   const column = columnGeometry();
-  const mural = muralGeometry();
   for (let d = Math.max(38, Math.ceil(wallStartD + 20)); d < solidFrom - 8; ) {
     const mid = gap(d) / 2;
     const width = gap(d) + 4.4;
@@ -226,19 +225,18 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
     if (push > 0.5) {
       const l = mid - width / 2;
       const r = Math.max(mid + width / 2, off + 1.3);
-      b.box('concrete', r - l, 1.5, 2.1, frameAt(D, d, (l + r) / 2, GIRDER_BOTTOM - 0.75));
+      b.box('pier', r - l, 1.5, 2.1, frameAt(D, d, (l + r) / 2, GIRDER_BOTTOM - 0.75));
     } else {
       const fit = new THREE.Matrix4().makeScale(width / HAMMERHEAD_W, 1, 1);
-      b.add('concrete', head, frameAt(D, d, off, GIRDER_BOTTOM).multiply(fit));
+      b.add('pier', head, frameAt(D, d, off, GIRDER_BOTTOM).multiply(fit));
     }
     const ground = frameAt(D, d, off, -p.y);
     const h = p.y + GIRDER_BOTTOM - (push > 0.5 ? 1.4 : HAMMERHEAD_H);
-    b.add('concrete', column, ground.clone().multiply(new THREE.Matrix4().makeScale(1, h, 1)));
-    if (h > 2.6) b.add('mural', mural, ground);
-    b.box('concrete', 3.4, 0.5, 3.4, ground.clone().multiply(at(0, 0.25, 0)));
+    addPierColumn(b, column, ground, h);
+    b.box('pier', 3.4, 0.5, 3.4, ground.clone().multiply(at(0, 0.25, 0)));
     d += PIER_SPACING_M;
   }
-  for (const g of [head, column, mural]) g.dispose();
+  for (const g of [head, column]) g.dispose();
 
   // ---------------------------------------------------------------- track
   for (const run of runs(0, driveFoot, (d) => gap(d) > 3.9 && !onSlab(d), slab)) {

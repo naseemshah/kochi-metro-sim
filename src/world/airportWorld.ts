@@ -15,6 +15,7 @@ import { buildLineSigns, type LineSigns } from './lineSigns';
 import { PLAIN_ROAD_FROM_C, planAirportPiers, type AirportPier } from './airportPiers';
 import { HIGHWAY_ON, leavesHighwayC } from './airportRoad';
 import { CARRIAGEWAY_HALF, type NorthRoad } from './northRoad';
+import { addPierColumn } from './pierLook';
 import { PIT } from './stationAccess';
 import { STATION_CEILING, buildStations, type StationsSystem } from './stations';
 import {
@@ -31,7 +32,6 @@ import {
   contactRail,
   hammerheadGeometry,
   iGirder,
-  muralGeometry,
   parapetAt,
   plinthAt,
   railTop,
@@ -307,7 +307,6 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   const head = hammerheadGeometry();
   const column = columnGeometry();
   const columnFar = columnGeometry(7);
-  const mural = muralGeometry();
   const piers = planAirportPiers(line, road, startC).filter((p) => !zoneAt(p.c));
   const addPier = (b: GeoBatch, { c, legs, beam }: AirportPier, far: boolean): void => {
     const y = line.railAt(c);
@@ -315,14 +314,12 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     const foot = (r: number): THREE.Matrix4 => m.clone().multiply(at(r, -y, 0));
     // Feet go deep enough for the river bed
     const DEEP = 6;
-    if (beam) b.box('concrete', beam.to - beam.from, beam.top - beam.bottom, 2.1, m.clone().multiply(at((beam.from + beam.to) / 2, (beam.top + beam.bottom) / 2, 0)));
-    else b.add('concrete', head, m.clone().multiply(at(0, GIRDER_BOTTOM, 0)));
+    if (beam) b.box('pier', beam.to - beam.from, beam.top - beam.bottom, 2.1, m.clone().multiply(at((beam.from + beam.to) / 2, (beam.top + beam.bottom) / 2, 0)));
+    else b.add('pier', head, m.clone().multiply(at(0, GIRDER_BOTTOM, 0)));
     for (const r of legs) {
       const h = y + (beam ? beam.bottom + 0.1 : GIRDER_BOTTOM - 1.4);
-      b.add('concrete', far ? columnFar : column, foot(r).multiply(at(0, -DEEP, 0)).multiply(new THREE.Matrix4().makeScale(1, h + DEEP, 1)));
-      if (far) continue;
-      b.add('mural', mural, foot(r));
-      if (c > PLAIN_ROAD_FROM_C) b.box('concrete', 2.6, 0.5, 3.4, foot(r).multiply(at(0, 0.25, 0)));
+      addPierColumn(b, far ? columnFar : column, foot(r).multiply(at(0, -DEEP, 0)), h + DEEP, DEEP);
+      if (!far && c > PLAIN_ROAD_FROM_C) b.box('pier', 2.6, 0.5, 3.4, foot(r).multiply(at(0, 0.25, 0)));
     }
   };
 
@@ -640,7 +637,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
       if (k.near) disposeGroup(k.near);
     }
     ground.forEach(disposeGroup);
-    [head, column, columnFar, mural, portal, bulkhead, clipGeo, bracketGeo, jetFanGeo].forEach((g) => g.dispose());
+    [head, column, columnFar, portal, bulkhead, clipGeo, bracketGeo, jetFanGeo].forEach((g) => g.dispose());
     [lining, glow, exitTex, asphalt].forEach((t) => t.dispose());
     Object.values(own).forEach((m) => m.dispose());
     clips.dispose();

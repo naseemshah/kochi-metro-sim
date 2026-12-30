@@ -6,7 +6,7 @@ import { PLATFORM_MESSAGES, platformClips } from '../../audio/platformPa';
 import { announcementClips, buildAnnouncement } from '../../audio/announcements';
 import { buildPinkLine } from '../pinkLine';
 import { serviceAt } from '../service';
-import { TrackSpline, buildReversedStations, buildReversedTrackData } from '../spline';
+import { TrackSpline, buildNorthboundTrackData, buildReversedStations, buildSouthboundTrackData } from '../spline';
 import { createPickRules, type PickSide, type PickState } from '../tripPick';
 import { createTrips } from '../trips';
 import { isNight, isRain, parseWeather, weatherOf } from '../weather';
@@ -22,7 +22,7 @@ const blue = new TrackSpline(data);
 const north = buildReversedStations(south, blue.totalLengthM);
 const pink = buildPinkLine(blue, south);
 const yard = buildYardRoute(blue, south);
-const trips = createTrips(blue, new TrackSpline(buildReversedTrackData(data)), south, north, yard, pink, buildYardExit(blue, south, yard));
+const trips = createTrips(new TrackSpline(buildSouthboundTrackData(data)), new TrackSpline(buildNorthboundTrackData(data)), south, north, yard, pink, buildYardExit(blue, south, yard));
 const B = south.map((st) => st.code);
 const P = pink.out.stations.slice(1).map((st) => st.code);
 const rules = createPickRules(B, P);
@@ -49,6 +49,13 @@ describe('Trips between any two stations', () => {
         expect(st[1].schedSec).toBeGreaterThan(30);
       }
     }
+  });
+
+  it('keeps the complete itinerary for non-stop runs while operational stops stay reduced', () => {
+    const trip = trips.between('ALVA', 'TRPT', true)!;
+
+    expect(trip.stations.map((station) => station.code)).toEqual(['ALVA', 'TRPT']);
+    expect(trip.routeStations?.map((station) => station.code)).toEqual(B.slice(B.indexOf('ALVA'), B.indexOf('TRPT') + 1));
   });
 
   it('runs to and from the yard only by way of Muttom, empty', () => {
@@ -87,17 +94,22 @@ describe('Trips between any two stations', () => {
     const full = trips.between('KALR', 'EDAP')!;
     const nonStop = trips.between('KALR', 'EDAP', true)!;
     expect(nonStop.stations.map((x) => x.code)).toEqual(['KALR', 'EDAP']);
+    expect(nonStop.routeStations?.map((x) => x.code)).toEqual(full.stations.map((x) => x.code));
     expect(nonStop.stations[0].schedSec).toBe(0);
     expect(nonStop.stations[1].schedSec).toBeLessThan(full.stations[full.stations.length - 1].schedSec);
 
     const s = full.stations[trips.jlnIndex(full)].s - 30;
     const toPink = trips.switchLineNonStop(nonStop, 'pink', s);
     expect(toPink.trip.stations.map((x) => x.code)).toEqual(['KALR', 'INFO']);
+    expect(toPink.trip.routeStations?.map((x) => x.code)).toContain(P[0]);
+    expect(toPink.trip.routeStations?.[0].code).toBe('KALR');
+    expect(toPink.trip.routeStations?.at(-1)?.code).toBe('INFO');
     const p0 = nonStop.spline.sampleAt(s);
     const p1 = toPink.trip.spline.sampleAt(toPink.s);
     expect(Math.hypot(p1.x - p0.x, p1.z - p0.z)).toBeLessThan(0.4);
     const back = trips.switchLineNonStop(toPink.trip, 'blue', toPink.s);
     expect(back.trip.stations.map((x) => x.code)).toEqual(['KALR', 'EDAP']);
+    expect(back.trip.routeStations?.map((x) => x.code)).toEqual(full.stations.map((x) => x.code));
     expect(back.s).toBeCloseTo(s, 6);
   });
 
@@ -184,7 +196,7 @@ describe('In-train destination announcements', () => {
     expect(new Set(stops.map((st) => st.code)).size).toBe(35);
     for (const st of stops) {
       for (const kind of ['next', 'arriving'] as const) {
-        const said = buildAnnouncement(kind, { ...st, isTerminal: true }, 'right');
+        const said = buildAnnouncement(kind, { ...st, isTerminal: true }, 'left');
         for (const clip of [...announcementClips(said, false), ...announcementClips(said, true)]) {
           expect(fs.existsSync(path.resolve(`public/audio/${clip}.mp3`)), clip).toBe(true);
         }
@@ -200,16 +212,16 @@ describe('In-train destination announcements', () => {
   it('appends the terminal notice clip when arriving at the last stop of the trip, whichever it is', () => {
     const klmtTrip = trips.between('ALVA', 'KLMT')!;
     const klmtTerm = klmtTrip.stations.at(-1)!;
-    const aKlmtTerm = buildAnnouncement('arriving', klmtTerm, 'right');
+    const aKlmtTerm = buildAnnouncement('arriving', klmtTerm, 'left');
     expect(aKlmtTerm.customAudioKey).toBe('stations/KLMT_arrive');
     expect(aKlmtTerm.extraAudioKeys).toEqual(['terminal']);
     expect(aKlmtTerm.captionEn).toContain('This is the terminal station.');
 
     const fullTrip = trips.between('ALVA', 'TRPT')!;
     const klmtMid = fullTrip.stations.find((st) => st.code === 'KLMT')!;
-    expect(buildAnnouncement('arriving', klmtMid, 'right').extraAudioKeys).toBeUndefined();
+    expect(buildAnnouncement('arriving', klmtMid, 'left').extraAudioKeys).toBeUndefined();
 
     const trpt = fullTrip.stations.at(-1)!;
-    expect(buildAnnouncement('arriving', trpt, 'right').extraAudioKeys).toEqual(['terminal']);
+    expect(buildAnnouncement('arriving', trpt, 'left').extraAudioKeys).toEqual(['terminal']);
   });
 });

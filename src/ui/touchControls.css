@@ -792,6 +792,24 @@
 .phone #challenge-panel > div {
   display: none;
 }
+/* What lies ahead stays, without its scale */
+.phone #challenge-panel > .strip {
+  display: block;
+  width: 300px;
+  margin: 4px auto 0;
+}
+.phone #challenge-panel > .strip > div:first-child {
+  text-shadow: none;
+}
+.phone #challenge-panel > .strip > div:nth-child(2) {
+  display: none;
+}
+.phone #challenge-panel > .strip > div:last-child {
+  justify-content: center;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #fff;
+}
 .phone #challenge-panel dl {
   display: flex;
   flex-wrap: wrap;

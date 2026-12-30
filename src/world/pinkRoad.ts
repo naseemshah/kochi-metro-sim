@@ -17,6 +17,13 @@ export const PINK_ROAD = {
 /** NH 66 crosses over the road and under Alinchuvadu station. */
 export const PINK_FLYOVER_C = 1622;
 
+/**
+ * Where the street entrance beside a station stands: metres along the line from the station's middle, forward on
+ * the right and back on the left. At Alinchuvadu the flyover moves it along, and it is longer, as the station is higher.
+ */
+export const entranceSpan = (stationC: number): readonly [number, number] =>
+  Math.abs(stationC - PINK_FLYOVER_C) < 5 ? [13, 55] : [0, 32];
+
 /** Metres from the centreline, on one side (1 right, -1 left), in which nothing may be built. */
 export function roadClearance(c: number, side: number): number {
   let need = c > PINK_ROAD.from - 60 && c < PINK_ROAD.to + 20 ? PINK_ROAD.path + 0.6 : 8.5;
@@ -24,9 +31,8 @@ export function roadClearance(c: number, side: number): number {
     const along = c - st.c;
     if (Math.abs(along) > 62) continue;
     need = Math.max(need, 12.6);
-    // The street entrances stand beside the station, one each side; the flyover shifts those at Alinchuvadu
-    const shift = Math.abs(st.c - PINK_FLYOVER_C) < 5 ? 13 : 0;
-    if (along * side > shift - 1 && along * side < shift + 33) need = Math.max(need, 17.5);
+    const [from, to] = entranceSpan(st.c);
+    if (along * side > from - 1 && along * side < to + 1) need = Math.max(need, 17.5);
   }
   return need;
 }

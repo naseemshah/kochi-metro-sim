@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./ui/home.css";
+@import "./ui/rideLoader.css";
 @import "./ui/touchControls.css";
 
 :root {
@@ -63,6 +64,36 @@ body,
   }
 }
 
+/* Between a tablet and a laptop the top row is too short for all of it: the score goes under the name of
+   the game, and the card and the buttons get smaller, so that they fit beside each other */
+@media (min-width: 768px) and (max-width: 1279px) {
+  #hud-brand {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  #hud-next {
+    width: 320px;
+    min-width: 0;
+  }
+}
+@media (min-width: 1024px) and (max-width: 1279px) {
+  #hud-next {
+    width: 360px;
+  }
+  #hud-root.in-cab #hud-left {
+    top: 6.5rem;
+  }
+}
+@media (min-width: 900px) and (max-width: 1279px) {
+  #hud-root.in-cab #hud-actions {
+    gap: 4px;
+  }
+  #hud-root.in-cab #hud-actions > button {
+    width: 40px;
+    height: 40px;
+  }
+}
+
 /* Small screens: keep only what the desk and the Map button do not already offer */
 @media (max-width: 1023px) {
   #hud-root.in-cab #hud-left,
@@ -74,6 +105,17 @@ body,
   #hud-root.in-cab #hud-actions {
     bottom: auto;
     top: 7.25rem;
+  }
+}
+/* Here the buttons have a row of their own under the card, so the bar of Diwali Sky goes below them */
+@media (min-width: 768px) and (max-width: 899px) {
+  :root {
+    --over-desk: 11rem;
+  }
+}
+@media (min-width: 900px) and (max-width: 1023px) {
+  #hud-root.in-cab #hud-actions {
+    top: 4.75rem;
   }
 }
 @media (max-width: 767px) {

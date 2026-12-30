@@ -25,7 +25,7 @@ export interface ChallengeHost {
   /** Puts the train at a stop of the challenge, ready to drive. */
   startRun: (setup: RunSetup, startIdx: number, doorsOpen: boolean) => void;
   /** Puts the train where a part of a run begins. */
-  startPart: (at: PartStart) => void;
+  startPart: (at: PartStart, setup: RunSetup | undefined) => void;
   /** Moves the train back smoothly after a soft bump without ending the run. */
   reposition: (s: number, message: string) => void;
   /** Stops the clock and the train. */
@@ -34,7 +34,7 @@ export interface ChallengeHost {
   /** Back to the player's own weather. */
   restoreWeather: () => void;
   backToLaunch: () => void;
-  /** Opens the way into a race against a friend. */
+  /** Leaves for the way into a race against a friend, on the first screen. */
   raceFriend: () => void;
   /** Pictures taken on this run, as addresses of images. */
   pictures: () => readonly string[];
@@ -152,6 +152,7 @@ export class ChallengeController {
 
   /** From the menu during a run, back to the page. */
   quit(): void {
+    if (this.match) return this.host.raceFriend();
     const r = this.run;
     if (r && !r.info.medals && !r.over) {
       // Leaving early is fine, and the pictures are kept
@@ -236,7 +237,7 @@ export class ChallengeController {
     // The rules may go on changing what they were given
     r.checkpoint.state = r.rules.save();
     r.over = false;
-    if (r.rules.start) this.host.startPart(r.rules.start(r.checkpoint.idx));
+    if (r.rules.start) this.host.startPart(r.rules.start(r.checkpoint.idx), r.play.setup);
     else this.host.startRun(r.play.setup!, r.checkpoint.idx, r.checkpoint.doorsOpen);
   }
 

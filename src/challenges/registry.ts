@@ -10,13 +10,16 @@ import { DIWALI, DiwaliRules } from './rules/diwali';
 import { paceGhost } from './rules/paceTrain';
 import { RACE, RaceRules, bendsOf, raceClock } from './rules/race';
 import { TEA, TeaRules } from './rules/tea';
-import { clock, type ChallengeGroup, type ChallengeId, type ChallengeInfo } from './types';
+import { CORRIDOR, CorridorRules, WORK } from './rules/corridor';
+import { clock, type ChallengeGroup, type ChallengeId, type ChallengeInfo, type Medal } from './types';
 
 export const GROUPS: Array<{ id: ChallengeGroup; name: string }> = [
   { id: 'easy', name: 'Easy' },
   { id: 'medium', name: 'Medium' },
   { id: 'hard', name: 'Hard' },
 ];
+
+const corridorMedal = (m: Medal): string => `${clock(CORRIDOR.medals[m].sec)}, box at ${CORRIDOR.medals[m].box}`;
 
 export const CHALLENGES: ChallengeInfo[] = [
   {
@@ -138,7 +141,7 @@ export const CHALLENGES: ChallengeInfo[] = [
       briefing: {
         goal: 'Eight kilometres to Ernakulam South, with no stops. There is nothing to win. Look out.',
         rules: [
-          'Drag to look around. Click or tap the sky to send up a firework of your own.',
+          'Fireworks go up all the way, and drones draw in the sky. Drag to look around, or tap the sky to add a firework.',
           'Press P for a picture. The album at the end holds six.',
           `The driver keeps to ${DIWALI.autoKmh} km/h. You can take the lever at any time, and give it back.`,
         ],
@@ -191,7 +194,7 @@ export const CHALLENGES: ChallengeInfo[] = [
           {
             lines: ['Kalamassery Town.', 'The supply comes back. For a while.'],
             weather: 'night', trainS: 6863.06, sec: 10,
-            from: [6872, 5.6, 15.1], to: [6852, 4.8, 14.9], look: [6862, 2.6, 14],
+            from: [6872, -9.3, 15.1], to: [6852, -8.5, 14.9], look: [6862, -6.3, 14],
           },
           {
             lines: ['Past Town Hall it goes again.', 'A 40 km/h turn, and the climb starts right behind it.'],
@@ -219,7 +222,7 @@ export const CHALLENGES: ChallengeInfo[] = [
             r.medal === 'gold' ? 'Nobody had to walk. Most of them never knew.' : 'People step out, look back at the dark train, and go home.',
           ],
           weather: 'night', trainS: 17048.58, sec: 14,
-          from: [17058, 5.6, 15.1], to: [17036, 4.8, 14.9], look: [17046, 2.6, 14],
+          from: [17058, -9.3, 15.1], to: [17036, -8.5, 14.9], look: [17046, -6.3, 14],
         },
       ],
     },
@@ -269,7 +272,7 @@ export const CHALLENGES: ChallengeInfo[] = [
               : r.medal ? 'It will rain until September. You will get better at this.' : 'It will rain again tomorrow.',
           ],
           weather: 'day-rain', trainS: 15844.03, sec: 11, sky: { rain: 0.8, sightM: 160 },
-          from: [15872, 5.8, 15.3], to: [15854, 5, 14.9], look: [15838, 2.6, 13.9],
+          from: [15872, -9.5, 15.3], to: [15854, -8.7, 14.9], look: [15838, -6.3, 13.9],
         },
       ],
     },
@@ -287,7 +290,7 @@ export const CHALLENGES: ChallengeInfo[] = [
         {
           lines: ['Aluva, 5.45 am, wet platform, first grey light.', 'The storm went out to sea at four. Nobody has seen the track since.'],
           weather: 'night', trainS: 128.33, sec: 13, sightM: 120,
-          from: [95, 11, 14.5], to: [122, 7.5, 13.8], look: [132, 0, 12.8],
+          from: [158, -9.5, 20], to: [140, -8.7, 19.5], look: [122, -6.3, 18.4],
         },
         {
           lines: ['Cab, headlights on the rail.', 'Your train is empty. You are the inspection.'],
@@ -297,7 +300,7 @@ export const CHALLENGES: ChallengeInfo[] = [
         {
           lines: ['A clock at the platform.', 'The first passengers are already on the stairs.'],
           weather: 'night', trainS: 128.33, sec: 12, sightM: 135,
-          from: [136, 5.4, 14.2], to: [116, 4.6, 13.9], look: [128, 3.5, 13.5],
+          from: [131, -7.2, 19.8], to: [122, -6.8, 19.6], look: [96, -6.4, 18.6],
         },
       ],
       briefing: {
@@ -347,10 +350,50 @@ export const CHALLENGES: ChallengeInfo[] = [
     id: 'corridor', name: 'Green Corridor', group: 'hard',
     line: 'Carry a heart 12 km without a stop.',
     place: 'Thrippunithura to Town Hall', minutes: '14 min', skill: 'Speed and care',
-    hard: ['Ten turns at 40 km/h', 'Five slippery slopes', 'A box that must not be shaken'],
+    hard: ['Eleven turns at 40 or 45 km/h', 'Five slippery slopes', 'A box that must not be shaken'],
     tale: 'What if the road were full, and the hospital 12 km away? Go fast. Keep the box still.',
     stretch: ['LSSE', 'TRPT'],
-    medals: { bronze: '16:30, box at 40', silver: '15:20, box at 60', gold: '14:20, box at 75' }, sources: [9, 10],
+    medals: { bronze: corridorMedal('bronze'), silver: corridorMedal('silver'), gold: corridorMedal('gold') }, sources: [9, 10],
+    play: {
+      story: [
+        {
+          lines: ['What if a heart had come this far by road?', 'Thrippunithura, after rain. The roads into town are full.'],
+          weather: 'day', on: 'return', trainS: 127.5, sec: 13, sky: { rain: 0, sightM: null },
+          from: [27694, 4.3, 17], to: [27712, 1.8, 15.5], look: [27765, -2.2, 14],
+        },
+        {
+          lines: ['Lisie Hospital is near Town Hall. Twelve kilometres.', 'Every signal is being cleared for you.'],
+          weather: 'day', on: 'return', trainS: 127.5, sec: 12, sky: { rain: 0, sightM: null }, cue: 'heart-box',
+          from: [27700, 0, 15], to: [27700, 0, 15], look: [27710, 0, 14],
+        },
+        {
+          lines: ['Go fast. Keep the box still.', 'You will want to do both.'],
+          weather: 'day', on: 'return', trainS: 4130, trainMs: 6, sec: 12, cab: true, sky: { rain: 0, sightM: null },
+          from: [23700, 0, 15], to: [23700, 0, 15], look: [23600, 0, 13],
+        },
+      ],
+      briefing: {
+        goal: `Twelve kilometres to Town Hall without a stop. Gold needs ${clock(CORRIDOR.medals.gold.sec)} with the box at ${CORRIDOR.medals.gold.box} or more.`,
+        rules: [
+          `Five slopes are wet, and only B1 and P1 hold there. The box loses ${CORRIDOR.slideCost} for each second of wheel slide, ${CORRIDOR.fullBrakeCost} for each B3 and ${CORRIDOR.joltCost} for each automatic or emergency braking.`,
+          `People stand near the edge at Vyttila, Kadavanthra and M. G. Road. Press H when you are told to, or it is ${CORRIDOR.platformKmh} km/h past the platform.`,
+          `After Maharaja\u2019s College people work beside the track: ${WORK.kmh} km/h. The strip shows everything on the next ${CORRIDOR.stripM / 1000} km.`,
+        ],
+        keys: [['W / S', 'Power and brake'], ['X', 'Lever to 0'], ['H', 'Horn'], ['E', 'Doors, at Town Hall']],
+      },
+      setup: { from: 'TRPT', to: 'LSSE', north: true, weather: 'day', doorsOpen: false, nonStop: true, empty: true, alone: true },
+      createRules: ({ trip }) => new CorridorRules(trip),
+      parts: ['Thrippunithura', 'Vyttila'],
+      outro: (r) => [
+        {
+          lines: r.medal
+            ? ['Town Hall. The crew is already running.', r.medal === 'gold' ? 'Lisie Hospital is just past the platform, with time to spare.' : 'Lisie Hospital is just past the platform.']
+            : ['Town Hall. A road ambulance is standing by.', 'The box goes on. You know this line better now.'],
+          weather: 'day', on: 'return', trainS: 12158.5, sec: 13, sky: { rain: 0, sightM: null },
+          from: [15700, -24, 30], to: [15740, -20, 26], look: [16090, 40, 16],
+        },
+      ],
+    },
   },
   {
     id: 'nightshift', name: 'Night Shift at Muttom', group: 'hard',
@@ -374,7 +417,7 @@ export const CHALLENGES: ChallengeInfo[] = [
         {
           lines: ['7.40 am. A train has lost its brakes at CUSAT.', 'Everyone is off. It cannot move.'],
           weather: 'day', on: 'rescueOut', trainS: 4556, sec: 14, // behind the camera, so the track here is built in full
-          from: [8098.4, -13, 17.6], to: [8115.4, -9.5, 15], look: [8133.4, -3.7, 14],
+          from: [8098.4, 9.3, 17.6], to: [8115.4, 5.8, 15], look: [8133.4, 0, 14],
         },
         {
           lines: ['Behind it, the whole line is waiting.', 'In Muttom yard, one train has a driver.'],
@@ -403,12 +446,12 @@ export const CHALLENGES: ChallengeInfo[] = [
           {
             lines: ['Coupled. The staff test the brakes.', 'Only yours work.'],
             weather: 'day', on: 'rescueTow', trainS: 445.47, sec: 10,
-            from: [8125.4, -9.5, 14.9], to: [8127.4, -8.2, 14.3], look: [8132.2, -3.7, 13.3],
+            from: [8125.4, 5.8, 14.9], to: [8127.4, 4.5, 14.3], look: [8132.2, 0, 13.3],
           },
           {
             lines: ['You walk through to the other cab.', 'Now it is two trains. Home is past two stations and down the ramp.'],
             weather: 'day', on: 'rescueTow', trainS: 445.47, sec: 12,
-            from: [8050.4, -11, 17.1], to: [8044.4, -9, 16.1], look: [8097.4, -3.7, 14.1],
+            from: [8050.4, 7.3, 17.1], to: [8044.4, 5.3, 16.1], look: [8097.4, 0, 14.1],
           },
         ],
       },

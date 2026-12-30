@@ -9,12 +9,16 @@ import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
 import { SOUTH_TURN, TRUSS_BRIDGE, platformZone } from './corridor';
 import { GeoBatch, at, canvasTexture, frameAt, ribbonSteps, seededRandom, type PathLike, type Profile } from './geoKit';
+import { MEDIAN_HALF_M, NO_ROAD, ROAD_BRIDGES, hasRoad, onRoadBridge, roadHalfAt, type RoadBridge } from './roadPlan';
+import { BRIDGE_COLUMNS, BRIDGE_DEPTH_M, COLUMN_RIGHT_M, PARAPET_M, bridgeRoad } from './roadBridges';
+import { OVERBRIDGE, OVERBRIDGE_PIERS, overbridge } from './southRoad';
 import { isNight, isRain } from '../sim/weather';
 
 /**
  * Everything built beside the road under the viaduct: kerbs, footpaths, shopfronts, overhead
- * wires and billboards, plus two set pieces modelled on the real places, the road flyover under
- * the steel bridge before Thrippunithura and the buildings round the turn before Ernakulam South.
+ * wires and billboards, plus set pieces modelled on the real places: the road flyover under the steel
+ * bridge before Thrippunithura, the buildings round the turn before Ernakulam South, and S. A. Road's
+ * bridge over the railway behind that station.
  * All shop names and advertisements are invented.
  */
 
@@ -40,8 +44,6 @@ export interface Circle {
   r: number;
 }
 
-/** Half the carriageway under the viaduct, from the middle of the deck. */
-const BLUE_HALF_M = 12.6;
 const ATLAS_W = 2048;
 const ATLAS_H = 1024;
 
@@ -300,12 +302,17 @@ const FLYOVER = { x: -24.5, z: 17218.5, dx: 0.9735, dz: -0.2284, length: 420, de
 function flyoverPoint(s: number): { x: number; y: number; z: number; rx: number; rz: number } {
   const d = s - FLYOVER.length / 2;
   const k = Math.min(1, Math.max(0, (FLYOVER.length / 2 - 8 - Math.abs(d)) / 120));
+  // The western ramp bends away from the road under the viaduct, to come down beside its kerb
+  const t = Math.min(1, Math.max(0, (-80 - d) / 130));
+  const aside = 8.5 * t * t * (3 - 2 * t);
+  const turn = (-8.5 * 6 * t * (1 - t)) / 130;
+  const l = Math.hypot(1, turn);
   return {
-    x: FLYOVER.x + FLYOVER.dx * d,
+    x: FLYOVER.x + FLYOVER.dx * d - FLYOVER.dz * aside,
     y: 0.2 + (FLYOVER.deckM - 0.2) * k * k * (3 - 2 * k),
-    z: FLYOVER.z + FLYOVER.dz * d,
-    rx: -FLYOVER.dz,
-    rz: FLYOVER.dx,
+    z: FLYOVER.z + FLYOVER.dz * d + FLYOVER.dx * aside,
+    rx: (-FLYOVER.dz - FLYOVER.dx * turn) / l,
+    rz: (FLYOVER.dx - FLYOVER.dz * turn) / l,
   };
 }
 
@@ -338,12 +345,16 @@ export interface StreetOptions {
   heightAt?: (x: number, z: number) => number;
   /** Named buildings that invented adverts keep clear of. */
   named?: Circle[];
-  /** Leaves out the Blue Line's two set pieces. */
+  /** Leaves out the Blue Line's set pieces. */
   plain?: boolean;
+  /** Billboards stand where they were noted, so none are invented. */
+  noAds?: boolean;
 }
 
 export function buildStreetscape(spline: TrackSpline, stations: StationData[], opts: StreetOptions = {}): Streetscape {
-  const ROAD_HALF_M = opts.roadHalf ?? BLUE_HALF_M;
+  const roadHalf = opts.roadHalf === undefined ? roadHalfAt : (): number => opts.roadHalf!;
+  /** Whether there is a street at ground level; the Blue Line's leaves it, or goes over a bridge, to pass the railway. */
+  const isStreet = opts.roadHalf === undefined ? (s: number): boolean => hasRoad(s) && !onRoadBridge(s) : (): boolean => true;
   const ground = opts.heightAt ?? (() => 0);
   const atlas = makeAtlas();
   const kerbTex = canvasTexture(32, 64, (ctx) => {
@@ -453,10 +464,11 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
       const flush = () => {
         if (run.length > 1) {
           const o = (p: Profile): Profile => (side === 1 ? p : p.map(([x, y]) => [-x, y] as [number, number]).reverse());
-          b.ribbon('kerb', road, run, o([[ROAD_HALF_M - 0.1, 0.1], [ROAD_HALF_M - 0.1, 0.34], [ROAD_HALF_M + 0.15, 0.34]]), {
+          const from0 = (list: Profile) => (s: number): Profile => o(list.map(([x, y]) => [roadHalf(s) + x, y] as [number, number]));
+          b.ribbon('kerb', road, run, from0([[-0.1, 0.1], [-0.1, 0.34], [0.15, 0.34]]), {
             uv: [1, 0.5],
           });
-          b.ribbon('paving', road, run, o([[ROAD_HALF_M + 0.15, 0.32], [ROAD_HALF_M + 2.35, 0.32], [ROAD_HALF_M + 2.35, 0]]), {
+          b.ribbon('paving', road, run, from0([[0.15, 0.32], [2.35, 0.32], [2.35, 0]]), {
             uv: [0.45, 0.5],
           });
         }
@@ -464,8 +476,8 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
       };
       for (const s of ribbonSteps(spline, from, to, 10)) {
         const p = road.sampleAt(s);
-        const d = side * (ROAD_HALF_M + 1.2);
-        if (blocked(p.x + p.rx * d, p.z + p.rz * d, 0.4)) flush();
+        const d = side * (roadHalf(s) + 1.2);
+        if (!isStreet(s) || blocked(p.x + p.rx * d, p.z + p.rz * d, 0.4)) flush();
         else run.push(s);
       }
       flush();
@@ -476,8 +488,8 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
     let last: THREE.Matrix4 | null = null;
     for (let s = from + 8; s < to; s += 34) {
       const p = road.sampleAt(s);
-      const d = poleSide * (ROAD_HALF_M + 1.95);
-      if (atStation(s, 24) || blocked(p.x + p.rx * d, p.z + p.rz * d, 0.3)) {
+      const d = poleSide * (roadHalf(s) + 1.95);
+      if (!isStreet(s) || atStation(s, 24) || blocked(p.x + p.rx * d, p.z + p.rz * d, 0.3)) {
         last = null;
         continue;
       }
@@ -506,14 +518,14 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
     }
 
     // Billboards on steel frames where there is open ground
-    for (let k = 0; k < 7; k++) {
+    for (let k = 0; k < (opts.noAds ? 0 : 7); k++) {
       const s = from + r() * (to - from);
       const side = r() < 0.5 ? 1 : -1;
       const d = side * (19 + r() * 9);
       const p = road.sampleAt(s);
       const ad = adGeo[Math.floor(r() * 4)];
       if (k > 3 && r() < 0.5) continue;
-      if (atStation(s, 30) || blocked(p.x + p.rx * d, p.z + p.rz * d, 5.5) || hidesNamed(p.x + p.rx * d, p.z + p.rz * d)) continue;
+      if (!isStreet(s) || atStation(s, 30) || blocked(p.x + p.rx * d, p.z + p.rz * d, 5.5) || hidesNamed(p.x + p.rx * d, p.z + p.rz * d)) continue;
       const m = frameAt(road, s, d, 0, -side * 0.35);
       for (const x of [-3.6, 0, 3.6]) b.box('paint', 0.22, 7.6, 0.22, m.clone().multiply(at(x, 3.8, -0.1)), 0x4c5358);
       b.box('paint', 12.3, 3.3, 0.16, m.clone().multiply(at(0, 9.2, -0.1)), 0x3a4045);
@@ -586,18 +598,20 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
     }
     const { from, to } = SOUTH_TURN;
     const steps = ribbonSteps(spline, from, to, 5);
+    /** Beside the footings of the piers, short of the edge line. */
+    const RAILING_M = 1.95;
     // Purple and green railing along the median, black double-arm lamps
     for (const side of [1, -1]) {
       for (const [u, c] of [[0.75, 0x5b2f86], [1.15, 0x2f8f57]] as const) {
-        b.ribbon('paint', road, steps, [[side * 2.6 - 0.03, u + 0.03], [side * 2.6 + 0.03, u + 0.03], [side * 2.6 + 0.03, u - 0.03], [side * 2.6 - 0.03, u - 0.03]], { closed: true, color: c });
+        b.ribbon('paint', road, steps, [[side * RAILING_M - 0.03, u + 0.03], [side * RAILING_M + 0.03, u + 0.03], [side * RAILING_M + 0.03, u - 0.03], [side * RAILING_M - 0.03, u - 0.03]], { closed: true, color: c });
       }
       for (let s = from; s < to; s += 2.5) {
-        b.box('paint', 0.06, 1.1, 0.06, frameAt(road, s, side * 2.6, 0.65), Math.round(s / 2.5) % 2 ? 0x5b2f86 : 0x2f8f57);
+        b.box('paint', 0.06, 1.1, 0.06, frameAt(road, s, side * RAILING_M, 0.65), Math.round(s / 2.5) % 2 ? 0x5b2f86 : 0x2f8f57);
       }
     }
     for (let s = from + 12; s < to; s += 27) {
       for (const side of [1, -1]) {
-        const m = frameAt(road, s, side * (ROAD_HALF_M + 0.7), 0);
+        const m = frameAt(road, s, side * (roadHalf(s) + 0.7), 0);
         b.box('paint', 0.15, 7.2, 0.15, m.clone().multiply(at(0, 3.6, 0)), 0x16181b);
         for (const e of [1, -1]) {
           b.box('paint', 1.5, 0.08, 0.08, m.clone().multiply(at(e * 0.75, 7.1, 0, 0, 0, e * 0.15)), 0x16181b);
@@ -612,16 +626,14 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
     return b.build(mats, ['paint', 'lamp', 'atlas']);
   }
 
-  function bridgeSurroundings(): THREE.Group {
-    const b = new GeoBatch();
-    const path: PathLike = { sampleAt: flyoverPoint };
+  /** A road bridge with its ramps, `H` metres from its middle to the edge; piers stand at distances along it. */
+  function roadBridge(b: GeoBatch, path: PathLike, length: number, H: number, piers: readonly number[]): void {
     const steps: number[] = [];
-    for (let s = 0; s <= FLYOVER.length; s += 7) steps.push(s);
-    const H = FLYOVER.half;
+    for (let s = 0; s <= length; s += 7) steps.push(s);
     b.ribbon('concrete', path, steps, [[-H, 0.02], [H, 0.02], [H, -0.55], [H - 1.6, -1.3], [-H + 1.6, -1.3], [-H, -0.55]], { closed: true });
     b.ribbon('asphalt', path, steps, [[-H + 0.5, 0.07], [H - 0.5, 0.07]]);
     for (const x of [-H + 0.75, H - 0.75]) b.ribbon('paint', path, steps, [[x - 0.07, 0.1], [x + 0.07, 0.1]], { color: 0xe8e6de });
-    for (let s = 6; s < FLYOVER.length - 4; s += 9) {
+    for (let s = 6; s < length - 4; s += 9) {
       b.ribbon('paint', path, [s, s + 3.5], [[-0.07, 0.1], [0.07, 0.1]], { color: 0xe8e6de });
     }
     for (const side of [1, -1]) {
@@ -630,21 +642,69 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
       for (const u of [0.78, 1.12]) {
         b.ribbon('paint', path, steps, [[x - 0.05, u + 0.05], [x + 0.05, u + 0.05], [x + 0.05, u - 0.05], [x - 0.05, u - 0.05]], { closed: true, color: 0xf0f1ee });
       }
-      for (let s = 1; s < FLYOVER.length; s += 2.4) {
+      for (let s = 1; s < length; s += 2.4) {
         b.box('paint', 0.11, 0.75, 0.11, frameAt(path, s, x, 0.85), 0x17191c);
       }
     }
     // Piers where the deck is high enough, retaining walls on the ramps
-    for (let s = 14; s < FLYOVER.length - 10; s += 7) {
-      const p = flyoverPoint(s);
-      if (p.y < 1.4) continue;
-      if (p.y < 4.6) {
-        b.box('concrete', H * 2 - 0.4, p.y - 0.4, 7.2, frameAt(path, s, 0, -p.y / 2 - 0.2));
-      } else if (Math.round(s / 7) % 3 === 0) {
-        b.box('concrete', H * 1.5, 0.9, 1.4, frameAt(path, s, 0, -1.7));
-        b.box('concrete', 2.0, p.y - 2, 1.3, frameAt(path, s, 0, -(p.y + 2) / 2));
+    for (let s = 14; s < length - 10; s += 7) {
+      const { y } = path.sampleAt(s);
+      if (y >= 1.4 && y < 4.6) b.box('concrete', H * 2 - 0.4, y - 0.4, 7.2, frameAt(path, s, 0, -y / 2 - 0.2));
+    }
+    for (const s of piers) {
+      const { y } = path.sampleAt(s);
+      if (y < 4.6) continue;
+      b.box('concrete', H * 1.5, 0.9, 1.4, frameAt(path, s, 0, -1.7));
+      b.box('concrete', 2.0, y - 2, 1.3, frameAt(path, s, 0, -(y + 2) / 2));
+    }
+  }
+
+  function railwayOverbridge(): THREE.Group {
+    const b = new GeoBatch();
+    roadBridge(b, overbridge, OVERBRIDGE.length, OVERBRIDGE.half, OVERBRIDGE_PIERS);
+    return b.build(mats, ['paint']);
+  }
+
+  /** What carries the road over the railway below the metro; roadSurface.ts draws the lanes on it. */
+  function bridgeBelowMetro({ mid, level, ramp }: RoadBridge, columns: (typeof BRIDGE_COLUMNS)[number]): THREE.Group {
+    const b = new GeoBatch();
+    const [from, to] = [mid - level - ramp, mid + level + ramp];
+    const path = bridgeRoad(spline, 0.06);
+    const steps = ribbonSteps(spline, from, to, 5);
+    const edge = (s: number): number => roadHalfAt(s) + PARAPET_M;
+    const under = -BRIDGE_DEPTH_M + 0.06;
+    b.ribbon('concrete', path, steps, (s) => {
+      const H = edge(s);
+      return [[-H, 0], [H, 0], [H, -0.6], [H - 1.6, under], [-H + 1.6, under], [-H, -0.6]];
+    }, { closed: true, caps: true });
+    // Median round the metro's piers
+    b.ribbon('concrete', path, steps, [[-MEDIAN_HALF_M, 0], [-MEDIAN_HALF_M, 0.34], [MEDIAN_HALF_M, 0.34], [MEDIAN_HALF_M, 0]]);
+    for (const side of [1, -1]) {
+      const mir = (p: Profile): Profile => (side === 1 ? p : p.map(([x, y]) => [-x, y] as [number, number]).reverse());
+      b.ribbon('kerb', path, steps, (s) => mir([[edge(s) - 0.4, 0], [edge(s) - 0.4, 0.55], [edge(s), 0.55], [edge(s), 0]]), { uv: [1, 0.5] });
+      for (const u of [0.82, 1.15]) {
+        b.ribbon('paint', path, steps, (s) => mir([[edge(s) - 0.25, u + 0.05], [edge(s) - 0.15, u + 0.05], [edge(s) - 0.15, u - 0.05], [edge(s) - 0.25, u - 0.05]]), { closed: true, color: 0xf0f1ee });
+      }
+      for (let s = from + 1; s < to; s += 2.4) b.box('paint', 0.11, 0.7, 0.11, frameAt(path, s, side * (edge(s) - 0.2), 0.85), 0x17191c);
+    }
+    // Walls hold the ramps up to where the bridge is open below
+    for (let s = from + 14; s < to - 10; s += 4) {
+      const { y } = path.sampleAt(s);
+      if (y >= 1.2 && y < 4.8) b.box('concrete', edge(s) * 2 - 0.4, y - 0.4, 4.1, frameAt(path, s, 0, -y / 2 - 0.2));
+    }
+    for (const [side, list] of [[-1, columns.left], [1, columns.right]] as const) {
+      for (const s of list) {
+        const { y } = path.sampleAt(s);
+        b.box('concrete', 5.6, 0.8, 1.3, frameAt(path, s, side * COLUMN_RIGHT_M, under - 0.4));
+        b.box('concrete', 1.5, y + under - 0.7, 1.2, frameAt(path, s, side * COLUMN_RIGHT_M, (under - 0.7 - y) / 2));
       }
     }
+    return b.build(mats, ['paint', 'kerb']);
+  }
+
+  function bridgeSurroundings(): THREE.Group {
+    const b = new GeoBatch();
+    roadBridge(b, { sampleAt: flyoverPoint }, FLYOVER.length, FLYOVER.half, Array.from({ length: 19 }, (_, i) => 21 * (i + 1)));
     for (const q of BRIDGE_BUILDINGS) {
       block(b, at(q.x, 0, q.z, 0, q.yaw), q);
     }
@@ -661,6 +721,8 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
 
   const pieces = opts.plain ? [] : [
     { g: southTurn(), mid: (SOUTH_TURN.from + SOUTH_TURN.to) / 2 },
+    { g: railwayOverbridge(), mid: (NO_ROAD.from + NO_ROAD.to) / 2 },
+    ...ROAD_BRIDGES.map((q, i) => ({ g: bridgeBelowMetro(q, BRIDGE_COLUMNS[i]), mid: q.mid })),
     { g: bridgeSurroundings(), mid: (TRUSS_BRIDGE.from + TRUSS_BRIDGE.to) / 2 },
   ];
   pieces.forEach((p) => group.add(p.g));

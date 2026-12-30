@@ -5,6 +5,7 @@
 // Track plan: real OpenStreetMap centrelines (src/sim/yardOsm.ts). The line the player drives is the
 // yard route's own spline, so the rails are always exactly under the train. Building positions follow
 // satellite imagery; heights, colours and what each smaller building is used for are estimates.
+import { finish } from './steps';
 import { NOSE_TO_PLATFORM_END_M, SIGNAL_PAST_PLATFORM_M } from '../sim/berth';
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
@@ -14,6 +15,7 @@ import {
   WASH_LENGTH_M,
   YARD_RAIL_Y,
   buildPlanPath,
+  spurStartS,
   yardTrackPoints,
   type PathPoint,
   type YardInterlocking,
@@ -27,6 +29,7 @@ import type { TrackMaterials } from './trackShapes';
 import { buildTrainWash } from './trainWash';
 import { buildYardSpur } from './yardSpur';
 import { isNight, isRain } from '../sim/weather';
+import { chainageBeside, type WallOpening } from './wallCables';
 import { Bucket, cutViaductForTracks, cutViaductForTracksSteps, flattenTerrain, insidePolygon, type Line, type LinePose } from './yardGeometry';
 import {
   TrackProximityIndex,
@@ -61,6 +64,8 @@ export interface DepotSystem {
   exclusionZones: Array<{ x: number; z: number; r: number }>;
   /** Opens the main viaduct's edge wall for the turnout and levels the ground under the yard. */
   fitIntoWorld: (scene: THREE.Object3D, viaduct: THREE.Object3D) => void;
+  /** The stretch of the main viaduct's edge wall that makes way for the yard tracks. */
+  wallOpening: WallOpening;
   /** Opens the edge wall in a piece of viaduct built later, if the turnout runs through it. */
   openViaduct: (piece: THREE.Object3D, fromS: number, toS: number) => void;
   openViaductSteps: (piece: THREE.Object3D, fromS: number, toS: number) => Generator<void, void>;
@@ -140,7 +145,7 @@ function cladTexture(): THREE.CanvasTexture {
 }
 
 /** `opts.railway`: draw the Indian Railways tracks under the spur here, when nothing else does. */
-export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { railway: boolean; trains: MetroTrainKit; track: TrackMaterials; exit: YardExit }): DepotSystem {
+export function* buildMuttomDepotSteps(main: TrackSpline, route: YardRoute, opts: { railway: boolean; trains: MetroTrainKit; track: TrackMaterials; exit: YardExit }): Generator<void, DepotSystem> {
   const group = new THREE.Group();
   group.name = 'muttom-yard';
   const spurGroup = new THREE.Group();
@@ -209,16 +214,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     const p = main.sampleOffset(s, -main.getTrackCentreAt(s));
     return { x: p.x, y: p.y, z: p.z, rx: -p.pose.rx, rz: -p.pose.rz, yaw: Math.atan2(-p.pose.tx, -p.pose.tz) };
   };
-  const driveFrom = (() => {
-    const lo = Math.max(0, Math.floor((route.turnoutS - 60) / 5) * 5);
-    let lastOnMain = lo;
-    for (let s = lo; s <= route.turnoutS; s += 2) {
-      const p = spline.sampleAt(s);
-      const m = mainNorthAt(route.worldS(s));
-      if (Math.hypot(p.x - m.x, p.z - m.z) < 0.012) lastOnMain = s;
-    }
-    return Math.floor(lastOnMain / 5) * 5;
-  })();
+  const driveFrom = spurStartS(main, route);
   const drive: Line = {
     name: 'drive',
     lengthM: spline.totalLengthM - driveFrom,
@@ -453,8 +449,12 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
   const spurs = [drive, south].map((l, i) => ({ l, i, foot: footD(l), slab: [nearestD(l, slabFrom), nearestD(l, slabTo)] }));
   for (const { l, i, foot } of spurs) {
     layTrack(l, i, foot, l.lengthM);
+    yield;
   }
-  groundLines.forEach((l, i) => layTrack(l, i + 2, 0, l.lengthM));
+  for (const [i, l] of groundLines.entries()) {
+    layTrack(l, i + 2, 0, l.lengthM);
+    yield;
+  }
 
   // Only the top and the two long sides ever show
   const sleeperGeo = geo(new THREE.BoxGeometry(2.4, 0.16, 0.24));
@@ -505,6 +505,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     return p.pts;
   });
   const railClear = (x: number, z: number, m: number): boolean => railPts.every((p) => (p.x - x) ** 2 + (p.z - z) ** 2 > m * m);
+  yield;
   const spur = buildYardSpur(
     {
       drive,
@@ -521,6 +522,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     opts.track
   );
   spurGroup.add(spur.group);
+  yield;
 
   // Indian Railways double track under the spur
   if (opts.railway) MAINLINE_RAIL.forEach((r) => {
@@ -552,6 +554,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     }
   });
 
+  yield;
   // ---------------------------------------------------------------- buildings
   const blocks: Array<{ x: number; z: number; r: number }> = [];
   const wallRun = (a: PathPoint, b: PathPoint, y0: number, h: number, bucket: Bucket): void => {
@@ -856,7 +859,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     };
   };
   const muttomS = route.stations[1].s;
-  const setStarter = makeSignal(muttomS + NOSE_TO_PLATFORM_END_M + SIGNAL_PAST_PLATFORM_M, -1.85, 'MT2', 0.2);
+  const setStarter = makeSignal(muttomS + NOSE_TO_PLATFORM_END_M + SIGNAL_PAST_PLATFORM_M, 1.85, 'MT2', 0.2);
   // The ramp foot signal stands on the ground outside the ramp wall
   const wash = buildTrainWash(spline, route.washS, steelMat, washPanelMat);
   spurGroup.add(wash.group);
@@ -952,6 +955,9 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
   setWeather('day');
 
   const cutRange: [number, number] = [route.turnoutFwdS - 220, route.turnoutFwdS + 120];
+  // The spur runs against the chainage, on the left
+  const [takeover, restart] = spur.mainWallOpen.map((p) => chainageBeside(main, p.x, p.z, cutRange[0], cutRange[1]));
+  const wallOpening: WallOpening = { side: -1, from: restart, to: takeover, joined: 'to' };
   function fitIntoWorld(scene: THREE.Object3D, viaduct: THREE.Object3D): void {
     cutViaductForTracks(viaduct, main, [drive, south], cutRange);
     flattenTerrain(scene, fence);
@@ -975,5 +981,7 @@ export function buildMuttomDepot(main: TrackSpline, route: YardRoute, opts: { ra
     textures.forEach((t) => t.dispose());
   }
 
-  return { group, exclusionZones, fitIntoWorld, openViaduct, openViaductSteps, update, setWeather, dispose };
+  return { group, exclusionZones, fitIntoWorld, wallOpening, openViaduct, openViaductSteps, update, setWeather, dispose };
 }
+
+export const buildMuttomDepot = (...args: Parameters<typeof buildMuttomDepotSteps>): DepotSystem => finish(buildMuttomDepotSteps(...args));

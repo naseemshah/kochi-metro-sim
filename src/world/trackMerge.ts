@@ -547,6 +547,8 @@ export function emitMergedMetroTrack(
   refIndex: TrackProximityIndex,
   opts: {
     skipZones?: Array<{ r: number; from: number; to: number }>;
+    /** Where a rail is laid whole although a reference rail runs there, because that one is a moving blade. */
+    stockZones?: Array<{ r: number; from: number; to: number }>;
     yOffset?: number;
     skipId?: number;
   } = {}
@@ -561,8 +563,9 @@ export function emitMergedMetroTrack(
     const tz = -p.rx / len;
     return refIndex.nearestRail(p.x + p.rx * r, p.z + p.rz * r, p.rx, p.rz, tx, tz, HALF_GAUGE, skipId);
   };
-  const inSkip = (r: number, d: number): boolean =>
-    !!opts.skipZones?.some((z) => Math.sign(z.r) === Math.sign(r) && d > z.from && d < z.to);
+  type RailZones = typeof opts.skipZones;
+  const inZone = (zones: RailZones, r: number, d: number): boolean =>
+    !!zones?.some((z) => Math.sign(z.r) === Math.sign(r) && d >= z.from && d <= z.to);
 
   for (const r of [-HALF_GAUGE, HALF_GAUGE]) {
     for (const run of splitActiveRuns(steps, (d) => clippedPlinthProfile(r, queryRail(d, r)?.lat ?? null, 0.30, 0.34, yOff) !== null)) {
@@ -577,7 +580,8 @@ export function emitMergedMetroTrack(
       );
     }
     const shapeAt = (d: number): MergedRailShape => {
-      if (inSkip(r, d)) return { keep: false, shiftR: 0, widthScale: 0, yOffset: 0 };
+      if (inZone(opts.skipZones, r, d)) return { keep: false, shiftR: 0, widthScale: 0, yOffset: 0 };
+      if (inZone(opts.stockZones, r, d)) return { keep: true, shiftR: 0, widthScale: 1, yOffset: 0 };
       const q = queryRail(d, r);
       return evaluateMergedRail(q?.lat ?? null, q?.dist ?? Infinity, q?.sinAngle ?? 0);
     };

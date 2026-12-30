@@ -30,7 +30,10 @@ export class LiveRival {
     this.offAt = now;
     // Far out, as after a lost connection, it is better to jump once than to glide for long
     if (Math.abs(this.off) > 60) this.off = 0;
-    if (m.t >= 0 && m.s > (this.s[this.s.length - 1] ?? -1)) {
+    if (m.t < 0) return;
+    // Until it leaves, the time at the start is the time it is still there
+    if (this.s.length === 1 && m.s < this.s[0] + 0.05) this.t[0] = m.t;
+    else if (m.s > (this.s[this.s.length - 1] ?? -1)) {
       this.s.push(m.s);
       this.t.push(m.t);
     }
@@ -65,17 +68,21 @@ export class LiveRival {
     return this.last ? Math.max(0, now - this.last.t) : 0;
   }
 
-  /** When the train first got as far as `s`; null if it has not. */
+  /** When the train first got as far as `s`, or left the start; null if it has not. */
   timeAt(s: number): number | null {
     return firstTimeAt(this.s, this.t, s);
   }
 }
 
-/** Finds a place in rising lists of places and times. */
+/** Finds a place in rising lists of places and times. For the first place, that is when it was left. */
 export function firstTimeAt(places: readonly number[], times: readonly number[], s: number): number | null {
   const n = places.length;
   if (!n || places[n - 1] < s) return null;
-  if (places[0] >= s) return times[0];
+  if (places[0] >= s) {
+    let i = 0;
+    while (i + 1 < n && places[i + 1] <= places[0]) i++;
+    return times[i];
+  }
   let [a, b] = [0, n - 1];
   while (b - a > 1) {
     const mid = (a + b) >> 1;

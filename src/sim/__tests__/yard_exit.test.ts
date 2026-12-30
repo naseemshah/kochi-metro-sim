@@ -5,14 +5,17 @@ import { describe, expect, it } from 'vitest';
 import { AtoController } from '../ato';
 import { CbtcController } from '../cbtc';
 import { FIXED_DT, TRAIN_CONSTANTS, createInitialPhysicsState, stepPhysics } from '../physics';
-import { TrackSpline } from '../spline';
-import { EXIT_SEC, buildYardExit, buildYardSouth, muttomCrossover } from '../yardExit';
+import { TrackSpline, buildSouthboundTrackData } from '../spline';
+import { EXIT_SEC, buildYardExit, buildYardSouth } from '../yardExit';
 import { PlanPath, YARD_LIMITS, YARD_RAIL_Y, YardInterlocking, buildYardRoute } from '../yardRoute';
 import type { StationData, TrackData } from '../../types';
 
 const read = <T>(f: string): T =>
   JSON.parse(fs.readFileSync(path.join(process.cwd(), 'data/processed', f), 'utf8')) as T;
 const main = new TrackSpline(read<TrackData>('track_blue_line.json'));
+const southbound = new TrackSpline(buildSouthboundTrackData(read<TrackData>('track_blue_line.json')));
+/** The track towards Thrippunithura for 20 m round a place, finely. */
+const samplesNear = (s: number) => Array.from({ length: 401 }, (_, i) => southbound.sampleAt(s - 10 + i * 0.05));
 const stations = read<StationData[]>('stations.json');
 const route = buildYardRoute(main, stations);
 const exit = buildYardExit(main, stations, route);
@@ -54,13 +57,16 @@ describe('Way out of Muttom Yard: track', () => {
     }
   });
 
-  it('crosses to the Thrippunithura track clear of the platform and stops on the usual mark', () => {
-    const { from, to } = muttomCrossover(route);
-    expect(from).toBeGreaterThan(route.turnoutFwdS);
+  it('joins the track towards Thrippunithura and stops on the usual mark', () => {
     const muttom = stations.find((st) => st.code === 'MUTT')!;
-    expect(to).toBeLessThan(muttom.s - TRAIN_CONSTANTS.lengthM - 8);
+    expect(exit.turnoutClearS).toBeLessThan(mutt.s);
+    for (let s = exit.turnoutS + 10; s < mutt.s; s += 10) {
+      const a = exit.spline.sampleAt(s);
+      const near = Math.min(...samplesNear(exit.worldS(s)).map((b) => Math.hypot(a.x - b.x, a.z - b.z)));
+      expect(near).toBeLessThan(0.25);
+    }
     const p = exit.spline.sampleAt(mutt.s);
-    const q = main.sampleAt(muttom.s);
+    const q = southbound.sampleAt(muttom.s);
     expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeLessThan(0.1);
     expect(p.tx * q.tx + p.tz * q.tz).toBeGreaterThan(0.999);
     expect(exit.worldS(mutt.s)).toBeCloseTo(muttom.s, 0);

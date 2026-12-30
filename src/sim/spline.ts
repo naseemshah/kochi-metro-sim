@@ -10,6 +10,13 @@ export interface BogiePose {
   pitch: number;
 }
 
+/** A stretch with a limit of its own. */
+export interface SlowZone {
+  from: number;
+  to: number;
+  kmh: number;
+}
+
 /**
  * Track spacing is 3.7 m, widening to 4.0 m on tight curves (DPR Ch. 5). The change is eased
  * over ~120 m of track: a step here would knock trains on the far track sideways.
@@ -55,6 +62,16 @@ export class TrackSpline {
     this.trackCentres = trackCentreM
       ? new Float32Array(this.samples.length).fill(trackCentreM)
       : smoothTrackCentres(this.samples, this.stepM);
+  }
+
+  /** The same track, with lower limits over some stretches of it. */
+  withLimits(zones: readonly SlowZone[]): TrackSpline {
+    const samples = this.samples.map((p) => {
+      let limitKmh = p.limitKmh;
+      for (const z of zones) if (p.s >= z.from && p.s <= z.to) limitKmh = Math.min(limitKmh, z.kmh);
+      return limitKmh === p.limitKmh ? p : { ...p, limitKmh };
+    });
+    return Object.assign(Object.create(TrackSpline.prototype) as TrackSpline, this, { samples });
   }
 
   sampleAt(sInput: number): SplinePose {
@@ -151,7 +168,7 @@ export class TrackSpline {
     };
   }
 
-  /** Returns a world point offset laterally from the main (Aluva -> Thrippunithura) track. */
+  /** Returns a world point offset to the right of the track. */
   sampleOffset(s: number, rightOffsetM: number): { x: number; y: number; z: number; pose: SplinePose } {
     const pose = this.sampleAt(s);
     return {
@@ -193,44 +210,34 @@ export class TrackSpline {
   }
 }
 
-/**
- * Builds an exact northbound (Thrippunithura -> Aluva) TrackData shifted cleanly onto the
- * opposite parallel track inside the viaduct U-girder so physics, CBTC/ATP, ATO, and
- * right-side platform doors work identically in both directions!
- */
-export function buildReversedTrackData(data: TrackData): TrackData {
-  const src = data.samples;
-  const totalLen = src[src.length - 1]?.s ?? data.meta.totalLengthM;
-  const centres = smoothTrackCentres(src, data.meta.stepM);
-  const reversedSamples: TrackSample[] = [];
-  for (let i = src.length - 1; i >= 0; i--) {
-    const a = src[i];
-    const hLen = Math.hypot(a.tx, a.tz) || 1;
-    const htx = a.tx / hLen;
-    const htz = a.tz / hLen;
-    const rx = -htz;
-    const rz = htx;
-    const shift = -centres[i];
-    reversedSamples.push({
-      s: totalLen - a.s,
-      x: a.x + rx * shift,
-      y: a.y,
-      z: a.z + rz * shift,
-      tx: -a.tx,
-      ty: -a.ty,
-      tz: -a.tz,
-      radius: a.radius,
-      grade: -a.grade,
-      limitKmh: a.limitKmh,
-    });
-  }
+/** The same rails, run the other way. */
+export function reverseTrack(track: TrackData, name = track.meta.name): TrackData {
+  const total = track.samples[track.samples.length - 1]?.s ?? track.meta.totalLengthM;
   return {
-    meta: {
-      ...data.meta,
-      name: `${data.meta.name} (Return: Thrippunithura → Aluva)`,
-      totalLengthM: totalLen,
-    },
-    samples: reversedSamples,
+    meta: { ...track.meta, name, totalLengthM: total },
+    samples: track.samples
+      .map((p) => ({ ...p, s: total - p.s, tx: -p.tx, ty: -p.ty, tz: -p.tz, grade: -p.grade }))
+      .reverse(),
+  };
+}
+
+/**
+ * Kochi Metro trains keep left. The surveyed centre line is the western of the two tracks, which looking
+ * from Aluva is the right-hand one, so it carries the trains towards Aluva.
+ */
+export function buildNorthboundTrackData(data: TrackData): TrackData {
+  return reverseTrack(data, `${data.meta.name} (Return: Thrippunithura → Aluva)`);
+}
+
+/** The eastern track, for the trains towards Thrippunithura. Distances are those of the surveyed line. */
+export function buildSouthboundTrackData(data: TrackData): TrackData {
+  const centres = smoothTrackCentres(data.samples, data.meta.stepM);
+  return {
+    meta: data.meta,
+    samples: data.samples.map((a, i) => {
+      const h = Math.hypot(a.tx, a.tz) || 1;
+      return { ...a, x: a.x + (a.tz / h) * centres[i], z: a.z - (a.tx / h) * centres[i] };
+    }),
   };
 }
 

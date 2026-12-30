@@ -483,7 +483,7 @@ function timetableTexture(): THREE.CanvasTexture {
     ctx.font = '600 24px Inter, Arial, sans-serif';
     ctx.fillText('Aluva – Thrippunithura', 20, 104);
     ctx.font = '500 20px Inter, Arial, sans-serif';
-    ['Line speed 80 km/h', 'Three-coach stop board', 'Doors: right-hand side'].forEach((t, i) =>
+    ['Line speed 80 km/h', 'Three-coach stop board', 'Doors: left-hand side'].forEach((t, i) =>
       ctx.fillText(t, 20, 150 + i * 34)
     );
     ctx.strokeStyle = '#c4c9c4';

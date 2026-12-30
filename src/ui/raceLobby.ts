@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The cards of a race between two friends: making or joining a room, getting ready, and who won.
-import { CODE_LENGTH } from '../net/raceTalk';
+// The cards of a race between two friends: the room, getting ready, and who won. They look like the
+// first screen, where the way in is.
 import { PHONE, phoneWords } from '../phone';
-import { BTN_MAIN, BTN_QUIET, KeyTrap } from './challengeKit';
+import { KeyTrap, TRIP_BTN_MAIN, TRIP_BTN_SUB } from './challengeKit';
 
 export interface LobbyPlayer {
   train: string;
@@ -12,20 +12,19 @@ export interface LobbyPlayer {
 }
 
 export type LobbyView =
-  | { at: 'choose'; wrong?: string }
   | { at: 'joining'; code: string; text: string }
   | { at: 'room'; code: string; link: string; me: LobbyPlayer; friend: LobbyPlayer | null; rules: string[]; lost: boolean }
   | { at: 'result'; title: string; lines: string[]; me: LobbyPlayer; friend: LobbyPlayer | null; lost: boolean }
   | { at: 'trouble'; text: string };
 
 export interface LobbyActions {
-  make: () => void;
-  join: (typed: string) => void;
   ready: (on: boolean) => void;
   leave: () => void;
 }
 
 const safe = (text: string): string => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+/** Phones have their own way to send a link to somebody. */
+const canShare = (): boolean => PHONE && typeof navigator.share === 'function';
 
 export class RaceLobby {
   private readonly root = document.createElement('div');
@@ -39,7 +38,8 @@ export class RaceLobby {
 
   constructor(container: HTMLElement, private readonly act: LobbyActions) {
     this.root.id = 'race-lobby';
-    this.root.className = 'pointer-events-auto fixed inset-0 z-30 hidden items-center justify-center overflow-y-auto bg-slate-950/55 p-4 text-white';
+    this.root.style.fontFamily = "'Manjari', 'Noto Sans Malayalam', system-ui, sans-serif";
+    this.root.className = 'pointer-events-auto fixed inset-0 z-30 hidden overflow-y-auto bg-[#08212b]/35 p-4 text-[#08212b]';
     container.append(this.root);
   }
 
@@ -53,88 +53,86 @@ export class RaceLobby {
     const key = JSON.stringify(v);
     if (key === this.drawn) return;
     this.drawn = key;
-    const typed = this.root.querySelector<HTMLInputElement>('[data-code]')?.value ?? '';
     const focused = (document.activeElement as HTMLElement | null)?.dataset?.act;
-    this.root.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Race a friend" class="glass-pill-light m-auto w-full max-w-lg rounded-2xl p-5 sm:p-6">${this.body(v)}</div>`;
+    this.root.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Race a friend" class="m-auto w-full max-w-lg overflow-hidden rounded-[12px] border-2 border-[#a3bfbf] bg-white shadow-xl">${this.body(v)}</div>`;
     this.root.classList.replace('hidden', 'flex');
     this.keys.set(true);
 
     const on = (name: string, run: () => void): void => this.root.querySelector(`[data-act="${name}"]`)?.addEventListener('click', run);
-    on('make', () => this.act.make());
     on('leave', () => this.act.leave());
     on('ready', () => this.act.ready(true));
     on('wait', () => this.act.ready(false));
-    on('copy', () => v.at === 'room' && void this.copy(v.link));
-    const input = this.root.querySelector<HTMLInputElement>('[data-code]');
-    if (input) {
-      input.value = typed;
-      this.root.querySelector('form')!.addEventListener('submit', (e) => {
-        e.preventDefault();
-        this.act.join(input.value);
-      });
-    }
-    (this.root.querySelector<HTMLElement>(`[data-act="${focused}"]`) ?? this.root.querySelector<HTMLElement>('[data-first]'))?.focus({ preventScroll: true });
+    on('send', () => v.at === 'room' && void this.send(v.link));
+    (this.root.querySelector<HTMLElement>(`[data-act="${focused}"]:not(:disabled)`) ?? this.root.querySelector<HTMLElement>('[data-first]'))?.focus({ preventScroll: true });
   }
 
   private body(v: LobbyView): string {
-    const leave = (label: string): string => `<button data-act="leave" class="${BTN_QUIET}">${label}</button>`;
-    const heading = (text: string): string => `<h2 class="text-2xl font-black leading-tight">${text}</h2>`;
+    const card = (inside: string, buttons: string): string => /* html */ `
+      <img src="/challenges/race.webp" alt="" class="h-24 w-full bg-[#d5e4e4] object-cover [@media(max-height:560px)]:hidden" />
+      <div class="p-5 pb-4">${inside}</div>
+      <div class="flex flex-wrap gap-2 border-t border-[#d5e4e4] bg-[#eef5f5] p-3">${buttons}</div>`;
+    const heading = (text: string): string => `<h2 class="text-[26px] font-bold leading-tight">${text}</h2>`;
+    const leave = (label: string, main = false): string =>
+      `<button data-act="leave" ${main ? 'data-first' : ''} class="${main ? `${TRIP_BTN_MAIN} flex-1` : TRIP_BTN_SUB}">${label}</button>`;
     switch (v.at) {
-      case 'choose':
-        return /* html */ `${heading('Race a friend')}
-          <p class="mt-1 text-sm text-slate-100">Two trains, side by side, on two computers or phones. Nobody signs in.</p>
-          <button data-act="make" data-first class="${BTN_MAIN} mt-5 w-full">Make a room</button>
-          <form class="mt-4 border-t border-white/15 pt-4">
-            <label class="text-sm font-bold" for="race-code">Or type the code your friend sent you</label>
-            <div class="mt-1.5 flex gap-2">
-              <input id="race-code" data-code maxlength="${CODE_LENGTH + 2}" autocomplete="off" autocapitalize="characters" spellcheck="false" class="w-full min-w-0 flex-1 rounded-xl border border-white/30 bg-slate-950/50 px-3 py-2 font-mono text-lg font-bold uppercase tracking-[0.3em] text-white" />
-              <button class="${BTN_QUIET}">Join</button>
-            </div>
-            ${v.wrong ? `<p role="alert" class="mt-2 text-sm font-bold text-amber-200">${safe(v.wrong)}</p>` : ''}
-          </form>
-          <div class="mt-5">${leave('Back')}</div>`;
       case 'joining':
-        return `${heading(`Room ${v.code}`)}<p role="status" class="mt-2 text-sm">${safe(v.text)}</p><div class="mt-5">${leave('Back')}</div>`;
+        return card(`${heading(`Room ${v.code}`)}<p role="status" class="mt-1 text-[17px] text-[#3b5a62]">${safe(v.text)}</p>`, leave('Leave'));
       case 'trouble':
-        return `${heading('No race')}<p role="alert" class="mt-2 text-base">${safe(v.text)}</p><div class="mt-5"><button data-act="leave" data-first class="${BTN_MAIN} w-full">Back to challenges</button></div>`;
+        return card(`${heading('No race')}<p role="alert" class="mt-1 text-[17px]">${safe(v.text)}</p>`, leave('Back', true));
       case 'room':
-        return /* html */ `<div class="flex items-baseline justify-between gap-3">${heading('Night Race')}<span class="font-mono text-2xl font-black tracking-[0.2em] text-teal-200" aria-label="Room code ${[...v.code].join(' ')}">${v.code}</span></div>
-          ${v.friend ? '' : `<p class="mt-2 text-sm">Send this link to your friend, or read out the code.</p>
-            <div class="mt-2 flex gap-2"><input readonly aria-label="Link to this room" value="${safe(v.link)}" onfocus="this.select()" class="w-full min-w-0 flex-1 rounded-xl border border-white/30 bg-slate-950/50 px-3 py-2 text-sm text-white" /><button data-act="copy" data-first class="${BTN_MAIN}">Copy link</button></div>`}
-          ${this.players(v.me, v.friend)}
-          <ul class="mt-3 list-disc space-y-1 pl-5 text-[13px] leading-snug text-slate-100">${v.rules.map((r) => `<li>${PHONE ? phoneWords(r) : r}</li>`).join('')}</ul>
-          ${this.readyRow(v.me, v.friend, 'Ready', v.lost)}`;
+        return card(
+          /* html */ `<div class="flex items-baseline justify-between gap-3">${heading(v.friend ? 'Night Race' : 'Your room is open')}${v.friend ? `<span class="text-[17px] font-bold text-[#3b5a62]">Room ${v.code}</span>` : ''}</div>
+          ${v.friend ? '' : this.invite(v.code)}${this.players(v.me, v.friend)}
+          <h3 class="mt-4 text-[15px] font-bold text-[#00696e]">Before you start</h3>
+          <ul class="mt-1 list-disc space-y-1 pl-5 text-[15px] leading-snug">${v.rules.map((r) => `<li>${PHONE ? phoneWords(r) : r}</li>`).join('')}</ul>`,
+          this.buttons(v.me, v.friend, 'Ready', v.lost) + leave('Leave')
+        );
       case 'result':
-        return /* html */ `${heading(safe(v.title))}<ul class="mt-2 space-y-1 text-base tabular-nums">${v.lines.map((l) => `<li>${safe(l)}</li>`).join('')}</ul>
-          ${this.players(v.me, v.friend)}${this.readyRow(v.me, v.friend, 'Race again', v.lost)}`;
+        return card(
+          `${heading(safe(v.title))}<ul class="mt-1 text-[18px] tabular-nums">${v.lines.map((l) => `<li>${safe(l)}</li>`).join('')}</ul>${this.players(v.me, v.friend)}`,
+          this.buttons(v.me, v.friend, 'Race again', v.lost) + leave('Leave')
+        );
     }
+  }
+
+  private invite(code: string): string {
+    const letters = [...code].map((c) => `<span class="grid h-14 flex-1 place-items-center rounded-[8px] bg-[#08212b] pt-1.5 text-[30px] font-bold leading-none text-white">${c}</span>`).join('');
+    return /* html */ `<p class="mt-1 text-[17px] text-[#3b5a62]">Send your friend the link, or read out the code.</p>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <div role="img" aria-label="Room code ${[...code].join(' ')}" class="flex min-w-[15rem] flex-[3] gap-1.5">${letters}</div>
+        <button data-act="send" data-first class="${TRIP_BTN_MAIN} min-h-14 flex-[2]">${canShare() ? 'Send link' : 'Copy link'}</button>
+      </div>`;
   }
 
   private players(me: LobbyPlayer, friend: LobbyPlayer | null): string {
     const row = (who: string, p: LobbyPlayer | null): string => {
-      const state = !p ? 'Not here yet' : !p.here ? 'Connection lost' : p.ready ? 'Ready' : 'Not ready yet';
-      return `<li class="flex items-center justify-between gap-3 rounded-xl bg-white/8 px-3.5 py-2 text-sm"><span><b>${who}</b>${p ? ` · ${safe(p.train)}` : ''}</span><span class="font-bold ${p?.here && p.ready ? 'text-emerald-300' : 'text-slate-200'}">${state}</span></li>`;
+      const state = !p ? 'Not here yet' : !p.here ? 'Connection lost' : p.ready ? 'Ready' : 'Not ready';
+      const on = p?.here && p.ready;
+      return /* html */ `<li class="flex items-center justify-between gap-3 rounded-[10px] border-2 px-3 pb-1.5 pt-2.5 text-[16px] sm:px-4 sm:text-[17px] ${on ? 'border-[#00696e] bg-[#eef5f5]' : 'border-[#a3bfbf]'}">
+        <span class="min-w-0 truncate"><b>${who}</b>${p ? `<span class="text-[#3b5a62]"> · ${safe(p.train)}</span>` : ''}</span><span class="shrink-0 ${on ? 'font-bold text-[#00696e]' : 'text-[#3b5a62]'}">${state}</span></li>`;
     };
-    return `<ul role="status" class="mt-4 space-y-1.5">${row('You', me)}${row('Your friend', friend)}</ul>`;
+    return `<ul role="status" class="mt-3 space-y-2">${row('You', me)}${row('Your friend', friend)}</ul>`;
   }
 
-  private readyRow(me: LobbyPlayer, friend: LobbyPlayer | null, label: string, lost: boolean): string {
-    const main = lost
-      ? `<button class="${BTN_MAIN} flex-1" disabled>Connecting again…</button>`
-      : me.ready
-        ? `<button data-act="wait" class="${BTN_QUIET} flex-1">Waiting for your friend. Not ready after all?</button>`
-        : `<button data-act="ready" ${friend ? 'data-first' : ''} class="${BTN_MAIN} flex-1" ${friend?.here ? '' : 'disabled'}>${label}</button>`;
-    return `<div class="mt-5 flex flex-wrap gap-2">${main}<button data-act="leave" class="${BTN_QUIET}">Leave</button></div>`;
+  private buttons(me: LobbyPlayer, friend: LobbyPlayer | null, label: string, lost: boolean): string {
+    if (lost) return `<button class="${TRIP_BTN_MAIN} flex-1" disabled>Connecting again…</button>`;
+    if (me.ready) return `<button data-act="wait" class="${TRIP_BTN_SUB} flex-1">Waiting for your friend. Not ready after all?</button>`;
+    if (!friend?.here) return `<button class="${TRIP_BTN_MAIN} flex-1" disabled>Waiting for your friend</button>`;
+    return `<button data-act="ready" data-first class="${TRIP_BTN_MAIN} flex-1">${label}</button>`;
   }
 
-  private async copy(link: string): Promise<void> {
-    const button = this.root.querySelector<HTMLElement>('[data-act="copy"]');
+  private async send(link: string): Promise<void> {
+    if (canShare()) {
+      // Closing the phone's own list of apps counts as a failure, and needs no answer
+      await navigator.share({ title: 'Night Race', text: 'Race me on the Kochi Metro', url: link }).catch(() => undefined);
+      return;
+    }
+    const button = this.root.querySelector<HTMLElement>('[data-act="send"]');
     try {
       await navigator.clipboard.writeText(link);
       if (button) button.textContent = 'Copied';
     } catch {
-      this.root.querySelector<HTMLInputElement>('input[readonly]')?.select();
-      if (button) button.textContent = 'Copy it by hand';
+      window.prompt('Copy this link', link);
     }
   }
 }

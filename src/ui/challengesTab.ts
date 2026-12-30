@@ -11,8 +11,8 @@ export function challengesTab(won: number, open: () => void): LaunchTab {
   panel.id = 'home-challenges';
   panel.innerHTML = /* html */ `
     <div class="home-row">
-      <p id="home-challenges-about">Step into a moment on or around the Kochi Metro. Each challenge is a short, story-led experience with its own situation—from a relaxed ride to a test of timing, control or judgement. Choose one to read its story and see what you’ll do before you begin.</p>
-      <button type="button" id="home-open-challenges">Choose</button>
+      <p class="home-about">Step into a moment on or around the Kochi Metro. Each challenge is a short, story-led experience with its own situation—from a relaxed ride to a test of timing, control or judgement. Choose one to read its story and see what you’ll do before you begin.</p>
+      <button type="button" id="home-open-challenges" class="home-go">Choose</button>
     </div>`;
   panel.querySelector('#home-open-challenges')!.addEventListener('click', () => open());
   return {

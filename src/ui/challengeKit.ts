@@ -8,6 +8,11 @@ export const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 foc
 export const BTN_MAIN = `cursor-pointer rounded-xl bg-teal-400 hover:bg-teal-300 px-4 py-2.5 text-sm font-extrabold text-slate-950 transition disabled:cursor-not-allowed disabled:bg-white/12 disabled:text-slate-300 ${FOCUS}`;
 export const BTN_QUIET = `cursor-pointer rounded-xl bg-white/10 hover:bg-white/20 px-4 py-2.5 text-sm font-bold text-white transition ${FOCUS}`;
 
+/** The same two buttons on the light screens: the first one, the challenges and the race room. */
+export const LIGHT_FOCUS = 'focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#08212b]';
+export const TRIP_BTN_MAIN = `cursor-pointer rounded-[10px] bg-[#00696e] hover:bg-[#00585c] px-4 py-2.5 text-[17px] font-bold text-white transition disabled:cursor-not-allowed disabled:bg-[#e3eceb] disabled:text-[#3b5a62] ${LIGHT_FOCUS}`;
+export const TRIP_BTN_SUB = `cursor-pointer rounded-[10px] bg-[#eef5f5] hover:bg-[#d5e4e4] px-4 py-2 text-[15px] font-bold text-[#08212b] transition ${LIGHT_FOCUS}`;
+
 export const GROUP_DOT: Record<ChallengeGroup, string> = { easy: 'bg-emerald-400', medium: 'bg-amber-300', hard: 'bg-rose-400' };
 export const GROUP_NAME: Record<ChallengeGroup, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 export const MEDAL_NAME: Record<Medal, string> = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold' };

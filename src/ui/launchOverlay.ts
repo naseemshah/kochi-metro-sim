@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { AIRPORT_NOTICE } from '../sim/airportLine';
 import { PINK_NOTICE } from '../sim/pinkLine';
 import type { PickRules, PickSide, PickState, TripPick } from '../sim/tripPick';
 import { isNight, isRain, weatherOf } from '../sim/weather';
@@ -12,6 +13,7 @@ export interface TripFacts {
   /** Runs to and from the yard carry nobody. */
   empty: boolean;
   pink: boolean;
+  air?: boolean;
 }
 
 export interface LaunchOptions {
@@ -22,6 +24,7 @@ export interface LaunchOptions {
   /** Stations in line order. */
   blue: readonly StationData[];
   pink: readonly StationData[];
+  air?: readonly StationData[];
   rules: PickRules;
   describe: (pick: TripPick) => TripFacts | null;
 }
@@ -73,7 +76,7 @@ const icon = (d: string, size = 22, width = 2.8): string =>
   `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"></path></svg>`;
 
 /** Train names are stored in capitals, as painted on the coaches. */
-const properCase = (s: string): string => s.toLowerCase().replace(/(^|[\s-])\p{L}/gu, (c) => c.toUpperCase());
+export const properCase = (s: string): string => s.toLowerCase().replace(/(^|[\s-])\p{L}/gu, (c) => c.toUpperCase());
 
 const CITY_NAMES: ReadonlyArray<{ text: string; lang: string }> = [
   { text: 'കൊച്ചി', lang: 'ml' },
@@ -102,7 +105,7 @@ export class LaunchOverlay {
     this.nonStop = Boolean(opt.pick.nonStop);
     this.weather = opt.weather;
     this.trainset = opt.trainset;
-    for (const st of [...opt.blue, YARD, ...opt.pink]) this.stations.set(st.code, st);
+    for (const st of [...opt.blue, YARD, ...opt.pink, ...(opt.air ?? [])]) this.stations.set(st.code, st);
     this.backdrop = new HomeBackdrop(container);
     this.root.id = 'home';
     this.root.innerHTML = this.template();
@@ -179,12 +182,13 @@ export class LaunchOverlay {
     if (tab) tab.button.querySelector('[data-note]')!.textContent = note;
   }
 
-  showTab(id: string): void {
+  showTab(id: string, focus = false): void {
     for (const t of this.tabs) {
       const on = t.id === id;
       t.button.setAttribute('aria-selected', String(on));
       t.button.tabIndex = on ? 0 : -1;
       t.panel.hidden = !on;
+      if (on && focus) t.button.focus();
     }
   }
 
@@ -228,6 +232,7 @@ export class LaunchOverlay {
     const option = (st: Station): string => `<option value="${st.code}">${st.name}</option>`;
     const line = this.opt.blue.flatMap((st) => (st.code === 'MUTT' ? [st, YARD] : [st])).map(option).join('');
     const pink = this.opt.pink.length ? `<optgroup label="Pink Line preview">${this.opt.pink.map(option).join('')}</optgroup>` : '';
+    const air = this.opt.air?.length ? `<optgroup label="Phase 3 proposal · Airport">${this.opt.air.map(option).join('')}</optgroup>` : '';
     const field = (side: PickSide, label: string): string => /* html */ `
       <label class="home-field" data-side="${side}">
         <span class="home-field-text">
@@ -236,7 +241,7 @@ export class LaunchOverlay {
           <span class="home-sub" data-sub></span>
         </span>
         <span class="home-field-icon" data-icon></span>
-        <select aria-label="${label}">${line}${pink}</select>
+        <select aria-label="${label}">${line}${pink}${air}</select>
       </label>`;
     return /* html */ `
       <header class="home-head">
@@ -266,7 +271,7 @@ export class LaunchOverlay {
                 <button type="button" id="home-rain" role="switch"><span>Rain</span><i aria-hidden="true"></i></button>
               </div>
             </div>
-            <button type="button" id="home-start">Start</button>
+            <button type="button" id="home-start" class="home-go">Start</button>
           </div>
           <div id="home-trip-meta">
             <div id="home-facts" aria-live="polite"><span data-facts></span> Your train is <span data-train></span>, <span lang="ml" data-train-ml></span>.</div>
@@ -330,7 +335,8 @@ export class LaunchOverlay {
   }
 
   private refreshTrip(): void {
-    this.root.querySelectorAll<HTMLElement>('.home-field').forEach((f) => {
+    // The code box of the Multiplayer tab has the look of a field, but is no station
+    this.root.querySelectorAll<HTMLElement>('.home-field[data-side]').forEach((f) => {
       const side = f.dataset.side as PickSide;
       const st = this.stations.get(this.pick[side])!;
       const locked = this.opt.rules.locked(this.pick, side);
@@ -358,7 +364,7 @@ export class LaunchOverlay {
           : `${f.stops} stations`;
     this.q('[data-facts]').textContent = !f
       ? ''
-      : `${stopsText}, about ${f.minutes} min.${f.pink ? ` ${PINK_NOTICE}` : ''}`;
+      : `${stopsText}, about ${f.minutes} min.${f.pink ? ` ${PINK_NOTICE}` : ''}${f.air ? ` ${AIRPORT_NOTICE}` : ''}`;
     this.q('[data-train]').textContent = properCase(this.trainset.name);
     this.q('[data-train-ml]').textContent = this.trainset.nameMl;
   }

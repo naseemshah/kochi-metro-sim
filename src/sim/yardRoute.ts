@@ -15,6 +15,8 @@ export const YARD_STATION_CODE = 'YARD';
 export const YARD_RAIL_Y = 0.75;
 
 /** km/h. 25 is the usual Restricted Manual cap in Indian metro depots; the others are assumed. */
+/** Highest speed over a crossover from one main track to the other. */
+export const CROSSOVER_KMH = 30;
 export const YARD_LIMITS = { spur: 35, washApproach: 15, wash: 10, yard: 25, stabling: 15 };
 
 const STEP_M = 5;
@@ -188,6 +190,12 @@ export interface YardSignalSpec {
   settingSec: number;
 }
 
+/** Crossover between the spur turnout and the Muttom platforms, as forward chainages. */
+export const muttomCrossover = (route: Pick<YardRoute, 'turnoutFwdS'>): { from: number; to: number } => ({
+  from: route.turnoutFwdS + 20,
+  to: route.turnoutFwdS + 84,
+});
+
 export interface YardRoute {
   track: TrackData;
   spline: TrackSpline;
@@ -196,6 +204,9 @@ export interface YardRoute {
   turnoutS: number;
   /** The turnout's position on the forward Blue Line spline. */
   turnoutFwdS: number;
+  /** Where the train meets the crossover to the track that the spur leaves from, and where its last coach is off it. */
+  crossoverFromS: number;
+  crossoverClearS: number;
   /** First washer brushes, and where the whole train is clear of the last ones. */
   washS: number;
   washClearS: number;
@@ -209,6 +220,23 @@ export interface YardRoute {
   stopS: number;
   /** Matching position label on the forward Blue Line spline, for scenery and station effects. */
   worldS: (s: number) => number;
+}
+
+/**
+ * Where the spur's own track begins on the route: the last place where the train is still over the
+ * main track that the spur leaves from. Before it lies the crossover, which the main viaduct carries.
+ */
+export function spurStartS(main: TrackSpline, route: Pick<YardRoute, 'spline' | 'turnoutS' | 'worldS'>): number {
+  /** How far the route lies outside that track. Labels are up to 2 m out along it, so only the sideways part counts. */
+  const outside = (s: number): number => {
+    const label = route.worldS(s);
+    const p = route.spline.sampleAt(s);
+    const m = main.sampleOffset(label, -main.getTrackCentreAt(label));
+    return -((p.x - m.x) * m.pose.rx + (p.z - m.z) * m.pose.rz);
+  };
+  let s = route.turnoutS;
+  while (s > route.turnoutS - 60 && outside(s) > 0.012) s -= 0.5;
+  return Math.round(s / 5) * 5;
 }
 
 const round = (v: number, p = 1e4): number => Math.round(v * p) / p;
@@ -236,7 +264,8 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[], fromC
   const turnoutFwdS = labelNear(TURNOUT_XZ);
   const spurLevelFwdS = labelNear(SPUR_LEVEL_XZ);
 
-  // 1. Main line, northbound: from behind the first platform to the turnout
+  // 1. Main line: from behind the first platform to the turnout, along the track that the spur leaves from.
+  //    The train comes on the other one and changes over just before; step 3 moves that part across.
   const pts: PathPoint[] = [];
   for (let s = first.s + 260; s > turnoutFwdS; s -= main.stepM) {
     const p = main.sampleOffset(s, -main.getTrackCentreAt(s));
@@ -254,13 +283,33 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[], fromC
   ];
   const fine = resample([...mainFine, ...yardPart], 1);
   const join = mainFine.length;
-  const plan = new PlanPath(
-    resample(gaussian(fine, (i) => 12 * smooth01((i - (join - 45)) / 45)), STEP_M),
-    STEP_M
-  );
+  const eased = gaussian(fine, (i) => 12 * smooth01((i - (join - 45)) / 45));
+
+  // 3. Trains towards Aluva keep left, on the surveyed line itself, up to the crossover
+  const cross = muttomCrossover({ turnoutFwdS });
+  let k = main.lastIndex;
+  const laid = eased.map((p, i) => {
+    if (i >= join) return p;
+    const d2 = (n: number): number => (main.samples[n].x - p.x) ** 2 + (main.samples[n].z - p.z) ** 2;
+    if (i === 0) for (let n = 0; n <= main.lastIndex; n++) if (d2(n) < d2(k)) k = n;
+    while (k > 0 && d2(k - 1) < d2(k)) k--;
+    const m = main.samples[k];
+    const s = m.s + (p.x - m.x) * m.tx + (p.z - m.z) * m.tz;
+    const over = main.getTrackCentreAt(s) * smooth01((s - cross.from) / (cross.to - cross.from));
+    const q = main.sampleAt(s);
+    return { x: p.x + q.rx * over, z: p.z + q.rz * over };
+  });
+  const plan = new PlanPath(resample(laid, STEP_M), STEP_M);
 
   const locate = (x: number, z: number): number => plan.nearest(x, z).d;
   const turnoutS = locate(mainFine[join - 1].x, mainFine[join - 1].z);
+  const placeOn = (s: number, right: number): number => {
+    const p = main.sampleOffset(s, right);
+    return locate(p.x, p.z);
+  };
+  const crossoverFromS = placeOn(cross.to, 0);
+  const crossoverToS = placeOn(cross.from, -main.getTrackCentreAt(cross.from));
+  const crossoverClearS = crossoverToS + TRAIN_LENGTH_M;
   const rampTopS = locate(-1372, 3950.5);
   const washS = locate(WASH_XZ.x, WASH_XZ.z);
   const rampSlowS = washS - 130;
@@ -271,7 +320,7 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[], fromC
   const canopyS = locate(-678, 3436.3);
   const stopS = plan.lengthM - 12;
 
-  // 3. Label of the nearest point of the forward spline
+  // 4. Label of the nearest point of the forward spline
   const fwd = plan.pts.map((p, i) => {
     const onMain = i * STEP_M <= turnoutS;
     let best = Infinity;
@@ -289,7 +338,7 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[], fromC
     return label;
   });
 
-  // 4. Rail height: the viaduct's own profile, then level over the railway, then the ramp
+  // 5. Rail height: the viaduct's own profile, then level over the railway, then the ramp
   const levelY = main.sampleAt(spurLevelFwdS).y;
   const rawY = plan.pts.map((p, i) => {
     const s = i * STEP_M;
@@ -347,7 +396,8 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[], fromC
     const h0 = plan.at(Math.max(0, s - 15));
     const h1 = plan.at(Math.min(plan.lengthM - 0.01, s + 15));
     const turn = Math.abs(Math.atan2(h0.tx * h1.tz - h0.tz * h1.tx, h0.tx * h1.tx + h0.tz * h1.tz));
-    const radius = onMain ? m.radius : Math.min(10000, turn > 1e-4 ? 30 / turn : 10000);
+    const onCrossover = s > crossoverFromS - 15 && s < crossoverToS + 15;
+    const radius = onMain && !onCrossover ? m.radius : Math.min(10000, turn > 1e-4 ? 30 / turn : 10000);
     let limitKmh = main.limitAt(fwd[i]);
     if (s >= canopyS) limitKmh = YARD_LIMITS.stabling;
     else if (s >= washClearS) limitKmh = YARD_LIMITS.yard;
@@ -355,6 +405,7 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[], fromC
     else if (s >= washSlowS) limitKmh = YARD_LIMITS.washApproach;
     else if (s >= rampSlowS) limitKmh = YARD_LIMITS.yard;
     else if (s >= turnoutS) limitKmh = YARD_LIMITS.spur;
+    if (s > crossoverFromS - STEP_M && s < crossoverClearS) limitKmh = Math.min(limitKmh, CROSSOVER_KMH);
     return {
       s,
       x: round(p.x),
@@ -370,9 +421,7 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[], fromC
   });
 
   const platformStop = (st: StationData): number => {
-    const c = main.sampleAt(st.s - FRONT_FROM_PLATFORM_CENTRE_M);
-    const off = -main.getTrackCentreAt(st.s - FRONT_FROM_PLATFORM_CENTRE_M);
-    return locate(c.x + c.rx * off, c.z + c.rz * off) + FRONT_FROM_PLATFORM_CENTRE_M;
+    return placeOn(st.s - FRONT_FROM_PLATFORM_CENTRE_M, 0) + FRONT_FROM_PLATFORM_CENTRE_M;
   };
 
   const routeStations: StationData[] = [
@@ -419,6 +468,8 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[], fromC
     stations: routeStations,
     turnoutS,
     turnoutFwdS,
+    crossoverFromS,
+    crossoverClearS,
     washS,
     washClearS,
     rampSlowS,

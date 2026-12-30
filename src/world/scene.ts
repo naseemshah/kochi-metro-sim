@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
+import { chaseInTunnel, tracksideInTunnel, tracksideLook, tunnelAnchor, type TunnelTrack } from './tunnelCamera';
 import { viewSize } from '../phone';
 import type { CameraMode, GraphicsSettings, SplinePose, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
@@ -33,12 +34,14 @@ export interface SceneRig {
   applyLiveWeather: (info: LiveWeatherInfo) => void;
   /** Dawn visibility override for First Train Out (120..300 m), or null to restore weather. */
   setDawnSight: (sightM: number | null) => void;
+  /** Darkens outdoor light, fog and sky inside underground sections (0 in the open, 1 inside the tunnel). */
+  setTunnelDarkness: (amount: number) => void;
   /** The sky of a challenge that brings its own rain and sight. Returns how hard it rains, 0 to 1. */
   setStorm: (to: { rain: number; sightM: number | null } | null, dt: number, atOnce?: boolean) => number;
   /** The darkest night of the month: no moon, and the two main lights are free for fireworks. */
   setNewMoon: (on: boolean) => void;
-  /** Points those two lights at the brightest bursts. Only while there is no moon. */
-  lightFromBursts: (bursts: readonly [BurstLight, BurstLight]) => void;
+  /** Points those two lights at the brightest bursts. Only while there is no moon. `open` is 1 under the sky and 0 under a roof. */
+  lightFromBursts: (bursts: readonly [BurstLight, BurstLight], open: number) => void;
   applyGraphics: (g: GraphicsSettings) => void;
   attachTerrain: (geo: LoadedGeoLayers, spline: TrackSpline, cut?: (material: THREE.Material) => void, corridor?: GroundCorridor) => void;
   updateEnvironment: (dt: number, focusPos: THREE.Vector3, elapsedSec: number) => void;
@@ -50,10 +53,24 @@ export interface SceneRig {
     speedMs: number,
     /** Puts the camera at the driver's eye; used in cab mode. */
     placeInCab: (camera: THREE.PerspectiveCamera) => void,
-    towing?: boolean
-  ) => void;
+    towing?: boolean,
+    /** Given on a line that runs below the street somewhere. */
+    tunnel?: TunnelTrack
+  ) => number;
+  /** Puts the camera straight to its place on the next frame, for a train that starts somewhere else. */
+  cutCamera: () => void;
   resize: () => void;
   dispose: () => void;
+}
+
+export function exteriorCameraOffsets(
+  mode: Exclude<CameraMode, 'cab'>,
+  side = 1,
+  towing = false
+): { lateral: number; height: number } {
+  // The other track is on the right of the train, so the view is from the left
+  if (mode === 'chase') return { lateral: towing ? -16 : -11.5, height: 13.5 };
+  return { lateral: side * 24, height: 6.5 };
 }
 
 function makeFallbackGroundTexture(): THREE.CanvasTexture {
@@ -400,6 +417,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   const camLook = new THREE.Vector3();
   let camInitialized = false;
   let tracksideAnchorS = -999;
+  let tracksideUnderground = false;
   const tracksidePos = new THREE.Vector3();
 
   function rebuildEnvMap(top: string, hor: string, gnd: string, sun: string, sDir: THREE.Vector3): void {
@@ -409,8 +427,11 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     scene.environment = envTex;
   }
 
+  let tunnelDarkness = 0;
+
   function applyWeather(mode: WeatherMode): void {
     weather = mode;
+    tunnelDarkness = 0;
     if (mode === 'day') {
       const sDir = new THREE.Vector3(0.48, 0.44, -0.46).normalize();
       skyUniforms.uSunDir.value.copy(sDir);
@@ -736,6 +757,61 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     renderer.toneMappingExposure = 1.12 - 0.06 * t;
   }
 
+  const TUNNEL_FOG = new THREE.Color('#090d10');
+  const TUNNEL_SKY = new THREE.Color('#040709');
+  let baseFogColor = new THREE.Color('#cfe4ea');
+  let baseFogDensity = 0.00058;
+  let baseHemi = 1.02;
+  let baseSun = 2.35;
+  let baseFill = 0.5;
+  let baseRain = false;
+  let baseStars = false;
+  let baseEnv = 1;
+  let baseZenith = new THREE.Color('#0d4a8e');
+  let baseHorizon = new THREE.Color('#b6dce4');
+
+  function captureBaseForTunnel(): void {
+    baseFogColor.copy(fog.color);
+    baseFogDensity = fog.density;
+    baseHemi = hemiLight.intensity;
+    baseSun = sunLight.intensity;
+    baseFill = fillLight.intensity;
+    baseRain = rainMesh.visible;
+    baseStars = stars.visible;
+    baseEnv = scene.environmentIntensity;
+    baseZenith.copy(skyUniforms.uZenithTint.value);
+    baseHorizon.copy(skyUniforms.uHorizonTint.value);
+  }
+
+  function setTunnelDarkness(amount: number): void {
+    const clamped = Math.max(0, Math.min(1, amount));
+    if (clamped <= 0.001) {
+      if (tunnelDarkness > 0) {
+        // Back to the very sky the train left, which may be the live one
+        mixTunnel(0);
+        tunnelDarkness = 0;
+      }
+      return;
+    }
+    if (tunnelDarkness <= 0) captureBaseForTunnel();
+    tunnelDarkness = clamped;
+    mixTunnel(clamped);
+  }
+
+  function mixTunnel(clamped: number): void {
+    fog.color.copy(baseFogColor).lerp(TUNNEL_FOG, clamped);
+    fog.density = baseFogDensity + (0.0042 - baseFogDensity) * clamped;
+    hemiLight.intensity = baseHemi * (1 - clamped) + 0.14 * clamped;
+    sunLight.intensity = baseSun * (1 - clamped);
+    fillLight.intensity = baseFill * (1 - clamped) + 0.06 * clamped;
+    skyUniforms.uZenithTint.value.copy(baseZenith).lerp(TUNNEL_SKY, clamped);
+    skyUniforms.uHorizonTint.value.copy(baseHorizon).lerp(TUNNEL_FOG, clamped);
+    rainMesh.visible = baseRain && clamped < 0.35;
+    stars.visible = baseStars && clamped < 0.25;
+    // No surface down there has a daylight sky to reflect; the one at night is dark enough
+    scene.environmentIntensity = baseEnv * (1 - clamped * (isNight(weather) ? 0.2 : 0.84));
+  }
+
   /** Where the main light comes from while there is no moon. */
   const burstFrom = new THREE.Vector3(-60, 90, -55);
 
@@ -762,13 +838,13 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   }
 
   const toBurst = new THREE.Vector3();
-  function lightFromBursts([first, second]: readonly [BurstLight, BurstLight]): void {
+  function lightFromBursts([first, second]: readonly [BurstLight, BurstLight], open: number): void {
     if (!newMoon) return;
     const glow = skyUniforms.uBurst.value;
     glow.setRGB(0, 0, 0);
-    sunLight.intensity = first.power * 1.9;
+    sunLight.intensity = first.power * 1.9 * open;
     // Nothing to cast shadows with between bursts
-    renderer.shadowMap.autoUpdate = first.power > 0.02;
+    renderer.shadowMap.autoUpdate = first.power * open > 0.02;
     if (first.power > 0) {
       sunLight.color.copy(first.colour);
       toBurst.copy(first.at).sub(camera.position).normalize();
@@ -779,7 +855,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       glow.copy(first.colour).multiplyScalar(first.power);
     }
     // This one casts no shadows and would shine through roofs
-    fillLight.intensity = second.power * 0.7;
+    fillLight.intensity = second.power * 0.7 * open;
     if (second.power > 0) {
       fillLight.color.copy(second.colour);
       fillLight.position.copy(second.at).sub(camera.position).normalize().multiplyScalar(60);
@@ -893,8 +969,9 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     midPose: SplinePose,
     speedMs: number,
     placeInCab: (camera: THREE.PerspectiveCamera) => void,
-    towing = false
-  ): void {
+    towing = false,
+    tunnel?: TunnelTrack
+  ): number {
     const modeChanged = mode !== currentCamMode;
     currentCamMode = mode;
     const smooth = Math.min(1, dt * 6.5);
@@ -904,18 +981,18 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       camPos.copy(camera.position);
       camera.getWorldDirection(camLook).multiplyScalar(52).add(camera.position);
       camInitialized = true;
-      return;
+      return leadPose.s;
     }
 
     if (mode === 'chase') {
       const ref = towing ? leadPose : midPose;
       const backDist = towing ? 86 : 42;
-      const sideBias = towing ? 16 : 11.5;
-      const height = towing ? 13.5 : 13.5;
+      const cameraS = Math.max(0, ref.s - backDist);
+      const offsets = exteriorCameraOffsets('chase', 1, towing);
       const targetPos = new THREE.Vector3(
-        ref.x - ref.tx * backDist + ref.rx * sideBias,
-        ref.y + height,
-        ref.z - ref.tz * backDist + ref.rz * sideBias
+        ref.x - ref.tx * backDist + ref.rx * offsets.lateral,
+        ref.y + offsets.height,
+        ref.z - ref.tz * backDist + ref.rz * offsets.lateral
       );
       const lookBack = towing ? 58 : 16;
       const targetLook = new THREE.Vector3(
@@ -923,6 +1000,12 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
         leadPose.y + 2.0,
         leadPose.z - leadPose.tz * lookBack
       );
+      const depth = tunnel?.depthAt(cameraS) ?? 0;
+      if (tunnel && depth > 0) {
+        const shot = chaseInTunnel(tunnel, cameraS, leadPose.s);
+        targetPos.lerp(shot.from, depth);
+        targetLook.lerp(shot.look, depth);
+      }
       if (!camInitialized || modeChanged) {
         camPos.copy(targetPos);
         camLook.copy(targetLook);
@@ -937,27 +1020,44 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
         camera.fov = 56;
         camera.updateProjectionMatrix();
       }
-      return;
+      return cameraS;
     }
 
-    if (
+    const reanchor =
       modeChanged ||
       tracksideAnchorS < -100 ||
       leadPose.s - tracksideAnchorS > 115 ||
-      tracksideAnchorS - leadPose.s > 260
-    ) {
-      tracksideAnchorS = leadPose.s + (speedMs > 2 ? 95 : 42);
-      const side = Math.floor(tracksideAnchorS / 200) % 2 === 0 ? 1 : -1;
-      const lateral = side * 24;
-      tracksidePos.set(
-        midPose.x + leadPose.tx * Math.min(95, Math.max(40, tracksideAnchorS - midPose.s)) + leadPose.rx * lateral,
-        leadPose.y + 6.5,
-        midPose.z + leadPose.tz * Math.min(95, Math.max(40, tracksideAnchorS - midPose.s)) + leadPose.rz * lateral
-      );
+      tracksideAnchorS - leadPose.s > 260;
+    const wasUnderground = tracksideUnderground;
+    if (reanchor) {
+      const near = tunnel ? tunnelAnchor(tunnel, leadPose.s, speedMs > 2) : 0;
+      tracksideUnderground = tunnel?.below(near) ?? false;
+      if (tunnel && tracksideUnderground) {
+        tracksideAnchorS = near;
+        tracksidePos.copy(tracksideInTunnel(tunnel, near));
+      } else {
+        tracksideAnchorS = leadPose.s + (speedMs > 2 ? 95 : 42);
+        const side = Math.floor(tracksideAnchorS / 200) % 2 === 0 ? 1 : -1;
+        const offsets = exteriorCameraOffsets('trackside', side);
+        const longitudinal = Math.min(95, Math.max(40, tracksideAnchorS - midPose.s));
+        tracksidePos.set(
+          midPose.x + leadPose.tx * longitudinal + leadPose.rx * offsets.lateral,
+          leadPose.y + offsets.height,
+          midPose.z + leadPose.tz * longitudinal + leadPose.rz * offsets.lateral
+        );
+      }
+    }
+    const targetLook = tunnel && tracksideUnderground
+      ? tracksideLook(tunnel, tracksideAnchorS, leadPose.s)
+      : new THREE.Vector3(midPose.x, midPose.y + 2.0, midPose.z);
+    // Flying to the next place would take it through the train or the tunnel's walls
+    const cut = reanchor && (tracksideUnderground || wasUnderground);
+    if (!camInitialized || modeChanged || cut) {
       camPos.copy(tracksidePos);
-      camLook.set(midPose.x, midPose.y + 2.0, midPose.z);
+      camLook.copy(targetLook);
+      camInitialized = true;
     } else {
-      const targetLook = new THREE.Vector3(midPose.x, midPose.y + 2.0, midPose.z);
+      camPos.lerp(tracksidePos, smooth);
       camLook.lerp(targetLook, Math.min(1, dt * 6.5));
     }
     camera.position.copy(camPos);
@@ -966,6 +1066,12 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       camera.fov = 50;
       camera.updateProjectionMatrix();
     }
+    return tracksideAnchorS;
+  }
+
+  function cutCamera(): void {
+    camInitialized = false;
+    tracksideAnchorS = -999;
   }
 
   function resize(): void {
@@ -1002,6 +1108,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     applyWeather,
     applyLiveWeather,
     setDawnSight,
+    setTunnelDarkness,
     setStorm,
     setNewMoon,
     lightFromBursts,
@@ -1009,6 +1116,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     attachTerrain,
     updateEnvironment,
     updateCamera,
+    cutCamera,
     resize,
     dispose,
   };

@@ -124,7 +124,9 @@ export function buildAluva(spline: TrackSpline): MallSystem {
       for (const z of [0.09, -0.13]) b.add('red', lamp, p(x, 2.55, z));
       lamp.dispose();
     }
-    groups.push(b.build(mats, ['chevron', 'red']));
+    const deadEnd = b.build(mats, ['chevron', 'red']);
+    deadEnd.name = 'aluva-dead-end';
+    groups.push(deadEnd);
   }
 
   // ---------------------------------------------------------------- footbridge

@@ -26,12 +26,19 @@ import { clearOfPier } from './trackShapes';
 import { GroundIndex, distanceToPolygon } from './buildingIndex';
 import type { Streetscape } from './streetscape';
 import { buildCorridorFootprints } from './footprints';
-import type { PathLike } from './geoKit';
-import type { NorthRoad } from './northRoad';
-import { INNER_LANE_M, LANE_GAP_M, createTrafficFlow } from './traffic';
+import { buildFrontage } from './frontage';
+import { planFrontageSteps, type FrontageData, type FrontagePlan } from './frontagePlan';
+import { deckHeight, type NorthRoad } from './northRoad';
+import { buildHighway, onOwnCourse } from './nh544';
+import { drawHighway } from './nh544Road';
+import { HIGHWAY_APART, INNER_LANE_M, LANE_M, MEDIAN_HALF_M, ROAD_BRIDGES, ROAD_CENTRE_M, hasRoad, roadHalfAt, roadRiseAt } from './roadPlan';
+import { roadsBesideBridges } from './roadBridges';
+import { DETOUR, NO_MEDIAN, buildSouthRoad } from './southRoad';
+import { createRoadSurface } from './roadSurface';
+import { createTrafficFlow } from './traffic';
 import type { PeriyarSystem } from './periyar';
 import { buildInfillBuildings } from './infillBuildings';
-import type { InfillBuilding } from './infillPlan';
+import { planInfillSteps, type InfillBuilding, type InfillSource } from './infillPlan';
 import { buildVegetation, type FoliageTextures } from './vegetation';
 import { isNight, isRain } from '../sim/weather';
 
@@ -52,7 +59,7 @@ export interface OsmCorridorData {
 
 export interface ScenerySystem {
   group: THREE.Group;
-  update: (trainS: number, dt: number, elapsedSec: number, oppIsMainTrack?: boolean) => void;
+  update: (trainS: number, dt: number, elapsedSec: number, oppSouthbound?: boolean) => void;
   setWeather: (mode: WeatherMode) => void;
   setChunkRadius: (r: number) => void;
   /** Keeps the other trains off a stretch of the line, or lets them back on. */
@@ -81,6 +88,8 @@ export interface SceneryKit {
   lampBulb: THREE.MeshStandardMaterial;
   props: Record<'tank' | 'penthouse' | 'ac', { geo: THREE.BufferGeometry; mat: THREE.Material }>;
   foliage: FoliageTextures;
+  /** Painted walls, roofs and boards of the front row, once it is drawn. */
+  front?: THREE.DataArrayTexture;
 }
 
 const CHUNK_SIZE_M = 500;
@@ -117,6 +126,8 @@ export interface UnifiedBuilding {
   cidx: number;
   roofStyle: number; // 0 = flat concrete parapet terrace, 1 = Kerala Mangalore-tile pitched roof
   flat: number[];
+  /** Drawn by frontage.ts instead. */
+  front?: boolean;
 }
 
 export interface GeomBucket {
@@ -336,7 +347,7 @@ function buildOsmRoads(items: Array<[number, number, number, number[]]>, y: numb
  * - Multi-part sculpted Kerala road traffic (hatchbacks, sedans, SUVs, autos, KSRTC buses)
  * - Animated Periyar River normal ripples & 3 oncoming AI Alstom Metropolis trains!
  */
-export function buildScenery(
+export function* buildScenerySteps(
   spline: TrackSpline,
   osmData: OsmCorridorData | null,
   geoLayers: LoadedGeoLayers | null = null,
@@ -346,11 +357,23 @@ export function buildScenery(
   nearRailway: (x: number, z: number, margin: number) => boolean = () => false,
   street: Streetscape | null = null,
   railwayData: RailwayData | null = null,
-  north: { road: NorthRoad; periyar: PeriyarSystem } | null = null
-): ScenerySystem {
+  north: { road: NorthRoad; periyar: PeriyarSystem } | null = null,
+  frontageData: FrontageData | null = null
+): Generator<void, ScenerySystem> {
   /** The line with the highway past Aluva as its continuation; the same as the track from 0 on. */
   const land = north?.road.line ?? spline;
-  const mapData = north ? north.road.withMap(osmData) : osmData;
+  /** The streets that traffic takes round the railway beside Ernakulam Junction. */
+  const south = buildSouthRoad(spline);
+  /** NH 544 between Aluva and Kalamassery, where it does not run round the viaduct. */
+  const highway = buildHighway(spline);
+  const mapped = osmData && { ...osmData, roads: [...osmData.roads, ...south.joints] };
+  /** Mapped roads to draw on the ground; the highway itself is drawn on its own, and bridges take the place of some. */
+  const osm = mapped && {
+    ...mapped,
+    roads: [...mapped.roads.filter((r) => !north?.road.isReplaced(r)).flatMap(roadsBesideBridges(spline)).flatMap(highway.onGround), ...highway.roads],
+  };
+  const allRoads = north ? north.road.withMap(mapped) : mapped;
+  const mapData = allRoads && highway.withMap(allRoads);
   /** The river is drawn with its own banks, so its land-cover squares count as wooded bank. */
   const cover = geoLayers?.sampleLandCover;
   const landCover = cover && north
@@ -404,16 +427,36 @@ export function buildScenery(
   const platforms = stations.map((st) => platformZone(st, spline));
   for (let s = Math.ceil(land.startM / 8) * 8; s <= spline.totalLengthM; s += 8) {
     const p = land.sampleAt(s);
-    // Middle of the deck, and how much room it needs; stations are three times as wide
+    // Middle of the deck, and how much room it and the road below need; stations are three times as wide
     const mid = s < 0 ? 0 : -spline.getTrackCentreAt(s) / 2;
     const inStation = platforms.some((z) => s > z.from - 6 && s < z.to + 6);
-    line.push({ x: p.x + p.rx * mid, z: p.z + p.rz * mid, s, clear: inStation ? 15 : 8.5 });
+    line.push({ x: p.x + p.rx * mid, z: p.z + p.rz * mid, s, clear: inStation ? 15 : s < 0 ? 8.5 : roadHalfAt(s) + 0.4 });
+  }
+
+  const front = frontageData ? buildFrontage(frontageData, yield* planFront(frontageData)) : null;
+  yield;
+  /** The first line of buildings on both sides, kept clear of everything that is drawn already. */
+  function* planFront(data: FrontageData): Generator<void, FrontagePlan> {
+    const obstacles = buildCorridorFootprints({
+      osm: mapData && { ...mapData, buildings: [] },
+      circles: exclusionZones,
+      strips: railwayData?.lines.map((l) => [5.5, l.p] as const),
+    });
+    for (const a of [...(railwayData?.platforms ?? []), ...(railwayData?.buildings ?? [])]) obstacles.addPolygon(a.p, 2);
+    for (let s = 0; s < spline.totalLengthM; s += 20) obstacles.addTrackStrip(spline, s, Math.min(spline.totalLengthM, s + 20), ROAD_CENTRE_M, roadHalfAt(s + 10) + 0.2);
+    for (const z of platforms) obstacles.addTrackStrip(spline, z.from - 5, z.to + 5, ROAD_CENTRE_M, 17);
+    yield;
+    return yield* planFrontageSteps({
+      spline, data, obstacles, isDrawn: isExcluded,
+      stationHalfAt: (s) => (platforms.some((z) => s > z.from - 5 && s < z.to + 5) ? 17.3 : 0),
+      outlines: [...(osmData?.buildings ?? []).map((b) => b[3]), ...(geoLayers?.msBuildings ?? []).map((b) => b[4])],
+    });
   }
 
   /** Files a footprint under the stretch of line it stands beside, unless it stands in the way. */
   const addBuilding = (h: number, cidx: number, roof: number | null, flat: number[]): void => {
     const n = flat.length >> 1;
-    if (n < 3) return;
+    if (n < 3 || front?.plan.takesOutline(flat)) return;
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
@@ -427,7 +470,7 @@ export function buildScenery(
     }
     const cx = (minX + maxX) / 2;
     const cz = (minZ + maxZ) / 2;
-    if (isExcluded(cx, cz)) return;
+    if (isExcluded(cx, cz) || south.isBlocking(flat) || highway.isBlocking(flat)) return;
     let best = 0;
     let bestD = Infinity;
     for (let i = 0; i < line.length; i += 6) {
@@ -450,32 +493,48 @@ export function buildScenery(
     pushChunk(bldgByChunk, line[best].s, { sApprox: line[best].s, h, cidx, roofStyle, flat });
   };
 
-  for (const [, h, cidx, flat] of north?.road.data.buildings ?? []) addBuilding(h, cidx, null, flat);
+  let filed = 0;
+  /** Time for a break after a good many buildings. */
+  const manyFiled = (): boolean => ++filed % 40 === 0;
+  for (const [, h, cidx, flat] of north?.road.data.buildings ?? []) {
+    addBuilding(h, cidx, null, flat);
+    if (manyFiled()) yield;
+  }
   for (const r of north?.road.data.roads ?? []) pushChunk(roadByChunk, r[0], r);
-  if (osmData) {
-    for (const [, h, cidx, flat] of osmData.buildings) {
+  if (osm) {
+    for (const [, h, cidx, flat] of osm.buildings) {
       const known = north?.road.look(flat);
       if (known) addBuilding(known[0], known[1], known[2], flat);
       else addBuilding(h, cidx, null, flat);
+      if (manyFiled()) yield;
     }
-    for (const r of osmData.roads) {
-      if (north?.road.isReplaced(r)) continue;
-      pushChunk(roadByChunk, r[0], r);
+    for (const r of osm.roads) {
+      for (const piece of south.onGround(r)) pushChunk(roadByChunk, piece[0], piece);
       const p = spline.sampleAt(r[0]);
       for (let i = 0; i + 3 < r[3].length; i += 2) {
         const dx = r[3][i + 2] - r[3][i];
         const dz = r[3][i + 3] - r[3][i + 1];
         const across = Math.abs(dx * p.rx + dz * p.rz) / (Math.hypot(dx, dz) || 1);
-        if (across > 0.6) barriers.addRoad(r[3].slice(i, i + 4), r[1]);
+        if (across > 0.6 || south.joints.includes(r)) barriers.addRoad(r[3].slice(i, i + 4), r[1]);
       }
     }
-    for (const w of osmData.waters) {
+    for (const r of highway.ownCourse) barriers.addRoad(r[3], 10.4);
+    for (const w of osm.waters) {
       pushChunk(waterByChunk, w[0], w);
       barriers.addPolygon(w[1]);
     }
-    for (const pk of osmData.parks) pushChunk(parkByChunk, pk[0], pk);
+    for (const pk of osm.parks) pushChunk(parkByChunk, pk[0], pk);
   }
-  for (const [, h, cidx, roofStyle, flat] of geoLayers?.msBuildings ?? []) addBuilding(h, cidx, roofStyle, flat);
+  for (const [, h, cidx, roofStyle, flat] of geoLayers?.msBuildings ?? []) {
+    addBuilding(h, cidx, roofStyle, flat);
+    if (manyFiled()) yield;
+  }
+  yield;
+
+  for (const b of front?.plan.buildings ?? []) {
+    barriers.addPolygon(b.flat);
+    pushChunk(bldgByChunk, b.s, { sApprox: b.s, h: b.h, cidx: 0, roofStyle: b.look.roof === 'flat' ? 0 : 1, flat: b.flat, front: true });
+  }
 
   // Paired PBR Material Library
   const asphaltPbr = makeAsphaltPbrSet(256);
@@ -488,6 +547,8 @@ export function buildScenery(
     metalness: 0.05,
     side: THREE.DoubleSide,
   });
+  /** The road under the viaduct, with its own lanes; `mainRoadMat` is the Pink Line's. */
+  const roadSurface = createRoadSurface(spline);
   const osmMinorRoadMat = new THREE.MeshStandardMaterial({
     color: 0x3b4248,
     normalMap: asphaltPbr.normalMap,
@@ -535,6 +596,7 @@ export function buildScenery(
       })
   );
 
+  yield;
   const terracePbr = makeTerraceRoofPbrSet(128);
   const roofMat = new THREE.MeshStandardMaterial({
     map: terracePbr.map,
@@ -600,6 +662,7 @@ export function buildScenery(
     emissiveIntensity: 0.3,
   });
 
+  yield;
   const footprints = buildCorridorFootprints({
     osm: mapData,
     msBuildings: geoLayers?.msBuildings,
@@ -611,24 +674,40 @@ export function buildScenery(
     strips: railwayData?.lines.map((l) => [5.5, l.p] as const),
   });
   for (const a of [...(railwayData?.platforms ?? []), ...(railwayData?.buildings ?? [])]) footprints.addPolygon(a.p, 2);
+  for (const b of front?.plan.buildings ?? []) if (!b.mapped) footprints.addPolygon(b.flat, 0.5);
+  for (const e of front?.plan.edges ?? []) footprints.addPolyline(e.line, 0.25);
+  for (const g of front?.plan.grounds ?? []) footprints.addPolygon(g.quad);
+  const isNoted = front?.plan.isFront;
   // Adds its own footprints to the index, so it has to come before the vegetation.
-  const infill = buildInfillBuildings({
+  yield;
+  const infillSource: InfillSource = {
     spline: land,
     sampleLandCover: landCover,
     footprints,
     osm: mapData,
     msBuildings: geoLayers?.msBuildings,
-  });
+    isNoted,
+  };
+  const infill = buildInfillBuildings(infillSource, yield* planInfillSteps(infillSource));
   group.add(infill.group);
+  yield;
+  /** No planted median where the highway leaves the viaduct, nor on the bridge over the railway, where it is bare concrete. */
+  const noMedian = [...HIGHWAY_APART, ...ROAD_BRIDGES.map((b) => ({ from: b.mid - b.level - b.ramp, to: b.mid + b.level + b.ramp })), NO_MEDIAN];
   const vegetation = buildVegetation({
     spline: land,
     sampleLandCover: landCover,
     isBlocked: footprints.isBlocked,
     cutGround: north?.periyar.cut,
-    median: { centreOffset: -1.85, halfWidth: 1.5, topY: 0.32, isClear: (s) => clearOfPier(s) && Math.abs(s - STALL.s) > 5 },
-    fixed: blueTrees(spline),
+    median: {
+      centreOffset: ROAD_CENTRE_M, halfWidth: MEDIAN_HALF_M, topY: 0.32, gaps: noMedian,
+      isClear: (s) => !noMedian.some((z) => s > z.from - 1 && s < z.to + 1) && clearOfPier(s) && Math.abs(s - STALL.s) > 5 && !platforms.some((z) => s > z.from && s < z.to),
+    },
+    fixed: [...blueTrees(spline), ...(front?.plan.trees ?? [])],
+    isNoted,
+    notedGreen: front?.plan.greenAt,
   });
   group.add(vegetation.group);
+  yield;
 
   const poleGeo = new THREE.CylinderGeometry(0.08, 0.11, 7.2, 5);
   poleGeo.translate(0, 3.6, 0);
@@ -641,9 +720,12 @@ export function buildScenery(
     group.add(rig.group);
     return rig;
   });
-  /** Way over the river for each direction, by lane. */
-  const northLane = (dir: 1 | -1): PathLike[] => [0, 1].map((k) => north!.road.lane(dir, -1.85 - dir * (INNER_LANE_M + LANE_GAP_M * k)));
-  const northLanes = north ? { south: northLane(1), north: northLane(-1) } : null;
+  /** The carriageways of the highway: over the river, and where it leaves the viaduct. */
+  const overRiver = north ? { south: north.road.carriageway('south'), north: north.road.carriageway('north') } : null;
+  const ownWays = { south: highway.way('south'), north: highway.way('north') };
+  const highwayDrawing = drawHighway(highway, spline, osm?.roads ?? []);
+  group.add(highwayDrawing.group);
+  const southLanes = { south: south.lane(1), north: south.lane(-1) };
 
   // Trains on the other track, calling at every station
   const aiTrains: AiTrain[] = [];
@@ -674,8 +756,8 @@ export function buildScenery(
 
   const oppositeTrack = (s: number) => -spline.getTrackCentreAt(s);
 
-  function updateAiTrain(ai: AiTrain, trainS: number, dt: number, oppIsMainTrack: boolean): void {
-    const dir: 1 | -1 = oppIsMainTrack ? 1 : -1;
+  function updateAiTrain(ai: AiTrain, trainS: number, dt: number, oppSouthbound: boolean): void {
+    const dir: 1 | -1 = oppSouthbound ? 1 : -1;
     const L = TRAIN_CONSTANTS.lengthM;
     // Highest speed from which every limit and stop ahead can still be met at a service brake rate
     const brake = 0.75;
@@ -739,38 +821,14 @@ export function buildScenery(
     const sStart = chunkIdx * CHUNK_SIZE_M;
     const sEnd = Math.min(spline.totalLengthM, sStart + CHUNK_SIZE_M);
 
-    // 1. Corridor arterial road right underneath the viaduct (normal-mapped wet/dry asphalt PBR!)
-    const segStep = 25;
-    const rPos: number[] = [];
-    const rUv: number[] = [];
-    const rIdx: number[] = [];
-    const steps = Math.max(2, Math.ceil((sEnd - sStart) / segStep) + 1);
-    const halfW = 12.6;
-    // Past Aluva the highway is drawn with the river
+    // 1. The road under the viaduct. Past Aluva the highway is drawn with the river.
     const northern = chunkIdx < 0;
-    for (let i = 0; i < steps && !northern; i++) {
-      const s = Math.min(sEnd, sStart + i * segStep);
-      const pose = spline.sampleAt(s);
-      const cx = pose.x - pose.rx * 1.85;
-      const cz = pose.z - pose.rz * 1.85;
-      rPos.push(cx - pose.rx * halfW, 0.14, cz - pose.rz * halfW);
-      rUv.push(0, (s - sStart) * 0.065);
-      rPos.push(cx + pose.rx * halfW, 0.14, cz + pose.rz * halfW);
-      rUv.push(1, (s - sStart) * 0.065);
-      if (i < steps - 1) {
-        const b = i * 2;
-        rIdx.push(b, b + 3, b + 2, b, b + 1, b + 3);
+    if (!northern) {
+      for (const mesh of roadSurface.build(sStart, sEnd)) {
+        cg.add(mesh);
+        disposables.push(mesh.geometry);
       }
     }
-    const roadGeo = new THREE.BufferGeometry();
-    roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
-    roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(rUv, 2));
-    roadGeo.setIndex(rIdx);
-    roadGeo.computeVertexNormals();
-    const roadMesh = new THREE.Mesh(roadGeo, mainRoadMat);
-    roadMesh.receiveShadow = true;
-    cg.add(roadMesh);
-    disposables.push(roadGeo);
 
     yield;
     // 2. REAL OpenStreetMap Parks & Greenery
@@ -813,7 +871,7 @@ export function buildScenery(
 
     yield;
     // 5. Unified REAL OSM + Microsoft ML Extruded Buildings + Parapets + Mangalore Tile Roofs + Rooftop Props!
-    const cBldgs = bldgByChunk.get(chunkIdx);
+    const cBldgs = bldgByChunk.get(chunkIdx)?.filter((b) => !b.front);
     if (cBldgs && cBldgs.length > 0) {
       const wallBuckets: GeomBucket[] = bldgWallMats.map(() => ({ pos: [], uv: [], idx: [] }));
       const terraceRoofBucket: GeomBucket = { pos: [], uv: [], idx: [] };
@@ -909,6 +967,8 @@ export function buildScenery(
       yield;
     }
 
+    if (front && !northern) yield* front.build(sStart, sEnd, cg, disposables);
+
     // 6. Houses and shops the map data lacks, then grass, bushes and trees
     infill.buildChunk(sStart, sEnd);
     handle.vegChunk = vegetation.buildChunk(sStart, sEnd);
@@ -921,22 +981,27 @@ export function buildScenery(
     const lampCount = 20;
     const poleInst = new THREE.InstancedMesh(poleGeo, lampPoleMat, lampCount);
     const bulbInst = new THREE.InstancedMesh(bulbGeo, lampBulbMat, lampCount);
+    let lamps = 0;
     for (let i = 0; i < lampCount; i++) {
       const s = sStart + (i + 0.5) * (CHUNK_SIZE_M / lampCount);
+      if (!hasRoad(s)) continue;
       const pose = spline.sampleAt(Math.min(sEnd, s));
       const side = i % 2 === 0 ? 1 : -1;
-      const lx = pose.x + pose.rx * (side * 12.8 - 1.85);
-      const lz = pose.z + pose.rz * (side * 12.8 - 1.85);
-      dummy.position.set(lx, 0, lz);
+      const out = side * (roadHalfAt(Math.min(sEnd, s)) + 0.4) + ROAD_CENTRE_M;
+      const lx = pose.x + pose.rx * out;
+      const lz = pose.z + pose.rz * out;
+      const rise = roadRiseAt(s);
+      dummy.position.set(lx, rise, lz);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      poleInst.setMatrixAt(i, dummy.matrix);
+      poleInst.setMatrixAt(lamps, dummy.matrix);
 
-      dummy.position.set(lx - pose.rx * side * 0.7, 7.25, lz - pose.rz * side * 0.7);
+      dummy.position.set(lx - pose.rx * side * 0.7, rise + 7.25, lz - pose.rz * side * 0.7);
       dummy.updateMatrix();
-      bulbInst.setMatrixAt(i, dummy.matrix);
+      bulbInst.setMatrixAt(lamps++, dummy.matrix);
     }
+    poleInst.count = bulbInst.count = lamps;
     poleInst.instanceMatrix.needsUpdate = true;
     bulbInst.instanceMatrix.needsUpdate = true;
     cg.add(poleInst, bulbInst);
@@ -944,7 +1009,7 @@ export function buildScenery(
 
   let building: { index: number; work: Generator<void, void> } | null = null;
 
-  /** Draws the traffic, which past Aluva follows the highway over the river. */
+  /** Draws the traffic, which keeps to the highway where that leaves the viaduct, and goes round Ernakulam Junction. */
   function updateTraffic(trainS: number, dt: number): void {
     flow.update(trainS, dt);
     flow.cars.forEach((car, i) => {
@@ -952,27 +1017,42 @@ export function buildScenery(
       const body = rigs[i].group;
       body.visible = s > land.startM + 5 && s < spline.totalLengthM - 5;
       if (!body.visible) return;
-      const out = car.side * LANE_GAP_M + car.drift;
+      const out = car.side * LANE_M + car.drift;
       // The outer lane is on the driver's left both ways, so moving out turns left
-      const turn = (dir === 1 ? 0 : Math.PI) + Math.atan2(car.steer * LANE_GAP_M, Math.max(4, car.nowMs));
-      if (s < 0 && north && northLanes) {
+      const turn = (dir === 1 ? 0 : Math.PI) + Math.atan2(car.steer * LANE_M, Math.max(4, car.nowMs));
+      const side = dir === 1 ? 'south' : 'north';
+      // On a carriageway: from its middle, between the two lanes
+      const across = -dir * (out - LANE_M / 2);
+      if (s < 0 && north && overRiver) {
         const a = north.road.alongAt(s);
-        const [inner, outer] = (dir === 1 ? northLanes.south : northLanes.north).map((l) => l.sampleAt(a));
-        const path = (dir === 1 ? northLanes.south : northLanes.north)[0];
-        const climb = path.sampleAt(a + 2).y - path.sampleAt(a - 2).y;
-        const k = out / LANE_GAP_M;
-        body.position.set(inner.x + (outer.x - inner.x) * k, inner.y, inner.z + (outer.z - inner.z) * k);
-        body.rotation.set(-Math.atan2(climb * dir, 4), Math.atan2(inner.rz, -inner.rx) + turn, 0, 'YXZ');
+        const p = overRiver[side].sampleAt(a);
+        const climb = deckHeight(side, a + 2) - deckHeight(side, a - 2);
+        body.position.set(p.x + p.rx * across, deckHeight(side, a), p.z + p.rz * across);
+        body.rotation.set(-Math.atan2(climb * dir, 4), Math.atan2(p.rz, -p.rx) + turn, 0, 'YXZ');
+      } else if (s >= 0 && onOwnCourse(s)) {
+        const path = ownWays[side];
+        const p = path.sampleAt(s);
+        const climb = path.sampleAt(s + 2).y - path.sampleAt(s - 2).y;
+        body.position.set(p.x + p.rx * across, p.y, p.z + p.rz * across);
+        body.rotation.set(-Math.atan2(climb * dir, 4), Math.atan2(p.rz, -p.rx) + turn, 0, 'YXZ');
+      } else if (s > DETOUR.from && s < DETOUR.to) {
+        const path = dir === 1 ? southLanes.south : southLanes.north;
+        const p = path.sampleAt(s);
+        const slope = path.sampleAt(s + 2).y - path.sampleAt(s - 2).y;
+        const right = -dir * car.drift;
+        body.position.set(p.x + p.rx * right, p.y, p.z + p.rz * right);
+        body.rotation.set(-Math.atan2(slope * dir, 4), Math.atan2(p.rz, -p.rx) + turn, 0, 'YXZ');
       } else {
         const pose = land.sampleAt(s);
-        const right = -1.85 - dir * (INNER_LANE_M + out);
-        body.position.set(pose.x + pose.rx * right, 0.14, pose.z + pose.rz * right);
-        body.rotation.set(0, pose.yaw + turn, 0, 'YXZ');
+        const right = ROAD_CENTRE_M - dir * (INNER_LANE_M + out);
+        const slope = roadRiseAt(s + 2) - roadRiseAt(s - 2);
+        body.position.set(pose.x + pose.rx * right, 0.14 + roadRiseAt(s), pose.z + pose.rz * right);
+        body.rotation.set(-Math.atan2(slope * dir, 4), pose.yaw + turn, 0, 'YXZ');
       }
     });
   }
 
-  function update(trainS: number, dt: number, elapsedSec: number, oppIsMainTrack = false): void {
+  function update(trainS: number, dt: number, elapsedSec: number, oppSouthbound = false): void {
     // Animate Periyar River / Backwater surface ripples seamlessly
     waterNormal.offset.x = (elapsedSec * 0.032) % 1;
     waterNormal.offset.y = (elapsedSec * 0.019) % 1;
@@ -1000,7 +1080,7 @@ export function buildScenery(
       if (!building) {
         let next: number | null = null;
         for (let k = 0; k <= activeRadiusChunks && next === null; k++) {
-          for (const c of oppIsMainTrack ? [curChunk - k, curChunk + k] : [curChunk + k, curChunk - k]) {
+          for (const c of oppSouthbound ? [curChunk - k, curChunk + k] : [curChunk + k, curChunk - k]) {
             if (c >= minC && c <= maxC && !loadedChunks.has(c)) {
               next = c;
               break;
@@ -1028,15 +1108,16 @@ export function buildScenery(
     }
 
     updateTraffic(trainS, dt);
+    highwayDrawing.update(trainS);
 
     for (const ai of aiTrains) {
-      updateAiTrain(ai, trainS, dt, oppIsMainTrack);
+      updateAiTrain(ai, trainS, dt, oppSouthbound);
       const away = Math.abs(ai.s - trainS);
       ai.train.group.visible = otherTrains && away < 1500;
       if (!ai.train.group.visible) continue;
       ai.train.setNear(away < 320);
       ai.train.setDoors(ai.doors);
-      ai.train.place(spline, ai.s, oppIsMainTrack ? 1 : -1, oppIsMainTrack ? undefined : oppositeTrack);
+      ai.train.place(spline, ai.s, oppSouthbound ? 1 : -1, oppSouthbound ? oppositeTrack : undefined);
     }
   }
 
@@ -1051,6 +1132,7 @@ export function buildScenery(
   function setWeather(mode: WeatherMode): void {
     weatherNow = mode;
     infill.setWeather(mode);
+    front?.setWeather(mode, windowLight);
     vegetation.setWeather(mode);
     const night = isNight(mode);
     const wet = isRain(mode);
@@ -1061,6 +1143,8 @@ export function buildScenery(
     });
     mainRoadMat.roughness = wet ? 0.24 : night ? 0.56 : 1.0;
     mainRoadMat.metalness = wet ? 0.26 : night ? 0.12 : 0.05;
+    roadSurface.setWeather(night, wet);
+    highwayDrawing.setWeather(mode);
     waterMat.color.setHex(night ? 0x0b2a36 : wet ? 0x234c58 : 0x156572);
     setTrafficHeadlightIntensity(night ? 0.45 : wet ? 0.32 : 0);
   }
@@ -1071,9 +1155,12 @@ export function buildScenery(
     }
     loadedChunks.clear();
     infill.dispose();
+    front?.dispose();
     vegetation.dispose();
     asphaltPbr.dispose();
     mainRoadMat.dispose();
+    roadSurface.dispose();
+    highwayDrawing.dispose();
     osmMajorRoadMat.dispose();
     osmMinorRoadMat.dispose();
     parkMat.dispose();
@@ -1109,6 +1196,7 @@ export function buildScenery(
     tiles: tileRoofMat, parapet: parapetMat, water: waterMat, lampPole: lampPoleMat, lampBulb: lampBulbMat,
     props: { tank: { geo: tankGeo, mat: tankMat }, penthouse: { geo: penthouseGeo, mat: penthouseMat }, ac: { geo: acGeo, mat: acMat } },
     foliage: vegetation.textures,
+    front: front?.layers,
   };
   const houses = {
     mapped: (from: number, to: number): UnifiedBuilding[] => [...bldgByChunk.values()].flat().filter((b) => b.sApprox >= from && b.sApprox < to),

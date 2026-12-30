@@ -30,9 +30,9 @@ const STATION_LANDMARKS: Record<string, { en: string; ml: string; hi: string }> 
     hi: 'आलुवा रेलवे स्टेशन और बस स्टैंड।',
   },
   CCUV: {
-    en: 'Cochin University of Science and Technology.',
-    ml: 'കൊച്ചിൻ യൂണിവേഴ്സിറ്റി ഓഫ് സയൻസ് ആൻഡ് ടെക്നോളജി.',
-    hi: 'कोचीन विज्ञान एवं प्रौद्योगिकी विश्वविद्यालय।',
+    en: 'Alight here for Cochin University of Science and Technology.',
+    ml: 'കൊച്ചി ശാസ്ത്ര സാങ്കേതിക സർവ്വകലാശാലയിലേക്ക് ഇവിടെ ഇറങ്ങുക.',
+    hi: 'कोचीन विज्ञान एवं प्रौद्योगिकी विश्वविद्यालय के लिए यहां उतरें।',
   },
   EDAP: {
     en: 'Change here for major shopping and bus interchange.',
@@ -59,10 +59,15 @@ const STATION_LANDMARKS: Record<string, { en: string; ml: string; hi: string }> 
     ml: 'വൈറ്റില ഹബ്ബിലേക്കും വൈറ്റില വാട്ടർ മെട്രോ സ്റ്റേഷനിലേക്കും ഇവിടെ ഇറങ്ങുക.',
     hi: 'वैटिला हब और वैटिला वॉटर मेट्रो स्टेशन के लिए यहां उतरें।',
   },
-  MGRD: {
-    en: 'Central commercial district.',
-    ml: 'എം ജി റോഡ് വാണിജ്യ മേഖല.',
-    hi: 'मुख्य व्यावसायिक क्षेत्र।',
+  ARLY: {
+    en: 'Alight for Nedumbassery Airport Railway Station.',
+    ml: 'നെടുമ്പാശ്ശേരി എയർപോർട്ട് റെയിൽവേ സ്റ്റേഷനിലേക്ക് ഇവിടെ ഇറങ്ങുക.',
+    hi: 'नेडुम्बाश्शेरी एयरपोर्ट रेलवे स्टेशन के लिए यहां उतरें।',
+  },
+  AIRP: {
+    en: 'Cochin International Airport. Terminals 1, 2 and 3.',
+    ml: 'കൊച്ചിൻ അന്താരാഷ്ട്ര വിമാനത്താവളം.',
+    hi: 'कोचीन अंतर्राष्ट्रीय हवाई अड्डा।',
   },
 };
 
@@ -73,7 +78,7 @@ const STATION_LANDMARKS: Record<string, { en: string; ml: string; hi: string }> 
 export function buildAnnouncement(
   kind: AnnouncementKind,
   station?: StationData,
-  side: 'left' | 'right' = 'right'
+  side: 'left' | 'right' = 'left'
 ): AnnouncementPayload {
   const sideEn = side === 'left' ? 'left' : 'right';
   const sideMl = side === 'left' ? 'ഇടതുവശത്ത്' : 'വലതുവശത്ത്';

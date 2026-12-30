@@ -56,7 +56,8 @@ export function ghostTimeAt(g: Ghost, s: number): number | null {
   // It may have set back at its stop, so the first time counts
   const i = g.s.findIndex((x) => x >= want);
   if (i < 0) return null;
-  if (i === 0) return 0;
+  // It counts from when it left the start, not from the green
+  if (i === 0) return Math.max(0, g.s.findIndex((x) => x > g.s[0]) - 1) / GHOST_HZ;
   const [a, b] = [g.s[i - 1], g.s[i]];
   return (i - 1 + (want - a) / Math.max(1, b - a)) / GHOST_HZ;
 }

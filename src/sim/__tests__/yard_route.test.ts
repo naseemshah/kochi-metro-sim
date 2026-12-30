@@ -5,14 +5,16 @@ import { describe, expect, it } from 'vitest';
 import { AtoController } from '../ato';
 import { CbtcController } from '../cbtc';
 import { FIXED_DT, TRAIN_CONSTANTS, createInitialPhysicsState, setDoorCommand, stepPhysics } from '../physics';
-import { TrackSpline } from '../spline';
+import { TrackSpline, buildSouthboundTrackData } from '../spline';
 import {
+  CROSSOVER_KMH,
   YARD_LIMITS,
   YARD_RAIL_Y,
   YARD_STATION_CODE,
   YardInterlocking,
   buildPlanPath,
   buildYardRoute,
+  muttomCrossover,
   yardTrackPoints,
 } from '../yardRoute';
 import type { Notch, StationData, TrackData } from '../../types';
@@ -22,6 +24,7 @@ const read = <T>(f: string): T =>
 const shipped = read<TrackData>('track_blue_line.json');
 const shippedStations = read<StationData[]>('stations.json');
 const main = new TrackSpline(shipped);
+const southbound = new TrackSpline(buildSouthboundTrackData(shipped));
 const route = buildYardRoute(main, shippedStations);
 const { samples } = route.track;
 
@@ -118,13 +121,18 @@ describe('Muttom Yard route: track', () => {
     }
   });
 
-  it('leaves the main line exactly on the northbound track, without a sideways step', () => {
-    for (let s = 200; s < route.turnoutS - 50; s += 7) {
+  it('runs on the track towards Aluva, and changes to the other one clear of Muttom and before the spur', () => {
+    const { from, to } = muttomCrossover(route);
+    const muttom = shippedStations.find((st) => st.code === 'MUTT')!;
+    expect(to).toBeLessThan(muttom.s - TRAIN_CONSTANTS.lengthM - 8);
+    expect(from).toBeGreaterThan(route.turnoutFwdS);
+    const places: Array<[number, TrackSpline]> = [[route.crossoverFromS + (to - from) + 2, southbound]];
+    for (let s = 200; s < route.crossoverFromS - 2; s += 7) places.push([s, main]);
+    for (const [s, line] of places) {
       const p = route.spline.sampleAt(s);
-      const m = main.sampleAt(route.worldS(s));
       let best = Infinity;
       for (let d = -15; d <= 15; d += 0.05) {
-        const q = main.sampleOffset(m.s + d, -main.getTrackCentreAt(m.s + d));
+        const q = line.sampleAt(route.worldS(s) + d);
         best = Math.min(best, Math.hypot(q.x - p.x, q.z - p.z));
       }
       expect(best).toBeLessThan(0.12);
@@ -175,13 +183,14 @@ describe('Muttom Yard route: independent of main-line sampling', () => {
 });
 
 describe('Muttom Yard route: speed limits and signals', () => {
-  it('steps down from spur to washer, then from yard to stabling', () => {
-    expect(route.spline.limitAt(route.turnoutS + 20)).toBe(YARD_LIMITS.spur);
+  it('holds the train over the crossover, then steps down from spur to washer and from yard to stabling', () => {
+    for (let s = route.crossoverFromS + 5; s < route.crossoverClearS - 5; s += 5) expect(route.spline.limitAt(s)).toBe(CROSSOVER_KMH);
+    expect(route.spline.limitAt(route.crossoverClearS + 10)).toBe(YARD_LIMITS.spur);
     expect(route.spline.limitAt(route.rampFootS + 20)).toBe(YARD_LIMITS.yard);
     expect(route.spline.limitAt(route.canopyS + 20)).toBe(YARD_LIMITS.stabling);
     // Held from the first brush until the last coach is out of the washer
     for (let s = route.washS; s < route.washClearS; s += 2) expect(route.spline.limitAt(s)).toBe(YARD_LIMITS.wash);
-    const steps = samples.filter((p, i) => p.s > route.turnoutS + 5 && p.limitKmh !== samples[i - 1].limitKmh);
+    const steps = samples.filter((p, i) => p.s > route.crossoverClearS + 10 && p.limitKmh !== samples[i - 1].limitKmh);
     expect(steps.map((p) => p.limitKmh)).toEqual([YARD_LIMITS.yard, YARD_LIMITS.washApproach, YARD_LIMITS.wash, YARD_LIMITS.yard, YARD_LIMITS.stabling]);
   });
 

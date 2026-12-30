@@ -20,20 +20,22 @@ export interface PickState extends TripPick {
 
 const MUTTOM = 'MUTT';
 const JLN = 'JLSD';
+const ALUVA = 'ALVA';
 
-/** `blue` lists the Blue Line from end to end, `pink` the pink line from JLN Stadium on. */
-export function createPickRules(blue: readonly string[], pink: readonly string[]) {
+/** `blue` lists the Blue Line from end to end, `pink` the pink line from JLN Stadium on, `air` the airport line from Aluva on. */
+export function createPickRules(blue: readonly string[], pink: readonly string[], air: readonly string[] = []) {
   const onBlue = new Set(blue);
   const onPink = new Set([JLN, ...pink]);
+  const onAir = new Set([ALUVA, ...air]);
 
   /** Can one train run between the two, without a change? */
   function connects(a: string, b: string): boolean {
     if (a === b) return false;
     if (a === YARD_STATION_CODE || b === YARD_STATION_CODE) return a === MUTTOM || b === MUTTOM;
-    return (onBlue.has(a) && onBlue.has(b)) || (onPink.has(a) && onPink.has(b));
+    return (onBlue.has(a) && onBlue.has(b)) || (onPink.has(a) && onPink.has(b)) || (onAir.has(a) && onAir.has(b));
   }
 
-  /** The other end follows when it has to: the yard goes with Muttom, the pink line with JLN Stadium. */
+  /** The other end follows when it has to: the yard goes with Muttom, the pink line with JLN Stadium, the airport line with Aluva. */
   function choose(now: PickState, side: PickSide, code: string): PickState {
     const far: PickSide = side === 'from' ? 'to' : 'from';
     const next: PickState = { ...now, [side]: code };
@@ -46,7 +48,7 @@ export function createPickRules(blue: readonly string[], pink: readonly string[]
     }
     if (connects(code, now[far])) return next;
     if (!onBlue.has(code)) {
-      next[far] = code === YARD_STATION_CODE ? MUTTOM : JLN;
+      next[far] = code === YARD_STATION_CODE ? MUTTOM : onPink.has(code) ? JLN : ALUVA;
       if (onBlue.has(now[far]) && now[far] !== next[far]) next.kept ??= now[far];
       return next;
     }

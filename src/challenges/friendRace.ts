@@ -4,7 +4,7 @@
 // where it is ten times a second, and compares the two times at the end.
 import { LiveRival } from '../net/liveRival';
 import { RaceLink } from '../net/raceLink';
-import { makeCode, readCode, type FromRoom, type PlayerSeen, type Refusal } from '../net/raceTalk';
+import { makeCode, readCode, type FromRoom, type PlayerSeen, type Refusal, type TrainAt } from '../net/raceTalk';
 import type { PhysicsState } from '../sim/physics';
 import { RaceLobby, type LobbyPlayer } from '../ui/raceLobby';
 import { GHOST_CHECK, GHOST_SLIDING } from './ghost';
@@ -25,10 +25,12 @@ export interface FriendRaceHost {
   myTrain: () => number;
   rules: string[];
   startS: number;
+  /** Says on the first screen that a code cannot be right. */
+  wrongCode: (text: string) => void;
   /** The quiet view behind the cards. */
   openLobby: () => void;
   start: (rival: LiveRival, myTrain: number, friendTrain: number) => RaceRules;
-  /** Back to the challenges, with the race ended if one is on. */
+  /** Back to the first screen, with the race ended if one is on. */
   leave: () => void;
 }
 
@@ -43,6 +45,8 @@ export class FriendRace {
   /** The race that was last started, by its green light. */
   private green: number | null = null;
   private rival: LiveRival | null = null;
+  /** What the friend's train said before this game drew its first picture of the race. */
+  private early: TrainAt[] = [];
   private rules: RaceRules | null = null;
   private tenths: number | null = null;
   private sentAt = -1;
@@ -50,8 +54,6 @@ export class FriendRace {
 
   constructor(container: HTMLElement, private readonly host: FriendRaceHost) {
     this.lobby = new RaceLobby(container, {
-      make: () => this.make(),
-      join: (typed) => this.join(typed),
       ready: (on) => this.link?.send({ k: 'ready', on }),
       leave: () => {
         this.close();
@@ -70,16 +72,17 @@ export class FriendRace {
     return this.link && this.green !== null ? (this.link.now() - this.green) / 1000 : 0;
   }
 
-  open(): void {
-    this.close();
+  /** Opens a room for a friend to come into. */
+  make(): void {
     this.host.openLobby();
-    this.lobby.show({ at: 'choose' });
+    this.hosting = 0;
+    this.connect(makeCode(), 'host');
   }
 
-  /** From a link. */
+  /** Goes into a friend's room, from a code or a link. */
   join(typed: string): void {
     const code = readCode(typed);
-    if (!code) return this.lobby.show({ at: 'choose', wrong: 'A code has five letters.' });
+    if (!code) return this.host.wrongCode('That link is not right. Ask for a new one');
     this.host.openLobby();
     this.connect(code, 'guest');
   }
@@ -88,14 +91,10 @@ export class FriendRace {
     this.link?.close();
     this.link = this.room = this.rival = this.rules = null;
     this.green = this.tenths = null;
+    this.early = [];
     this.lost = false;
     this.lobby.hide();
     if (location.hash.startsWith('#race=')) history.replaceState(null, '', location.pathname + location.search);
-  }
-
-  private make(): void {
-    this.hosting = 0;
-    this.connect(makeCode(), 'host');
   }
 
   private connect(code: string, as: 'host' | 'guest'): void {
@@ -105,7 +104,11 @@ export class FriendRace {
     this.lobby.show({ at: 'joining', code, text: 'Connecting…' });
     this.link = new RaceLink(code, as, this.host.myTrain(), {
       room: (m) => this.news(m),
-      train: (m) => this.rules && this.rival?.push(m, this.now),
+      train: (m) => {
+        // A hidden window draws nothing, so its race begins late, but the friend is already driving
+        if (this.room && this.room.green !== null && this.room.green !== this.green) this.early.push(m);
+        else if (this.rules) this.rival?.push(m, this.now);
+      },
       connected: (on) => {
         this.lost = !on;
         this.draw();
@@ -132,6 +135,7 @@ export class FriendRace {
   private news(m: RoomNews): void {
     // A page that was loaded again in the middle of a race has lost its train, and waits for the next one
     if (!this.room) this.green = m.green;
+    if (this.room?.green !== m.green) this.early = [];
     this.room = m;
     history.replaceState(null, '', `${location.pathname}${location.search}#race=${this.code}`);
     // The result may not have arrived before a connection was lost
@@ -163,6 +167,8 @@ export class FriendRace {
     this.tenths = null;
     this.sentAt = -1;
     this.rival = new LiveRival(this.host.startS);
+    for (const m of this.early) this.rival.push(m, m.t);
+    this.early = [];
     this.lobby.hide();
     this.rules = this.host.start(this.rival, trainOf(players, seat, this.host.trains.length), trainOf(players, 1 - seat, this.host.trains.length));
   }

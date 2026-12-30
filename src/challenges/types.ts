@@ -2,6 +2,7 @@
 //
 // What a challenge is made of. The rules are plain functions of the train's state, so they can be
 // tested without any 3D.
+import type { BrakeShare } from '../sim/cbtc';
 import type { PhysicsState } from '../sim/physics';
 import type { RescueTrack } from '../sim/rescueTrack';
 import type { TrackSpline } from '../sim/spline';
@@ -15,7 +16,7 @@ export type ChallengeGroup = 'easy' | 'medium' | 'hard';
 export type Medal = 'bronze' | 'silver' | 'gold';
 export const MEDALS: readonly Medal[] = ['bronze', 'silver', 'gold'];
 
-/** A place beside the line: metres along the forward Blue Line, to the right of it, and up. */
+/** A place beside the line: metres along the surveyed track of the Blue Line, to the right of it seen from Aluva, and up. */
 export type Spot = [s: number, right: number, up: number];
 
 /** One slow camera move with a line or two of text. */
@@ -32,14 +33,14 @@ export interface StoryShot {
   sec: number;
   /** Seen from the driver's seat; the places above are then not used. */
   cab?: boolean;
-  /** The camera is inside a coach, near its riders. */
+  /** The camera is inside a coach, near its riders; its places are then measured from the track the train is on. */
   aboard?: boolean;
   /** Something in the world to set going. */
-  cue?: 'lights-out' | 'dark-station' | 'ferry-leaves' | 'tea-stall' | 'tea-glass' | 'lamp-balcony';
+  cue?: 'lights-out' | 'dark-station' | 'ferry-leaves' | 'tea-stall' | 'tea-glass' | 'lamp-balcony' | 'heart-box';
   /** The train runs past at this speed, m/s, in place of standing there. */
   trainMs?: number;
-  /** The train stands on one of the rescue's two tracks instead; `trainS` is then a place on it. */
-  on?: 'rescueOut' | 'rescueTow';
+  /** The train is on the return line, or on one of the rescue's two tracks, instead; `trainS` is then a place on it. */
+  on?: 'return' | 'rescueOut' | 'rescueTow';
   /** Optional dawn sight distance in metres for pre-dawn story shots. */
   sightM?: number;
   /** A sky in place of the one that goes with the weather. */
@@ -73,8 +74,8 @@ export interface TrainTrouble {
   dead?: boolean;
   /** The most the rail will take, m/s². The weather's own effect on the brakes is then left out. */
   grip?: number;
-  /** The part of its usual braking that the automatic protection counts on. */
-  atpShare?: number;
+  /** The part of its usual braking that the automatic protection counts on, also by place. */
+  atpShare?: BrakeShare;
   /** A lever position the driver cannot change. */
   notch?: Notch;
 }
@@ -178,7 +179,18 @@ export interface ChallengeHudState {
    * with a mark on it if there is one.
    */
   rows: Array<{ label: string; value: string; tone?: 'good' | 'warn' | 'bad'; bar?: number | { fill: number; mark?: number } }>;
+  /** The line ahead, drawn as a strip under the rows. */
+  strip?: { spanM: number; marks: StripMark[] };
   note?: string;
+}
+
+/** Something on the line ahead: metres from the cab to where it begins and ends. */
+export interface StripMark {
+  kind: 'turn' | 'wet' | 'work' | 'horn' | 'stop';
+  from: number;
+  to: number;
+  /** Its limit, where it has one. */
+  text?: string;
 }
 
 export interface RulesContext {
@@ -231,6 +243,8 @@ export interface ChallengeRules {
   start?(part: number): PartStart;
   /** H or E was pressed. A text to show, '' for nothing to say, or null to let the key do its usual work. */
   key?(which: 'horn' | 'doors', ctx: RulesContext): string | null;
+  /** The track with the limits of this run, which may change on the way. */
+  spline?(): TrackSpline;
   /** Where the automatic protection wants the train to stop. */
   atpTargetS?(ctx: RulesContext, stationS: number): number;
   /** What is wrong with the train or the rail just now. */

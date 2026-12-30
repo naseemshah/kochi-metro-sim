@@ -3,17 +3,19 @@
 // Who drives on the road under the viaduct, and how. No Three.js: scenery.ts draws what this decides.
 // Every vehicle has its own look, pace and following distance, and takes a new place and pace each
 // time it comes back into view, so that no two groups on the road look alike.
+import { outerLaneLeft } from './roadPlan';
 import type { VehicleKind } from './vehicles';
 import { AUTO_LOOKS, BUS_LOOKS, CAR_PAINTS } from './vehicleLooks';
 
-/** Lane middles from the middle of the road: beside the median, and beside the kerb. */
-export const INNER_LANE_M = 4.9;
-export const LANE_GAP_M = 3.3;
 /** Vehicles are on the road this far each way from the train, and enter and leave just beyond it. */
 export const TRAFFIC_RANGE_M = 340;
 const EDGE_M = 90;
 /** Room a vehicle needs in front and behind to join the road at speed. */
 const JOIN_M = 22;
+/** Vehicles in the lane beside the kerb look for a gap this far before the road narrows to one lane each way. */
+const MERGE_M = 110;
+/** They wait for it this far before the end of their lane, which leaves room to steer over. */
+const WAIT_M = 16;
 /** Distance along the line at which vehicles wait for that room, off the map; the sign says at which end. */
 const WAITING = 1e9;
 
@@ -95,20 +97,20 @@ export function createTrafficFlow(count: number, startM: number, rand: () => num
   function enter(car: TrafficCar, from: number, to: number, placed: (o: TrafficCar) => boolean, must: boolean): void {
     const slow = car.kind === 'auto' || car.kind === 'bus';
     car.home = rand() < (slow ? 0.92 : 0.42) ? 1 : 0;
-    car.lane = car.home;
-    car.side = car.home;
     car.steer = 0;
     car.drift = between(rand, -0.28, 0.28) * (car.kind === 'bus' ? 0.4 : 1);
     car.speedMs = car.kind === 'auto' ? between(rand, 7.2, 10.8) : car.kind === 'bus' ? between(rand, 7.8, 11.5) : between(rand, 9.8, 17.5);
     car.gapM = between(rand, 5, 12);
     let best = -Infinity;
     let at = 0;
-    for (let n = 0; n < 12 && best < JOIN_M; n++) {
+    for (let n = 0; n < (must ? 90 : 12) && best < JOIN_M; n++) {
       const s = between(rand, from, to);
+      car.lane = car.side = outerLaneLeft(s, car.dir) < MERGE_M ? 0 : car.home;
       let room = Infinity;
       for (const o of cars) if (o !== car && placed(o) && share(o, car)) room = Math.min(room, Math.abs(o.s - s) - (o.length + car.length) / 2);
       if (room > best) [best, at] = [room, s];
     }
+    car.lane = car.side = outerLaneLeft(at, car.dir) < MERGE_M ? 0 : car.home;
     if (best < JOIN_M && !must) {
       car.s = WAITING * Math.sign(car.s - from);
       return;
@@ -132,9 +134,21 @@ export function createTrafficFlow(count: number, startM: number, rand: () => num
     return { free, other };
   }
 
+  const inInner = (o: TrafficCar): boolean => o.lane === 0 || o.side < 0.6;
+
   /** Moves out to pass something slow, and back once past it. */
   function chooseLane(car: TrafficCar, free: number, ahead: TrafficCar | null): void {
     if (Math.abs(car.side - car.lane) > 0.08) return;
+    const left = outerLaneLeft(car.s, car.dir);
+    if (left < MERGE_M) {
+      if (car.lane === 0) return;
+      const front = look(car, inInner, 1);
+      const back = look(car, inInner, -1);
+      const closing = Math.max(0, car.nowMs - (front.other?.nowMs ?? Infinity));
+      const gain = Math.max(0, (back.other?.nowMs ?? 0) - car.nowMs);
+      if (front.free > 2.5 + closing * (1 + closing / 5) && back.free > 2.5 + gain * (1 + gain / 5)) car.lane = 0;
+      return;
+    }
     const to = car.lane === 1 ? 0 : 1;
     const held = ahead !== null && free < 30 && ahead.nowMs < car.speedMs - 1;
     if (!held && car.lane === car.home) return;
@@ -144,6 +158,26 @@ export function createTrafficFlow(count: number, startM: number, rand: () => num
     const safe = back.free > 5 + Math.max(0, (back.other?.nowMs ?? 0) - car.nowMs) * 3;
     const worth = held ? front.free > 24 && (front.free > 60 || front.other!.nowMs > ahead.nowMs + 1) : front.free > 50;
     if (safe && worth) car.lane = to;
+  }
+
+  /**
+   * Highest speed that lets two lanes run into one before the road narrows: whoever is still in the lane
+   * that ends can stop before it does, and those beside them leave room for one of them.
+   */
+  function mergeSpeed(car: TrafficCar): number {
+    const left = outerLaneLeft(car.s, car.dir);
+    if (left >= MERGE_M) return Infinity;
+    if (car.side > 0.2) {
+      const room = left - car.length / 2;
+      // One that has its gap and is steering over must be across by the end; it never quite stands
+      if (car.lane === 0) return Math.max(1.5, Math.sqrt(3 * Math.max(0, room)));
+      // Falls in behind whoever is ahead in the lane that goes on
+      const { free, other } = look(car, inInner, 1);
+      const behind = other && free < 24 ? Math.max(1, other.nowMs + (free - 5) * 0.35) : Infinity;
+      return Math.min(behind, Math.sqrt(3 * Math.max(0, room - WAIT_M)));
+    }
+    const { free, other } = look(car, (o) => o.lane === 1 && outerLaneLeft(o.s, o.dir) < MERGE_M, 1);
+    return other && free < 24 ? Math.max(1, other.nowMs + (free - 7) * 0.35) : Infinity;
   }
 
   function update(trainS: number, dt: number): void {
@@ -169,7 +203,8 @@ export function createTrafficFlow(count: number, startM: number, rand: () => num
       chooseLane(car, free, other);
       // Ease towards the vehicle in front's speed as the gap closes; nobody holds quite the same speed
       const own = car.speedMs * (1 + 0.06 * Math.sin(time * 0.23 + car.phase));
-      const want = other && free < 28 ? Math.min(own, Math.max(0, other.nowMs + (free - car.gapM) * 0.35)) : own;
+      let want = other && free < 28 ? Math.min(own, Math.max(0, other.nowMs + (free - car.gapM) * 0.35)) : own;
+      want = Math.min(want, mergeSpeed(car));
       car.nowMs += Math.max(-4 * dt, Math.min(1.8 * dt, want - car.nowMs));
       car.s += car.dir * car.nowMs * dt;
       const turn = Math.max(-0.3, Math.min(0.3, (car.lane - car.side) * 1.1));

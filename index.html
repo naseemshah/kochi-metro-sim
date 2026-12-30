@@ -108,14 +108,13 @@
           // Nothing saved yet
         }
         if (!/^(night|day-rain|night-rain)$/.test(weather)) weather = 'day';
-        const cut = matchMedia('(max-width: 700px) and (orientation: portrait)').matches ? '-phone' : '';
-        if (weather !== 'day') early({ rel: 'preload', as: 'image', href: `/home/river-${weather}${cut}.jpg` });
-        else if (cut) early({ rel: 'preload', as: 'image', href: '/home/train-day-phone.webp' });
+        const narrow = matchMedia('(max-width: 700px) and (orientation: portrait)').matches;
+        if (narrow) early({ rel: 'preload', as: 'image', href: `/home/train-${weather}-phone.webp` });
         else early({
           rel: 'preload',
           as: 'image',
           imageSizes: 'max(100vw, 177.78vh)',
-          imageSrcset: '/home/train-day-1920.webp 1920w, /home/train-day-2560.webp 2560w, /home/train-day.webp 3840w',
+          imageSrcset: `/home/train-${weather}-1920.webp 1920w, /home/train-${weather}-2560.webp 2560w, /home/train-${weather}.webp 3840w`,
         });
       }
     </script>

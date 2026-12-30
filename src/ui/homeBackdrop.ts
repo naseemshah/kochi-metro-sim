@@ -3,15 +3,15 @@ import type { WeatherMode } from '../types';
 
 const MODES: readonly WeatherMode[] = ['day', 'night', 'day-rain', 'night-rain'];
 
-/** The dry day in three widths. index.html fetches the first picture early, by the same list. */
-const TRAIN_WIDTHS = '/home/train-day-1920.webp 1920w, /home/train-day-2560.webp 2560w, /home/train-day.webp 3840w';
+/** Each picture in three widths. index.html fetches the first one early, by the same list. */
+const widths = (m: WeatherMode): string => `/home/train-${m}-1920.webp 1920w, /home/train-${m}-2560.webp 2560w, /home/train-${m}.webp 3840w`;
 /** The pictures are 16:9 and cover the page, so a tall window needs a wider one than itself. */
 const TRAIN_SIZES = 'max(100vw, 177.78vh)';
 
 /**
- * The picture behind the first screen, in the picked weather: a train on the viaduct on a dry day, else the
- * Periyar at Aluva, taken in the game. Until one is there the page's own plain sky stays visible underneath,
- * or the live 3D view once that has been drawn.
+ * The picture behind the first screen: a train on the viaduct near Petta in the picked weather, taken in the
+ * game, with heavier rain drawn over the two wet ones. Until one is there the page's own plain sky stays
+ * visible underneath, or the live 3D view once that has been drawn.
  */
 export class HomeBackdrop {
   private readonly root = document.createElement('div');
@@ -76,11 +76,10 @@ export class HomeBackdrop {
       img = new Image();
       img.alt = '';
       img.addEventListener('load', () => this.show());
-      if (m !== 'day') img.src = `/home/river-${m}${this.cut}.jpg`;
-      else if (this.cut) img.src = '/home/train-day-phone.webp';
+      if (this.cut) img.src = `/home/train-${m}-phone.webp`;
       else {
         img.sizes = TRAIN_SIZES;
-        img.srcset = TRAIN_WIDTHS;
+        img.srcset = widths(m);
       }
       // Those for later leave the line to the game
       if (m !== this.weather) img.fetchPriority = 'low';

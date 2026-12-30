@@ -9,9 +9,13 @@
  */
 import type { TrackSpline } from '../sim/spline';
 import { createFootprintIndex, type FootprintIndex } from './footprints';
-import { ROAD_CENTRE_M, roadHalfAt } from './roadPlan';
+import { PARAPET_M } from './roadBridges';
+import { ROAD_CENTRE_M, onRoadBridge, roadHalfAt } from './roadPlan';
 import { CROWN_R, type FixedPlant, type PlantKind } from './vegPlacement';
 import { hashCell } from './vegRandom';
+
+/** How far balconies stand out from the wall. */
+export const BALCONY_M = 1.15;
 
 export type FrontKind =
   | 'shops' | 'mixed' | 'office' | 'glass' | 'showroom' | 'hotel' | 'hospital' | 'flats' | 'house' | 'shed' | 'school'
@@ -319,6 +323,13 @@ export function* planFrontageSteps(src: FrontageSource): Generator<void, Frontag
   /** Buildings only: every mapped outline that stands, then the plots as they are placed. */
   const built = createFootprintIndex();
 
+  /** Whether a balcony would reach over the parapet of a road bridge, which passes upper floors at their height. */
+  const crowdsBridge = (flat: number[], hint: number): boolean =>
+    !src.road && flat.some((_, i) => {
+      if (i % 2 === 1) return false;
+      const { s, r } = locate(flat[i], flat[i + 1], hint);
+      return onRoadBridge(s) && Math.abs(r) < roadHalfAt(s) + PARAPET_M + BALCONY_M + 0.2;
+    });
   const add = (note: BuildingNote, flat: number[], mapped: boolean): void => {
     let [cx, cz] = [0, 0];
     for (let i = 0; i < flat.length; i += 2) {
@@ -330,7 +341,8 @@ export function* planFrontageSteps(src: FrontageSource): Generator<void, Frontag
     const p = spline.sampleAt(s);
     buildings.push({
       s, side, flat, toRoad: [-side * p.rx, -side * p.rz], floors: Math.max(1, Math.round(note.f)), h: wallHeight(note.t, note.f),
-      look: note, mapped, seed: hashCell(Math.round(cx * 4), Math.round(cz * 4), 911),
+      look: crowdsBridge(flat, s) ? { ...note, g: note.g.filter((v) => v !== 'balcony') } : note,
+      mapped, seed: hashCell(Math.round(cx * 4), Math.round(cz * 4), 911),
     });
   };
   const drawn = (i: number): boolean => {

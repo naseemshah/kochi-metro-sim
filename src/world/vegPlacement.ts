@@ -69,8 +69,8 @@ export interface MedianSpec {
   topY: number;
   /** False where a pier or a crossing interrupts the strip. */
   isClear?: (s: number) => boolean;
-  /** A stretch without a median. */
-  gap?: { from: number; to: number };
+  /** Stretches without a planted median, in order. */
+  gaps?: ReadonlyArray<{ from: number; to: number }>;
 }
 
 /** Trees are placed one by one up to this distance from the track, and as whole stands beyond. */

@@ -8,7 +8,7 @@
  * throw shadows, and `trim` for thin and pierced parts, which do not. Boards go into a third.
  */
 import * as THREE from 'three';
-import type { FrontBuilding, FrontEdge, FrontGround, FrontThing } from './frontagePlan';
+import { BALCONY_M, type FrontBuilding, type FrontEdge, type FrontGround, type FrontThing } from './frontagePlan';
 import { AD_COUNT, FRONT_LAYER, FRONT_REPEAT, boardText, type LayerName, type Lettering } from './frontageTextures';
 import { seededRandom } from './vegRandom';
 
@@ -368,9 +368,9 @@ export function buildFrontBuilding(out: FrontBatches, b: FrontBuilding, letters:
         // Balcony with its door
         const half = Math.min(w / 2 - 0.12, 1.6);
         panel(trim, f, mid - half * 0.8, mid + half * 0.8, y + 0.05, y + 2.3, 0.03, 'slider', WHITE);
-        box(mass, f, mid - half, mid + half, y - 0.14, y + 0.02, 0, 1.15, 'plaster', mix(wall, TRIM, 0.5));
-        if (b.seed < 0.5) box(trim, f, mid - half, mid + half, y, y + 0.95, 1.03, 1.15, 'plaster', g.has('bands') ? accent : mix(wall, accent, 0.3), '');
-        else pierced(trim, f, mid - half, mid + half, y + 0.02, y + 1, 1.1, 'rail', STEEL);
+        box(mass, f, mid - half, mid + half, y - 0.14, y + 0.02, 0, BALCONY_M, 'plaster', mix(wall, TRIM, 0.5));
+        if (b.seed < 0.5) box(trim, f, mid - half, mid + half, y, y + 0.95, BALCONY_M - 0.12, BALCONY_M, 'plaster', g.has('bands') ? accent : mix(wall, accent, 0.3), '');
+        else pierced(trim, f, mid - half, mid + half, y + 0.02, y + 1, BALCONY_M - 0.05, 'rail', STEEL);
         continue;
       }
       if (!front && (i + k) % 2 === 1 && t !== 'hotel' && t !== 'hospital') continue;

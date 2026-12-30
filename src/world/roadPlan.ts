@@ -33,8 +33,6 @@ export const TWO_LANE: readonly RoadStretch[] = [
   { from: -45, to: 1000 },
   // Muttom, past the depot
   { from: 5680, to: 6340 },
-  // Kalamassery, where the line cuts the corner of the highway
-  { from: 7080, to: 7400 },
   // From M. G. Road past Ernakulam South, and beyond the railway
   { from: 18700, to: 19880 },
   // Vyttila hub to Thykoodam
@@ -52,6 +50,34 @@ export const NO_ROAD: RoadStretch = { from: 19168, to: 19748 };
 
 export function hasRoad(s: number): boolean {
   return s <= NO_ROAD.from || s >= NO_ROAD.to;
+}
+
+/**
+ * Where the road goes over the railway on a bridge below the metro: its middle, how far each way it is
+ * level, and the length of its ramps. At Kalamassery and beside Ernakulam Town; see roadBridges.ts. The
+ * track profile in scripts/build-track-data.ts rises to leave room above them.
+ */
+export interface RoadBridge {
+  mid: number;
+  level: number;
+  ramp: number;
+}
+export const ROAD_BRIDGES: readonly RoadBridge[] = [
+  { mid: 7198, level: 20, ramp: 130 },
+  { mid: 16048, level: 8, ramp: 130 },
+];
+/** Height of the carriageway on them above the road at ground level. */
+export const BRIDGE_RISE_M = 7.4;
+
+/** Height of the road above ground level: 0 but for the bridges. */
+export function roadRiseAt(s: number): number {
+  const b = ROAD_BRIDGES.find((q) => Math.abs(s - q.mid) < q.level + q.ramp);
+  return b ? BRIDGE_RISE_M * (1 - smoothstep(0, 1, (Math.abs(s - b.mid) - b.level) / b.ramp)) : 0;
+}
+
+/** Whether the road stands on a bridge or its ramps, with parapets for kerbs and no footpath beside it. */
+export function onRoadBridge(s: number): boolean {
+  return roadRiseAt(s) > 0.12;
 }
 
 /** From the middle of the road to its kerb. */

@@ -30,7 +30,8 @@ import { buildFrontage } from './frontage';
 import { planFrontageSteps, type FrontageData, type FrontagePlan } from './frontagePlan';
 import type { PathLike } from './geoKit';
 import type { NorthRoad } from './northRoad';
-import { INNER_LANE_M, LANE_M, MEDIAN_HALF_M, ROAD_CENTRE_M, hasRoad, roadHalfAt } from './roadPlan';
+import { INNER_LANE_M, LANE_M, MEDIAN_HALF_M, ROAD_BRIDGES, ROAD_CENTRE_M, hasRoad, roadHalfAt, roadRiseAt } from './roadPlan';
+import { roadsBesideBridges } from './roadBridges';
 import { DETOUR, NO_MEDIAN, buildSouthRoad } from './southRoad';
 import { createRoadSurface } from './roadSurface';
 import { createTrafficFlow } from './traffic';
@@ -362,7 +363,7 @@ export function* buildScenerySteps(
   const land = north?.road.line ?? spline;
   /** The streets that traffic takes round the railway beside Ernakulam Junction. */
   const south = buildSouthRoad(spline);
-  const osm = osmData && { ...osmData, roads: [...osmData.roads, ...south.joints] };
+  const osm = osmData && { ...osmData, roads: [...osmData.roads.flatMap(roadsBesideBridges(spline)), ...south.joints] };
   const mapData = north ? north.road.withMap(osm) : osm;
   /** The river is drawn with its own banks, so its land-cover squares count as wooded bank. */
   const cover = geoLayers?.sampleLandCover;
@@ -681,14 +682,16 @@ export function* buildScenerySteps(
   const infill = buildInfillBuildings(infillSource, yield* planInfillSteps(infillSource));
   group.add(infill.group);
   yield;
+  /** On the bridges over the railway the median is bare concrete, and part of the bridge. */
+  const noMedian = [...ROAD_BRIDGES.map((b) => ({ from: b.mid - b.level - b.ramp, to: b.mid + b.level + b.ramp })), NO_MEDIAN];
   const vegetation = buildVegetation({
     spline: land,
     sampleLandCover: landCover,
     isBlocked: footprints.isBlocked,
     cutGround: north?.periyar.cut,
     median: {
-      centreOffset: ROAD_CENTRE_M, halfWidth: MEDIAN_HALF_M, topY: 0.32, gap: NO_MEDIAN,
-      isClear: (s) => !(s > NO_MEDIAN.from - 1 && s < NO_MEDIAN.to + 1) && clearOfPier(s) && Math.abs(s - STALL.s) > 5 && !platforms.some((z) => s > z.from && s < z.to),
+      centreOffset: ROAD_CENTRE_M, halfWidth: MEDIAN_HALF_M, topY: 0.32, gaps: noMedian,
+      isClear: (s) => !noMedian.some((z) => s > z.from - 1 && s < z.to + 1) && clearOfPier(s) && Math.abs(s - STALL.s) > 5 && !platforms.some((z) => s > z.from && s < z.to),
     },
     fixed: [...blueTrees(spline), ...(front?.plan.trees ?? [])],
     isNoted,
@@ -976,13 +979,14 @@ export function* buildScenerySteps(
       const out = side * (roadHalfAt(Math.min(sEnd, s)) + 0.4) + ROAD_CENTRE_M;
       const lx = pose.x + pose.rx * out;
       const lz = pose.z + pose.rz * out;
-      dummy.position.set(lx, 0, lz);
+      const rise = roadRiseAt(s);
+      dummy.position.set(lx, rise, lz);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       poleInst.setMatrixAt(lamps, dummy.matrix);
 
-      dummy.position.set(lx - pose.rx * side * 0.7, 7.25, lz - pose.rz * side * 0.7);
+      dummy.position.set(lx - pose.rx * side * 0.7, rise + 7.25, lz - pose.rz * side * 0.7);
       dummy.updateMatrix();
       bulbInst.setMatrixAt(lamps++, dummy.matrix);
     }
@@ -1023,8 +1027,9 @@ export function* buildScenerySteps(
       } else {
         const pose = land.sampleAt(s);
         const right = ROAD_CENTRE_M - dir * (INNER_LANE_M + out);
-        body.position.set(pose.x + pose.rx * right, 0.14, pose.z + pose.rz * right);
-        body.rotation.set(0, pose.yaw + turn, 0, 'YXZ');
+        const slope = roadRiseAt(s + 2) - roadRiseAt(s - 2);
+        body.position.set(pose.x + pose.rx * right, 0.14 + roadRiseAt(s), pose.z + pose.rz * right);
+        body.rotation.set(-Math.atan2(slope * dir, 4), pose.yaw + turn, 0, 'YXZ');
       }
     });
   }

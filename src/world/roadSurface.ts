@@ -52,7 +52,7 @@ function paint(lanes: 1 | 2): THREE.CanvasTexture {
 export function createRoadSurface(spline: TrackSpline): RoadSurface {
   const grain = document.createElement('canvas');
   grain.width = grain.height = 256;
-  const g = grain.getContext('2d')!;
+  const g = grain.getContext('2d', { willReadFrequently: true })!;
   g.fillStyle = '#787878';
   g.fillRect(0, 0, 256, 256);
   const rand = seededRandom(8088);

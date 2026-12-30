@@ -1,8 +1,30 @@
 import { configDefaults, defineConfig } from 'vitest/config';
+import type { Plugin } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 
+/**
+ * Names the files of the first screen in index.html, which a browser would otherwise only learn of from the
+ * script before them. The page itself decides whether to fetch them: a phone does not need them.
+ */
+function homeFiles(): Plugin {
+  const MARK = '[/* home files */]';
+  return {
+    name: 'home-files',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, { bundle }) {
+        const home = Object.values(bundle ?? {}).find((f) => f.type === 'chunk' && f.moduleIds.some((id) => id.endsWith('/src/home.ts')));
+        if (home?.type !== 'chunk' || !html.includes(MARK)) throw new Error('The files of the first screen were not found');
+        const files = [home.fileName, ...(home.viteMetadata?.importedCss ?? [])].map((f) => `/${f}`);
+        return html.replace(MARK, JSON.stringify(files));
+      },
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [tailwindcss()],
+  plugins: [tailwindcss(), homeFiles()],
   build: {
     target: 'es2022',
     sourcemap: false,

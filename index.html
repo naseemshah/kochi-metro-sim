@@ -11,9 +11,12 @@
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- The lettering must not hold up the page: it is there in the system's own type until this arrives -->
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Manjari:wght@400;700&family=Noto+Sans+Malayalam:wght@400;600;700&display=swap"
-      rel="stylesheet"
+      rel="preload"
+      as="style"
+      onload="this.onload = null; this.rel = 'stylesheet'"
     />
     <style>
       html, body {
@@ -23,14 +26,15 @@
         overflow: hidden;
         /* A two finger swipe on a Mac trackpad must not leave the game for the last page */
         overscroll-behavior: none;
+        -webkit-font-smoothing: antialiased;
       }
       #boot-loader {
         position: fixed;
         inset: 0;
         z-index: 60;
-        /* The first screen's river picture, blurred and small enough to sit in the page, under a white veil */
+        /* The first screen's daytime picture, shrunk until it is small enough to sit in the page, under a white veil */
         background: linear-gradient(rgb(255 255 255 / 0.62), rgb(255 255 255 / 0.62)),
-          url(data:image/jpeg;base64,/9j/4AAQSkZJRgABAgAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb//gAQTGF2YzYzLjI0LjEwMAD/2wBDAAgKCgsKCw0NDQ0NDRAPEBAQEBAQEBAQEBASEhIVFRUSEhIQEBISFBQVFRcXFxUVFRUXFxkZGR4eHBwjIyQrKzP/xABwAAACAwEBAQAAAAAAAAAAAAAGBAMFAQACBwEBAAMBAQAAAAAAAAAAAAAAAgAEAQMFEAABAwIEBgMBAAAAAAAAAAABAgAEEVEDMUFxEiEikdEUgRNhBREAAgIDAQAAAAAAAAAAAAAAAAECEhMDEVH/wAARCAAbADADASIAAhEAAxEA/9oADAMBAAIRAxEAPwBkxDZwmIbO/wASfGRxdClEaCjXw/6cXErVCk0NOer9Fb4+lKrKb0zZ6IZsycyYqQCQRXZ8iXEVy8NZ16ZVg8IRs2EwzZkHsxRmKdnMJEciqUlWxHlzMjOHzUfYM8bs86BmtR+aOvWo1zcKibuktMUF7ZF0MXBH7uSWwiYhGQAYvUvzxG76KCQMjDETk60c6JaDoGGhRu2EqVdrhLn/2Q==) 62% 50% / cover #ffffff;
+          url(data:image/webp;base64,UklGRggBAABXRUJQVlA4IPwAAAAQBwCdASowABsAPu1ssFIppaSiqrgIATAdiUAU6Ohk5gcx757Ryag34d6zpjYVb/qr8/3fCvrWKCJPtwl12aAi0AD+5z9QiUuTP4D0+ec/4obipKo9yiBfGT8VQ9F4yOcPCg9D09UExIImGAzsSMTfXGAaylXugrrbLW8BN7ALxrt1PH+HyAU2tCGFk258JyrxtBtlUYk2DtL9RkRIZBwtZRSFyKCRQsdjUnj/7Cs3S3wwne0k2fi04l8BoiaCmC73aNyxHW4A8zSSt3KPxSFZ1C6ssqIxDhYopIt5rOirAsoIMfmlw9qS4im9V5+PjuBDbDMP3R4YDLigAAA=) 62% 50% / cover #ffffff;
         display: grid;
         place-items: center;
         opacity: 1;
@@ -87,9 +91,32 @@
       }
     </style>
     <script>
-      // A small touch screen, by the same rule as PHONE in src/phone.ts. main.ts does not start the game there.
+      // A small touch screen, by the same rule as PHONE in src/phone.ts. src/boot.ts does not start the game there.
       if (matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) <= 540) {
         document.documentElement.classList.add('use-laptop');
+      } else {
+        // What the first screen needs, all at once rather than each after the last
+        const early = (link) => document.head.append(Object.assign(document.createElement('link'), link));
+        // The script and style of src/home.ts, by the names that vite.config.ts fills in for a build
+        [/* home files */].forEach((href) => early(href.endsWith('.css') ? { rel: 'preload', as: 'style', crossOrigin: '', href } : { rel: 'modulepreload', href }));
+        ['track_blue_line', 'stations', 'trainsets'].forEach((name) => early({ rel: 'preload', as: 'fetch', crossOrigin: '', href: `/data/${name}.json` }));
+        // The picture, as src/ui/homeBackdrop.ts will choose it
+        let weather;
+        try {
+          weather = new URLSearchParams(location.search).get('weather') ?? JSON.parse(localStorage.getItem('kochi_metro_prefs_v1')).weather;
+        } catch {
+          // Nothing saved yet
+        }
+        if (!/^(night|day-rain|night-rain)$/.test(weather)) weather = 'day';
+        const cut = matchMedia('(max-width: 700px) and (orientation: portrait)').matches ? '-phone' : '';
+        if (weather !== 'day') early({ rel: 'preload', as: 'image', href: `/home/river-${weather}${cut}.jpg` });
+        else if (cut) early({ rel: 'preload', as: 'image', href: '/home/train-day-phone.webp' });
+        else early({
+          rel: 'preload',
+          as: 'image',
+          imageSizes: 'max(100vw, 177.78vh)',
+          imageSrcset: '/home/train-day-1920.webp 1920w, /home/train-day-2560.webp 2560w, /home/train-day.webp 3840w',
+        });
       }
     </script>
   </head>
@@ -112,6 +139,6 @@
       // The whole address, so that a link to a trip or a race still leads there
       document.querySelector('#laptop-note .address').textContent = (location.host + location.pathname + location.search).replace(/\/$/, '');
     </script>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/boot.ts"></script>
   </body>
 </html>

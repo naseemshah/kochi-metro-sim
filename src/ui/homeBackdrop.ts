@@ -3,10 +3,15 @@ import type { WeatherMode } from '../types';
 
 const MODES: readonly WeatherMode[] = ['day', 'night', 'day-rain', 'night-rain'];
 
+/** The dry day in three widths. index.html fetches the first picture early, by the same list. */
+const TRAIN_WIDTHS = '/home/train-day-1920.webp 1920w, /home/train-day-2560.webp 2560w, /home/train-day.webp 3840w';
+/** The pictures are 16:9 and cover the page, so a tall window needs a wider one than itself. */
+const TRAIN_SIZES = 'max(100vw, 177.78vh)';
+
 /**
- * The Periyar at Aluva behind the first screen, in the picked weather. The pictures were taken in
- * the game. Until one is there the page's own plain sky stays visible underneath, or the live 3D view
- * once that has been drawn.
+ * The picture behind the first screen, in the picked weather: a train on the viaduct on a dry day, else the
+ * Periyar at Aluva, taken in the game. Until one is there the page's own plain sky stays visible underneath,
+ * or the live 3D view once that has been drawn.
  */
 export class HomeBackdrop {
   private readonly root = document.createElement('div');
@@ -52,7 +57,7 @@ export class HomeBackdrop {
   /** The picture that is up, for the loader to show blurred; null while there is none. */
   get picked(): string | null {
     const img = this.pictures.get(this.weather);
-    return img?.naturalWidth ? img.src : null;
+    return img?.naturalWidth ? img.currentSrc : null;
   }
 
   setVisible(visible: boolean): void {
@@ -71,7 +76,14 @@ export class HomeBackdrop {
       img = new Image();
       img.alt = '';
       img.addEventListener('load', () => this.show());
-      img.src = `/home/river-${m}${this.cut}.jpg`;
+      if (m !== 'day') img.src = `/home/river-${m}${this.cut}.jpg`;
+      else if (this.cut) img.src = '/home/train-day-phone.webp';
+      else {
+        img.sizes = TRAIN_SIZES;
+        img.srcset = TRAIN_WIDTHS;
+      }
+      // Those for later leave the line to the game
+      if (m !== this.weather) img.fetchPriority = 'low';
       this.pictures.set(m, img);
       this.root.appendChild(img);
     }

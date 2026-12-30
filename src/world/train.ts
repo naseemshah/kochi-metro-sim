@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { CameraMode, Notch, StationData, TrainsetInfo, WeatherMode } from '../types';
 import { NOTCH_LABELS } from '../types';
 import type { TrackSpline } from '../sim/spline';
+import { finishShadersSteps, graphicsCaughtUp, inSlices } from './steps';
 import { buildCabCockpit, type CabCockpit } from './cabCockpit';
 import type { MetroTrainKit } from './metroTrain';
 import { isNight, isRain } from '../sim/weather';
@@ -636,6 +637,8 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     const compiled = renderer.compileAsync(scene, cctvCam);
     renderer.setRenderTarget(prevTarget);
     await compiled;
+    await graphicsCaughtUp(renderer);
+    await inSlices(finishShadersSteps(renderer));
     renderToCctvTarget(renderer, scene);
   }
 

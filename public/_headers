@@ -1,0 +1,8 @@
+# Read by Cloudflare when it serves the built files.
+# These names change with their content, so a browser never has to ask again.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# The pictures of the first screen keep their names. A changed one is seen after a day at the latest.
+/home/*
+  Cache-Control: public, max-age=86400

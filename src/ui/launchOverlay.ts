@@ -47,6 +47,8 @@ export interface LaunchTab {
   /** Markup of a small picture, 34 by 40. */
   icon?: string;
   panel: HTMLElement;
+  /** Shown in grey, and cannot be opened. */
+  unavailable?: boolean;
 }
 
 type Station = Pick<StationData, 'code' | 'name' | 'nameMl'>;
@@ -152,6 +154,7 @@ export class LaunchOverlay {
     button.type = 'button';
     button.id = `home-tab-${tab.id}`;
     button.className = 'home-tab';
+    button.disabled = Boolean(tab.unavailable);
     button.setAttribute('role', 'tab');
     button.innerHTML = `${tab.icon ?? ''}<span><span data-label></span><small data-note></small></span>`;
     button.querySelector('[data-label]')!.textContent = tab.label;
@@ -160,8 +163,9 @@ export class LaunchOverlay {
     button.addEventListener('keydown', (e) => {
       const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
       if (!step) return;
-      const i = this.tabs.findIndex((t) => t.id === tab.id);
-      const to = this.tabs[(i + step + this.tabs.length) % this.tabs.length];
+      const open = this.tabs.filter((t) => !t.button.disabled);
+      const i = open.findIndex((t) => t.id === tab.id);
+      const to = open[(i + step + open.length) % open.length];
       this.showTab(to.id);
       to.button.focus();
     });
@@ -183,6 +187,7 @@ export class LaunchOverlay {
   }
 
   showTab(id: string, focus = false): void {
+    if (this.tabs.find((t) => t.id === id)?.button.disabled) return;
     for (const t of this.tabs) {
       const on = t.id === id;
       t.button.setAttribute('aria-selected', String(on));

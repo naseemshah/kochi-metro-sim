@@ -14,6 +14,8 @@ export const TRIP_BTN_MAIN = `cursor-pointer rounded-[10px] bg-[#00696e] hover:b
 export const TRIP_BTN_SUB = `cursor-pointer rounded-[10px] bg-[#eef5f5] hover:bg-[#d5e4e4] px-4 py-2 text-[15px] font-bold text-[#08212b] transition ${LIGHT_FOCUS}`;
 
 export const GROUP_DOT: Record<ChallengeGroup, string> = { easy: 'bg-emerald-400', medium: 'bg-amber-300', hard: 'bg-rose-400' };
+/** The same colours, dark enough to read as text on white. */
+export const GROUP_TEXT: Record<ChallengeGroup, string> = { easy: 'text-[#047857]', medium: 'text-[#8a5a00]', hard: 'text-[#be123c]' };
 export const GROUP_NAME: Record<ChallengeGroup, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 export const MEDAL_NAME: Record<Medal, string> = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold' };
 export const MEDAL_FILL: Record<Medal, string> = { bronze: '#d08a55', silver: '#cdd6df', gold: '#f2c14b' };

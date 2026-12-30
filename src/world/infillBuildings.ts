@@ -9,6 +9,7 @@
  * `update` prepares it within a small time budget per frame.
  */
 import * as THREE from 'three';
+import { isNight, mix, rainOf, weatherOf } from '../sim/weather';
 import type { WeatherMode } from '../types';
 import { INFILL_KIND, INFILL_KINDS, INFILL_SIZE, infillCorners, planInfill, type InfillBuilding, type InfillSource } from './infillPlan';
 import { INFILL_HEIGHT, LAYER, SIGN_COUNT, buildForecourt, buildInfillModels, makeInfillTexture } from './infillModels';
@@ -24,7 +25,7 @@ export interface InfillSystem {
   update(camera: THREE.Camera): void;
   /** Finishes all queued work at once, for use behind a loading screen. */
   flush(): void;
-  setWeather(mode: WeatherMode): void;
+  setWeather(mode: WeatherMode, wet?: number): void;
   dispose(): void;
 }
 
@@ -360,11 +361,11 @@ export function buildInfillBuildings(source: InfillSource, preplanned?: InfillBu
     dirty = false;
   }
 
-  function setWeather(mode: WeatherMode): void {
-    const w = WEATHER[mode];
-    uniforms.uLit.value = w.lit;
-    uniforms.uLampGlow.value = w.glow;
-    uniforms.uWet.value = w.wet;
+  function setWeather(mode: WeatherMode, wet = rainOf(mode)): void {
+    const [dry, rain] = [WEATHER[weatherOf(isNight(mode), false)], WEATHER[weatherOf(isNight(mode), true)]];
+    uniforms.uLit.value = mix(dry.lit, rain.lit, wet);
+    uniforms.uLampGlow.value = mix(dry.glow, rain.glow, wet);
+    uniforms.uWet.value = mix(dry.wet, rain.wet, wet);
   }
 
   function dispose(): void {

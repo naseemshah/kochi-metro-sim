@@ -101,7 +101,7 @@ import { challengesTab, medalNote } from './ui/challengesTab';
 import { YardInterlocking, buildYardRoute, muttomCrossover, smooth01 } from './sim/yardRoute';
 import { buildYardExit } from './sim/yardExit';
 import { createPickRules, type TripPick } from './sim/tripPick';
-import { isNight, isRain, parseWeather } from './sim/weather';
+import { isNight, isRain, parseWeather, rainOf, wetnessIn } from './sim/weather';
 
 const STORAGE_BEST_KEY = 'kochi_metro_best_pct_v1';
 const STORAGE_PREFS_KEY = 'kochi_metro_prefs_v1';
@@ -648,27 +648,26 @@ async function bootstrap(): Promise<void> {
     savePrefs();
   }
 
+  let wetShown = 0;
+  /** Everything along the Blue Line, from dry at 0 to soaked at 1. */
+  function dressWorld(wet: number): void {
+    wetShown = wet;
+    for (const part of [viaduct, stations3d, pinkStations3d, landmarks, street, trainKit, scenery, pinkScenery, railway]) part?.setWeather(currentWeather, wet);
+  }
+
   /** Changes the weather in the world without making it the player's choice. */
   function showWeather(w: WeatherMode, live?: LiveWeatherInfo): void {
     currentWeather = w;
     if (live) rig.applyLiveWeather(live);
     else rig.applyWeather(w);
-    viaduct.setWeather(w);
-    stations3d.setWeather(w);
-    pinkStations3d.setWeather(w);
+    dressWorld(rainOf(w));
     depot3d.setWeather(w);
     airWorld?.setWeather(w);
     airScenery?.setWeather(w);
-    landmarks.setWeather(w);
     rescueScene?.setWeather(w);
-    street.setWeather(w);
     periyar?.setWeather(w);
     airPlanes?.setWeather(w);
-    trainKit.setWeather(w);
     train3d.setWeather(w);
-    scenery.setWeather(w);
-    pinkScenery.setWeather(w);
-    railway?.setWeather(w);
     settings.syncState(currentWeather, cameraMode, currentTrainset);
   }
 
@@ -2480,9 +2479,12 @@ async function bootstrap(): Promise<void> {
     if (onCorridor) {
       corridorWorld().update(true, challenges.rules instanceof CorridorRules ? challenges.rules : null, simDt, elapsedRenderSec);
     } else corridorScene?.update(false, null, 0, 0);
-    if (!inLaunch && sky && sky.rain > 0 !== isRain(currentWeather)) showWeather(sky.rain > 0 ? 'day-rain' : 'day');
     const rainK = rig.setStorm(sky, simDt, skyAtOnce);
     skyAtOnce = false;
+    // The first drops bring on the wipers and the headlights; the world gets wet little by little
+    if (!inLaunch && sky && rainK > 0.02 !== isRain(currentWeather)) showWeather(rainK > 0.02 ? 'day-rain' : 'day');
+    const wet = sky ? wetnessIn(rainK) : rainOf(currentWeather);
+    if (Math.abs(wet - wetShown) > 0.015 || (wet !== wetShown && wet % 1 === 0)) dressWorld(wet);
     // The rain stays outside the tunnel
     const rainHere = rainK * (1 - trainDark);
     train3d.cab.setRain(rainHere);

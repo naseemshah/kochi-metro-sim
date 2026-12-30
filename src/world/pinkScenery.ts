@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { PINK_END_C, PINK_STOPS } from '../sim/pinkLine';
 import type { TrackSpline } from '../sim/spline';
+import { rainOf } from '../sim/weather';
 import type { StationData, WeatherMode } from '../types';
 import { buildFrontage, type Frontage } from './frontage';
 import type { FrontageData } from './frontagePlan';
@@ -35,7 +36,7 @@ export interface PinkScenery {
   /** Builds the stretch round `c` at once, for use behind a loading screen or on a jump. */
   prewarm: (c: number, camera: THREE.Camera) => void;
   setChunkRadius: (r: number) => void;
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   readonly plan: PinkPlan | null;
   dispose: () => void;
 }
@@ -100,6 +101,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
   let prepareWork: Generator<void, void> | null = null;
   let loading: Promise<void> | null = null;
   let weather: WeatherMode = 'day';
+  let wetNow = 0;
   let radius = 3;
   const chunks = new Map<number, Chunk>();
   let building: { index: number; work: Generator<void, void> } | null = null;
@@ -181,7 +183,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
     deck.name = 'palarivattom-flyover';
     group.add(infill.group, vegetation.group, traffic.group, landmarks.group, deck);
     world = { plan, data, front, infill, vegetation, street, traffic, landmarks, flyover: deck, road };
-    setWeather(weather);
+    setWeather(weather, wetNow);
   }
 
   // --- One stretch ------------------------------------------------------------------------------------
@@ -491,19 +493,20 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
     w.traffic.update(c, dt);
   }
 
-  function setWeather(mode: WeatherMode): void {
+  function setWeather(mode: WeatherMode, wet = rainOf(mode)): void {
     weather = mode;
-    site.setWeather(mode);
+    wetNow = wet;
+    site.setWeather(mode, wet);
     wallMats.forEach((m, i) => {
       m.emissive.copy(kit.walls[i].emissive);
       m.emissiveIntensity = kit.walls[i].emissiveIntensity;
     });
     if (!world) return;
-    world.infill.setWeather(mode);
-    world.front?.setWeather(mode);
-    world.vegetation.setWeather(mode);
-    world.street.setWeather(mode);
-    world.landmarks.setWeather(mode);
+    world.infill.setWeather(mode, wet);
+    world.front?.setWeather(mode, 1, wet);
+    world.vegetation.setWeather(mode, wet);
+    world.street.setWeather(mode, wet);
+    world.landmarks.setWeather(mode, wet);
   }
 
   function dispose(): void {

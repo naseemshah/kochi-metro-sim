@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { StationData, TrainsetInfo, WeatherMode } from '../types';
 import { TRAIN_CONSTANTS } from '../sim/physics';
 import type { TrackSpline } from '../sim/spline';
+import { mixHex } from './geoKit';
 import type { LoadedGeoLayers } from './geoLayers';
 import {
   makeAsphaltPbrSet,
@@ -40,7 +41,7 @@ import type { PeriyarSystem } from './periyar';
 import { buildInfillBuildings } from './infillBuildings';
 import { planInfillSteps, type InfillBuilding, type InfillSource } from './infillPlan';
 import { buildVegetation, type FoliageTextures } from './vegetation';
-import { isNight, isRain } from '../sim/weather';
+import { byWeather, isNight, mix, rainOf } from '../sim/weather';
 
 export interface OsmCorridorData {
   meta: {
@@ -60,7 +61,7 @@ export interface OsmCorridorData {
 export interface ScenerySystem {
   group: THREE.Group;
   update: (trainS: number, dt: number, elapsedSec: number, oppSouthbound?: boolean) => void;
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   setChunkRadius: (r: number) => void;
   /** Keeps the other trains off a stretch of the line, or lets them back on. */
   setKeepOut: (zone: { from: number; to: number } | null) => void;
@@ -1123,30 +1124,31 @@ export function* buildScenerySteps(
 
   let windowLight = 1;
   let weatherNow: WeatherMode = 'day';
+  let wetNow = 0;
   /** 1 as usual; less for a night when people sit by lamps instead. */
   function setWindowLight(k: number): void {
     windowLight = k;
-    setWeather(weatherNow);
+    setWeather(weatherNow, wetNow);
   }
 
-  function setWeather(mode: WeatherMode): void {
+  function setWeather(mode: WeatherMode, wet = rainOf(mode)): void {
     weatherNow = mode;
-    infill.setWeather(mode);
-    front?.setWeather(mode, windowLight);
-    vegetation.setWeather(mode);
+    wetNow = wet;
+    infill.setWeather(mode, wet);
+    front?.setWeather(mode, windowLight, wet);
+    vegetation.setWeather(mode, wet);
     const night = isNight(mode);
-    const wet = isRain(mode);
-    lampBulbMat.emissiveIntensity = night ? 3.8 : wet ? 2.2 : 0.18;
+    lampBulbMat.emissiveIntensity = byWeather(mode, wet, 0.18, 2.2, 3.8);
     bldgWallMats.forEach((m) => {
       if (night || wet) m.emissive.setHex(0xffffff);
-      m.emissiveIntensity = (night ? 0.72 : wet ? 0.3 : 0) * windowLight;
+      m.emissiveIntensity = byWeather(mode, wet, 0, 0.3, 0.72) * windowLight;
     });
-    mainRoadMat.roughness = wet ? 0.24 : night ? 0.56 : 1.0;
-    mainRoadMat.metalness = wet ? 0.26 : night ? 0.12 : 0.05;
+    mainRoadMat.roughness = mix(night ? 0.56 : 1, 0.24, wet);
+    mainRoadMat.metalness = mix(night ? 0.12 : 0.05, 0.26, wet);
     roadSurface.setWeather(night, wet);
-    highwayDrawing.setWeather(mode);
-    waterMat.color.setHex(night ? 0x0b2a36 : wet ? 0x234c58 : 0x156572);
-    setTrafficHeadlightIntensity(night ? 0.45 : wet ? 0.32 : 0);
+    highwayDrawing.setWeather(mode, wet);
+    mixHex(waterMat.color, night ? 0x0b2a36 : 0x156572, night ? 0x0b2a36 : 0x234c58, wet);
+    setTrafficHeadlightIntensity(byWeather(mode, wet, 0, 0.32, 0.45));
   }
 
   function dispose(): void {

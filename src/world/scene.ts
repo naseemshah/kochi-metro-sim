@@ -7,7 +7,8 @@ import type { TrackSpline } from '../sim/spline';
 import { buildProceduralEnvMap } from './pbrTextures';
 import type { GeoMeta, LoadedGeoLayers, TerrainShape } from './geoLayers';
 import type { LiveWeatherInfo } from './weatherApi';
-import { isNight, isRain } from '../sim/weather';
+import { CLEAR_SIGHT_M, isNight, isRain, mix, wetnessIn } from '../sim/weather';
+import { mixHex } from './geoKit';
 
 /** Ground built to its own shape beside another line, in the same material as the terrain. */
 export interface GroundCorridor {
@@ -349,6 +350,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   // Attached Copernicus GLO-30 + ESA WorldCover terrain handle
   let terrainHandle: ReturnType<LoadedGeoLayers['buildTerrainMesh']> | null = null;
   let envTex: THREE.Texture | null = null;
+  let envKey = '';
 
   // Stars for Night mode
   const starCount = 1100;
@@ -421,6 +423,9 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   const tracksidePos = new THREE.Vector3();
 
   function rebuildEnvMap(top: string, hor: string, gnd: string, sun: string, sDir: THREE.Vector3): void {
+    const key = [top, hor, gnd, sun, ...sDir.toArray()].join();
+    if (key === envKey) return;
+    envKey = key;
     const next = buildProceduralEnvMap(renderer, top, hor, gnd, sun, sDir);
     if (envTex) envTex.dispose();
     envTex = next;
@@ -669,34 +674,45 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     hemi: [new THREE.Color('#a3bcc6'), new THREE.Color('#a9bcc1')],
     sun: [new THREE.Color('#e6dcc2'), new THREE.Color('#bdd0d6')],
   };
-  /** Metres one sees when nothing hides the view, for a sky that closes in. */
-  const FAR_M = 2200;
-
   function applyStorm(rain: number, sightM: number): void {
-    const wet = Math.min(1, rain * 2.2);
-    const mix = (to: THREE.Color, pair: THREE.Color[]) => to.lerpColors(pair[0], pair[1], rain);
-    skyUniforms.uSunDir.value.set(0.32, 0.56, -0.25).normalize();
-    mix(skyUniforms.uZenithTint.value as THREE.Color, STORM.zenith);
-    mix(skyUniforms.uHorizonTint.value as THREE.Color, STORM.horizon);
+    const wet = wetnessIn(rain);
+    const tint = (to: THREE.Color, pair: THREE.Color[]) => to.lerpColors(pair[0], pair[1], rain);
+    const sDir = skyUniforms.uSunDir.value.set(0.32, 0.56, -0.25).normalize();
+    // Under a dark sky there is no blue to reflect, whether it rains yet or not
+    rebuildEnvMap('#334750', '#6d858c', '#24332c', '#d0e2e6', sDir);
+    tint(skyUniforms.uZenithTint.value as THREE.Color, STORM.zenith);
+    tint(skyUniforms.uHorizonTint.value as THREE.Color, STORM.horizon);
     skyUniforms.uCloudCover.value = 0.9;
     // In a cloudburst there are no clouds to see, only grey
     skyUniforms.uCloudDark.value = 0.86 - 0.3 * rain;
     skyUniforms.uTurbidity.value = 2.6;
     skyUniforms.uRainAmt.value = Math.max(0.7, wet);
-    skyUniforms.uWindVec.value.set(0.04 + 0.03 * rain, 0.016);
-    mix(fog.color, STORM.horizon);
+    // The shader multiplies this by the time, so the clouds would race if it changed with the rain
+    skyUniforms.uWindVec.value.set(0.05, 0.016);
+    tint(fog.color, STORM.horizon);
     fog.density = 1.732 / sightM;
     skyUniforms.uFogDensity.value = fog.density;
-    mix(hemiLight.color, STORM.hemi);
+    tint(hemiLight.color, STORM.hemi);
     hemiLight.intensity = 0.9 + 0.1 * rain;
-    mix(sunLight.color, STORM.sun);
+    tint(sunLight.color, STORM.sun);
     sunLight.intensity = 0.95 - 0.55 * rain;
+    mixHex(hemiLight.groundColor, 0x445842, 0x263630, wet);
+    mixHex(fillLight.color, 0x80d4dc, 0x3c7a7e, wet);
     fillLight.intensity = 0.42;
+    mixHex(groundMat.color, 0x8ea094, 0x667775, wet);
+    groundMat.roughness = mix(0.94, 0.36, wet);
+    groundMat.metalness = mix(0.02, 0.2, wet);
+    if (terrainHandle) {
+      mixHex(terrainHandle.material.color, 0xffffff, 0x8da0a0, wet);
+      terrainHandle.material.roughness = mix(1, 0.55, wet);
+    }
     renderer.toneMappingExposure = 1.02;
+    // A few thin drops first
+    const onset = Math.min(1, rain / 0.12);
     windVec.set(4.2 + 9 * rain, -2.2 - 3 * rain);
-    rainGeo.setDrawRange(0, Math.round(rainDrops * Math.min(1, 0.12 + rain * 0.88)) * 2);
+    rainGeo.setDrawRange(0, Math.round(rainDrops * Math.min(1, 0.12 * onset + rain * 0.88)) * 2);
     rainMat.color.set('#d3e2e6');
-    rainMat.opacity = 0.3 + 0.2 * rain;
+    rainMat.opacity = (0.3 + 0.2 * rain) * onset;
     rainMesh.visible = rain > 0.02;
   }
 
@@ -712,7 +728,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       }
       return isRain(weather) ? 1 : 0;
     }
-    const far = to.sightM ?? FAR_M;
+    const far = to.sightM ?? CLEAR_SIGHT_M;
     if (!storm || atOnce) storm = { rain: to.rain, sightM: far };
     const k = 1 - Math.exp(-dt / 3.5);
     storm.rain += (to.rain - storm.rain) * k;

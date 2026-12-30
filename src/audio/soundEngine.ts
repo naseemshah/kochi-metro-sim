@@ -10,6 +10,7 @@ import {
 import { HORN_MIN_SEC, stitchHorn, type StitchedHorn } from './hornStitch';
 import { motorSound, type DriveState } from './motorSound';
 import { blowWhistle, makeEcho } from './railSignals';
+import { WheelSlip, slipSound } from './wheelSlip';
 
 export type CaptionListener = (payload: AnnouncementPayload | null) => void;
 
@@ -57,7 +58,10 @@ export class SoundEngine {
   private rumbleGain: GainNode | null = null;
   private rumbleFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
-  private slideGain: GainNode | null = null;
+  private scrapeGain: GainNode | null = null;
+  private airGain: GainNode | null = null;
+  private readonly slip = new WheelSlip();
+  private updatedAt = 0;
   private lastAtpBeepTime = 0;
   private hornHeld = false;
   private hornAudioBuf: Promise<{ buffer: AudioBuffer; horn: StitchedHorn } | null> | null = null;
@@ -190,28 +194,24 @@ export class SoundEngine {
       this.rainGain.connect(this.masterGain);
       rainSrc.start();
 
-      // Wheels that slide: steel scraping on wet steel, in short bites as they let go and catch
-      const slideSrc = this.ctx.createBufferSource();
-      slideSrc.buffer = noiseBuf;
-      slideSrc.loop = true;
-      slideSrc.playbackRate.value = 1.6;
-      const slideFilter = this.ctx.createBiquadFilter();
-      slideFilter.type = 'bandpass';
-      slideFilter.frequency.value = 3100;
-      slideFilter.Q.value = 5;
-      const bites = this.ctx.createGain();
-      bites.gain.value = 0.6;
-      const bite = this.ctx.createOscillator();
-      bite.type = 'square';
-      bite.frequency.value = 9;
-      const biteDepth = this.ctx.createGain();
-      biteDepth.gain.value = 0.4;
-      bite.connect(biteDepth).connect(bites.gain);
-      this.slideGain = this.ctx.createGain();
-      this.slideGain.gain.value = 0;
-      slideSrc.connect(slideFilter).connect(bites).connect(this.slideGain).connect(this.masterGain);
-      slideSrc.start();
-      bite.start();
+      // Wheels that slide under the brake: steel dragged over wet steel, and air let out as the brakes ease
+      const hiss = (hz: number, q: number, rate: number): GainNode => {
+        const src = this.ctx!.createBufferSource();
+        src.buffer = noiseBuf;
+        src.loop = true;
+        src.playbackRate.value = rate;
+        const filter = this.ctx!.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = hz;
+        filter.Q.value = q;
+        const gain = this.ctx!.createGain();
+        gain.gain.value = 0;
+        src.connect(filter).connect(gain).connect(this.masterGain!);
+        src.start();
+        return gain;
+      };
+      this.scrapeGain = hiss(2400, 2.2, 1.3);
+      this.airGain = hiss(3600, 0.7, 1.7);
 
       // The horn rings off the buildings beside the line, the whistle off the station roof
       this.hornBus = this.ctx.createGain();
@@ -297,7 +297,9 @@ export class SoundEngine {
     }
     const t = this.ctx.currentTime;
     const speedKmh = speedMs * 3.6;
-    const motor = motorSound(speedMs, drive);
+    const slip = this.slip.step(Math.min(0.1, Math.max(0, t - this.updatedAt)), sliding && speedMs > 0.3, drive.effortMs2 < 0);
+    this.updatedAt = t;
+    const motor = slipSound(motorSound(speedMs, drive), slip);
     this.vvvfOsc1.frequency.setTargetAtTime(motor.powerHz, t, 0.08);
     this.vvvfOsc2.frequency.setTargetAtTime(motor.powerHz * 1.995, t, 0.08);
     this.vvvfGain.gain.setTargetAtTime(motor.powerLevel, t, 0.09);
@@ -310,7 +312,8 @@ export class SoundEngine {
     this.rumbleFilter.frequency.setTargetAtTime(110 + speedKmh * 3.6, t, 0.12);
 
     this.rainGain.gain.setTargetAtTime(rain * 0.2, t, 0.35);
-    this.slideGain?.gain.setTargetAtTime(sliding && speedMs > 0.3 ? 1.1 : 0, t, 0.05);
+    this.scrapeGain?.gain.setTargetAtTime(motor.scrapeLevel, t, 0.06);
+    this.airGain?.gain.setTargetAtTime(motor.airLevel, t, 0.03);
 
     if (atpWarning && !this.muted && t - this.lastAtpBeepTime > 0.7) {
       this.lastAtpBeepTime = t;

@@ -21,7 +21,7 @@ import {
   ChunkFrame, KIND, KINDS, TILE_M, TUFT_STRIDE, TUFTS_PER_TILE,
   greenAt, planGrassTile, planPlants, type FixedPlant, type MedianSpec, type PlacementSource, type Plant,
 } from './vegPlacement';
-import { isRain } from '../sim/weather';
+import { isNight, mix, rainOf, weatherOf } from '../sim/weather';
 
 export interface FoliageTextures {
   atlas: THREE.DataTexture;
@@ -67,7 +67,7 @@ export interface VegetationSystem {
   disposeChunk(g: THREE.Group): void;
   /** Call once per frame, after the camera has moved. */
   update(camera: THREE.Camera, elapsedSec: number): void;
-  setWeather(mode: WeatherMode): void;
+  setWeather(mode: WeatherMode, wet?: number): void;
   /** 1 is the default; lower thins out the plants, higher (up to 1.5) shows detail further away. */
   setDensity(k: number): void;
   /** Finishes all queued work at once, for use behind a loading screen. */
@@ -819,14 +819,15 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
     dirty = true;
   }
 
-  function setWeather(mode: WeatherMode): void {
-    const w = WEATHER[mode];
-    (shared.uAmbient.value as THREE.Color).setRGB(w.ambient[0], w.ambient[1], w.ambient[2]);
-    (shared.uTint.value as THREE.Color).setRGB(w.tint[0], w.tint[1], w.tint[2]);
-    shared.uWind.value = w.wind;
-    shared.uDry.value = w.dry;
-    shared.uGlow.value = w.glow;
-    groundMat.roughness = isRain(mode) ? 0.72 : 0.96;
+  function setWeather(mode: WeatherMode, wet = rainOf(mode)): void {
+    const [dry, rain] = [WEATHER[weatherOf(isNight(mode), false)], WEATHER[weatherOf(isNight(mode), true)]];
+    const rgb = (c: THREE.Color, a: number[], b: number[]) => c.setRGB(mix(a[0], b[0], wet), mix(a[1], b[1], wet), mix(a[2], b[2], wet));
+    rgb(shared.uAmbient.value as THREE.Color, dry.ambient, rain.ambient);
+    rgb(shared.uTint.value as THREE.Color, dry.tint, rain.tint);
+    shared.uWind.value = mix(dry.wind, rain.wind, wet);
+    shared.uDry.value = mix(dry.dry, rain.dry, wet);
+    shared.uGlow.value = mix(dry.glow, rain.glow, wet);
+    groundMat.roughness = mix(0.96, 0.72, wet);
   }
 
   function setDensity(k: number): void {

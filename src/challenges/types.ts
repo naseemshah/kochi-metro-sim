@@ -7,6 +7,7 @@ import type { PhysicsState } from '../sim/physics';
 import type { RescueTrack } from '../sim/rescueTrack';
 import type { TrackSpline } from '../sim/spline';
 import type { StartedTrip, Trip } from '../sim/trips';
+import type { Sky } from '../sim/weather';
 import type { Notch, StationData, WeatherMode } from '../types';
 import type { GhostBook } from './ghost';
 
@@ -61,12 +62,7 @@ export interface ChallengeWorld {
 }
 
 /** The sky over a run that brings its own weather: monsoon cloud, with or without rain. */
-export interface SkyState {
-  /** 0 dry, 1 a cloudburst. */
-  rain: number;
-  /** How far one can see, metres; null for as far as ever. */
-  sightM: number | null;
-}
+export type SkyState = Sky;
 
 /** What is wrong with the train or the rail. */
 export interface TrainTrouble {

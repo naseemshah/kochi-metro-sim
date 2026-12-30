@@ -2,6 +2,11 @@
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 
+const from = new THREE.Color();
+const to = new THREE.Color();
+/** Gives `target` a colour on the way from one to another. */
+export const mixHex = (target: THREE.Color, a: number, b: number, k: number): THREE.Color => target.lerpColors(from.setHex(a), to.setHex(b), k);
+
 /** Anything that can be followed by distance: the metro track, or a railway line beside it. */
 export interface PathLike {
   sampleAt: (s: number) => { x: number; y: number; z: number; rx: number; rz: number };

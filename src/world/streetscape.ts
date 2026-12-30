@@ -12,7 +12,7 @@ import { GeoBatch, at, canvasTexture, frameAt, ribbonSteps, seededRandom, type P
 import { MEDIAN_HALF_M, NO_ROAD, ROAD_BRIDGES, hasRoad, onRoadBridge, roadHalfAt, type RoadBridge } from './roadPlan';
 import { BRIDGE_COLUMNS, BRIDGE_DEPTH_M, COLUMN_RIGHT_M, PARAPET_M, bridgeRoad } from './roadBridges';
 import { OVERBRIDGE, OVERBRIDGE_PIERS, overbridge } from './southRoad';
-import { isNight, isRain } from '../sim/weather';
+import { byWeather, mix, rainOf } from '../sim/weather';
 
 /**
  * Everything built beside the road under the viaduct: kerbs, footpaths, shopfronts, overhead
@@ -34,7 +34,7 @@ export interface Streetscape {
   /** The two set pieces; always in the scene, shown when near. */
   group: THREE.Group;
   update: (worldS: number) => void;
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   dispose: () => void;
 }
 
@@ -731,13 +731,11 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
     for (const p of pieces) p.g.visible = Math.abs(p.mid - worldS) < 1300;
   }
 
-  function setWeather(mode: WeatherMode): void {
-    const night = isNight(mode);
-    const wet = isRain(mode);
-    facades.forEach((m) => (m.emissiveIntensity = night ? 0.95 : wet ? 0.35 : 0));
-    mats.atlas.emissiveIntensity = night ? 0.9 : wet ? 0.4 : 0.12;
-    mats.lamp.emissiveIntensity = night ? 3 : wet ? 1.2 : 0;
-    for (const k of ['asphalt', 'paving']) mats[k].roughness = wet ? 0.3 : 0.95;
+  function setWeather(mode: WeatherMode, wet = rainOf(mode)): void {
+    facades.forEach((m) => (m.emissiveIntensity = byWeather(mode, wet, 0, 0.35, 0.95)));
+    mats.atlas.emissiveIntensity = byWeather(mode, wet, 0.12, 0.4, 0.9);
+    mats.lamp.emissiveIntensity = byWeather(mode, wet, 0, 1.2, 3);
+    for (const k of ['asphalt', 'paving']) mats[k].roughness = mix(0.95, 0.3, wet);
   }
 
   function dispose(): void {

@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { createInitialPhysicsState, stepPhysics } from '../../sim/physics';
 import { stopPoints } from '../../sim/scoring';
+import { CLEAR_SIGHT_M } from '../../sim/weather';
 import type { Notch } from '../../types';
 import { challenge } from '../registry';
 import { EDAVAPATHI, EdavapathiRules, LEGS, MAX_POINTS } from '../rules/edavapathi';
@@ -112,8 +113,27 @@ describe('Edavapathi', () => {
     const standing = ctx(1, { called: true }, { s: stations[1].s, speedMs: 0, doorTarget: 1 });
     expect(rules.hud(standing).note).toBe(LEGS[1].call);
     expect(rules.sky(standing).rain).toBe(0);
-    expect(rules.sky(ctx(2)).rain).toBe(LEGS[1].rain);
+    expect(rules.sky(ctx(2, {}, { s: stations[1].s })).rain).toBe(0);
     expect(rules.trouble(ctx(5)).grip).toBe(0.5);
+  });
+
+  it('turns from one weather into the next little by little, well before the platform hides', () => {
+    for (let to = 2; to < stations.length; to++) {
+      const rules = new EdavapathiRules();
+      rules.doorsShut();
+      const at = (s: number) => rules.sky(ctx(to, {}, { s }));
+      const from = stations[to - 1].s;
+      const sight = (s: number) => at(s).sightM ?? CLEAR_SIGHT_M;
+      // Half a second at 60 km/h changes nothing one could point at
+      for (let s = from; s < stations[to].s; s += 8) {
+        expect(Math.abs(at(s + 8).rain - at(s).rain), `rain, ${LEGS[to - 1].weather}`).toBeLessThan(0.02);
+        expect(sight(s + 8) / sight(s), `sight, ${LEGS[to - 1].weather}`).toBeGreaterThan(0.95);
+      }
+      const { rain, sightM } = LEGS[to - 1];
+      expect(at(stations[to].s - sightM!)).toEqual({ rain, sightM });
+      // Standing at the platform it stays as it was on the way in
+      expect(rules.sky(ctx(to, { called: true }, { s: stations[to].s }))).toEqual({ rain, sightM });
+    }
   });
 
   it('can be played', () => {

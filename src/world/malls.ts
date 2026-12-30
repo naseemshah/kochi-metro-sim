@@ -345,7 +345,7 @@ function bandPattern(ctx: Ctx): void {
 export interface MallSystem {
   /** One group per site, so each can be hidden on its own when far away. */
   groups: THREE.Group[];
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   dispose: () => void;
 }
 
@@ -708,7 +708,7 @@ export function buildMalls(spline: TrackSpline): MallSystem {
 
   return {
     groups,
-    setWeather: (mode) => site.setWeather(mode),
+    setWeather: (mode, wet) => site.setWeather(mode, wet),
     dispose: () => {
       groups.forEach((g) => g.traverse((o) => (o as THREE.Mesh).isMesh && (o as THREE.Mesh).geometry.dispose()));
       site.dispose();

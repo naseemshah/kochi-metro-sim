@@ -27,6 +27,7 @@ import { CbtcController, type CbtcStatus } from './sim/cbtc';
 import { AtoController } from './sim/ato';
 import { buildRunSummary, scoreMissedStop, scoreStationStop } from './sim/scoring';
 import { createSceneRig } from './world/scene';
+import { playerTrain } from './sim/describer';
 import { serviceAt, type ServiceState } from './sim/service';
 import { buildViaduct } from './world/viaduct';
 import { buildStationsSteps } from './world/stations';
@@ -2077,6 +2078,8 @@ async function bootstrap(): Promise<void> {
   const couplerCamera = { from: new THREE.Vector3(), look: new THREE.Vector3(), title: 'Coupler' };
   let lastHudUpdate = 0;
   let freeCam: (() => void) | null = null;
+  /** The trip shown on the train describers of the platforms. */
+  let announcedTrip: Trip | null = null;
   let drawnSize = '';
 
   function frame(nowMs: number): void {
@@ -2413,6 +2416,15 @@ async function bootstrap(): Promise<void> {
     );
     const onCorridor = challenges.showing === 'corridor';
     const service = { ...(inLaunch && !onRescue ? { riders: !onCorridor, boarding: true } : tripService()), closed: challenges.closed };
+    // The platforms ahead announce this train, unless it takes no passengers
+    const announced = !inLaunch && service.boarding && !service.closed && !challenges.rules?.runsThrough ? trip : null;
+    if (announced !== announcedTrip) {
+      announcedTrip = announced;
+      const train = announced && playerTrain(announced);
+      stations3d.setPlayerTrain(train, trip.north);
+      pinkStations3d.setPlayerTrain(train, !pinkUp);
+      airWorld?.stations.setPlayerTrain(train, !airUp);
+    }
     stations3d.updateLights(worldS, currentWeather);
     pinkStations3d.updateLights(pinkS, currentWeather);
     airWorld?.stations.updateLights(airS, currentWeather);

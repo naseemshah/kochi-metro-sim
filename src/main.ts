@@ -2718,7 +2718,10 @@ window.addEventListener(
   { passive: false }
 );
 
-bootstrap().catch((err) => {
-  console.error(err);
-  loader.fail();
-});
+// On a phone index.html asks for a laptop instead. The phone controls stay in the code, unused for now.
+if (!document.documentElement.classList.contains('use-laptop')) {
+  bootstrap().catch((err) => {
+    console.error(err);
+    loader.fail();
+  });
+}

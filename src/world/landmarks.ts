@@ -19,13 +19,13 @@ import { JETTY_CLEAR, buildVyttilaJetty, type JettySystem } from './vyttilaJetty
 import { buildVyttilaFlyover, flyoverZones } from './vyttilaFlyover';
 import { GeoBatch, at } from './geoKit';
 import type { TrackSpline } from '../sim/spline';
-import { isNight, isRain } from '../sim/weather';
+import { byWeather, rainOf } from '../sim/weather';
 
 export interface LandmarkSystem {
   group: THREE.Group;
   jetty: JettySystem;
   exclusionZones: Array<{ x: number; z: number; r: number }>;
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   setAluvaOpen: (open: boolean) => void;
   update: (elapsedSec: number, eye: THREE.Vector3) => void;
   addDiners: JlnRound['addDiners'];
@@ -826,19 +826,19 @@ export function buildCorridorLandmarks(
     group.add(g);
   }
 
-  function setWeather(mode: WeatherMode): void {
-    malls.setWeather(mode);
-    jetty.setWeather(mode);
-    brands.setWeather(mode);
-    blue.setWeather(mode);
-    flyover.setWeather(mode);
-    aluva.setWeather(mode);
-    jlnRound.setWeather(mode);
+  function setWeather(mode: WeatherMode, wet = rainOf(mode)): void {
+    malls.setWeather(mode, wet);
+    jetty.setWeather(mode, wet);
+    brands.setWeather(mode, wet);
+    blue.setWeather(mode, wet);
+    flyover.setWeather(mode, wet);
+    aluva.setWeather(mode, wet);
+    jlnRound.setWeather(mode, wet);
     for (const g of glowMaterials) {
-      g.mat.emissiveIntensity = isNight(mode) ? g.night : isRain(mode) ? g.monsoon : g.day;
+      g.mat.emissiveIntensity = byWeather(mode, wet, g.day, g.monsoon, g.night);
     }
     for (const fb of floodlightBulbs) {
-      fb.emissiveIntensity = isNight(mode) ? 4.8 : isRain(mode) ? 2.4 : 0.25;
+      fb.emissiveIntensity = byWeather(mode, wet, 0.25, 2.4, 4.8);
     }
   }
 

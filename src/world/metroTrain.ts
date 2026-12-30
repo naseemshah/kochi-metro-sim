@@ -5,7 +5,7 @@ import type { TrainsetInfo, WeatherMode } from '../types';
 import type { FaceKit } from './passengers';
 import { COACH_LAYOUT, HALF_BOGIE_M } from './corridor';
 import { GeoBatch, at, canvasTexture, seededRandom } from './geoKit';
-import { isNight, isRain } from '../sim/weather';
+import { byWeather, isNight, mix, rainOf } from '../sim/weather';
 
 /**
  * Three-coach Kochi Metro train, shared by the player's train and every passing train.
@@ -43,7 +43,7 @@ export interface MetroTrainKit {
   createParked: (frames: [THREE.Matrix4[], THREE.Matrix4[], THREE.Matrix4[]]) => ParkedTrains;
   /** Seats people in every train, those already made and those still to come. */
   setRiders: (make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry, material: THREE.Material) => void;
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   /** Riders near `eye`, a place in the world inside some coach, get heads fit for a close-up; null puts the plain ones back. */
   setCloseUp: (kit: FaceKit | null, eye?: THREE.Vector3) => void;
   /** How far the riders in a close-up have raised their heads, 0 to 1. */
@@ -974,23 +974,24 @@ export function createMetroTrainKit(): MetroTrainKit {
 
   let cabinLight = 1;
   let weatherNow: WeatherMode = 'day';
+  let wetNow = 0;
   function setCabinLight(k: number): void {
     cabinLight = k;
-    setWeather(weatherNow);
+    setWeather(weatherNow, wetNow);
   }
 
-  function setWeather(mode: WeatherMode): void {
+  function setWeather(mode: WeatherMode, wet = rainOf(mode)): void {
     weatherNow = mode;
+    wetNow = wet;
     const night = isNight(mode);
-    const wet = isRain(mode);
-    inside.emissiveIntensity = (night ? 0.78 : wet ? 0.5 : 0.26) * cabinLight;
-    strip.emissiveIntensity = (night ? 2.4 : wet ? 1.7 : 1) * cabinLight;
-    glass.opacity = night ? 0.3 : wet ? 0.5 : 0.62;
-    headHalo.opacity = night ? 0.85 : wet ? 0.6 : 0.14;
-    tailHalo.opacity = night ? 0.8 : wet ? 0.5 : 0.06;
+    inside.emissiveIntensity = byWeather(mode, wet, 0.26, 0.5, 0.78) * cabinLight;
+    strip.emissiveIntensity = byWeather(mode, wet, 1, 1.7, 2.4) * cabinLight;
+    glass.opacity = byWeather(mode, wet, 0.62, 0.5, 0.3);
+    headHalo.opacity = byWeather(mode, wet, 0.14, 0.6, 0.85);
+    tailHalo.opacity = byWeather(mode, wet, 0.06, 0.5, 0.8);
     head.color.setHex(0xf4f8ff).multiplyScalar(night ? 1.6 : 1.1);
     tail.color.setHex(night ? 0xff2a1c : 0xc81e1e);
-    steel.roughness = wet ? 0.2 : 0.34;
+    steel.roughness = mix(0.34, 0.2, wet);
   }
 
   function dispose(): void {

@@ -13,6 +13,7 @@ import {
   canvasTexture,
   disposeGroup,
   frameAt,
+  mixHex,
   ribbonSteps,
   seededRandom,
   type PathLike,
@@ -46,7 +47,7 @@ import {
   tube,
   type TrackMaterials,
 } from './trackShapes';
-import { isNight, isRain } from '../sim/weather';
+import { byWeather, mix, rainOf } from '../sim/weather';
 import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
 import { addWallCables, type WallOpening } from './wallCables';
 
@@ -59,7 +60,7 @@ export interface ViaductSystem {
   group: THREE.Group;
   /** Shared with the yard spur, so both follow the same weather. */
   materials: TrackMaterials;
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   /** Builds and drops detail around the viewpoint. Call every frame with the train's chainage. */
   update: (worldS: number, budget?: number) => void;
   updateSignals: LineSigns['update'];
@@ -783,17 +784,16 @@ export function buildViaduct(
   const northBuffer = buildBuffers(2.6 - DEAD_END_M, 1);
   buildBuffers(total - 1.5, -1);
 
-  function setWeather(mode: WeatherMode): void {
-    const wet = isRain(mode);
-    mats.lamp.emissiveIntensity = isNight(mode) ? 2.8 : wet ? 1.4 : 0.2;
-    mats.concrete.color.setHex(wet ? 0x98978f : 0xc4c1b8);
-    mats.concrete.roughness = wet ? 0.6 : 1;
-    mats.deck.color.setHex(wet ? 0x74736d : 0xa9a69d);
-    mats.deck.roughness = wet ? 0.35 : 0.95;
-    mats.plinth.roughness = wet ? 0.45 : 0.92;
-    mats.bridgeSteel.roughness = wet ? 0.3 : 0.55;
-    mats.paint.roughness = wet ? 0.45 : 0.7;
-    mats.panels.roughness = wet ? 0.2 : 0.42;
+  function setWeather(mode: WeatherMode, wet = rainOf(mode)): void {
+    mats.lamp.emissiveIntensity = byWeather(mode, wet, 0.2, 1.4, 2.8);
+    mixHex(mats.concrete.color, 0xc4c1b8, 0x98978f, wet);
+    mats.concrete.roughness = mix(1, 0.6, wet);
+    mixHex(mats.deck.color, 0xa9a69d, 0x74736d, wet);
+    mats.deck.roughness = mix(0.95, 0.35, wet);
+    mats.plinth.roughness = mix(0.92, 0.45, wet);
+    mats.bridgeSteel.roughness = mix(0.55, 0.3, wet);
+    mats.paint.roughness = mix(0.7, 0.45, wet);
+    mats.panels.roughness = mix(0.42, 0.2, wet);
   }
 
   function dispose(): void {

@@ -6,7 +6,7 @@
 // flyovers follow aerial photographs.
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
-import { isNight, isRain } from '../sim/weather';
+import { isNight, mix, rainOf } from '../sim/weather';
 import { createFootprintIndex } from './footprints';
 import { GeoBatch, at, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
 import { DECK_HALF, FLYOVERS, OWN_COURSE, flyoverAt, wayHeight, wayRight, type Highway } from './nh544';
@@ -29,7 +29,7 @@ export interface HighwayDrawing {
   group: THREE.Group;
   /** Shows what lies near a place on the line. */
   update: (s: number) => void;
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   dispose: () => void;
 }
 
@@ -272,10 +272,10 @@ export function drawHighway(highway: Highway, metro: TrackSpline, others: OsmCor
     update: (s) => {
       for (const p of parts) p.g.visible = s > p.from - RANGE_M && s < p.to + RANGE_M;
     },
-    setWeather: (mode) => {
-      site.setWeather(mode);
-      asphalt.roughness = isRain(mode) ? 0.24 : isNight(mode) ? 0.56 : 0.92;
-      asphalt.metalness = isRain(mode) ? 0.26 : isNight(mode) ? 0.12 : 0.05;
+    setWeather: (mode, wet = rainOf(mode)) => {
+      site.setWeather(mode, wet);
+      asphalt.roughness = mix(isNight(mode) ? 0.56 : 0.92, 0.24, wet);
+      asphalt.metalness = mix(isNight(mode) ? 0.12 : 0.05, 0.26, wet);
     },
     dispose: () => {
       disposeGroup(group);

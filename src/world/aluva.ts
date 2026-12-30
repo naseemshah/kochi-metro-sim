@@ -238,7 +238,7 @@ export function buildAluva(spline: TrackSpline): MallSystem {
   site.setWeather('day');
   return {
     groups,
-    setWeather: (mode) => site.setWeather(mode),
+    setWeather: (mode, wet) => site.setWeather(mode, wet),
     dispose: () => {
       groups.forEach((g) => g.traverse((o) => (o as THREE.Mesh).isMesh && (o as THREE.Mesh).geometry.dispose()));
       site.dispose();

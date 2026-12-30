@@ -219,7 +219,7 @@ export function buildVyttilaFlyover(): Flyover {
   site.setWeather('day');
   return {
     groups: [deckGroup, cars],
-    setWeather: (mode) => site.setWeather(mode),
+    setWeather: (mode, wet) => site.setWeather(mode, wet),
     update,
     dispose: () => {
       for (const g of [deckGroup, cars]) g.traverse((o) => (o as THREE.Mesh).isMesh && (o as THREE.Mesh).geometry.dispose());

@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three';
 import type { WeatherMode } from '../types';
-import { isNight, isRain } from '../sim/weather';
+import { byWeather, rainOf } from '../sim/weather';
 import type { FrontageData, FrontagePlan } from './frontagePlan';
 import { Batch, buildFrontBuilding, buildFrontEdge, buildFrontGround, buildFrontThing, type FrontBatches } from './frontageModels';
 import { FIRST_CUT, FRONT_LAYER, LAST_CUT, makeFrontTexture, makeLettering } from './frontageTextures';
@@ -25,7 +25,7 @@ export interface Frontage {
   layers: THREE.DataArrayTexture;
   /** Adds the stretch to `parent` piece by piece; its geometries go on the list to be disposed. */
   build(from: number, to: number, parent: THREE.Group, disposables: THREE.BufferGeometry[]): Generator<void, void>;
-  setWeather(mode: WeatherMode, windowLight?: number): void;
+  setWeather(mode: WeatherMode, windowLight?: number, wet?: number): void;
   dispose(): void;
 }
 
@@ -212,12 +212,10 @@ export function buildFrontage(data: FrontageData, plan: FrontagePlan, opts: Fron
     }
   }
 
-  function setWeather(mode: WeatherMode, windowLight = 1): void {
-    const night = isNight(mode);
-    const wet = isRain(mode);
-    uniforms.uLit.value = night ? 0.5 : wet ? 0.24 : 0;
-    uniforms.uLampGlow.value = (night ? 1 : wet ? 0.4 : 0) * windowLight;
-    uniforms.uWet.value = wet ? 1 : 0;
+  function setWeather(mode: WeatherMode, windowLight = 1, wet = rainOf(mode)): void {
+    uniforms.uLit.value = byWeather(mode, wet, 0, 0.24, 0.5);
+    uniforms.uLampGlow.value = byWeather(mode, wet, 0, 0.4, 1) * windowLight;
+    uniforms.uWet.value = wet;
   }
 
   function dispose(): void {

@@ -7,7 +7,7 @@ import { GeoBatch, at, frameAt, seededRandom } from './geoKit';
 import type { RiderSpot } from './metroTrain';
 import { ABOARD_M, EXIT_LANE_HALF_M, QUEUE_M, STAND_BACK_M, pointOn, stepWalk, walkPath } from './platformRules';
 import { WELL_M, within, type Range } from './stationAccess';
-import { isNight, isRain } from '../sim/weather';
+import { byWeather, rainOf } from '../sim/weather';
 
 /**
  * The people are sculpted by tools/people (Blender) and shipped as one small binary and two texture
@@ -101,7 +101,7 @@ export interface PassengerSystem {
   riders: () => { make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry; material: THREE.Material } | null;
   /** Heads fine enough to fill the screen. Fetched on the first call, which only a close-up makes. */
   loadFaces: () => Promise<FaceKit | null>;
-  setWeather: (mode: WeatherMode) => void;
+  setWeather: (mode: WeatherMode, wet?: number) => void;
   group: THREE.Group;
   /** False clears the platforms, for a station that is closed. */
   setWaiting: (on: boolean) => void;
@@ -345,8 +345,8 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
   // Under station and saloon lights at night people pick up a little of their own colour, like the
   // surfaces round them, so they never fall to black between the lamps
   const uGlow = { value: 0 };
-  function setWeather(mode: WeatherMode): void {
-    uGlow.value = isNight(mode) ? 0.3 : isRain(mode) ? 0.1 : 0.03;
+  function setWeather(mode: WeatherMode, wet = rainOf(mode)): void {
+    uGlow.value = byWeather(mode, wet, 0.03, 0.1, 0.3);
   }
 
   function shade(m: THREE.MeshStandardMaterial, batched: boolean): void {

@@ -4,6 +4,7 @@
 // line between the two lanes of each direction where there are two.
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
+import { mix } from '../sim/weather';
 import { canvasTexture, ribbonSteps, seededRandom } from './geoKit';
 import { heightCanvasToNormalMap } from './pbrTextures';
 import { FOUR_LANE_HALF_M, INNER_LANE_M, LANES_FROM_M, LANE_M, ROAD_CENTRE_M, ROAD_GAPS, TWO_LANE, hasRoad, isTwoLane, roadHalfAt, roadRiseAt } from './roadPlan';
@@ -18,7 +19,8 @@ const Y = 0.14;
 export interface RoadSurface {
   /** Meshes for a stretch of the line; the caller owns their geometry. */
   build: (from: number, to: number) => THREE.Mesh[];
-  setWeather: (night: boolean, wet: boolean) => void;
+  /** `wet` from 0 to 1. */
+  setWeather: (night: boolean, wet: number) => void;
   dispose: () => void;
 }
 
@@ -100,8 +102,8 @@ export function createRoadSurface(spline: TrackSpline): RoadSurface {
     build,
     setWeather: (night, wet) => {
       for (const m of mats) {
-        m.roughness = wet ? 0.24 : night ? 0.56 : 0.92;
-        m.metalness = wet ? 0.26 : night ? 0.12 : 0.05;
+        m.roughness = mix(night ? 0.56 : 0.92, 0.24, wet);
+        m.metalness = mix(night ? 0.12 : 0.05, 0.26, wet);
       }
     },
     dispose: () => {

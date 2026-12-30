@@ -28,9 +28,10 @@ import type { Streetscape } from './streetscape';
 import { buildCorridorFootprints } from './footprints';
 import { buildFrontage } from './frontage';
 import { planFrontageSteps, type FrontageData, type FrontagePlan } from './frontagePlan';
-import type { PathLike } from './geoKit';
-import type { NorthRoad } from './northRoad';
-import { INNER_LANE_M, LANE_M, MEDIAN_HALF_M, ROAD_BRIDGES, ROAD_CENTRE_M, hasRoad, roadHalfAt, roadRiseAt } from './roadPlan';
+import { deckHeight, type NorthRoad } from './northRoad';
+import { buildHighway, onOwnCourse } from './nh544';
+import { drawHighway } from './nh544Road';
+import { HIGHWAY_APART, INNER_LANE_M, LANE_M, MEDIAN_HALF_M, ROAD_BRIDGES, ROAD_CENTRE_M, hasRoad, roadHalfAt, roadRiseAt } from './roadPlan';
 import { roadsBesideBridges } from './roadBridges';
 import { DETOUR, NO_MEDIAN, buildSouthRoad } from './southRoad';
 import { createRoadSurface } from './roadSurface';
@@ -363,8 +364,16 @@ export function* buildScenerySteps(
   const land = north?.road.line ?? spline;
   /** The streets that traffic takes round the railway beside Ernakulam Junction. */
   const south = buildSouthRoad(spline);
-  const osm = osmData && { ...osmData, roads: [...osmData.roads.flatMap(roadsBesideBridges(spline)), ...south.joints] };
-  const mapData = north ? north.road.withMap(osm) : osm;
+  /** NH 544 between Aluva and Kalamassery, where it does not run round the viaduct. */
+  const highway = buildHighway(spline);
+  const mapped = osmData && { ...osmData, roads: [...osmData.roads, ...south.joints] };
+  /** Mapped roads to draw on the ground; the highway itself is drawn on its own, and bridges take the place of some. */
+  const osm = mapped && {
+    ...mapped,
+    roads: [...mapped.roads.filter((r) => !north?.road.isReplaced(r)).flatMap(roadsBesideBridges(spline)).flatMap(highway.onGround), ...highway.roads],
+  };
+  const allRoads = north ? north.road.withMap(mapped) : mapped;
+  const mapData = allRoads && highway.withMap(allRoads);
   /** The river is drawn with its own banks, so its land-cover squares count as wooded bank. */
   const cover = geoLayers?.sampleLandCover;
   const landCover = cover && north
@@ -461,7 +470,7 @@ export function* buildScenerySteps(
     }
     const cx = (minX + maxX) / 2;
     const cz = (minZ + maxZ) / 2;
-    if (isExcluded(cx, cz) || south.isBlocking(flat)) return;
+    if (isExcluded(cx, cz) || south.isBlocking(flat) || highway.isBlocking(flat)) return;
     let best = 0;
     let bestD = Infinity;
     for (let i = 0; i < line.length; i += 6) {
@@ -500,7 +509,6 @@ export function* buildScenerySteps(
       if (manyFiled()) yield;
     }
     for (const r of osm.roads) {
-      if (north?.road.isReplaced(r)) continue;
       for (const piece of south.onGround(r)) pushChunk(roadByChunk, piece[0], piece);
       const p = spline.sampleAt(r[0]);
       for (let i = 0; i + 3 < r[3].length; i += 2) {
@@ -510,6 +518,7 @@ export function* buildScenerySteps(
         if (across > 0.6 || south.joints.includes(r)) barriers.addRoad(r[3].slice(i, i + 4), r[1]);
       }
     }
+    for (const r of highway.ownCourse) barriers.addRoad(r[3], 10.4);
     for (const w of osm.waters) {
       pushChunk(waterByChunk, w[0], w);
       barriers.addPolygon(w[1]);
@@ -682,8 +691,8 @@ export function* buildScenerySteps(
   const infill = buildInfillBuildings(infillSource, yield* planInfillSteps(infillSource));
   group.add(infill.group);
   yield;
-  /** On the bridges over the railway the median is bare concrete, and part of the bridge. */
-  const noMedian = [...ROAD_BRIDGES.map((b) => ({ from: b.mid - b.level - b.ramp, to: b.mid + b.level + b.ramp })), NO_MEDIAN];
+  /** No planted median where the highway leaves the viaduct, nor on the bridge over the railway, where it is bare concrete. */
+  const noMedian = [...HIGHWAY_APART, ...ROAD_BRIDGES.map((b) => ({ from: b.mid - b.level - b.ramp, to: b.mid + b.level + b.ramp })), NO_MEDIAN];
   const vegetation = buildVegetation({
     spline: land,
     sampleLandCover: landCover,
@@ -711,10 +720,12 @@ export function* buildScenerySteps(
     group.add(rig.group);
     return rig;
   });
-  /** Way over the river for each direction, by lane. */
-  const northLane = (dir: 1 | -1): PathLike[] => [0, 1].map((k) => north!.road.lane(dir, ROAD_CENTRE_M - dir * (INNER_LANE_M + LANE_M * k)));
+  /** The carriageways of the highway: over the river, and where it leaves the viaduct. */
+  const overRiver = north ? { south: north.road.carriageway('south'), north: north.road.carriageway('north') } : null;
+  const ownWays = { south: highway.way('south'), north: highway.way('north') };
+  const highwayDrawing = drawHighway(highway, spline, osm?.roads ?? []);
+  group.add(highwayDrawing.group);
   const southLanes = { south: south.lane(1), north: south.lane(-1) };
-  const northLanes = north ? { south: northLane(1), north: northLane(-1) } : null;
 
   // Trains on the other track, calling at every station
   const aiTrains: AiTrain[] = [];
@@ -998,7 +1009,7 @@ export function* buildScenerySteps(
 
   let building: { index: number; work: Generator<void, void> } | null = null;
 
-  /** Draws the traffic, which past Aluva follows the highway over the river, and goes round Ernakulam Junction. */
+  /** Draws the traffic, which keeps to the highway where that leaves the viaduct, and goes round Ernakulam Junction. */
   function updateTraffic(trainS: number, dt: number): void {
     flow.update(trainS, dt);
     flow.cars.forEach((car, i) => {
@@ -1009,14 +1020,21 @@ export function* buildScenerySteps(
       const out = car.side * LANE_M + car.drift;
       // The outer lane is on the driver's left both ways, so moving out turns left
       const turn = (dir === 1 ? 0 : Math.PI) + Math.atan2(car.steer * LANE_M, Math.max(4, car.nowMs));
-      if (s < 0 && north && northLanes) {
+      const side = dir === 1 ? 'south' : 'north';
+      // On a carriageway: from its middle, between the two lanes
+      const across = -dir * (out - LANE_M / 2);
+      if (s < 0 && north && overRiver) {
         const a = north.road.alongAt(s);
-        const [inner, outer] = (dir === 1 ? northLanes.south : northLanes.north).map((l) => l.sampleAt(a));
-        const path = (dir === 1 ? northLanes.south : northLanes.north)[0];
-        const climb = path.sampleAt(a + 2).y - path.sampleAt(a - 2).y;
-        const k = out / LANE_M;
-        body.position.set(inner.x + (outer.x - inner.x) * k, inner.y, inner.z + (outer.z - inner.z) * k);
-        body.rotation.set(-Math.atan2(climb * dir, 4), Math.atan2(inner.rz, -inner.rx) + turn, 0, 'YXZ');
+        const p = overRiver[side].sampleAt(a);
+        const climb = deckHeight(side, a + 2) - deckHeight(side, a - 2);
+        body.position.set(p.x + p.rx * across, deckHeight(side, a), p.z + p.rz * across);
+        body.rotation.set(-Math.atan2(climb * dir, 4), Math.atan2(p.rz, -p.rx) + turn, 0, 'YXZ');
+      } else if (s >= 0 && onOwnCourse(s)) {
+        const path = ownWays[side];
+        const p = path.sampleAt(s);
+        const climb = path.sampleAt(s + 2).y - path.sampleAt(s - 2).y;
+        body.position.set(p.x + p.rx * across, p.y, p.z + p.rz * across);
+        body.rotation.set(-Math.atan2(climb * dir, 4), Math.atan2(p.rz, -p.rx) + turn, 0, 'YXZ');
       } else if (s > DETOUR.from && s < DETOUR.to) {
         const path = dir === 1 ? southLanes.south : southLanes.north;
         const p = path.sampleAt(s);
@@ -1090,6 +1108,7 @@ export function* buildScenerySteps(
     }
 
     updateTraffic(trainS, dt);
+    highwayDrawing.update(trainS);
 
     for (const ai of aiTrains) {
       updateAiTrain(ai, trainS, dt, oppSouthbound);
@@ -1125,6 +1144,7 @@ export function* buildScenerySteps(
     mainRoadMat.roughness = wet ? 0.24 : night ? 0.56 : 1.0;
     mainRoadMat.metalness = wet ? 0.26 : night ? 0.12 : 0.05;
     roadSurface.setWeather(night, wet);
+    highwayDrawing.setWeather(mode);
     waterMat.color.setHex(night ? 0x0b2a36 : wet ? 0x234c58 : 0x156572);
     setTrafficHeadlightIntensity(night ? 0.45 : wet ? 0.32 : 0);
   }
@@ -1140,6 +1160,7 @@ export function* buildScenerySteps(
     asphaltPbr.dispose();
     mainRoadMat.dispose();
     roadSurface.dispose();
+    highwayDrawing.dispose();
     osmMajorRoadMat.dispose();
     osmMinorRoadMat.dispose();
     parkMat.dispose();

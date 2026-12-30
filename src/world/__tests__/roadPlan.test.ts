@@ -31,7 +31,7 @@ describe('road under the viaduct', () => {
     expect(LANES_FROM_M + 2 * LANE_M).toBeLessThan(FOUR_LANE_HALF_M);
     expect(LANES_FROM_M + LANE_M).toBeLessThan(TWO_LANE_HALF_M);
     for (let s = 0; s < blue.totalLengthM; s += 5) {
-      const lanes = outerLaneLeft(s, 1) === 0 ? 1 : 2;
+      const lanes = isTwoLane(s) ? 1 : 2;
       expect(roadHalfAt(s), `kerb at ${s}`).toBeGreaterThan(INNER_LANE_M + (lanes - 1) * LANE_M + VEHICLE_M);
     }
   });

@@ -4,6 +4,7 @@ import { buildLineSigns, type LineSigns } from './lineSigns';
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
+import { portalLegs } from './nh544';
 import { makeConcretePbrSet } from './pbrTextures';
 import { BLUE_WALLS, CANTILEVER_SPAN, LONG_SPAN_PIERS, TRUSS_BRIDGE, longSpanDepth, platformZone, type Zone } from './corridor';
 import {
@@ -23,6 +24,7 @@ import {
   CLIP_SPACING_M,
   GIRDER_BOTTOM,
   HALF_GAUGE,
+  HAMMERHEAD_W,
   HANDRAIL_UPS,
   PIER_FIRST_M,
   PIER_SPACING_M,
@@ -194,10 +196,16 @@ const inside = (z: Zone, s: number): boolean => s >= z.from && s <= z.to;
 
 export interface PierSpot {
   s: number;
-  kind: 'round' | 'long';
+  /** `portal`: two columns with a beam across, where the highway passes under the line. */
+  kind: 'round' | 'long' | 'portal';
+  /** Columns of a portal, in metres right of the driving track. */
+  legs?: readonly [number, number];
   /** Bearing that a pier between railway tracks runs along. */
   along?: number;
 }
+
+/** Depth of the beam across a portal's columns. */
+export const PORTAL_BEAM_H = 1.6;
 
 /** Half length of the walls under the long span: across the deck, and between the railway tracks. */
 export const LONG_PIER_HALF = [2.7, 3.6] as const;
@@ -211,7 +219,8 @@ export function pierSpots(spline: TrackSpline, stations: StationData[]): PierSpo
     if (s === null) continue;
     if (platforms.some((z) => inside(z, s))) continue;
     if ([TRUSS_BRIDGE, CANTILEVER_SPAN].some((z) => s > z.from - 10 && s < z.to + 10)) continue;
-    out.push({ s, kind: 'round' });
+    const legs = portalLegs(s);
+    out.push(legs ? { s, kind: 'portal', legs } : { s, kind: 'round' });
   }
   for (const s of [TRUSS_BRIDGE.from - 1.2, TRUSS_BRIDGE.to + 1.2]) out.push({ s, kind: 'round' });
   for (const p of LONG_SPAN_PIERS) out.push({ ...p, kind: 'long' });
@@ -429,6 +438,18 @@ export function buildViaduct(
     const m = frameAt(line, s, centre(s), 0);
     const ground = m.clone().multiply(at(0, -y, 0));
     const top = GIRDER_BOTTOM;
+    if (spot.legs) {
+      // A beam long enough for both columns and for the deck above
+      const [r0, r1] = spot.legs.map((r) => r - centre(s));
+      const [a, c] = [Math.min(r0 - 1.15, -HAMMERHEAD_W / 2), Math.max(r1 + 1.15, HAMMERHEAD_W / 2)];
+      b.box('concrete', c - a, PORTAL_BEAM_H, 2.1, m.clone().multiply(at((a + c) / 2, top - PORTAL_BEAM_H / 2, 0)));
+      for (const r of [r0, r1]) {
+        const foot = ground.clone().multiply(at(r, 0, 0));
+        b.add('concrete', far ? columnFar : column, foot.clone().multiply(new THREE.Matrix4().makeScale(1, y + top - PORTAL_BEAM_H + 0.05, 1)));
+        if (!far) b.add('mural', muralRing, foot);
+      }
+      return;
+    }
     b.add('concrete', hammerhead, m.clone().multiply(at(0, top, 0)));
     const h = y + top - 1.55;
     b.add('concrete', far ? columnFar : column, ground.clone().multiply(new THREE.Matrix4().makeScale(1, h, 1)));

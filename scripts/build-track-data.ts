@@ -476,8 +476,8 @@ function main(): void {
     ySmooth[i] += 4.5 * lift;
   }
 
-  // At Kalamassery and beside Ernakulam Town the road below goes over the railway on a bridge
-  // (ROAD_BRIDGES in src/world/roadPlan.ts); the line stays high enough above it for buses.
+  // At Kalamassery (HMT Road) and beside Ernakulam Town (ROAD_BRIDGES in src/world/roadPlan.ts) a road
+  // goes over the railway on a bridge below the line, which stays high enough above it for buses.
   const overRoadBridgeY = 14.6;
   for (const b of [{ up: 6880, from: 7140, to: 7235, down: 7620 }, { up: 15865, from: 16030, to: 16080, down: 16440 }]) {
     for (let i = 0; i < samples.length; i++) {

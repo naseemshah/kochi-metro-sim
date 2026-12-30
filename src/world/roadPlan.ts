@@ -29,10 +29,8 @@ export interface RoadStretch {
  * Thrippunithura) and OpenStreetMap has only a small road under it, or none. One lane each way there.
  */
 export const TWO_LANE: readonly RoadStretch[] = [
-  // The side road under Aluva station; the highway itself runs beside the line here
-  { from: -45, to: 1000 },
-  // Muttom, past the depot
-  { from: 5680, to: 6340 },
+  // The side road under Aluva station, as far as the highway's junction; the highway itself runs beside it
+  { from: -45, to: 1100 },
   // From M. G. Road past Ernakulam South, and beyond the railway
   { from: 18700, to: 19880 },
   // Vyttila hub to Thykoodam
@@ -48,14 +46,25 @@ export function isTwoLane(s: number): boolean {
 /** Beside Ernakulam Junction the line stands among the railway's tracks, with no road under it; see southRoad.ts. */
 export const NO_ROAD: RoadStretch = { from: 19168, to: 19748 };
 
+/**
+ * Where NH 544 swings out from under the viaduct, each carriageway on a course of its own: to the junction
+ * south of Aluva's flyover, round the Container Road junction past Muttom, and over the railway at
+ * Kalamassery. nh544.ts has that course; nothing is drawn round the viaduct here.
+ */
+export const HIGHWAY_APART: readonly RoadStretch[] = [{ from: 1060, to: 1400 }, { from: 5420, to: 6560 }, { from: 6880, to: 7720 }];
+
+/** All stretches without a road under the viaduct. */
+export const ROAD_GAPS: readonly RoadStretch[] = [...HIGHWAY_APART, NO_ROAD];
+
 export function hasRoad(s: number): boolean {
-  return s <= NO_ROAD.from || s >= NO_ROAD.to;
+  return ROAD_GAPS.every((z) => s <= z.from || s >= z.to);
 }
 
 /**
  * Where the road goes over the railway on a bridge below the metro: its middle, how far each way it is
- * level, and the length of its ramps. At Kalamassery and beside Ernakulam Town; see roadBridges.ts. The
- * track profile in scripts/build-track-data.ts rises to leave room above them.
+ * level, and the length of its ramps. Beside Ernakulam Town; see roadBridges.ts. The track profile in
+ * scripts/build-track-data.ts rises to leave room above it. At Kalamassery the highway crosses the railway
+ * beside the metro instead; see nh544.ts.
  */
 export interface RoadBridge {
   mid: number;
@@ -63,10 +72,9 @@ export interface RoadBridge {
   ramp: number;
 }
 export const ROAD_BRIDGES: readonly RoadBridge[] = [
-  { mid: 7198, level: 20, ramp: 130 },
   { mid: 16048, level: 8, ramp: 130 },
 ];
-/** Height of the carriageway on them above the road at ground level. */
+/** Height of the carriageway on it above the road at ground level. */
 export const BRIDGE_RISE_M = 7.4;
 
 /** Height of the road above ground level: 0 but for the bridges. */
@@ -88,10 +96,13 @@ export function roadHalfAt(s: number): number {
   return FOUR_LANE_HALF_M + (TWO_LANE_HALF_M - FOUR_LANE_HALF_M) * t;
 }
 
-/** Metres that a vehicle has left of the lane beside the kerb: 0 on a two-lane stretch, else to the next one. */
+/** The stretches where traffic runs into one lane. Beside Aluva's side road it is on the highway, with two. */
+export const ONE_LANE: readonly RoadStretch[] = TWO_LANE.slice(1);
+
+/** Metres that a vehicle has left of the lane beside the kerb: 0 on a one-lane stretch, else to the next one. */
 export function outerLaneLeft(s: number, dir: 1 | -1): number {
   let left = Infinity;
-  for (const z of TWO_LANE) {
+  for (const z of ONE_LANE) {
     if (s >= z.from && s <= z.to) return 0;
     const d = dir === 1 ? z.from - s : s - z.to;
     if (d > 0 && d < left) left = d;

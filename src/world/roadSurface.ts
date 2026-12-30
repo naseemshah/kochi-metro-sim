@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import { canvasTexture, ribbonSteps, seededRandom } from './geoKit';
 import { heightCanvasToNormalMap } from './pbrTextures';
-import { FOUR_LANE_HALF_M, INNER_LANE_M, LANES_FROM_M, LANE_M, NO_ROAD, ROAD_CENTRE_M, TWO_LANE, hasRoad, isTwoLane, roadHalfAt, roadRiseAt } from './roadPlan';
+import { FOUR_LANE_HALF_M, INNER_LANE_M, LANES_FROM_M, LANE_M, ROAD_CENTRE_M, ROAD_GAPS, TWO_LANE, hasRoad, isTwoLane, roadHalfAt, roadRiseAt } from './roadPlan';
 
 /** One tile: the full width of the four-lane road by one dash and gap of its lane line. */
 const TILE_W_M = FOUR_LANE_HALF_M * 2;
@@ -69,7 +69,7 @@ export function createRoadSurface(spline: TrackSpline): RoadSurface {
   });
 
   function build(from: number, to: number): THREE.Mesh[] {
-    const cuts = [from, ...[...TWO_LANE, NO_ROAD].flatMap((z) => [z.from, z.to]).filter((s) => s > from && s < to).sort((a, b) => a - b), to];
+    const cuts = [from, ...[...TWO_LANE, ...ROAD_GAPS].flatMap((z) => [z.from, z.to]).filter((s) => s > from && s < to).sort((a, b) => a - b), to];
     const v0 = Math.floor(from / TILE_L_M) * TILE_L_M;
     return cuts.slice(0, -1).map((a, i) => [a, cuts[i + 1]]).filter(([a, b]) => hasRoad((a + b) / 2)).map(([a, b]) => {
       const pos: number[] = [];

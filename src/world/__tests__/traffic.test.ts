@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
-import { TWO_LANE, outerLaneLeft } from '../roadPlan';
+import { ONE_LANE, outerLaneLeft } from '../roadPlan';
 import { createTrafficFlow, pickLooks, type TrafficCar } from '../traffic';
 import { seededRandom } from '../vegRandom';
 
@@ -63,7 +63,7 @@ describe('road traffic', () => {
     }
   );
 
-  it.each(TWO_LANE.map((z) => [z.from, z.to]))('runs into one lane where the road narrows from %i to %i', (from, to) => {
+  it.each(ONE_LANE.map((z) => [z.from, z.to]))('runs into one lane where the road narrows from %i to %i', (from, to) => {
     for (const at of [from - 60, to + 60]) {
       for (const seed of SEEDS.slice(0, 3)) {
         const flow = createTrafficFlow(40, -600, seededRandom(seed));

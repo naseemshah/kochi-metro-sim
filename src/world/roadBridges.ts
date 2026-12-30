@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The two places where the railway crosses the road under the metro: Kalamassery and beside Ernakulam Town.
-// The road goes over it on a bridge there, as the highway and Banerji Road do, and the metro goes over both.
+// Beside Ernakulam Town the railway crosses the road under the metro. The road goes over it on a bridge
+// there, as Banerji Road does, and the metro goes over both. At Kalamassery the highway passes beside the
+// metro on bridges of its own (nh544.ts); only the start of HMT Road is dealt with here.
 // No Three.js, so that the drawing, the railway's wires and the tests all use the same numbers.
 import type { TrackSpline } from '../sim/spline';
 import type { PathLike } from './geoKit';
-import { ROAD_BRIDGES, ROAD_CENTRE_M, onRoadBridge, roadHalfAt, roadRiseAt } from './roadPlan';
+import { ROAD_CENTRE_M, onRoadBridge, roadHalfAt, roadRiseAt } from './roadPlan';
 import type { OsmCorridorData } from './scenery';
 
 type MapRoad = OsmCorridorData['roads'][number];
@@ -19,7 +20,6 @@ export const COLUMN_RIGHT_M = 6.5;
 
 /** Columns of the bridges by distance along the line, left and right: clear of the tracks and of the streets below. */
 export const BRIDGE_COLUMNS: ReadonlyArray<{ left: readonly number[]; right: readonly number[] }> = [
-  { left: [7143, 7161, 7208, 7224, 7242], right: [7151, 7174, 7233, 7249] },
   { left: [15996, 16012, 16028, 16078, 16104], right: [15997, 16016, 16066, 16080, 16099] },
 ];
 
@@ -41,22 +41,22 @@ export function bridgeCeiling(s: number, off: number): number {
 }
 
 /**
- * Mapped roads that the road under the metro stands for, by distance along the line and metres to the right:
- * both carriageways of the highway and the start of HMT Road, and those of Banerji Road. The map does not say
- * that they are on bridges, so they would lie across the tracks.
+ * Mapped main roads that are not drawn on the ground, by distance along the line and metres to the right: the
+ * start of HMT Road at Kalamassery, and both carriageways of Banerji Road, which the road under the metro
+ * stands for. The map does not say that they are on bridges, so they would lie across the tracks.
  */
-const STANDS_FOR: ReadonlyArray<{ from: number; to: number; left: number; right: number }> = [
+const NOT_ON_GROUND: ReadonlyArray<{ from: number; to: number; left: number; right: number }> = [
   { from: 7030, to: 7425, left: -40, right: 46 },
   { from: 15900, to: 16196, left: -13, right: 13 },
 ];
 
 /** Cuts from the mapped roads what the bridges take the place of. A road that nothing is cut from comes back as it is. */
 export function roadsBesideBridges(metro: TrackSpline): (road: MapRoad) => MapRoad[] {
-  const zones = ROAD_BRIDGES.map((b, i) => {
+  const zones = NOT_ON_GROUND.map((q) => {
     const line = [];
-    for (let s = STANDS_FOR[i].from; s <= STANDS_FOR[i].to; s += 3) line.push(metro.sampleAt(s));
-    const c = metro.sampleAt(b.mid);
-    return { ...STANDS_FOR[i], line, x: c.x, z: c.z };
+    for (let s = q.from; s <= q.to; s += 3) line.push(metro.sampleAt(s));
+    const c = metro.sampleAt((q.from + q.to) / 2);
+    return { ...q, line, x: c.x, z: c.z };
   });
 
   /** Whether a piece of road from one point to the next is gone. */

@@ -121,7 +121,7 @@ export class DiwaliBar {
     this.root.querySelector('[data-do="sound"]')!.textContent = s.soft ? 'Bangs: soft' : 'Bangs: full';
     // Over the desk the bar would hide the displays
     Object.assign(this.bar.style, s.driving
-      ? { left: '50%', bottom: '', top: '8.6rem', transform: 'translateX(-50%)' }
+      ? { left: '50%', bottom: '', top: 'var(--over-desk, 8.6rem)', transform: 'translateX(-50%)' }
       : { left: '50%', top: '', bottom: '1.4rem', transform: 'translateX(-50%)' });
   }
 

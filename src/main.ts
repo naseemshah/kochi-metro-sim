@@ -313,10 +313,6 @@ export async function startGame(home: Home): Promise<void> {
     onStart: (pick) => void startRide('drive', pick),
     firstDrive: () => void startFirstDrive(),
     onOpenMap: () => whenReady(() => openMap()),
-    onToggleSound: () => {
-      toggleMute();
-      return sound.isMuted;
-    },
     openChallenges: () => whenReady(() => challenges.openPage()),
     makeRoom: () => whenReady(() => friendRace.make()),
     joinRoom: (code) => whenReady(() => friendRace.join(code)),
@@ -543,7 +539,7 @@ export async function startGame(home: Home): Promise<void> {
     }
   }
 
-  /** The key, the buttons and the home screen all come here, so that the choice is kept for the next visit. */
+  /** The key and the buttons all come here, so that the choice is kept for the next visit. */
   function toggleMute(): void {
     sound.setMuted(!sound.isMuted);
     if (sound.isMuted) finishDoorClosing?.();
@@ -1320,7 +1316,6 @@ export async function startGame(home: Home): Promise<void> {
     hud.hideRunSummary();
     cabControls.setMode('off');
     launch.setVisible(true);
-    launch.setMuted(sound.isMuted);
     sound.clearPaQueue();
     cameraMode = 'chase';
     sim = createInitialPhysicsState(allStations[0].s);

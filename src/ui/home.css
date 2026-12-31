@@ -61,7 +61,8 @@
   cursor: pointer;
   border: 0;
 }
-#home button:focus-visible {
+#home button:focus-visible,
+#home-code:focus-visible {
   outline: 3px solid var(--ink);
   outline-offset: 2px;
   box-shadow: 0 0 0 7px #ffffff;
@@ -106,9 +107,17 @@
   text-decoration: underline;
   text-underline-offset: 5px;
 }
-#home-sound {
-  min-width: 88px;
-  text-align: right;
+#home-code {
+  width: 44px;
+  height: 44px;
+  /* The mark itself, not its touch area, keeps the row's distances and sits level with the words */
+  margin: -3px -8px 0;
+  display: grid;
+  place-items: center;
+  color: inherit;
+}
+#home-code:hover {
+  opacity: 0.7;
 }
 
 #home-dock {
@@ -393,6 +402,14 @@ p.home-about {
   color: #ffffff;
   font-size: 14px;
   line-height: 1.4;
+}
+#home-cookies {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-weight: 400;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 #home-controls {

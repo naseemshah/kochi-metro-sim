@@ -17,7 +17,8 @@ export class FirstStory {
   /** The first picture is there, or will not come. */
   readonly ready: Promise<void>;
 
-  constructor(container: HTMLElement, private readonly done: () => void) {
+  /** `before` may put a question over the first picture. The story then begins once it is answered. */
+  constructor(container: HTMLElement, private readonly done: () => void, before?: (story: HTMLElement) => Promise<void>) {
     this.root.id = 'first-story';
     this.root.innerHTML = /* html */ `
       ${PAGES.map((p, i) => `<img src="${p.picture}" alt="" style="object-position:${p.at}" ${i ? '' : 'class="on"'}>`).join('')}
@@ -32,6 +33,17 @@ export class FirstStory {
     const first = this.root.querySelector('img')!;
     this.ready = first.complete ? Promise.resolve() : new Promise((r) => ['load', 'error'].forEach((ev) => first.addEventListener(ev, () => r(), { once: true })));
     container.appendChild(this.root);
+    if (before) {
+      this.root.classList.add('asking');
+      // Without an answer to wait for, as when the question could not be fetched, the story goes on
+      void before(this.root).catch(() => undefined).then(() => this.begin());
+    } else {
+      this.begin();
+    }
+  }
+
+  private begin(): void {
+    this.root.classList.remove('asking');
     this.keys.set(true);
     this.go(0);
   }

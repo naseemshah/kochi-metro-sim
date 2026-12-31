@@ -3,6 +3,7 @@
 // The first screen, on its own: the line, its trips and the page to pick one on. The game with its 3D world
 // is many times larger and is only fetched once this can be seen. What is clicked before then waits for it.
 import './style.css';
+import { COUNTS_VISITS, cookieAnswer } from './analytics';
 import type { AnnouncementLangMode } from './audio/announcements';
 import { SoundEngine } from './audio/soundEngine';
 import { ChallengeStore } from './challenges/store';
@@ -52,7 +53,7 @@ export interface SavedPrefs {
 }
 
 /** What the first screen asks of the game. */
-export interface HomeActions extends Required<Omit<LaunchCallbacks, 'onOpenLevels' | 'onFirstDrive'>> {
+export interface HomeActions extends Required<Omit<LaunchCallbacks, 'onOpenLevels' | 'onFirstDrive' | 'onCookies'>> {
   firstDrive: () => void;
   openChallenges: () => void;
   makeRoom: () => void;
@@ -146,7 +147,6 @@ async function buildHome(loader: RideLoader) {
     {
       trainset,
       weather: chosen.weather,
-      muted: sound.isMuted,
       pick: chosen.trip,
       progress,
       blue: allStations,
@@ -183,14 +183,9 @@ async function buildHome(loader: RideLoader) {
         ask((g) => g.onStart(pick), pick);
       },
       onOpenMap: () => ask((g) => g.onOpenMap()),
-      onToggleSound: () => {
-        if (game) return game.onToggleSound();
-        sound.setMuted(!sound.isMuted);
-        keep({ muted: sound.isMuted });
-        return sound.isMuted;
-      },
       onOpenLevels: () => levelsPage.show(),
       onFirstDrive: () => firstDrive(),
+      onCookies: COUNTS_VISITS ? () => void askCookies((notice) => launch.addStrip(notice)) : undefined,
     }
   );
   const levelsPage = new LevelsPage(document.getElementById('ui-root') as HTMLElement, progress);
@@ -240,6 +235,9 @@ async function buildHome(loader: RideLoader) {
   };
 }
 
+/** Its own file, as most visits have answered already. */
+const askCookies = (place: (notice: HTMLElement) => void): Promise<void> => import('./ui/cookieNotice').then((m) => m.askCookies(place));
+
 /** Resolves once the page has been drawn, or soon in a tab that is out of sight and draws nothing. */
 const drawn = (): Promise<void> =>
   new Promise((r) => {
@@ -253,8 +251,12 @@ export async function openHome(): Promise<void> {
   try {
     const home = await buildHome(loader);
     home.launch.backdrop.start();
+    const asks = COUNTS_VISITS && !cookieAnswer();
+    // After a link into a ride the question waits on the first screen, as the ride hides that
+    if (asks && (home.linked || !home.progress.isNew)) void askCookies((notice) => home.launch.addStrip(notice));
     if (!home.linked) {
-      const story = home.progress.isNew ? new FirstStory(document.getElementById('ui-root') as HTMLElement, () => home.firstDrive()) : null;
+      const first = asks ? (page: HTMLElement) => askCookies((notice) => page.append(notice)) : undefined;
+      const story = home.progress.isNew ? new FirstStory(document.getElementById('ui-root') as HTMLElement, () => home.firstDrive(), first) : null;
       await Promise.race([story?.ready ?? home.launch.backdrop.ready, new Promise((r) => window.setTimeout(r, PICTURE_WAIT_MS))]);
       if (!home.waiting) {
         loader.lift();

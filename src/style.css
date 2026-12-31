@@ -104,14 +104,9 @@ body,
   }
 }
 
-/* Small screens: keep only what the desk and the Map button do not already offer */
+/* Small screens: no room beside the desk for the minimap and the key list */
 @media (max-width: 1023px) {
   #hud-root.in-cab #hud-left {
-    display: none;
-  }
-}
-@media (max-width: 1099px) {
-  #hud-root.in-cab #hud-horn-btn {
     display: none;
   }
 }

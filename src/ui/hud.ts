@@ -312,20 +312,12 @@ export class HudController {
           <span id="hud-speed-times" class="h-4 text-sm font-black leading-4 tabular-nums">1x</span>
           <span id="hud-speed-label" class="whitespace-nowrap text-[9px] font-bold opacity-80">Speed</span>
         </button>
-        <button id="hud-horn-btn" title="Hold to sound the horn (H)" class="pointer-events-auto cursor-pointer select-none touch-none glass-pill hover:bg-white/15 active:bg-amber-400/40 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M3 10v4h4l12 5V5L7 10z"/><path d="M22 10v4"/></svg>
-          <span class="text-[9px] font-bold text-slate-300">Horn</span>
-        </button>
         <button id="hud-mute-btn" title="Mute (M)" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
           <span id="hud-mute-label" class="text-[9px] font-bold text-slate-300">On</span>
         </button>
         <button id="hud-fs-btn" title="Fullscreen" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition hidden sm:flex w-12 h-12 rounded-xl flex-col items-center justify-center text-white">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
-        </button>
-        <button id="hud-map-btn" title="Corridor Map" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white gap-0.5">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
-          <span class="text-[9px] font-bold text-slate-300">Map</span>
         </button>
         <button id="hud-settings-btn" title="Settings (Esc)" class="pointer-events-auto cursor-pointer glass-pill hover:bg-white/15 transition w-12 h-12 rounded-xl flex flex-col items-center justify-center text-white">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -394,15 +386,6 @@ export class HudController {
     this.atoBtnEl.addEventListener('click', () => this.cb.onToggleAto());
     this.speedBtnEl.addEventListener('click', () => this.cb.onChangeSpeed());
     this.muteBtnEl.addEventListener('click', () => this.cb.onToggleMute());
-    const horn = q('#hud-horn-btn');
-    horn.addEventListener('pointerdown', (e) => {
-      horn.setPointerCapture(e.pointerId);
-      this.cb.onHorn(true);
-    });
-    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
-      horn.addEventListener(ev, () => this.cb.onHorn(false));
-    }
-    q('#hud-map-btn').addEventListener('click', () => this.cb.onOpenMap());
     q('#hud-settings-btn').addEventListener('click', () => this.cb.onOpenSettings());
     q('#hud-fs-btn').addEventListener('click', () => {
       if (!document.fullscreenElement) {

@@ -67,6 +67,17 @@ npx wrangler dev --port 8787 --compatibility-date 2026-10-19
 npm run dev
 ```
 
+### Visitor counts
+
+The public build loads Google Analytics and Microsoft Clarity ([analytics.ts](src/analytics.ts)). Their ids are not in the repository. Put them in `.env.production`, which git ignores, or set them as build variables where the game is built:
+
+```bash
+VITE_GOOGLE_ID=G-XXXXXXXXXX
+VITE_CLARITY_ID=xxxxxxxxxx
+```
+
+A service without an id is left out, and the build says so. The copy with everything open has neither, and nothing is counted on `localhost`.
+
 ### A copy with everything open
 
 For yourself: every route and challenge is open from the start, and the first day does not play. The public game is not changed.

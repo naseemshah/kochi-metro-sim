@@ -23,8 +23,21 @@ function homeFiles(): Plugin {
   };
 }
 
+/** The ids of src/analytics.ts are not in git, so a build elsewhere can miss them without anyone noticing. */
+function visitorIds(): Plugin {
+  return {
+    name: 'visitor-ids',
+    apply: 'build',
+    configResolved({ mode, env, logger }) {
+      if (mode !== 'production') return;
+      const missing = ['VITE_GOOGLE_ID', 'VITE_CLARITY_ID'].filter((name) => !env[name]);
+      if (missing.length) logger.warn(`Visitors will not be counted: ${missing.join(' and ')} not set (see README, Visitor counts)`);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [tailwindcss(), homeFiles()],
+  plugins: [tailwindcss(), homeFiles(), visitorIds()],
   build: {
     target: 'es2022',
     sourcemap: false,

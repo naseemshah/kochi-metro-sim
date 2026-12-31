@@ -59,6 +59,8 @@ export interface CabCockpit {
   /** Place in the leading coach's frame. */
   group: THREE.Group;
   cctvOverlayMesh: THREE.Mesh;
+  /** The screen with the speed. */
+  dial: THREE.Object3D;
   /** Invisible targets for picking; `hotspotOf` says what each one is. */
   targets: THREE.Object3D[];
   hotspotOf: (o: THREE.Object3D) => CabHotspot | null;
@@ -891,7 +893,7 @@ export function buildCabCockpit(
   const tcmsMat = basic({ map: tcmsTex });
   const speedoMat = basic({ map: speedoTex });
   mesh(scrGeo, tcmsMat, cab, fasciaFrame(-0.325, 0.5, 0.0072));
-  mesh(scrGeo, speedoMat, cab, fasciaFrame(0, 0.5, 0.0072));
+  const dial = mesh(scrGeo, speedoMat, cab, fasciaFrame(0, 0.5, 0.0072));
   mesh(scrGeo, cctvMat, cab, fasciaFrame(0.325, 0.5, 0.0072));
   const cctvOverlayMesh = mesh(
     new THREE.PlaneGeometry(0.297, 0.0209),
@@ -1126,6 +1128,7 @@ export function buildCabCockpit(
   return {
     group,
     cctvOverlayMesh,
+    dial,
     targets,
     hotspotOf: (o) => spots.get(o) ?? null,
     notchAt: (hit) => {

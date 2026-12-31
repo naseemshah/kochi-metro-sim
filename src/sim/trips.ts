@@ -75,6 +75,13 @@ export function toNonStopStations(stations: StationData[], startIdx = 0): Statio
   ];
 }
 
+/** The same trip, ending at an earlier one of its stations. */
+export function endTripAt(trip: Trip, code: string): Trip {
+  const i = trip.stations.findIndex((st) => st.code === code);
+  if (i < 1 || i === trip.stations.length - 1) return trip;
+  return { ...trip, stations: trip.stations.slice(0, i + 1).map((st) => (st.index === i ? { ...st, isTerminal: true } : st)) };
+}
+
 /** `southbound` and `northbound` are the tracks of the Blue Line, each in the direction its trains run. */
 export function createTrips(
   southbound: TrackSpline,

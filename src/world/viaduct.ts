@@ -64,6 +64,7 @@ export interface ViaductSystem {
   /** Builds and drops detail around the viewpoint. Call every frame with the train's chainage. */
   update: (worldS: number, budget?: number) => void;
   updateSignals: LineSigns['update'];
+  signs: Pick<LineSigns, 'setLesson' | 'lightsOf'>;
   /** Hides Aluva's north buffer stops when carrying on onto the Airport line. */
   setNorthOpen: (open: boolean) => void;
   /** Leaves the edge wall out where other tracks leave the deck. Call before the first `update`. */
@@ -808,6 +809,7 @@ export function buildViaduct(
     setWeather,
     update,
     updateSignals: signs.update,
+    signs,
     setNorthOpen: (open) => {
       northBuffer.visible = !open;
     },

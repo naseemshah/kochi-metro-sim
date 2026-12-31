@@ -8,7 +8,7 @@ import { buildPinkLine } from '../pinkLine';
 import { serviceAt } from '../service';
 import { TrackSpline, buildNorthboundTrackData, buildReversedStations, buildSouthboundTrackData } from '../spline';
 import { createPickRules, type PickSide, type PickState } from '../tripPick';
-import { createTrips } from '../trips';
+import { createTrips, endTripAt } from '../trips';
 import { isNight, isRain, parseWeather, weatherOf } from '../weather';
 import { buildYardExit } from '../yardExit';
 import { buildYardRoute } from '../yardRoute';
@@ -26,6 +26,19 @@ const trips = createTrips(new TrackSpline(buildSouthboundTrackData(data)), new T
 const B = south.map((st) => st.code);
 const P = pink.out.stations.slice(1).map((st) => st.code);
 const rules = createPickRules(B, P);
+
+describe('A trip that ends early', () => {
+  it('stops at a station on the way and makes it the last', () => {
+    const full = trips.between('ALVA', 'TRPT')!;
+    const short = endTripAt(full, 'EDAP');
+    expect(short.stations.map((st) => st.code)).toEqual(B.slice(0, B.indexOf('EDAP') + 1));
+    expect(short.stations.at(-1)!.isTerminal).toBe(true);
+    expect(full.stations.find((st) => st.code === 'EDAP')!.isTerminal).not.toBe(true);
+    expect(endTripAt(full, 'TRPT')).toBe(full);
+    expect(endTripAt(full, 'ALVA')).toBe(full);
+    expect(endTripAt(full, 'NONE')).toBe(full);
+  });
+});
 
 describe('Trips between any two stations', () => {
   it('runs every pair of Blue Line stations, timed from the first departure', () => {

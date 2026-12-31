@@ -26,7 +26,7 @@ export class ResultCard {
     container.appendChild(this.root);
   }
 
-  show(c: ChallengeInfo, r: ChallengeResult, news: { newMedal: boolean; newBest: boolean }, act: ResultActions): void {
+  show(c: ChallengeInfo, r: ChallengeResult, news: { newMedal: boolean; newBest: boolean; points: number }, act: ResultActions): void {
     this.back = () => {
       this.hide();
       act.back();
@@ -40,6 +40,7 @@ export class ResultCard {
             <svg viewBox="0 0 48 48" class="h-14 w-14 shrink-0" aria-hidden="true"><circle cx="24" cy="24" r="21" fill="${r.medal ? MEDAL_FILL[r.medal] : 'none'}" stroke="${r.medal ? 'rgba(255,255,255,.6)' : 'rgba(255,255,255,.4)'}" stroke-width="2.5"/><path d="M12 28h24M15 28l3-9h12l3 9M19 33h0M29 33h0" stroke="${r.medal ? '#1e293b' : 'rgba(255,255,255,.5)'}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
             <div><p class="text-sm font-bold text-teal-100">${c.name}</p><h2 id="result-title" class="text-2xl font-black leading-tight">${medal}</h2>
             ${news.newMedal || news.newBest ? `<p class="text-sm font-bold text-emerald-300">${news.newMedal ? 'New medal' : 'Your best run'}</p>` : ''}</div>
+            ${news.points ? `<p class="ml-auto shrink-0 text-xl font-black text-emerald-300">+${news.points} points</p>` : ''}
           </div>
           <p class="mt-4 flex items-baseline gap-2.5"><span class="text-5xl font-black tabular-nums">${r.figure}</span><span class="text-base text-slate-100">${r.caption}</span></p>
           <ul class="mt-3 space-y-1 text-sm text-slate-100">${r.details.map((d) => `<li>${d}</li>`).join('')}</ul>

@@ -22,8 +22,11 @@ const MUTTOM = 'MUTT';
 const JLN = 'JLSD';
 const ALUVA = 'ALVA';
 
-/** `blue` lists the Blue Line from end to end, `pink` the pink line from JLN Stadium on, `air` the airport line from Aluva on. */
-export function createPickRules(blue: readonly string[], pink: readonly string[], air: readonly string[] = []) {
+/**
+ * `blue` lists the Blue Line from end to end, `pink` the pink line from JLN Stadium on, `air` the airport line from
+ * Aluva on. `open` tells which stations the player may use yet.
+ */
+export function createPickRules(blue: readonly string[], pink: readonly string[], air: readonly string[] = [], open: (code: string) => boolean = () => true) {
   const onBlue = new Set(blue);
   const onPink = new Set([JLN, ...pink]);
   const onAir = new Set([ALUVA, ...air]);
@@ -52,7 +55,8 @@ export function createPickRules(blue: readonly string[], pink: readonly string[]
       if (onBlue.has(now[far]) && now[far] !== next[far]) next.kept ??= now[far];
       return next;
     }
-    const last = blue[blue.length - 1];
+    const usable = blue.filter(open);
+    const last = usable[usable.length - 1];
     next[far] = [now.kept, now[side], last, blue[0]].find((c) => c !== undefined && onBlue.has(c) && c !== code)!;
     delete next.kept;
     return next;

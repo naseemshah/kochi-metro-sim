@@ -508,10 +508,10 @@ export const MEDAL_TOTAL = CHALLENGES.filter((c) => c.medals).length * 3;
 
 export const challenge = (id: ChallengeId): ChallengeInfo => CHALLENGES.find((c) => c.id === id)!;
 
-/** The next one that can be played, in the order they are listed. */
-export function nextChallenge(id: ChallengeId): ChallengeInfo | null {
+/** The next one that can be played, in the order they are listed. `open` leaves out those that are still locked. */
+export function nextChallenge(id: ChallengeId, open: (id: ChallengeId) => boolean = () => true): ChallengeInfo | null {
   const i = CHALLENGES.findIndex((c) => c.id === id);
-  return CHALLENGES.slice(i + 1).find((c) => c.play && !c.unavailable) ?? null;
+  return CHALLENGES.slice(i + 1).find((c) => c.play && !c.unavailable && open(c.id)) ?? null;
 }
 
 export interface Source {

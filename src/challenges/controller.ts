@@ -2,6 +2,7 @@
 //
 // Leads from the challenges page through story, briefing, run and result, and keeps the checkpoints.
 // The game itself is reached only through `ChallengeHost`.
+import type { ProgressStore } from '../progress/store';
 import type { StationData, WeatherMode } from '../types';
 import { AlbumCard } from '../ui/albumCard';
 import { ChallengeHud } from '../ui/challengeHud';
@@ -36,6 +37,8 @@ export interface ChallengeHost {
   backToLaunch: () => void;
   /** Leaves for the way into a race against a friend, on the first screen. */
   raceFriend: () => void;
+  /** A result is on the screen: what its points have opened can be announced over it. */
+  announce: () => void;
   /** Pictures taken on this run, as addresses of images. */
   pictures: () => readonly string[];
 }
@@ -65,9 +68,9 @@ export class ChallengeController {
   /** A challenge screen or run is up: the player's own weather and trips are set aside. */
   engaged = false;
 
-  constructor(container: HTMLElement, stations: StationData[], private readonly host: ChallengeHost, store = new ChallengeStore()) {
+  constructor(container: HTMLElement, stations: StationData[], private readonly host: ChallengeHost, private readonly progress: ProgressStore, store = new ChallengeStore()) {
     this.store = store;
-    this.page = new ChallengesPage(container, stations, store, {
+    this.page = new ChallengesPage(container, stations, store, progress, {
       onStory: (id) => this.tell(id),
       onPick: (id) => {
         if (this.engaged && challenge(id).play?.story.some((s) => s.aboard)) host.fetchFaces();
@@ -165,7 +168,7 @@ export class ChallengeController {
       if (this.host.pictures().length) {
         r.over = true;
         this.host.freeze();
-        return this.showAlbum(r);
+        return this.showAlbum(r, 0);
       }
     }
     this.openPage(r?.info.id);
@@ -203,7 +206,7 @@ export class ChallengeController {
 
   private tell(id: ChallengeId): void {
     const c = challenge(id);
-    if (!c.play) return;
+    if (!c.play || !this.progress.opensChallenge(id)) return;
     this.current = c;
     this.page.hide();
     this.story.play(c.play.story, 'Go on', () => {
@@ -214,7 +217,7 @@ export class ChallengeController {
 
   private brief(id: ChallengeId): void {
     const c = challenge(id);
-    if (!c.play) return;
+    if (!c.play || !this.progress.opensChallenge(id)) return;
     this.current = c;
     this.page.hide();
     this.hud.briefing(c, () => this.begin(id), () => this.openPage(id));
@@ -369,34 +372,37 @@ export class ChallengeController {
   }
 
   private onwards(id: ChallengeId): (() => void) | null {
-    const next = nextChallenge(id);
+    const next = nextChallenge(id, (other) => this.progress.opensChallenge(other));
     return next ? () => (this.store.get(next.id).storySeen ? this.brief(next.id) : this.tell(next.id)) : null;
   }
 
-  private showAlbum({ info }: Run): void {
+  private showAlbum({ info }: Run, points: number): void {
     this.hud.clear();
-    this.album.show(info.name, this.host.pictures(), {
+    this.album.show(info.name, this.host.pictures(), points, {
       again: () => this.begin(info.id),
       next: this.onwards(info.id),
       back: () => this.openPage(info.id),
     });
+    this.host.announce();
   }
 
   private finish(r: Run): void {
     const { info, play } = r;
     if (!info.medals) {
       this.store.sawRide(info.id);
-      return this.showAlbum(r);
+      return this.showAlbum(r, this.progress.finishChallenge(info.id, null, false));
     }
     const result = r.rules.result();
     const news = this.store.finish(info.id, result);
     if (this.match) return this.match.over();
+    const points = this.progress.finishChallenge(info.id, result.medal, true);
     const show = (): void => {
-      this.resultCard.show(info, result, news, {
+      this.resultCard.show(info, result, { ...news, points }, {
         retry: () => this.begin(info.id),
         next: this.onwards(info.id),
         back: () => this.openPage(info.id),
       });
+      this.host.announce();
     };
     if (!play.outro) return show();
     this.host.openStage();

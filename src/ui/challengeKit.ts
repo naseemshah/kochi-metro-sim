@@ -37,9 +37,14 @@ export function medalDiscs(c: ChallengeInfo, medal: Medal | null, size = 12, lig
 
 /** Takes the keyboard while a screen is up, so that nothing reaches the train. */
 export class KeyTrap {
+  /** The screens that are up, the last one on top. Only that one is given the key. */
+  private static readonly up: KeyTrap[] = [];
   private on = false;
   private readonly handler = (e: KeyboardEvent): void => {
     e.stopPropagation();
+    if (KeyTrap.up[KeyTrap.up.length - 1] !== this) return;
+    // A key that closes this screen must not reach the one below it as well
+    e.stopImmediatePropagation();
     this.onKey(e);
   };
 
@@ -48,7 +53,12 @@ export class KeyTrap {
   set(active: boolean): void {
     if (active === this.on) return;
     this.on = active;
-    if (active) window.addEventListener('keydown', this.handler, true);
-    else window.removeEventListener('keydown', this.handler, true);
+    if (active) {
+      KeyTrap.up.push(this);
+      window.addEventListener('keydown', this.handler, true);
+    } else {
+      KeyTrap.up.splice(KeyTrap.up.indexOf(this), 1);
+      window.removeEventListener('keydown', this.handler, true);
+    }
   }
 }

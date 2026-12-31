@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { AIRPORT_NOTICE } from '../sim/airportLine';
 import { PINK_NOTICE } from '../sim/pinkLine';
+import { GOAL_POINTS, levelInfo } from '../progress/levels';
+import { stationGroups } from '../progress/stationGroups';
+import type { ProgressStore } from '../progress/store';
 import type { PickRules, PickSide, PickState, TripPick } from '../sim/tripPick';
 import { isNight, isRain, weatherOf } from '../sim/weather';
 import { YARD_STATION_CODE } from '../sim/yardRoute';
 import type { StationData, TrainsetInfo, WeatherMode } from '../types';
 import { HomeBackdrop } from './homeBackdrop';
+import { TICK, esc, icon as mark } from './kit';
+import { LevelCard } from './levelCard';
+import { StationPicker } from './stationPicker';
 
 export interface TripFacts {
   stops: number;
@@ -27,6 +33,8 @@ export interface LaunchOptions {
   air?: readonly StationData[];
   rules: PickRules;
   describe: (pick: TripPick) => TripFacts | null;
+  /** What is open to the player, and what they are working on. */
+  progress: ProgressStore;
 }
 
 export interface LaunchCallbacks {
@@ -36,6 +44,8 @@ export interface LaunchCallbacks {
   onOpenMap: () => void;
   /** Returns true if the sound is now off. */
   onToggleSound: () => boolean;
+  onOpenLevels?: () => void;
+  onFirstDrive?: () => void;
 }
 
 /** Another way to play, shown as a tab beside "Trip". */
@@ -64,6 +74,7 @@ const KEYS: ReadonlyArray<readonly [string, string]> = [
   ['X', 'Coast'],
   ['Space', 'Emergency brake'],
   ['E', 'Open or close the doors'],
+  ['G', 'Open the big map'],
   ['A', 'Let the train drive itself, or take over'],
   ['R', 'Reverse, when stopped'],
   ['C', 'Change the view'],
@@ -97,6 +108,8 @@ export class LaunchOverlay {
   private weather: WeatherMode;
   private trainset: TrainsetInfo;
   private readonly stations = new Map<string, Station>();
+  private readonly picker: StationPicker;
+  private readonly levelCard: LevelCard;
   private readonly tabs: Array<{ id: string; button: HTMLButtonElement; panel: HTMLElement }> = [];
   private cityIdx = 0;
   private cityTimer: number | null = null;
@@ -112,11 +125,14 @@ export class LaunchOverlay {
     this.root.id = 'home';
     this.root.innerHTML = this.template();
     container.appendChild(this.root);
+    this.picker = new StationPicker(this.root);
+    this.levelCard = new LevelCard(opt.progress, () => this.cb.onOpenLevels?.());
+    this.q('.home-top').appendChild(this.levelCard.root);
     this.bind();
     this.addTab({ id: 'trip', label: 'Trip', panel: this.q('#home-trip') });
     this.setMuted(opt.muted);
     this.setWeather(opt.weather);
-    this.refreshTrip();
+    this.refreshProgress();
     this.startCityCycle();
   }
 
@@ -197,6 +213,10 @@ export class LaunchOverlay {
     }
   }
 
+  stationName(code: string): string {
+    return this.stations.get(code)?.name ?? code;
+  }
+
   setAssignedTrainset(info: TrainsetInfo): void {
     this.trainset = info;
     this.refreshFacts();
@@ -234,20 +254,15 @@ export class LaunchOverlay {
   }
 
   private template(): string {
-    const option = (st: Station): string => `<option value="${st.code}">${st.name}</option>`;
-    const line = this.opt.blue.flatMap((st) => (st.code === 'MUTT' ? [st, YARD] : [st])).map(option).join('');
-    const pink = this.opt.pink.length ? `<optgroup label="Pink Line preview">${this.opt.pink.map(option).join('')}</optgroup>` : '';
-    const air = this.opt.air?.length ? `<optgroup label="Phase 3 proposal · Airport">${this.opt.air.map(option).join('')}</optgroup>` : '';
     const field = (side: PickSide, label: string): string => /* html */ `
-      <label class="home-field" data-side="${side}">
+      <button type="button" class="home-field" data-side="${side}" aria-haspopup="dialog">
         <span class="home-field-text">
           <span class="home-label">${label}</span>
           <span class="home-station" data-name></span>
           <span class="home-sub" data-sub></span>
         </span>
         <span class="home-field-icon" data-icon></span>
-        <select aria-label="${label}">${line}${pink}${air}</select>
-      </label>`;
+      </button>`;
     return /* html */ `
       <header class="home-head">
         <div>
@@ -261,8 +276,9 @@ export class LaunchOverlay {
         </nav>
       </header>
       <div id="home-dock">
-        <div id="home-tabs" role="tablist" aria-label="Choose how to play" hidden></div>
+        <div class="home-top"><div id="home-tabs" role="tablist" aria-label="Choose how to play" hidden></div></div>
         <div id="home-trip">
+          <div id="home-routes" class="home-line" role="group" aria-label="Open routes"></div>
           <div class="home-row">
             ${field('from', 'From')}
             <button type="button" id="home-swap" aria-label="Swap From and To">${icon('M4 8 H20 M16 4 L20 8 L16 12 M20 16 H4 M8 12 L4 16 L8 20', 24, 2.4)}</button>
@@ -278,6 +294,7 @@ export class LaunchOverlay {
             </div>
             <button type="button" id="home-start" class="home-go">Start</button>
           </div>
+          <div id="home-goals" class="home-line"></div>
           <div id="home-trip-meta">
             <div id="home-facts" aria-live="polite"><span data-facts></span> Your train is <span data-train></span>, <span lang="ml" data-train-ml></span>.</div>
             <label id="home-nonstop-wrap">
@@ -291,18 +308,22 @@ export class LaunchOverlay {
       <dialog id="home-controls" aria-labelledby="home-controls-title">
         <h2 id="home-controls-title">Controls</h2>
         <dl>${KEYS.map(([k, what]) => `<div><dt>${k}</dt><dd>${what}</dd></div>`).join('')}</dl>
-        <p>On a phone, use the buttons on the screen and drag to look round the cab.</p>
+        <button type="button" id="home-first-drive">Take the first drive again, with Latha</button>
         <button type="button" id="home-controls-close">Close</button>
       </dialog>`;
   }
 
   private bind(): void {
     this.root.querySelectorAll<HTMLElement>('.home-field').forEach((f) => {
-      const select = f.querySelector('select')!;
-      select.addEventListener('change', () => {
-        this.pick = this.opt.rules.choose(this.pick, f.dataset.side as PickSide, select.value);
-        this.refreshTrip();
-      });
+      const side = f.dataset.side as PickSide;
+      if (!side) return;
+      f.addEventListener('click', () =>
+        this.picker.open(side, f, this.pick, this.lists(), (code) => {
+          this.pick = this.opt.rules.choose(this.pick, side, code);
+          this.refreshTrip();
+          f.focus();
+        })
+      );
     });
     this.q('#home-swap').addEventListener('click', () => {
       this.pick = { ...this.pick, from: this.pick.to, to: this.pick.from };
@@ -334,20 +355,58 @@ export class LaunchOverlay {
       keys.scrollTop = 0;
     });
     this.q('#home-controls-close').addEventListener('click', () => keys.close());
+    this.q('#home-first-drive').addEventListener('click', () => {
+      keys.close();
+      this.cb.onFirstDrive?.();
+    });
+    this.q('#home-routes').addEventListener('click', (e) => {
+      const i = (e.target as HTMLElement).closest<HTMLElement>('[data-route]')?.dataset.route;
+      if (i === undefined) return;
+      this.pick = { ...this.routes[Number(i)] };
+      this.refreshTrip();
+    });
     keys.addEventListener('click', (e) => {
       if (e.target === keys) keys.close();
     });
   }
 
+  private get routes(): TripPick[] {
+    return levelInfo(this.opt.progress.level).routes;
+  }
+
+  private lists(): ReturnType<typeof stationGroups> {
+    const { blue, pink, air = [], progress } = this.opt;
+    return stationGroups({ blue, pink, air, yard: YARD }, progress.level, (code) => progress.stationLevel(code));
+  }
+
+  /** After points were earned: another level may have opened, and goals may be done. */
+  refreshProgress(): void {
+    const { progress } = this.opt;
+    this.levelCard.refresh();
+    if (!progress.opensTrip(this.pick)) this.pick = { ...this.routes[0] };
+    this.q('#home-goals').innerHTML = `<b>Easy goals</b>${progress.goals().map(({ goal, met, done }) => `
+      <div class="home-goal ${done ? 'done' : ''}"><i>${done ? mark(TICK, 16, 3.4) : ''}</i><span>${esc(goal.text)}${done ? '<span class="sr-only">, done</span>' : ''}</span>${goal.times > 1 && met && !done ? `<small>${met} of ${goal.times}</small>` : ''}<b>+${GOAL_POINTS}</b></div>`).join('')}`;
+    this.refreshTrip();
+  }
+
+  private refreshRoutes(): void {
+    const name = (code: string): string => this.stations.get(code)!.name;
+    const box = this.q('#home-routes');
+    const held = box.querySelector<HTMLElement>('[data-route]:focus')?.dataset.route;
+    box.innerHTML = `<b>Open routes</b>${this.routes.map((r, i) => `
+      <button type="button" class="home-route" data-route="${i}" aria-pressed="${r.from === this.pick.from && r.to === this.pick.to}"><span>${esc(name(r.from))} to ${esc(name(r.to))}</span><small>${this.opt.describe(r)?.minutes ?? ''} min</small></button>`).join('')}`;
+    if (held) box.querySelector<HTMLElement>(`[data-route="${held}"]`)?.focus();
+  }
+
   private refreshTrip(): void {
+    this.refreshRoutes();
     // The code box of the Multiplayer tab has the look of a field, but is no station
     this.root.querySelectorAll<HTMLElement>('.home-field[data-side]').forEach((f) => {
       const side = f.dataset.side as PickSide;
       const st = this.stations.get(this.pick[side])!;
       const locked = this.opt.rules.locked(this.pick, side);
-      const select = f.querySelector('select')!;
-      select.value = st.code;
-      select.disabled = locked;
+      (f as HTMLButtonElement).disabled = locked;
+      f.setAttribute('aria-label', `${side === 'from' ? 'From' : 'To'}: ${st.name}`);
       f.classList.toggle('locked', locked);
       f.querySelector('[data-name]')!.textContent = st.name;
       const sub = f.querySelector<HTMLElement>('[data-sub]')!;

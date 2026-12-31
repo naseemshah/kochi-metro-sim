@@ -48,7 +48,7 @@ import { buildTrain } from './world/train';
 import { buildScenerySteps, type OsmCorridorData } from './world/scenery';
 import { buildRailwaySteps, loadRailwayData } from './world/railway';
 import { loadGeoLayers } from './world/geoLayers';
-import { FIRST_TRIP, STORAGE_PREFS_KEY, type Home } from './home';
+import { LINKED_TRIPS, STORAGE_PREFS_KEY, type Home } from './home';
 import { fetchKochiLiveWeather, type LiveWeatherInfo } from './world/weatherApi';
 import { createFireworkSound } from './audio/fireworkSound';
 import { createRaceSound } from './audio/raceSound';
@@ -69,7 +69,7 @@ import { SatelliteMapModal } from './ui/satelliteMapModal';
 import { RouteCard, type RouteCardState } from './ui/routeCard';
 import { YardGuide } from './ui/yardGuide';
 import { ALUVA_CROSSOVER, PINK_CENTRE, TRIPUNITHURA_CROSSOVER, pinkGroundAt } from './sim/pinkLine';
-import { DWELL_SEC, POINTS_SEC, standingAt, toNonStopStations, type JlnLine, type StartedTrip, type Trip } from './sim/trips';
+import { DWELL_SEC, POINTS_SEC, endTripAt, standingAt, toNonStopStations, type JlnLine, type StartedTrip, type Trip } from './sim/trips';
 import { buildAirportWorld, cutTrenches, darknessAt, groundOpenings, type AirportWorld } from './world/airportWorld';
 import { airportTunnel, type TunnelTrack } from './world/tunnelCamera';
 import { buildAirportScenery, type AirportScenery } from './world/airportScenery';
@@ -92,7 +92,15 @@ import type { RulesContext, SkyState, StoryShot, TrainTrouble } from './challeng
 import { challenge } from './challenges/registry';
 import { reducedMotion } from './ui/challengeKit';
 import { DiwaliBar } from './ui/diwaliBar';
-import { medalNote } from './ui/challengesTab';
+import { openNote } from './ui/challengesTab';
+import { TripResult } from './ui/tripResult';
+import { FIRST_DRIVE, LESSON_SEC, RETRY_M, RETRY_MS, lessonZone, type DriveView } from './onboarding/coach';
+import { FinishCard } from './onboarding/finishCard';
+import { FirstDrive, type Spot } from './onboarding/firstDrive';
+import type { Box } from './onboarding/placeCard';
+import { boxOfElements, boxOfObjects } from './onboarding/screenBox';
+import { lastOpen, nextTrip } from './progress/nextTrip';
+import type { TripPoints } from './progress/store';
 import { YardInterlocking, muttomCrossover, smooth01 } from './sim/yardRoute';
 import type { TripPick } from './sim/tripPick';
 import { isNight, isRain, rainOf, wetnessIn } from './sim/weather';
@@ -104,17 +112,6 @@ const NAMED_TRIPS: Record<string, string> = {
   ALVA_KLMT: 'demo', ALVA_TRPT: 'full', TRPT_ALVA: 'return', JLSD_INFO: 'pink', INFO_JLSD: 'pinkReturn',
 };
 
-/** Trips by the names used in links (?route=). */
-const LINKED_TRIPS: Record<string, TripPick> = {
-  full: { from: 'ALVA', to: 'TRPT' },
-  return: { from: 'TRPT', to: 'ALVA' },
-  yard: { from: 'MUTT', to: 'YARD' },
-  yardOut: { from: 'YARD', to: 'MUTT' },
-  pink: { from: 'JLSD', to: 'INFO' },
-  pinkReturn: { from: 'INFO', to: 'JLSD' },
-  airport: { from: 'ALVA', to: 'AIRP' },
-  airportReturn: { from: 'AIRP', to: 'ALVA' },
-};
 /** Two trains standing side by side, before a race. */
 const STILL = { push: 0, liftAt: 3, shake: 0, flats: 0, sliding: false, lifting: false, sway: 0 };
 const FRESH_TEA = { tea: 100, along: 0, across: 0, flow: 0, heat: 1 };
@@ -132,7 +129,7 @@ export async function startGame(home: Home): Promise<void> {
   const {
     loader, allStations, reversedStations, trainsets, forwardSpline, southboundSpline, northboundSpline, yardRoute, yardExit,
     pinkLine, pinkStations, airLine, airStations, rescueTrack, trips, prefs, pickRandomTrainset, qp, explicitWeather, sound,
-    launch, medals, multiplayer,
+    launch, medals, multiplayer, progress,
   } = home;
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   const uiRoot = document.getElementById('ui-root') as HTMLElement;
@@ -207,6 +204,9 @@ export async function startGame(home: Home): Promise<void> {
   let stationScores: StationScore[] = [];
   let segAtpStartCount = 0;
   let segEbStartCount = 0;
+  /** The autopilot has driven on the last stretch before the stop ahead, and the stops that it has made. */
+  let autoDriven = false;
+  const autoStops = new Set<string>();
   let manualNotch: Notch = 0;
   let announcedApproachIdx = -1;
   let announcedDoorsOpenIdx = -1;
@@ -285,7 +285,7 @@ export async function startGame(home: Home): Promise<void> {
 
   /** A trip picked on the first screen or on its map. Call from a click, for the sound and a phone's full screen. */
   function startRide(mode: GameMode, pick: TripPick): Promise<void> {
-    if (settingUp) return Promise.resolve();
+    if (settingUp || !progress.opensTrip(pick)) return Promise.resolve();
     sound.unlock();
     phoneStage?.enter();
     phoneStage?.sync();
@@ -313,6 +313,7 @@ export async function startGame(home: Home): Promise<void> {
       currentPick = { ...currentPick, nonStop };
     },
     onStart: (pick) => void startRide('drive', pick),
+    firstDrive: () => void startFirstDrive(),
     onOpenMap: () => whenReady(() => openMap()),
     onToggleSound: () => {
       toggleMute();
@@ -555,7 +556,7 @@ export async function startGame(home: Home): Promise<void> {
   function applyWeatherAll(w: WeatherMode, live?: LiveWeatherInfo): void {
     ownWeather = w;
     // A challenge sets its own weather; this one waits until it is left
-    if (!challenges.engaged) showWeather(w, live);
+    if (!challenges.engaged && !(live && firstDrive.on)) showWeather(w, live);
     launch.setWeather(w);
     if (live) return;
     userOverrodeWeather = true;
@@ -638,6 +639,8 @@ export async function startGame(home: Home): Promise<void> {
     ato.reset();
     segAtpStartCount = 0;
     segEbStartCount = 0;
+    autoDriven = false;
+    autoStops.clear();
     manualNotch = 0;
     announcedApproachIdx = -1;
     announcedDoorsOpenIdx = -1;
@@ -657,6 +660,7 @@ export async function startGame(home: Home): Promise<void> {
     clockFromGreen = false;
     scenery.setKeepOut(trip.keepOut ?? null);
     hud.hideRunSummary();
+    tripResult.hide();
     const startWorldS = toWorldS(sim.s);
     for (let i = 0; i < 6; i++) scenery.update(startWorldS, 0, 0, trip.north);
     viaduct.update(startWorldS, 8);
@@ -695,7 +699,7 @@ export async function startGame(home: Home): Promise<void> {
 
   /** Standing at JLN Stadium on the track towards Aluva, or approaching the junction in non-stop mode. */
   function canChooseLine(): boolean {
-    if (inLaunch || runFinished || !trip.north || trip.scope === 'yard' || trip.airC) return false;
+    if (inLaunch || runFinished || !trip.north || trip.scope === 'yard' || trip.airC || !progress.opensStation('INFO')) return false;
     if (currentPick.nonStop) {
       const w = toWorldS(sim.s);
       return !trip.pinkC ? w <= pinkLine.toeS + 1400 && w > pinkLine.toeS + 5 : w > pinkLine.toeS + 5;
@@ -751,11 +755,24 @@ export async function startGame(home: Home): Promise<void> {
     sound.clearPaQueue();
   }
 
+  const isOpen = (code: string): boolean => progress.opensStation(code);
+  const blueLine = allStations.map((st) => st.code);
+  const lines = [blueLine, ['JLSD', ...pinkStations.map((st) => st.code)], ['ALVA', ...airStations.map((st) => st.code)]];
+
+  /** Where a train that has changed track goes from here, as far as the line is open; null if it cannot change. */
+  function changeEnd(): string | null {
+    if (!trips.trackChangeAt(trip)) return null;
+    const { code } = trip.stations[trip.stations.length - 1];
+    return code === 'ALVA' ? lastOpen(blueLine, 'ALVA', true, isOpen) : code === 'INFO' ? 'JLSD' : 'ALVA';
+  }
+
   /** From the end of a trip, over the crossover to the other track and off the other way. */
   function changeTrack(): void {
     const change = trips.trackChangeAt(trip);
-    if (!change) return;
+    const end = changeEnd();
+    if (!change || !end) return;
     const start = change.start(sim.s);
+    start.trip = endTripAt(start.trip, end);
     if (currentPick.nonStop && start.trip.stations.length > 2) {
       start.trip.routeStations = start.trip.stations;
       start.trip.stations = toNonStopStations(start.trip.stations, 0);
@@ -868,6 +885,7 @@ export async function startGame(home: Home): Promise<void> {
     sim.peakAbsJerkMs3 = 0;
     segAtpStartCount = cbtc.interventionCount;
     segEbStartCount = sim.ebCount;
+    autoDriven = false;
     dwellCountdown = null;
     dwellElapsed = 0;
     const nextSt = activeStations[targetStationIdx];
@@ -923,6 +941,7 @@ export async function startGame(home: Home): Promise<void> {
   }
 
   function changeSpeed(): void {
+    if (firstDrive.beforeFirstStop) return firstDrive.say('Normal speed for now. You can go faster after the first stop.');
     const why = speedLock();
     if (why) return challenges.say(why);
     chosenSpeed = nextSpeed(chosenSpeed);
@@ -930,6 +949,7 @@ export async function startGame(home: Home): Promise<void> {
 
   function toggleAto(): void {
     if (challenges.playing && !challenges.autoKmh) return challenges.say('No autopilot in challenges.');
+    if (firstDrive.beforeFirstStop) return firstDrive.say('This stop is yours. The autopilot comes after it.');
     currentMode = currentMode === 'ato' ? 'drive' : 'ato';
     if (currentMode === 'ato') ato.reset();
     else manualNotch = sim.notch;
@@ -966,6 +986,10 @@ export async function startGame(home: Home): Promise<void> {
     sound.unlock();
     if (challenges.takesKey('doors', rulesContext())) return;
     if (sim.doorTarget === 1 && challenges.holdsDoors(rulesContext())) return;
+    if (firstDrive.on && sim.doorTarget === 0 && sim.speedMs <= 0.25) {
+      const off = Math.round(activeStations[targetStationIdx].s - sim.s);
+      if (Math.abs(off) > 12) return firstDrive.say(off < 200 ? `Not yet. The board is still ${off} m ahead.` : 'The doors stay shut until we stand at the next station.');
+    }
     if (sim.doorTarget === 0 && pendingDoorOpenTimer <= 0) {
       openDoorsSynced(activeStations[targetStationIdx]);
     } else {
@@ -996,6 +1020,7 @@ export async function startGame(home: Home): Promise<void> {
       ebCountThisSeg: Math.max(0, sim.ebCount - segEbStartCount),
     });
     stationScores.push(sc);
+    if (autoDriven) autoStops.add(st.code);
     sound.playArrivalChime();
     showStop(sc);
     dwellElapsed = 0;
@@ -1003,6 +1028,26 @@ export async function startGame(home: Home): Promise<void> {
 
     if (st.index === activeStations[activeStations.length - 1].index) {
       runFinished = true;
+      const over = trip;
+      if (firstDrive.on) {
+        const stops = [...stationScores];
+        const earned = progress.finishFirstDrive(stops, autoStops);
+        window.setTimeout(() => {
+          if (trip !== over || inLaunch) return;
+          firstDrive.stop();
+          finishCard.show(stops, earned, () => backToLaunch());
+        }, 1800);
+        return;
+      }
+      if (!touch) {
+        const points = progress.finishTrip({
+          stops: stationScores, autoStops, interventions: cbtc.interventionCount, rain: isRain(currentWeather), night: isNight(currentWeather),
+        });
+        window.setTimeout(() => {
+          if (trip === over && runFinished && !inLaunch) showResult(points);
+        }, 2400);
+        return;
+      }
       const summary = buildRunSummary(
         stationScores,
         sim.elapsedSec,
@@ -1032,6 +1077,36 @@ export async function startGame(home: Home): Promise<void> {
     }
   }
 
+  /** The end of a trip, and over it what its points have opened. */
+  function showResult(points: TripPoints): void {
+    const end = changeEnd();
+    const here = activeStations[activeStations.length - 1];
+    const onward = end ? { from: here.code, to: end } : nextTrip(currentPick, lines, isOpen);
+    settings.close();
+    satelliteMap.close();
+    const name = (code: string): string => launch.stationName(code);
+    tripResult.show(
+      { from: activeStations[0].name, to: here.name, stops: stationScores, autoStops, points, next: `${name(onward.from)} to ${name(onward.to)}` },
+      {
+        next: () => (end ? changeTrack() : void startRide('drive', { ...onward, nonStop: currentPick.nonStop })),
+        again: () => resetRun('drive', currentPick),
+        home: () => backToLaunch(),
+      }
+    );
+    announceSoon();
+  }
+
+  /** The bar fills first, then the popup comes up over the result. */
+  function announceSoon(): void {
+    window.setTimeout(() => {
+      home.announce((pick) => {
+        tripResult.hide();
+        if (challenges.engaged) challenges.leave();
+        void startRide('drive', pick);
+      });
+    }, 2200);
+  }
+
   function showStop(score: StationScore): void {
     if (touch) touch.showStop(score);
     else hud.showStopToast(score);
@@ -1039,7 +1114,8 @@ export async function startGame(home: Home): Promise<void> {
 
   function setPaused(next: boolean): void {
     isPaused = next;
-    hud.setPaused(next);
+    // While Latha explains something the train waits, but the player has not paused
+    hud.setPaused(next && !firstDrive.holding);
     sound.setPaused(next);
     lastFrameMs = performance.now();
   }
@@ -1056,10 +1132,11 @@ export async function startGame(home: Home): Promise<void> {
     { path: PINK_CENTRE.filter((_, i) => i >= 150 && i % 20 === 0), stations: pinkStations },
     {
       onSelectStation: (st, dir) => {
-        const [first, last] = [allStations[0].code, allStations[allStations.length - 1].code];
-        const end = dir === 'north' ? first : last;
-        void startRide(currentMode, { from: st.code, to: st.code === end ? (end === first ? last : first) : end, nonStop: currentPick.nonStop });
+        const ends = (['north', 'south'] as const).map((way) => lastOpen(blueLine, st.code, way === 'south', isOpen));
+        const to = (dir === 'north' ? ends[0] : ends[1]) ?? ends[0] ?? ends[1];
+        if (to) void startRide(currentMode, { from: st.code, to, nonStop: currentPick.nonStop });
       },
+      lockNote: (st) => (isOpen(st.code) ? null : `Opens at Level ${progress.stationLevel(st.code)}`),
     },
     { path: airMapPath, stations: airStations, dataUrl: `${import.meta.env.BASE_URL}data/airport_corridor.json` }
   );
@@ -1106,7 +1183,113 @@ export async function startGame(home: Home): Promise<void> {
     syncPhoneStage();
   }
 
+  // ---- the first drive ----------------------------------------------------------------------------
+
+  /** The clock as the train came within reach of each stop, for a second try. */
+  const clockBefore: Partial<Record<1 | 2, number>> = {};
+
+  function startFirstDrive(): Promise<void> {
+    if (settingUp) return Promise.resolve();
+    sound.unlock();
+    return behindLoader(loaderView(FIRST_DRIVE), async () => {
+      beginFirstDrive();
+      await sceneryLoaded();
+      await drawFirst();
+    });
+  }
+
+  /** At the platform with the doors open, on a dry day, and with a low limit on the way for the lesson. */
+  function beginFirstDrive(): void {
+    startTrip('drive', FIRST_DRIVE);
+    if (currentWeather !== 'day') showWeather('day');
+    const zone = lessonZone(activeStations[1].s);
+    activeSpline = activeSpline.withLimits([zone]);
+    viaduct.signs.setLesson(zone);
+    activeStations = activeStations.map((st, i) => (i ? { ...st, schedSec: st.schedSec + LESSON_SEC } : st));
+    trip = { ...trip, stations: activeStations };
+    sim.doorsOpen = true;
+    sim.doorProgress = 1;
+    sim.doorTarget = 1;
+    clockFromGreen = true;
+    delete clockBefore[1];
+    delete clockBefore[2];
+    firstDrive.start();
+  }
+
+  function endFirstDrive(): void {
+    viaduct.signs.setLesson(null);
+    if (!firstDrive.on) return;
+    firstDrive.stop();
+    progress.leaveFirstDrive();
+  }
+
+  /** Back to a little before the stop, still rolling, as if the train had not been there yet. */
+  function retryStop(leg: 1 | 2): void {
+    sim.s = prevSimS = activeStations[leg].s - RETRY_M;
+    sim.speedMs = RETRY_MS;
+    sim.accelMs2 = 0;
+    sim.demandMs2 = 0;
+    sim.direction = 1;
+    sim.peakAbsJerkMs3 = 0;
+    sim.elapsedSec = clockBefore[leg] ?? sim.elapsedSec;
+    currentMode = 'drive';
+    manualNotch = 0;
+    autoDriven = false;
+    cbtc.reset();
+    segAtpStartCount = cbtc.interventionCount;
+    segEbStartCount = sim.ebCount;
+    announcedApproachIdx = announcedDoorsOpenIdx = whistledArrivalIdx = -1;
+    sound.clearPaQueue();
+    rig.cutCamera();
+    steps.reset();
+    const ws = toWorldS(sim.s);
+    for (let i = 0; i < 6; i++) scenery.update(ws, 0, 0, trip.north);
+    viaduct.update(ws, 8);
+  }
+
+  /** Where a part of the cab or of the HUD is on the screen. */
+  function boxOfSpot(spot: Spot): Box | null {
+    const el = (...ids: string[]): Box | null => boxOfElements(ids.map((id) => document.getElementById(id)));
+    const inCab = (...actions: string[]): Box | null => {
+      if (cameraMode !== 'cab') return null;
+      const { cab } = train3d;
+      const objects = actions[0] === 'dial' ? [cab.dial] : cab.targets.filter((o) => actions.includes(cab.hotspotOf(o)?.action ?? ''));
+      return objects.length ? boxOfObjects(objects, rig.camera, { w: innerWidth, h: innerHeight }) : null;
+    };
+    switch (spot) {
+      case 'next': return el('hud-next');
+      case 'board': return el('hud-align-wrap') ?? el('hud-next');
+      case 'limit': return el('hud-top-limit') ?? el('hud-limit-circle');
+      case 'dial': return inCab('dial') ?? el('hud-drive');
+      case 'lever': return inCab('lever') ?? el('hud-drive');
+      case 'doors': return inCab('doorsOpen', 'doorsClose') ?? el('hud-next');
+      case 'signal': {
+        const lights = viaduct.signs.lightsOf(allStations.findIndex((st) => st.code === activeStations[targetStationIdx - 1]?.code), trip.north);
+        return boxOfObjects(lights, rig.camera, { w: innerWidth, h: innerHeight });
+      }
+      case 'score': return el('hud-scored');
+      case 'map': return el('hud-left');
+      case 'view': return el('hud-cam-btn');
+      case 'auto': return el('hud-ato-btn');
+      case 'speed': return el('hud-speed-btn');
+      case 'rest': return el('hud-mute-btn', 'hud-fs-btn', 'hud-settings-btn');
+    }
+  }
+
+  function driveView(now: HudUpdateData): DriveView {
+    const leg = targetStationIdx >= 2 ? 2 : 1;
+    return {
+      speedKmh: now.speedKmh, limitKmh: now.staticLimitKmh, next: now.nextRestriction, distM: now.distToStopM, leg,
+      station: activeStations[leg].name,
+      doorsOpen: sim.doorTarget === 1 && !doorClosingAnnouncing,
+      called: leg === 2 ? runFinished : scoredStationIndices.has(1) && sim.doorProgress > 0.95,
+      green: now.signalState === 'green', protecting: now.interventionActive, auto: currentMode === 'ato',
+    };
+  }
+
   function backToLaunch(): void {
+    endFirstDrive();
+    tripResult.hide();
     inLaunch = true;
     sound.quiet();
     phoneStage?.leave();
@@ -1127,7 +1310,8 @@ export async function startGame(home: Home): Promise<void> {
     stageMs = 0;
     endCloseUp();
     endDiwali();
-    launch.setTabNote('challenges', medalNote(challenges.store.medalCount()));
+    launch.setTabNote('challenges', openNote(progress));
+    launch.refreshProgress();
     trip = trips.standard('demo');
     activeSpline = trip.spline;
     scenery.setKeepOut(null);
@@ -1142,6 +1326,8 @@ export async function startGame(home: Home): Promise<void> {
     sound.clearPaQueue();
     cameraMode = 'chase';
     sim = createInitialPhysicsState(allStations[0].s);
+    if (!challenges.engaged && ownWeather !== currentWeather) showWeather(ownWeather);
+    home.announce((pick) => void startRide('drive', pick));
   }
 
   // UI Controllers
@@ -1166,7 +1352,7 @@ export async function startGame(home: Home): Promise<void> {
     },
     onChangeGraphics: (g) => applyGraphicsAll(g),
     onOpenMap: () => openMap(),
-    onRestart: () => (challenges.engaged ? challenges.restart() : resetRun(currentMode, currentPick)),
+    onRestart: () => (challenges.engaged ? challenges.restart() : firstDrive.on ? beginFirstDrive() : resetRun(currentMode, currentPick)),
     onBackToLaunch: () => (challenges.engaged ? challenges.quit() : backToLaunch()),
   });
 
@@ -1209,11 +1395,22 @@ export async function startGame(home: Home): Promise<void> {
     },
     onOpenMap: () => openMap(),
     onOpenSettings: () => settings.open(),
-    onRestart: () => (challenges.engaged ? challenges.restart() : resetRun(currentMode, currentPick)),
+    onRestart: () => (challenges.engaged ? challenges.restart() : firstDrive.on ? beginFirstDrive() : resetRun(currentMode, currentPick)),
     onBackToLaunch: () => (challenges.engaged ? challenges.quit() : backToLaunch()),
     onChangeTrack: () => changeTrack(),
   };
   const hud = new HudController(uiRoot, hudCallbacks);
+  const tripResult = new TripResult(uiRoot);
+  const finishCard = new FinishCard(uiRoot);
+  const firstDrive = new FirstDrive(uiRoot, {
+    boxOf: boxOfSpot,
+    shutDoors: () => toggleDoorsAction(),
+    retry: retryStop,
+    click: () => {
+      sound.unlock();
+      sound.playNotchClick();
+    },
+  });
   /** Takes the place of the HUD on a phone. */
   const touch = PHONE
     ? new TouchControls(uiRoot, { ...hudCallbacks, getNotch: () => (currentMode === 'ato' ? sim.notch : manualNotch), onChooseLine: chooseLine })
@@ -1651,6 +1848,7 @@ export async function startGame(home: Home): Promise<void> {
   const challenges: ChallengeController = new ChallengeController(uiRoot, allStations, {
     world: { rescue: rescueTrack, trip: (from, to, nonStop) => trips.between(from, to, nonStop)!, blue: southboundSpline, stations: raceStations, ghosts },
     raceFriend: () => toMultiplayer(),
+    announce: announceSoon,
     openStage,
     fetchFaces: () => void stations3d.loadFaces(),
     stageShot,
@@ -1721,7 +1919,7 @@ export async function startGame(home: Home): Promise<void> {
     },
     backToLaunch: () => backToLaunch(),
     pictures: () => pictures,
-  }, medals);
+  }, progress, medals);
   /** The first screen, open at the way into a race between friends. */
   function toMultiplayer(): void {
     challenges.leave();
@@ -1894,9 +2092,7 @@ export async function startGame(home: Home): Promise<void> {
 
   // Optional URL query params for quick direct launch (?start=1&from=EDAP&to=VYTL&cam=cab&weather=night-rain&s=1875&doors=1)
   function startFromLink(): Promise<void> {
-    const linked = { from: qp.get('from') ?? '', to: qp.get('to') ?? '' };
-    const basePick = trips.between(linked.from, linked.to) ? linked : (LINKED_TRIPS[qp.get('route') ?? ''] ?? FIRST_TRIP);
-    const pick: TripPick = { ...basePick, nonStop: qp.get('nonstop') === '1' };
+    const pick = home.linkedPick!;
     return behindLoader(loaderView(pick), () => arriveFromLink(pick));
   }
 
@@ -2056,7 +2252,7 @@ export async function startGame(home: Home): Promise<void> {
       !satelliteMap.root.classList.contains('hidden') ||
       !!touch?.menuOpen;
     // A friend's train does not wait
-    const pause = overlayOpen && !challenges.live;
+    const pause = (overlayOpen && !challenges.live) || firstDrive.holding;
     if (isPaused !== pause && !inLaunch) {
       setPaused(pause);
     }
@@ -2157,6 +2353,7 @@ export async function startGame(home: Home): Promise<void> {
 
         // Approaching station chime / announcement (~240m out)
         const distToSt = st.s - sim.s;
+        if (currentMode === 'ato' && sim.speedMs > 0.5 && distToSt < 300) autoDriven = true;
         // The whole train is past the platform and nobody stopped: count it as missed and carry on
         if (
           distToSt < -(TRAIN_CONSTANTS.lengthM + 10) && !st.isYard && !yardLocking() && sim.doorTarget === 0 &&
@@ -2454,7 +2651,7 @@ export async function startGame(home: Home): Promise<void> {
     train3d.cab.setRain(rainHere);
     if (trainUpdatePayload.camera) rescueWorld().couplerView(couplerCamera.from, couplerCamera.look);
 
-    cabControls.noTip = challenges.unprotected;
+    cabControls.noTip = challenges.unprotected || firstDrive.on;
     cabControls.setMode(
       trainUpdatePayload.cameraMode !== 'cab' || inLaunch ? 'off' : isPaused || runFinished ? 'paused' : 'on'
     );
@@ -2590,7 +2787,7 @@ export async function startGame(home: Home): Promise<void> {
       const startS = activeStations[0].s;
       const endS = activeStations[activeStations.length - 1].s;
       const routeProgress = Math.max(0, Math.min(1, (sim.s - startS) / Math.max(1, endS - startS)));
-      const scoreTotal = stationScores.reduce((acc, s) => acc + s.totalPts, 0);
+      const scoreTotal = stationScores.reduce((acc, s) => acc + (autoStops.has(s.stationCode) ? 0 : s.totalPts), 0);
       const lastScoredDelta =
         stationScores.length > 0 ? stationScores[stationScores.length - 1].scheduleDeltaSec : 0;
       const liveDelta =
@@ -2651,6 +2848,11 @@ export async function startGame(home: Home): Promise<void> {
       } else {
         hud.update(now);
       }
+      if (firstDrive.on) {
+        const view = driveView(now);
+        if (view.distM < RETRY_M) clockBefore[view.leg] ??= sim.elapsedSec;
+        firstDrive.update(view, overlayOpen);
+      }
     }
     void isFinalSt;
   }
@@ -2661,7 +2863,7 @@ export async function startGame(home: Home): Promise<void> {
       rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkScenery, pinkLine, airLine, airportWorld, chooseLine, changeTrack, challenges, landmarks, sound, hud, THREE, forwardSpline, allStations,
       get sim() { return sim; }, get gameSpeed() { return gameSpeed(); }, get pace() { return pace; }, changeSpeed,
       get diwali() { return diwali; }, setDiwaliView, takePicture, launchOwn, get pictures() { return pictures; },
-      trips, startTrip, applyWeatherAll, backToLaunch, launch,
+      trips, startTrip, applyWeatherAll, backToLaunch, launch, progress, firstDrive, startFirstDrive,
       get trip() { return { ...trip, targetStationIdx, stationScores, awaitingSignalGreen }; },
       setNotch: (n: Notch) => { currentMode = 'drive'; manualNotch = n; },
       setFreeCam: (fn: (() => void) | null) => { freeCam = fn; },

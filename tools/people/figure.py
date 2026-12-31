@@ -58,7 +58,8 @@ class Figure:
             "phone": ((s * 0.095, 1.155, 0.255), (s * 0.55, -1, -0.2), (-s * 0.25, 0.75, -0.65), 0.95),
             "pocket": ((s * 0.198, 0.925, 0.055), (s * 0.6, 0, -1), (-s, 0, 0), 0.4),
             "behind": ((s * 0.035, 0.955, -0.175), (s * 1, 0.1, -0.35), (0, 0, -1), 0.7),
-            "clasp": ((s * 0.052, 0.965, 0.185), (s * 1, -0.2, -0.3), (-s * 0.35, 0, -1), 0.7),
+            # The right hand lies over the back of the left one
+            "clasp": ((s * 0.052, 0.965 if s > 0 else 0.972, 0.180 if s > 0 else 0.222), (s * 1, -0.2, -0.3), (-s * 0.35, 0, -1), 0.7),
             "strap": ((s * 0.115, 1.215, 0.165), (s * 0.9, -1, -0.2), (-s * 0.2, 0.1, -1), 1.35),
             "over": ((-s * 0.045, 1.185, 0.172), (s * 1, -0.75, 0.2), (0, 0, -1), 0.35),
             "under": ((-s * 0.035, 1.128, 0.150), (s * 1, -0.75, 0.1), (0, 0, -1), 0.45),
@@ -82,7 +83,7 @@ class Figure:
         d /= np.linalg.norm(d)
         n = n - (n @ d) * d
         n /= np.linalg.norm(n)
-        side = np.cross(d, n) * s  # towards the thumb
+        side = np.cross(n, d) * s  # towards the thumb: forwards on a hanging arm
         R = np.stack([side, d, n], axis=1).astype(np.float32)
         palm = box(p, wr + d * 0.052 * r, (0.036 * r, 0.044 * r, 0.0125 * r), 0.012, R)
         out = smin(palm, cone(p, wr - d * 0.01, wr + d * 0.025, .0235 * r, .024 * r, (n, 0.75)), 0.018)
@@ -423,6 +424,6 @@ class Figure:
         d = (wr - el) / np.linalg.norm(wr - el)
         n = n - (n @ d) * d
         n /= np.linalg.norm(n)
-        side = np.cross(d, n) * s
+        side = np.cross(n, d) * s
         R = np.stack([side, d, n], axis=1).astype(np.float32)
         return box(p, wr + d * 0.105 + n * 0.024, (0.036, 0.076, 0.0042), 0.004, R)

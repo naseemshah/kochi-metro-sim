@@ -98,8 +98,8 @@ async function buildHome(loader: RideLoader) {
   const codes = (list: readonly StationData[]): string[] => list.map((st) => st.code);
   const qp = new URLSearchParams(window.location.search);
   const progress = new ProgressStore(createStationLevels(codes(allStations), codes(pinkStations), codes(airStations)), {
-    // Everything open, to look round while developing
-    all: import.meta.env.DEV && qp.get('unlock') === '1',
+    // Everything open and no first day: in a copy made with `--mode unlocked`, or to look round while developing
+    all: import.meta.env.MODE === 'unlocked' || (import.meta.env.DEV && qp.get('unlock') === '1'),
   });
   const pickRandomTrainset = (avoidId?: string): TrainsetInfo => {
     const pool = avoidId && trainsets.length > 1 ? trainsets.filter((t) => t.id !== avoidId) : trainsets;

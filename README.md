@@ -67,6 +67,22 @@ npx wrangler dev --port 8787 --compatibility-date 2026-10-19
 npm run dev
 ```
 
+### A copy with everything open
+
+For yourself: every route and challenge is open from the start, and the first day does not play. The public game is not changed.
+
+```bash
+npm run dev:unlocked   # http://localhost:5174
+```
+
+`npm run build:unlocked` puts the same thing as plain files in `dist-unlocked/`, apart from the public build in `dist/`. To host it as a second Worker, with its own address:
+
+```bash
+npm run build:unlocked && npx wrangler deploy --name kochi-metro-unlocked --assets dist-unlocked
+```
+
+Anyone with that address can open it, unless you put Cloudflare Access in front.
+
 ## Controls
 
 | Key | Action |

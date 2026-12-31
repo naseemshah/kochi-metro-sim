@@ -9,14 +9,14 @@ import { ChallengeStore } from './challenges/store';
 import { FIRST_DRIVE } from './onboarding/coach';
 import { FirstStory } from './onboarding/story';
 import { createStationLevels, levelInfo } from './progress/levels';
-import { ProgressStore } from './progress/store';
+import { browserStorage, ProgressStore } from './progress/store';
 import { FAILED_AT, buildRescueTrack } from './sim/rescueTrack';
 import { buildAirportLine } from './sim/airportLine';
 import { buildPinkLine } from './sim/pinkLine';
 import { TrackSpline, buildNorthboundTrackData, buildReversedStations, buildSouthboundTrackData } from './sim/spline';
 import { createPickRules, type TripPick } from './sim/tripPick';
 import { createTrips } from './sim/trips';
-import { isNight, parseWeather } from './sim/weather';
+import { parseWeather } from './sim/weather';
 import { buildYardExit } from './sim/yardExit';
 import { buildYardRoute } from './sim/yardRoute';
 import type { GraphicsSettings, StationData, TrackData, TrainsetInfo, WeatherMode } from './types';
@@ -25,6 +25,7 @@ import { LaunchOverlay, type LaunchCallbacks } from './ui/launchOverlay';
 import { LevelsPage } from './ui/levelsPage';
 import { multiplayerTab } from './ui/multiplayerTab';
 import { NewsPopup } from './ui/newsPopup';
+import { FactDeck } from './ui/rideFacts';
 import { RideLoader, type RideView } from './ui/rideLoader';
 
 export const STORAGE_PREFS_KEY = 'kochi_metro_prefs_v1';
@@ -97,8 +98,8 @@ async function buildHome(loader: RideLoader) {
   const codes = (list: readonly StationData[]): string[] => list.map((st) => st.code);
   const qp = new URLSearchParams(window.location.search);
   const progress = new ProgressStore(createStationLevels(codes(allStations), codes(pinkStations), codes(airStations)), {
-    // Everything open, to look round while developing
-    all: import.meta.env.DEV && qp.get('unlock') === '1',
+    // Everything open and no first day: in a copy made with `--mode unlocked`, or to look round while developing
+    all: import.meta.env.MODE === 'unlocked' || (import.meta.env.DEV && qp.get('unlock') === '1'),
   });
   const pickRandomTrainset = (avoidId?: string): TrainsetInfo => {
     const pool = avoidId && trainsets.length > 1 ? trainsets.filter((t) => t.id !== avoidId) : trainsets;
@@ -130,7 +131,7 @@ async function buildHome(loader: RideLoader) {
   /** What the loader shows: the trip that was picked, or a bare line. */
   const loaderView = (pick?: TripPick): RideView => {
     const stops = pick ? trips.between(pick.from, pick.to, Boolean(pick.nonStop))?.stations ?? [] : [];
-    return { stops, dark: isNight(chosen.weather), picture: launch.backdrop.picked };
+    return { stops, ...launch.backdrop.picked, train: pick && launch.trainName };
   };
   /** Hands a click to the game, or keeps the first one behind the loader until the game is there. */
   const ask = (action: (game: HomeActions) => void, pick?: TripPick): void => {
@@ -248,7 +249,7 @@ const drawn = (): Promise<void> =>
 
 export async function openHome(): Promise<void> {
   /** On the page from the start: a blurred picture, then the loader between the first screen and a ride. */
-  const loader = new RideLoader(document.getElementById('boot-loader') as HTMLElement);
+  const loader = new RideLoader(document.getElementById('boot-loader') as HTMLElement, new FactDeck(browserStorage()));
   try {
     const home = await buildHome(loader);
     home.launch.backdrop.start();

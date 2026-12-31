@@ -9,6 +9,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "dev:unlocked": "vite --mode unlocked --port 5174",
+    "build:unlocked": "tsc --noEmit && vite build --mode unlocked --outDir dist-unlocked",
+    "preview:unlocked": "vite preview --outDir dist-unlocked --port 4174",
     "test": "vitest run",
     "build-data": "tsx scripts/build-track-data.ts"
   },

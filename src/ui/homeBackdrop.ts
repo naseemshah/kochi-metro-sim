@@ -54,10 +54,10 @@ export class HomeBackdrop {
     return this.shown && performance.now() > this.coveredAt;
   }
 
-  /** The picture that is up, for the loader to show blurred; null while there is none. */
-  get picked(): string | null {
-    const img = this.pictures.get(this.weather);
-    return img?.naturalWidth ? img.currentSrc : null;
+  /** The picture of the picked weather, for the loader to show as well, and whether its sky is bright. */
+  get picked(): { picture: string; bright: boolean } {
+    const m = this.weather;
+    return { picture: this.pictures.get(m)?.currentSrc || `/home/train-${m}${this.cut || '-1920'}.webp`, bright: m === 'day' };
   }
 
   setVisible(visible: boolean): void {

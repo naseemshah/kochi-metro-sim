@@ -27,7 +27,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 - **Levels:** station stops, easy goals and challenge medals earn points, and points open the line in five steps: Aluva to Edappally, on to Vyttila, on to Thrippunithura, the Pink Line with Muttom Yard, and the airport link, each with its challenges. Stops made before earn half, and those of the autopilot nothing. The rules are in [levels.ts](src/progress/levels.ts) and [store.ts](src/progress/store.ts); progress stays in the browser. While developing, `?unlock=1` opens everything.
 - **Challenges:** short runs with a story, checkpoints and medals, on their own tab of the home page. Playable now: **Diwali Sky**, a ride by night under fireworks of a dozen kinds, past rows of lamps and two drone shows, with nothing to win; **Catch the Boat**, from M. G. Road to Vyttila before the ferry leaves; **First Train Out**, looking for what a storm left on the line; **The Chaya Test**, with a full glass of tea on the desk from Town Hall to Vyttila; **No Power**, where the supply dies between stations and you coast to the platform; **Rescue from CUSAT**, where you run non-stop to CUSAT, stop at the signals that are red, couple up to a failed train and tow it to the yard; **Edavapathi**, five stops as the monsoon breaks, each with its own grip on the rail and no automatic braking to help; **Green Corridor**, a heart in a box carried 12 km without a stop, fast but gently, over wet slopes and past crowded platforms; and **Night Race**, from Maharaja's College to Vyttila without speed protection, where fast bends wear the wheels until they sway, slide and lift. More challenges are coming soon. Best results stay in the browser.
 - **Race a friend:** the Night Race also runs between two computers, side by side on the two tracks. On the Multiplayer tab of the home page, one player makes a room and sends the link or its five-letter code; nobody signs in. Alone, you race your own best run.
-- **Home page:** a train on the viaduct on a dry day, and the Periyar bridges at Aluva at night or in rain (stills, with smaller ones for phones), and platform announcements in Malayalam, English and Hindi behind an original chime. Sound starts at the first click or tap and can be switched off there.
+- **Home page:** a train on the viaduct on a dry day, and the Periyar bridges at Aluva at night or in rain (stills, with smaller ones for phones), and platform announcements in Malayalam, English and Hindi behind an original chime. Sound starts at the first click or tap and can be switched off there. While a ride loads, the picture stays up for at least three seconds with a fact about Kochi Metro; the facts and their sources are in [rideFacts.ts](src/ui/rideFacts.ts).
 - **Gameplay map:** press `G` or click the minimap during a regular run for an offline Sentinel-2 satellite map of the metro region, rendered from local zoom-level tiles and centered on the lines, with the phase legend and controls in a side panel, Phase 1, Phase 2, and proposed Phase 3 corridors, station markers, and a direction-aware current-train marker. Drag, pinch, or scroll to explore; zooming runs from the whole network to the imagery's native detail. The Train button recenters on the train, and Fit all brings back the whole network. The map pauses the run. The separate home-page corridor map remains the trip picker.
 - **Weather:** day or night, each with or without rain.
 - **North of Aluva:** NH 544 continues past the terminus to the Periyar and over the two arched Marthanda Varma bridges (1940 and 2002), with slip roads, crossings, signs, river banks, and the far bank.
@@ -42,7 +42,7 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 ```bash
 npm install
-npm test      # Vitest suite (71 files, 505 tests)
+npm test      # Vitest suite (75 files, 551 tests)
 npm run build # TypeScript check + production bundle
 npm run dev   # Local dev server
 ```
@@ -66,6 +66,22 @@ npx wrangler dev --port 8787 --compatibility-date 2026-10-19
 ```bash
 npm run dev
 ```
+
+### A copy with everything open
+
+For yourself: every route and challenge is open from the start, and the first day does not play. The public game is not changed.
+
+```bash
+npm run dev:unlocked   # http://localhost:5174
+```
+
+`npm run build:unlocked` puts the same thing as plain files in `dist-unlocked/`, apart from the public build in `dist/`. To host it as a second Worker, with its own address:
+
+```bash
+npm run build:unlocked && npx wrangler deploy --name kochi-metro-unlocked --assets dist-unlocked
+```
+
+Anyone with that address can open it, unless you put Cloudflare Access in front.
 
 ## Controls
 

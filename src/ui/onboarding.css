@@ -30,7 +30,7 @@
 .kc-btn.bright { background: #2dd4bf; color: #08212b; }
 .kc-btn.bright:hover { background: #5eead4; }
 .kc-btn.big { min-height: 56px; font-size: 21px; padding-inline: 26px; }
-.kc-btn:focus-visible, .level-card:focus-visible, .lc-help:focus-visible, .lp-back:focus-visible, .sp-row:focus-visible, .home-route:focus-visible {
+.kc-btn:focus-visible, .level-card:focus-visible, .lc-help:focus-visible, .lp-back:focus-visible, .sp-row:focus-visible {
   outline: 3px solid #08212b;
   outline-offset: 2px;
   box-shadow: 0 0 0 6px #ffffff;
@@ -145,22 +145,6 @@ button.level-card:hover .lc-next { text-decoration: underline; text-underline-of
 .lc-tip > b { font-size: 19px; }
 .lc-tip div { display: flex; align-items: baseline; gap: 14px; margin-top: 8px; font-size: 17px; line-height: 1.25; }
 .lc-tip div b { flex: none; width: 96px; font: 800 17px var(--num); }
-
-/* --- Routes and goals on the home screen ------------------------------------------------------- */
-.home-line { display: flex; align-items: center; gap: 10px; }
-.home-line > b { flex: none; width: 98px; padding: 4px 0 0 6px; font-size: 17px; line-height: 1.2; }
-#home-routes { margin-bottom: 10px; }
-#home-goals { margin-top: 10px; }
-#home .home-route { flex: 1; min-width: 0; min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 16px 2px; border: 2px solid var(--line); border-radius: 10px; background: #ffffff; color: var(--ink); font-size: 18px; line-height: 1.15; text-align: left; }
-#home .home-route:hover, #home .home-route[aria-pressed='true'] { border-color: var(--teal); }
-#home .home-route[aria-pressed='true'] { background: #eef5f5; }
-.home-route small { font-size: 16px; font-weight: 400; color: var(--muted); white-space: nowrap; }
-.home-goal { flex: 1; min-width: 0; min-height: 50px; display: flex; align-items: center; gap: 10px; padding: 6px 14px; border-radius: 10px; background: #eef5f5; font-size: 17px; line-height: 1.2; }
-.home-goal i { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 2px solid #5d777d; border-radius: 50%; color: #ffffff; }
-.home-goal.done i { border-color: var(--teal); background: var(--teal); }
-.home-goal span { flex: 1; padding-top: 4px; }
-.home-goal small { font-size: 16px; color: var(--muted); white-space: nowrap; }
-.home-goal b { padding-top: 4px; }
 
 /* --- The station list -------------------------------------------------------------------------- */
 #home-stations { position: fixed; top: 50%; right: auto; margin: 0; translate: 0 -50%; width: min(430px, calc(100vw - 28px)); max-height: min(820px, calc(100dvh - 44px)); padding: 0; border: 0; border-radius: 12px; background: #ffffff; box-shadow: 0 24px 70px rgb(0 0 0 / 0.45); overflow: hidden; }
@@ -289,7 +273,6 @@ button.level-card:hover .lc-next { text-decoration: underline; text-underline-of
   .tr-stops li { font-size: 16px; }
   .lp ol { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .lp-line { display: none; }
-  .home-line > b { width: 74px; }
 }
 @media (max-height: 640px) {
   .tr-next img { height: 60px; width: 100px; }

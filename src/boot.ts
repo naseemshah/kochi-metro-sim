@@ -2,11 +2,12 @@
 //
 // The first script of the page. On a phone index.html asks for a laptop instead, so nothing more is fetched
 // there. The phone controls are used only in the copy with everything open (`--mode unlocked`).
-if (!document.documentElement.classList.contains('use-laptop')) {
-  void import('./home').then((m) => m.openHome());
+import { COUNTS_VISITS, followAnswer } from './analytics';
+
+const phoneNote = document.documentElement.classList.contains('use-laptop') ? document.getElementById('laptop-note') : null;
+if (!phoneNote) void import('./home').then((m) => m.openHome());
+
+if (COUNTS_VISITS) {
+  followAnswer();
+  if (phoneNote) void import('./ui/cookieNotice').then((m) => m.askOnPhone(phoneNote));
 }
-
-// The public game only, phones too: not the copy with everything open, nor while developing
-if (import.meta.env.MODE === 'production') void import('./analytics').then((m) => m.startAnalytics());
-
-export {};

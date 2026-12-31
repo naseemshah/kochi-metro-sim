@@ -1,0 +1,93 @@
+.cookie-notice {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 28px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #08212b;
+  box-shadow: 0 10px 32px rgb(0 0 0 / 0.24);
+  font-family: 'Manjari', 'Noto Sans Malayalam', system-ui, sans-serif;
+  text-align: left;
+  pointer-events: auto;
+}
+.cookie-notice p {
+  flex: 1 1 320px;
+  margin: 0;
+  /* Manjari sits high on its line */
+  padding-top: 4px;
+  font-size: 18px;
+  line-height: 1.35;
+}
+.cookie-notice div {
+  display: flex;
+  gap: 10px;
+}
+/* Both answers look the same, so that neither is pressed on the player */
+.cookie-notice button {
+  min-width: 118px;
+  min-height: 46px;
+  padding: 6px 20px 1px;
+  border: 0;
+  border-radius: 10px;
+  background: #00696e;
+  color: #ffffff;
+  font: 700 18px 'Manjari', system-ui, sans-serif;
+  cursor: pointer;
+}
+.cookie-notice button:hover {
+  background: #00585c;
+}
+.cookie-notice button:focus-visible,
+.cookie-again:focus-visible {
+  outline: 3px solid #08212b;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px #ffffff;
+}
+
+/* Before the story: over its first picture, which has no lettering yet */
+#first-story > .cookie-notice {
+  position: absolute;
+  left: 50%;
+  bottom: clamp(20px, 6vh, 56px);
+  width: min(880px, calc(100% - 32px));
+  transform: translateX(-50%);
+}
+
+/* On a phone. Held sideways, the page is taller than the screen. */
+.use-laptop #boot-loader {
+  overflow-y: auto;
+  place-items: safe center;
+}
+#laptop-note .cookie-notice {
+  margin-top: 28px;
+}
+#laptop-note .cookie-notice p {
+  flex-basis: 200px;
+  margin: 0;
+  font-size: 17px;
+}
+#laptop-note .cookie-notice div {
+  flex: 1;
+}
+#laptop-note .cookie-notice button {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 12px;
+  white-space: nowrap;
+}
+.cookie-again {
+  min-height: 44px;
+  margin-top: 20px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 400 16px 'Manjari', system-ui, sans-serif;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}

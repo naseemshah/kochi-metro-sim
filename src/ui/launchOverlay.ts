@@ -24,7 +24,6 @@ export interface TripFacts {
 export interface LaunchOptions {
   trainset: TrainsetInfo;
   weather: WeatherMode;
-  muted: boolean;
   pick: TripPick;
   /** Stations in line order. */
   blue: readonly StationData[];
@@ -41,10 +40,10 @@ export interface LaunchCallbacks {
   onChangeNonStop?: (nonStop: boolean) => void;
   onStart: (pick: TripPick) => void;
   onOpenMap: () => void;
-  /** Returns true if the sound is now off. */
-  onToggleSound: () => boolean;
   onOpenLevels?: () => void;
   onFirstDrive?: () => void;
+  /** Set where visits are counted: asks again whether they may be. */
+  onCookies?: () => void;
 }
 
 /** Another way to play, shown as a tab beside "Trip". */
@@ -86,6 +85,10 @@ const KEYS: ReadonlyArray<readonly [string, string]> = [
 
 const icon = (d: string, size = 22, width = 2.8): string =>
   `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"></path></svg>`;
+
+const CODE_URL = 'https://github.com/siddharth2798/kochi-metro-sim';
+const GITHUB_MARK =
+  '<svg width="28" height="28" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"></path></svg>';
 
 /** Train names are stored in capitals, as painted on the coaches. */
 export const properCase = (s: string): string => s.toLowerCase().replace(/(^|[\s-])\p{L}/gu, (c) => c.toUpperCase());
@@ -129,7 +132,6 @@ export class LaunchOverlay {
     this.q('.home-top').appendChild(this.levelCard.root);
     this.bind();
     this.addTab({ id: 'trip', label: 'Trip', panel: this.q('#home-trip') });
-    this.setMuted(opt.muted);
     this.setWeather(opt.weather);
     this.refreshProgress();
     this.startCityCycle();
@@ -246,10 +248,10 @@ export class LaunchOverlay {
     this.q<HTMLInputElement>('#home-rain').checked = isRain(w);
   }
 
-  setMuted(muted: boolean): void {
-    const b = this.q('#home-sound');
-    b.textContent = muted ? 'Sound off' : 'Sound on';
-    b.setAttribute('aria-pressed', String(!muted));
+  /** A strip above the last line, where it covers nothing. */
+  addStrip(el: HTMLElement): void {
+    this.q('.home-foot').before(el);
+    el.scrollIntoView({ block: 'nearest' });
   }
 
   private q<T extends HTMLElement = HTMLElement>(sel: string): T {
@@ -275,7 +277,7 @@ export class LaunchOverlay {
         <nav class="home-links">
           <button type="button" id="home-map">Map</button>
           <button type="button" id="home-keys">Controls</button>
-          <button type="button" id="home-sound"></button>
+          <a id="home-code" href="${CODE_URL}" target="_blank" rel="noopener" aria-label="Source code on GitHub" title="Source code on GitHub">${GITHUB_MARK}</a>
         </nav>
       </header>
       <div id="home-dock">
@@ -302,7 +304,7 @@ export class LaunchOverlay {
           </div>
         </div>
       </div>
-      <footer class="home-foot">Unofficial fan prototype, not affiliated with KMRL. Map data from OpenStreetMap, Microsoft, Copernicus and ESA. Weather from Open-Meteo.</footer>
+      <footer class="home-foot">Unofficial fan prototype, not affiliated with KMRL. Map data from OpenStreetMap, Microsoft, Copernicus and ESA. Weather from Open-Meteo.${this.cb.onCookies ? ' <button type="button" id="home-cookies">Cookie choices</button>' : ''}</footer>
       <dialog id="home-controls" aria-labelledby="home-controls-title">
         <h2 id="home-controls-title">Controls</h2>
         <dl>${KEYS.map(([k, what]) => `<div><dt>${k}</dt><dd>${what}</dd></div>`).join('')}</dl>
@@ -346,8 +348,8 @@ export class LaunchOverlay {
     this.q('#home-start').addEventListener('click', () =>
       this.cb.onStart({ from: this.pick.from, to: this.pick.to, nonStop: this.nonStop })
     );
+    this.root.querySelector('#home-cookies')?.addEventListener('click', () => this.cb.onCookies?.());
     this.q('#home-map').addEventListener('click', () => this.cb.onOpenMap());
-    this.q('#home-sound').addEventListener('click', () => this.setMuted(this.cb.onToggleSound()));
     const keys = this.q<HTMLDialogElement>('#home-controls');
     this.q('#home-keys').addEventListener('click', () => {
       keys.showModal();

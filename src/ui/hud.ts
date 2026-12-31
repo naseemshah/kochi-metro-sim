@@ -248,7 +248,9 @@ export class HudController {
       <!-- Bottom-Left Circular Radar Minimap + Dismissible Keybind Strip -->
       <div id="hud-left" class="fixed bottom-7 left-4 flex items-end gap-2.5">
         <div class="relative w-[108px] h-[108px] rounded-full overflow-hidden border-2 border-white/20 shadow-2xl bg-slate-950/80 backdrop-blur-md shrink-0">
-          <canvas id="hud-minimap" width="216" height="216" class="w-full h-full block"></canvas>
+          <button id="hud-map-open" title="Open the map (G)" aria-label="Open the map" class="pointer-events-auto cursor-pointer block w-full h-full rounded-full">
+            <canvas id="hud-minimap" width="216" height="216" class="w-full h-full block"></canvas>
+          </button>
           <span class="absolute bottom-1 left-1/2 -translate-x-1/2 text-[9px] font-black text-white/85 pointer-events-none">N</span>
           <button id="hud-map-plus" class="pointer-events-auto cursor-pointer absolute right-0.5 top-5 w-5 h-5 rounded-full bg-slate-900/90 border border-white/25 text-white text-xs leading-none flex items-center justify-center hover:bg-slate-700">+</button>
           <button id="hud-map-minus" class="pointer-events-auto cursor-pointer absolute right-0.5 bottom-5 w-5 h-5 rounded-full bg-slate-900/90 border border-white/25 text-white text-xs leading-none flex items-center justify-center hover:bg-slate-700">−</button>
@@ -395,6 +397,12 @@ export class HudController {
       }
     });
     q('#hud-notch-label').addEventListener('click', () => this.cb.onSelectNotch(0));
+    const mapOpenBtn = q('#hud-map-open');
+    mapOpenBtn.addEventListener('click', () => {
+      this.cb.onOpenMap();
+      // Or the next Enter, once the map is closed, would open it again
+      mapOpenBtn.blur();
+    });
     q('#hud-map-plus').addEventListener('click', () => {
       this.mapRangeM = Math.max(300, this.mapRangeM - 250);
     });

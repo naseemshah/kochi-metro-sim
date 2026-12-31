@@ -129,7 +129,7 @@ export async function startGame(home: Home): Promise<void> {
   const {
     loader, allStations, reversedStations, trainsets, forwardSpline, southboundSpline, northboundSpline, yardRoute, yardExit,
     pinkLine, pinkStations, airLine, airStations, rescueTrack, trips, prefs, pickRandomTrainset, qp, explicitWeather, sound,
-    launch, medals, multiplayer, progress,
+    launch, medals, multiplayer, progress, loaderView,
   } = home;
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   const uiRoot = document.getElementById('ui-root') as HTMLElement;
@@ -251,8 +251,6 @@ export async function startGame(home: Home): Promise<void> {
   const ato = new AtoController();
   let sim: PhysicsState = createInitialPhysicsState(allStations[0].s);
 
-  const loaderView = (pick?: TripPick): RideView => ({ ...home.loaderView(pick), dark: isNight(currentWeather) });
-
   /** Covers the screen with the loader until the world stands and `begin` has done its work. */
   async function behindLoader(view: RideView, begin: () => void | Promise<void>): Promise<void> {
     if (settingUp) return;
@@ -324,7 +322,7 @@ export async function startGame(home: Home): Promise<void> {
     joinRoom: (code) => whenReady(() => friendRace.join(code)),
   });
   const { roomCode } = home;
-  if (roomCode !== null) void behindLoader(loaderView({ from: 'MACE', to: 'VYTL' }), () => friendRace.join(roomCode));
+  if (roomCode !== null) void behindLoader({ ...loaderView({ from: 'MACE', to: 'VYTL' }), train: undefined }, () => friendRace.join(roomCode));
   else if (home.linked) void startFromLink();
 
   /** Counts the work towards the world; `share` is what is done after a step. */

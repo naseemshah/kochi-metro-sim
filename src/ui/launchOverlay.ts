@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { AIRPORT_NOTICE } from '../sim/airportLine';
 import { PINK_NOTICE } from '../sim/pinkLine';
-import { GOAL_POINTS, levelInfo } from '../progress/levels';
+import { levelInfo } from '../progress/levels';
 import { stationGroups } from '../progress/stationGroups';
 import type { ProgressStore } from '../progress/store';
 import type { PickRules, PickSide, PickState, TripPick } from '../sim/tripPick';
@@ -9,7 +9,6 @@ import { isNight, isRain, weatherOf } from '../sim/weather';
 import { YARD_STATION_CODE } from '../sim/yardRoute';
 import type { StationData, TrainsetInfo, WeatherMode } from '../types';
 import { HomeBackdrop } from './homeBackdrop';
-import { TICK, esc, icon as mark } from './kit';
 import { LevelCard } from './levelCard';
 import { StationPicker } from './stationPicker';
 
@@ -33,7 +32,7 @@ export interface LaunchOptions {
   air?: readonly StationData[];
   rules: PickRules;
   describe: (pick: TripPick) => TripFacts | null;
-  /** What is open to the player, and what they are working on. */
+  /** What is open to the player. */
   progress: ProgressStore;
 }
 
@@ -217,6 +216,10 @@ export class LaunchOverlay {
     return this.stations.get(code)?.name ?? code;
   }
 
+  get trainName(): string {
+    return properCase(this.trainset.name);
+  }
+
   setAssignedTrainset(info: TrainsetInfo): void {
     this.trainset = info;
     this.refreshFacts();
@@ -240,7 +243,7 @@ export class LaunchOverlay {
     this.root.querySelectorAll<HTMLButtonElement>('[data-sky]').forEach((b) => {
       b.setAttribute('aria-pressed', String((b.dataset.sky === 'night') === isNight(w)));
     });
-    this.q('#home-rain').setAttribute('aria-checked', String(isRain(w)));
+    this.q<HTMLInputElement>('#home-rain').checked = isRain(w);
   }
 
   setMuted(muted: boolean): void {
@@ -278,7 +281,6 @@ export class LaunchOverlay {
       <div id="home-dock">
         <div class="home-top"><div id="home-tabs" role="tablist" aria-label="Choose how to play" hidden></div></div>
         <div id="home-trip">
-          <div id="home-routes" class="home-line" role="group" aria-label="Open routes"></div>
           <div class="home-row">
             ${field('from', 'From')}
             <button type="button" id="home-swap" aria-label="Swap From and To">${icon('M4 8 H20 M16 4 L20 8 L16 12 M20 16 H4 M8 12 L4 16 L8 20', 24, 2.4)}</button>
@@ -289,18 +291,14 @@ export class LaunchOverlay {
                 <div class="home-sky" role="group" aria-label="Time of day">
                   <button type="button" data-sky="day">Day</button><button type="button" data-sky="night">Night</button>
                 </div>
-                <button type="button" id="home-rain" role="switch"><span>Rain</span><i aria-hidden="true"></i></button>
+                <label class="home-check"><input type="checkbox" id="home-rain" /><span>Rain</span></label>
+                <label class="home-check"><input type="checkbox" id="home-nonstop" /><span>Non-stop</span></label>
               </div>
             </div>
             <button type="button" id="home-start" class="home-go">Start</button>
           </div>
-          <div id="home-goals" class="home-line"></div>
           <div id="home-trip-meta">
             <div id="home-facts" aria-live="polite"><span data-facts></span> Your train is <span data-train></span>, <span lang="ml" data-train-ml></span>.</div>
-            <label id="home-nonstop-wrap">
-              <input type="checkbox" id="home-nonstop" />
-              <span>Non-stop (free drive)</span>
-            </label>
           </div>
         </div>
       </div>
@@ -336,7 +334,9 @@ export class LaunchOverlay {
     this.root.querySelectorAll<HTMLButtonElement>('[data-sky]').forEach((b) => {
       b.addEventListener('click', () => change(weatherOf(b.dataset.sky === 'night', isRain(this.weather))));
     });
-    this.q('#home-rain').addEventListener('click', () => change(weatherOf(isNight(this.weather), !isRain(this.weather))));
+    this.q('#home-rain').addEventListener('change', (e) =>
+      change(weatherOf(isNight(this.weather), (e.currentTarget as HTMLInputElement).checked))
+    );
     this.q<HTMLInputElement>('#home-nonstop').checked = this.nonStop;
     this.q<HTMLInputElement>('#home-nonstop').addEventListener('change', (e) => {
       this.nonStop = (e.currentTarget as HTMLInputElement).checked;
@@ -359,19 +359,9 @@ export class LaunchOverlay {
       keys.close();
       this.cb.onFirstDrive?.();
     });
-    this.q('#home-routes').addEventListener('click', (e) => {
-      const i = (e.target as HTMLElement).closest<HTMLElement>('[data-route]')?.dataset.route;
-      if (i === undefined) return;
-      this.pick = { ...this.routes[Number(i)] };
-      this.refreshTrip();
-    });
     keys.addEventListener('click', (e) => {
       if (e.target === keys) keys.close();
     });
-  }
-
-  private get routes(): TripPick[] {
-    return levelInfo(this.opt.progress.level).routes;
   }
 
   private lists(): ReturnType<typeof stationGroups> {
@@ -379,27 +369,15 @@ export class LaunchOverlay {
     return stationGroups({ blue, pink, air, yard: YARD }, progress.level, (code) => progress.stationLevel(code));
   }
 
-  /** After points were earned: another level may have opened, and goals may be done. */
+  /** After points were earned: another level may have opened. */
   refreshProgress(): void {
     const { progress } = this.opt;
     this.levelCard.refresh();
-    if (!progress.opensTrip(this.pick)) this.pick = { ...this.routes[0] };
-    this.q('#home-goals').innerHTML = `<b>Easy goals</b>${progress.goals().map(({ goal, met, done }) => `
-      <div class="home-goal ${done ? 'done' : ''}"><i>${done ? mark(TICK, 16, 3.4) : ''}</i><span>${esc(goal.text)}${done ? '<span class="sr-only">, done</span>' : ''}</span>${goal.times > 1 && met && !done ? `<small>${met} of ${goal.times}</small>` : ''}<b>+${GOAL_POINTS}</b></div>`).join('')}`;
+    if (!progress.opensTrip(this.pick)) this.pick = { ...levelInfo(progress.level).routes[0] };
     this.refreshTrip();
   }
 
-  private refreshRoutes(): void {
-    const name = (code: string): string => this.stations.get(code)!.name;
-    const box = this.q('#home-routes');
-    const held = box.querySelector<HTMLElement>('[data-route]:focus')?.dataset.route;
-    box.innerHTML = `<b>Open routes</b>${this.routes.map((r, i) => `
-      <button type="button" class="home-route" data-route="${i}" aria-pressed="${r.from === this.pick.from && r.to === this.pick.to}"><span>${esc(name(r.from))} to ${esc(name(r.to))}</span><small>${this.opt.describe(r)?.minutes ?? ''} min</small></button>`).join('')}`;
-    if (held) box.querySelector<HTMLElement>(`[data-route="${held}"]`)?.focus();
-  }
-
   private refreshTrip(): void {
-    this.refreshRoutes();
     // The code box of the Multiplayer tab has the look of a field, but is no station
     this.root.querySelectorAll<HTMLElement>('.home-field[data-side]').forEach((f) => {
       const side = f.dataset.side as PickSide;
@@ -429,7 +407,7 @@ export class LaunchOverlay {
     this.q('[data-facts]').textContent = !f
       ? ''
       : `${stopsText}, about ${f.minutes} min.${f.pink ? ` ${PINK_NOTICE}` : ''}${f.air ? ` ${AIRPORT_NOTICE}` : ''}`;
-    this.q('[data-train]').textContent = properCase(this.trainset.name);
+    this.q('[data-train]').textContent = this.trainName;
     this.q('[data-train-ml]').textContent = this.trainset.nameMl;
   }
 }

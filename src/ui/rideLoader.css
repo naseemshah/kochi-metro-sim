@@ -1,29 +1,19 @@
 /* The loader between the first screen and the ride. #boot-loader itself is styled in index.html. */
 #ride-loader {
-  --ride-ink: #08212b;
-  --ride-teal: #00696e;
-  --ride-rail: #a3bfbf;
-  --ride-soft: #3b5a62;
-  --ride-window: #d5e4e4;
-  --ride-stop: #ffffff;
-  --ride-veil: rgb(255 255 255 / 0.78);
+  --ink: #08212b;
+  --teal: #00696e;
+  --side: clamp(20px, 4.4vw, 64px);
   position: absolute;
   inset: 0;
   overflow: hidden;
   display: none;
-  background: #dfe9ec;
-  color: var(--ride-ink);
+  background: linear-gradient(#22394a, #4b6b7a 60%, #2f4a55);
+  color: #ffffff;
   font-family: 'Manjari', 'Noto Sans Malayalam', system-ui, sans-serif;
 }
-#boot-loader.dark #ride-loader {
-  --ride-ink: #ffffff;
-  --ride-teal: #35c9c4;
-  --ride-rail: #4a6872;
-  --ride-soft: #c5d6da;
-  --ride-window: #08212b;
-  --ride-stop: #08212b;
-  --ride-veil: rgb(8 33 43 / 0.72);
-  background: #0d2731;
+#boot-loader.bright #ride-loader {
+  background: linear-gradient(#dfe9ef, #c4d6de 60%, #a9bfc6);
+  color: var(--ink);
 }
 #boot-loader.riding #ride-loader {
   display: block;
@@ -31,46 +21,61 @@
 #boot-loader.riding > .boot-spinner {
   display: none;
 }
+/* Cut as on the first screen, so that the picture stays where it is when the loader comes up */
 .ride-picture {
   position: absolute;
-  inset: -48px;
+  inset: 0;
   background: 62% 50% / cover no-repeat;
-  filter: blur(18px);
 }
-.ride-body {
+.ride-picture::after {
+  content: '';
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: clamp(48px, 11vh, 96px);
-  padding: 24px max(clamp(28px, 8vw, 110px), env(safe-area-inset-right)) 24px max(clamp(28px, 8vw, 110px), env(safe-area-inset-left));
-  background: var(--ride-veil);
+  background: linear-gradient(rgb(4 18 26 / 0.55), rgb(4 18 26 / 0) 55%);
 }
-.ride-title {
-  font-size: clamp(28px, 3.6vw, 52px);
-  line-height: 1.2;
+#boot-loader.bright .ride-picture::after {
+  background: linear-gradient(rgb(255 255 255 / 0.6), rgb(255 255 255 / 0) 50%);
+}
+.ride-fact {
+  position: absolute;
+  top: max(clamp(18px, 3.8vh, 40px), env(safe-area-inset-top));
+  left: max(var(--side), env(safe-area-inset-left));
+  right: max(var(--side), env(safe-area-inset-right));
+}
+.ride-fact p {
+  margin: 0;
+}
+.ride-fact .ride-head {
+  max-width: 17em;
+  font-size: max(34px, min(6.6vw, 10.6vh));
+  line-height: 1;
   font-weight: 700;
-  letter-spacing: -0.01em;
-  text-align: center;
+  letter-spacing: -0.03em;
   text-wrap: balance;
 }
+.ride-fact .ride-text {
+  max-width: 44em;
+  font-size: clamp(20px, min(2vw, 3.2vh), 29px);
+  line-height: 1.35;
+  text-wrap: pretty;
+}
 .ride-trip {
-  width: 100%;
-  max-width: 960px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: clamp(46px, 7.4vh, 64px) max(var(--side), env(safe-area-inset-right)) max(clamp(12px, 2.2vh, 20px), env(safe-area-inset-bottom))
+    max(var(--side), env(safe-area-inset-left));
+  background: #ffffff;
+  color: var(--ink);
 }
 .ride-line {
-  --thick: 12px;
-  /* Many stations need small dots */
-  --dot: min(26px, calc(62cqw / var(--stops)));
+  /* The time and pace of the train; arrive() in rideLoader.ts sets its own */
+  --run: 0.6s ease-out;
   position: relative;
-  height: var(--thick);
+  height: 8px;
   border-radius: 99px;
-  background: var(--ride-rail);
-}
-.ride-trip {
-  container-type: inline-size;
+  background: #c3d6d6;
 }
 .ride-done {
   position: absolute;
@@ -82,60 +87,72 @@
   content: '';
   position: absolute;
   inset: 0;
-  background: var(--ride-teal);
+  background: var(--teal);
   transform: translateX(calc((var(--at) - 1) * 100%));
-  transition: transform 0.6s ease-out;
+  transition: transform var(--run);
 }
 .ride-dots {
   position: absolute;
-  inset: 0 calc(var(--dot) / -2);
+  inset: 0 -8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 .ride-dots i {
   box-sizing: border-box;
-  width: var(--dot);
-  height: var(--dot);
-  border: max(2px, calc(var(--dot) * 0.22)) solid var(--ride-teal);
+  width: 16px;
+  height: 16px;
+  border: 4px solid var(--teal);
   border-radius: 50%;
-  background: var(--ride-stop);
+  background: #ffffff;
 }
 .ride-train {
   position: absolute;
   inset: 0;
   transform: translateX(calc(var(--at) * 100%));
-  transition: transform 0.6s ease-out;
+  transition: transform var(--run);
 }
 .ride-train svg {
   position: absolute;
   left: 0;
-  bottom: calc(50% + var(--dot) / 2 + 2px);
-  width: clamp(64px, 9cqw, 88px);
+  bottom: 13px;
+  width: clamp(84px, 8vw, 118px);
   transform: translateX(-50%);
 }
 .ride-ends {
-  display: flex;
-  justify-content: space-between;
-  gap: 24px;
-  min-height: 52px;
-  margin-top: 24px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: baseline;
+  gap: 4px 20px;
+  margin-top: 20px;
+  font-size: clamp(18px, 1.6vw, 23px);
+  line-height: 1.3;
 }
-.ride-ends div:last-child {
+.ride-ends > span,
+.ride-ends div span {
+  font-size: 0.8em;
+  color: #3b5a62;
+}
+.ride-ends div span {
+  margin-left: 6px;
+}
+.ride-ends [data-to] {
   text-align: right;
 }
-.ride-ends b,
-.ride-ends span {
-  display: block;
-}
-.ride-ends b {
-  font-size: clamp(20px, 2vw, 26px);
-  line-height: 1.2;
-}
-.ride-ends span {
-  font-size: clamp(16px, 1.4vw, 19px);
-  line-height: 1.4;
-  color: var(--ride-soft);
+/* Long names need the width: what is going on moves below them */
+@media (max-width: 900px) {
+  .ride-ends {
+    grid-template-columns: auto auto;
+    justify-content: space-between;
+  }
+  .ride-ends > span {
+    grid-area: 2 / 1 / auto / -1;
+    text-align: center;
+  }
+  .ride-ends div span {
+    display: block;
+    margin-left: 0;
+  }
 }
 #boot-loader.failed .ride-trip {
   display: none;

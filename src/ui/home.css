@@ -243,7 +243,7 @@ button.home-field {
   color: #ffffff;
 }
 .home-conditions {
-  flex: 1 1 286px;
+  flex: 1 1 410px;
   min-width: 0;
   min-height: 104px;
   display: flex;
@@ -259,6 +259,7 @@ button.home-field {
 }
 .home-switches {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .home-sky {
@@ -281,46 +282,40 @@ button.home-field {
   background: var(--ink);
   color: #ffffff;
 }
-#home-rain {
+.home-check {
   flex: 1 1 auto;
   min-height: 54px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: 10px;
   background: #d5e4e4;
   color: var(--ink);
   font-size: 19px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
 }
-#home-rain span {
-  padding-top: 6px;
-}
-#home-rain i {
-  position: relative;
+.home-check input {
   flex: none;
-  width: 46px;
-  height: 26px;
-  border-radius: 13px;
-  background: #5d777d;
+  width: 21px;
+  height: 21px;
+  margin: 0;
+  accent-color: var(--teal);
+  cursor: pointer;
 }
-#home-rain i::after {
-  content: '';
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: #ffffff;
-  transition: left 0.15s;
+.home-check:has(input:focus-visible) {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
 }
-#home-rain[aria-checked='true'] i {
-  background: var(--teal);
+.home-check input:focus-visible {
+  outline: none;
 }
-#home-rain[aria-checked='true'] i::after {
-  left: 23px;
+.home-check span {
+  padding-top: 6px;
 }
 #home .home-go {
   flex: 1 1 170px;
@@ -335,36 +330,9 @@ button.home-field {
   background: #00585c;
 }
 #home-trip-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 20px;
   padding: 14px 8px 0;
   font-size: 18px;
   line-height: 1.4;
-}
-#home-facts {
-  flex: 1 1 auto;
-}
-#home-nonstop-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  font-weight: 700;
-  color: var(--ink);
-  user-select: none;
-}
-#home-nonstop-wrap input {
-  width: 19px;
-  height: 19px;
-  margin: 0;
-  accent-color: var(--teal);
-  cursor: pointer;
-}
-#home-nonstop-wrap span {
-  padding-top: 4px;
 }
 p.home-about {
   flex: 10 1 210px;
@@ -494,6 +462,12 @@ p.home-about {
   font-size: 21px;
 }
 
+/* Not enough room for one row: From and To above, conditions and Start below */
+@media (min-width: 701px) and (max-width: 1279px) {
+  #home-trip .home-field {
+    flex-basis: 38%;
+  }
+}
 @media (max-width: 700px) {
   #home {
     gap: 14px;
@@ -544,7 +518,6 @@ p.home-about {
 }
 @media (prefers-reduced-motion: reduce) {
   #home-backdrop img,
-  #home-rain i::after,
   .home-ml {
     transition: none;
   }

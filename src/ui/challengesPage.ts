@@ -4,8 +4,12 @@
 import { CHALLENGES, GROUPS, MEDAL_TOTAL, SOURCES } from '../challenges/registry';
 import type { ChallengeStore } from '../challenges/store';
 import { MEDALS, type ChallengeId, type ChallengeInfo } from '../challenges/types';
+import { challengeLevel, levelInfo } from '../progress/levels';
+import { MEDAL_POINTS, RIDE_POINTS, type ProgressStore } from '../progress/store';
 import type { StationData } from '../types';
 import { GROUP_DOT, GROUP_NAME, GROUP_TEXT, KeyTrap, LIGHT_FOCUS, MEDAL_FILL, MEDAL_NAME, TRIP_BTN_MAIN, TRIP_BTN_SUB, medalDiscs, pictureOf } from './challengeKit';
+import { LOCK, icon, num } from './kit';
+import { levelBox } from './levelCard';
 
 const TRIP_PILL = `cursor-pointer rounded-[10px] border-2 border-[#a3bfbf] bg-white hover:border-[#00696e] px-3.5 py-1.5 text-sm font-bold text-[#08212b] transition ${LIGHT_FOCUS}`;
 
@@ -29,6 +33,7 @@ export class ChallengesPage {
     container: HTMLElement,
     private readonly stations: StationData[],
     private readonly store: ChallengeStore,
+    private readonly progress: ProgressStore,
     private readonly cb: ChallengesPageCallbacks
   ) {
     this.root.id = 'challenges-page';
@@ -36,13 +41,14 @@ export class ChallengesPage {
     this.root.className = 'pointer-events-auto fixed inset-0 z-30 hidden overflow-y-auto slim-scroll bg-gradient-to-b from-[#eef5f5]/92 via-white/88 to-[#eef5f5]/94 text-[#08212b] backdrop-blur-md';
     this.root.innerHTML = /* html */ `
       <div class="mx-auto flex min-h-full max-w-[1680px] flex-col gap-4 px-4 pb-24 pt-5 lg:px-8 lg:pb-6">
-        <header class="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-          <div class="min-w-0">
+        <header class="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 lg:flex-nowrap">
+          <div class="min-w-0 lg:flex-1">
             <button data-back class="mb-1 -ml-2 cursor-pointer rounded-lg px-2 py-1 text-sm font-bold text-[#00696e] hover:bg-[#d5e4e4]/60 hover:underline ${LIGHT_FOCUS}">← Home</button>
             <h1 class="text-4xl font-bold leading-tight tracking-tight text-[#08212b]">Challenges</h1>
-            <p class="mt-1 text-[16px] text-[#3b5a62]">Short runs from the real line. Pick one, read its story, then drive. ${CHALLENGES.some((c) => !c.play) ? '<b class="text-[#00696e]">More challenges are coming soon.</b>' : ''}</p>
+            <p class="mt-1 text-[16px] text-[#3b5a62]">Short runs with a story. New ones open as you level up. ${CHALLENGES.some((c) => !c.play) ? '<b class="text-[#00696e]">More challenges are coming soon.</b>' : ''}</p>
           </div>
-          <div class="flex items-center gap-2.5">
+          <div class="flex flex-wrap items-center gap-2.5 lg:shrink-0 lg:flex-nowrap">
+            <div data-level class="w-[340px] max-w-full"></div>
             <button data-sources class="${TRIP_PILL}">Sources</button>
             <div data-count class="rounded-[10px] border-2 border-[#a3bfbf] bg-[#eef5f5] px-3.5 py-1.5 text-sm font-bold tabular-nums text-[#08212b]"></div>
           </div>
@@ -74,6 +80,7 @@ export class ChallengesPage {
   show(id?: ChallengeId): void {
     if (id) this.selected = id;
     this.root.querySelector('[data-count]')!.textContent = `${this.store.medalCount()} of ${MEDAL_TOTAL} medals`;
+    this.root.querySelector('[data-level]')!.innerHTML = levelBox(this.progress);
     this.root.querySelector('[data-groups]')!.innerHTML = GROUPS.map(
       (g) => /* html */ `
       <section aria-labelledby="ch-${g.id}">
@@ -103,11 +110,17 @@ export class ChallengesPage {
     return [...this.root.querySelectorAll<HTMLButtonElement>('[data-card]')];
   }
 
+  /** Ready to be played, but not at this level. */
+  private locked(c: ChallengeInfo): boolean {
+    return !!c.play && !c.unavailable && !this.progress.opensChallenge(c.id);
+  }
+
   private card(c: ChallengeInfo): string {
     const rec = this.store.get(c.id);
-    const open = c.play && !c.unavailable;
+    const locked = this.locked(c);
+    const open = c.play && !c.unavailable && !locked;
     // On the photo: the medals or the tick, or why it cannot be played
-    const badge = !open ? (c.unavailable ? 'Unavailable' : 'Coming soon') : c.medals ? medalDiscs(c, rec.medal, 14) : rec.seen ? '<span class="text-emerald-300">✓ Seen</span>' : '';
+    const badge = locked ? `<span class="flex items-center gap-1.5">${icon(LOCK, 15, 2.4)}Level ${challengeLevel(c.id)}</span>` : !open ? (c.unavailable ? 'Unavailable' : 'Coming soon') : c.medals ? medalDiscs(c, rec.medal, 14) : rec.seen ? '<span class="text-emerald-300">✓ Seen</span>' : '';
     return /* html */ `
       <button data-card="${c.id}" class="group block w-full cursor-pointer overflow-hidden rounded-[14px] border-2 border-[#a3bfbf] bg-white text-left text-[#08212b] shadow-sm transition hover:border-[#00696e] hover:shadow-md aria-pressed:border-[#00696e] aria-pressed:bg-[#eef5f5] aria-pressed:shadow-md ${LIGHT_FOCUS}">
         <span class="relative block aspect-video overflow-hidden bg-[#d5e4e4]">
@@ -147,11 +160,12 @@ export class ChallengesPage {
     const best = rec.best ? `<p class="text-sm text-[#08212b]"><span class="text-[#3b5a62]">Your best:</span> <strong>${rec.best.figure}</strong> ${rec.best.caption}</p>` : '';
     const medals = c.medals
       ? `<div><h3 class="mb-1 text-xs font-bold text-[#00696e]">Medals</h3><ul class="space-y-0.5 text-sm">${MEDALS.map(
-          (m) => `<li class="flex items-center gap-2"><span class="h-2.5 w-2.5 shrink-0 rounded-full border border-[#08212b]/30" style="background:${MEDAL_FILL[m]}"></span><span class="w-14 font-bold text-[#08212b]">${MEDAL_NAME[m]}</span><span class="text-[#3b5a62]">${c.medals![m]}</span></li>`
+          (m) => `<li class="flex items-center gap-2"><span class="h-2.5 w-2.5 shrink-0 rounded-full border border-[#08212b]/30" style="background:${MEDAL_FILL[m]}"></span><span class="w-14 font-bold text-[#08212b]">${MEDAL_NAME[m]}</span><span class="flex-1 text-[#3b5a62]">${c.medals![m]}</span><span class="shrink-0 text-[#3b5a62]">${MEDAL_POINTS[m]} points</span></li>`
         ).join('')}</ul></div>`
-      : `<p class="text-sm text-[#3b5a62]">No medals and no score.${rec.seen ? ' <strong class="text-[#08212b]">Seen.</strong>' : ''}</p>`;
-    const open = c.play && !c.unavailable;
-    const main = c.unavailable ? 'Unavailable for now' : !c.play ? 'Coming soon' : rec.storySeen ? (c.medals ? 'Drive' : 'Ride') : 'Read the story';
+      : `<p class="text-sm text-[#3b5a62]">No medals and no score. ${RIDE_POINTS} points the first time.${rec.seen ? ' <strong class="text-[#08212b]">Seen.</strong>' : ''}</p>`;
+    const locked = this.locked(c);
+    const open = c.play && !c.unavailable && !locked;
+    const main = locked ? `Opens at Level ${challengeLevel(id)}, ${num(levelInfo(challengeLevel(id)).points)} points` : c.unavailable ? 'Unavailable for now' : !c.play ? 'Coming soon' : rec.storySeen ? (c.medals ? 'Drive' : 'Ride') : 'Read the story';
     const second = !open ? '' : rec.storySeen ? 'Read the story again' : `Skip the story and ${c.medals ? 'drive' : 'ride'}`;
     this.panel.innerHTML = /* html */ `
       <div class="relative h-44 shrink-0 overflow-hidden bg-[#d5e4e4]">

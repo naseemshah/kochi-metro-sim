@@ -161,6 +161,7 @@ export class SettingsDrawer {
             <div class="flex justify-between"><span>Emergency Brake</span><kbd class="text-red-300 font-mono">Space</kbd></div>
             <div class="flex justify-between"><span>Doors Open / Close</span><kbd class="text-white font-mono">E</kbd></div>
             <div class="flex justify-between"><span>Horn</span><kbd class="text-white font-mono">H</kbd></div>
+            <div class="flex justify-between"><span>Big Map</span><kbd class="text-white font-mono">G</kbd></div>
             <div class="flex justify-between"><span>Cycle Camera</span><kbd class="text-white font-mono">C</kbd></div>
             <div class="flex justify-between"><span>Toggle ATO Autopilot</span><kbd class="text-white font-mono">A</kbd></div>
             <div class="flex justify-between"><span>Mute Audio</span><kbd class="text-white font-mono">M</kbd></div>

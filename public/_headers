@@ -6,3 +6,7 @@
 # The pictures of the first screen keep their names. A changed one is seen after a day at the latest.
 /home/*
   Cache-Control: public, max-age=86400
+
+# So do those of the first drive and the levels.
+/onboarding/*
+  Cache-Control: public, max-age=86400

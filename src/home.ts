@@ -6,6 +6,10 @@ import './style.css';
 import type { AnnouncementLangMode } from './audio/announcements';
 import { SoundEngine } from './audio/soundEngine';
 import { ChallengeStore } from './challenges/store';
+import { FIRST_DRIVE } from './onboarding/coach';
+import { FirstStory } from './onboarding/story';
+import { createStationLevels, levelInfo } from './progress/levels';
+import { ProgressStore } from './progress/store';
 import { FAILED_AT, buildRescueTrack } from './sim/rescueTrack';
 import { buildAirportLine } from './sim/airportLine';
 import { buildPinkLine } from './sim/pinkLine';
@@ -18,11 +22,24 @@ import { buildYardRoute } from './sim/yardRoute';
 import type { GraphicsSettings, StationData, TrackData, TrainsetInfo, WeatherMode } from './types';
 import { challengesTab } from './ui/challengesTab';
 import { LaunchOverlay, type LaunchCallbacks } from './ui/launchOverlay';
+import { LevelsPage } from './ui/levelsPage';
 import { multiplayerTab } from './ui/multiplayerTab';
+import { NewsPopup } from './ui/newsPopup';
 import { RideLoader, type RideView } from './ui/rideLoader';
 
 export const STORAGE_PREFS_KEY = 'kochi_metro_prefs_v1';
-export const FIRST_TRIP: TripPick = { from: 'ALVA', to: 'KLMT' };
+export const FIRST_TRIP: TripPick = levelInfo(1).routes[0];
+/** Trips by the names used in links (?route=). */
+export const LINKED_TRIPS: Record<string, TripPick> = {
+  full: { from: 'ALVA', to: 'TRPT' },
+  return: { from: 'TRPT', to: 'ALVA' },
+  yard: { from: 'MUTT', to: 'YARD' },
+  yardOut: { from: 'YARD', to: 'MUTT' },
+  pink: { from: 'JLSD', to: 'INFO' },
+  pinkReturn: { from: 'INFO', to: 'JLSD' },
+  airport: { from: 'ALVA', to: 'AIRP' },
+  airportReturn: { from: 'AIRP', to: 'ALVA' },
+};
 /** The first screen comes up without its picture if that takes longer. */
 const PICTURE_WAIT_MS = 3000;
 
@@ -34,7 +51,8 @@ export interface SavedPrefs {
 }
 
 /** What the first screen asks of the game. */
-export interface HomeActions extends Required<LaunchCallbacks> {
+export interface HomeActions extends Required<Omit<LaunchCallbacks, 'onOpenLevels' | 'onFirstDrive'>> {
+  firstDrive: () => void;
   openChallenges: () => void;
   makeRoom: () => void;
   joinRoom: (code: string) => void;
@@ -76,18 +94,23 @@ async function buildHome(loader: RideLoader) {
   } catch {
     prefs = {};
   }
+  const codes = (list: readonly StationData[]): string[] => list.map((st) => st.code);
+  const qp = new URLSearchParams(window.location.search);
+  const progress = new ProgressStore(createStationLevels(codes(allStations), codes(pinkStations), codes(airStations)), {
+    // Everything open, to look round while developing
+    all: import.meta.env.DEV && qp.get('unlock') === '1',
+  });
   const pickRandomTrainset = (avoidId?: string): TrainsetInfo => {
     const pool = avoidId && trainsets.length > 1 ? trainsets.filter((t) => t.id !== avoidId) : trainsets;
     return pool[Math.floor(Math.random() * pool.length)] ?? trainsets[0];
   };
   const trainset = pickRandomTrainset();
-  const qp = new URLSearchParams(window.location.search);
   const explicitWeather = parseWeather(qp.get('weather'));
   const chosen = {
     weather: explicitWeather ?? parseWeather(prefs.weather) ?? ('day' as WeatherMode),
     /** Picked here by the player, so the weather outside does not replace it. */
     weatherPicked: false,
-    trip: FIRST_TRIP,
+    trip: levelInfo(progress.level).routes[0],
   };
 
   const sound = new SoundEngine();
@@ -123,15 +146,12 @@ async function buildHome(loader: RideLoader) {
       trainset,
       weather: chosen.weather,
       muted: sound.isMuted,
-      pick: FIRST_TRIP,
+      pick: chosen.trip,
+      progress,
       blue: allStations,
       pink: pinkStations,
       air: airStations,
-      rules: createPickRules(
-        allStations.map((st) => st.code),
-        pinkStations.map((st) => st.code),
-        airStations.map((st) => st.code)
-      ),
+      rules: createPickRules(codes(allStations), codes(pinkStations), codes(airStations), (code) => progress.opensStation(code)),
       describe: ({ from, to, nonStop }) => {
         const t = trips.between(from, to, Boolean(nonStop));
         if (!t) return null;
@@ -168,22 +188,46 @@ async function buildHome(loader: RideLoader) {
         keep({ muted: sound.isMuted });
         return sound.isMuted;
       },
+      onOpenLevels: () => levelsPage.show(),
+      onFirstDrive: () => firstDrive(),
     }
   );
+  const levelsPage = new LevelsPage(document.getElementById('ui-root') as HTMLElement, progress);
+  const popup = new NewsPopup(document.getElementById('ui-root') as HTMLElement);
+  /** Call from a click, for the sound. */
+  const firstDrive = (): void => {
+    sound.unlock();
+    ask((g) => g.firstDrive(), FIRST_DRIVE);
+  };
+  /** Tells of what has just opened, if anything has. */
+  const announce = (go: (pick: TripPick) => void): void =>
+    popup.show(progress.news(), { seen: (level) => progress.announce(level), go });
   const medals = new ChallengeStore();
-  launch.addTab(challengesTab(medals.medalCount(), () => ask((g) => g.openChallenges())));
+  launch.addTab(challengesTab(progress, () => ask((g) => g.openChallenges())));
   const multiplayer = multiplayerTab({ make: () => ask((g) => g.makeRoom()), join: (code) => ask((g) => g.joinRoom(code)) });
   launch.addTab(multiplayer.tab);
 
   // While multiplayer is unavailable, a link to a room opens the first screen like any other
   const roomCode = multiplayer.tab.unavailable ? null : (/^#race=(.+)$/.exec(window.location.hash)?.[1] ?? null);
 
+  // A link into a trip that is not open yet leads to the first screen, and so does every link before the first drive
+  const named = { from: qp.get('from') ?? '', to: qp.get('to') ?? '' };
+  const route = trips.between(named.from, named.to) ? named : (LINKED_TRIPS[qp.get('route') ?? ''] ?? FIRST_TRIP);
+  const linkedPick: TripPick | null =
+    qp.get('start') === '1' && !progress.isNew && progress.opensTrip(route) ? { ...route, nonStop: qp.get('nonstop') === '1' } : null;
+
   return {
+    progress, firstDrive, announce, linkedPick,
     loader, allStations, trainsets, forwardSpline, southboundSpline, northboundSpline, yardRoute, yardExit,
     pinkLine, pinkStations, airLine, airStations, reversedStations, rescueTrack, trips, prefs, pickRandomTrainset, trainset, qp, explicitWeather,
     chosen, sound, launch, loaderView, medals, multiplayer, roomCode,
     /** The page was opened by a link that leads straight into a ride. */
-    linked: roomCode !== null || qp.get('start') === '1',
+    linked: roomCode !== null || linkedPick !== null,
+    /** From a click, into a trip. */
+    ride: (pick: TripPick): void => {
+      sound.unlock();
+      ask((g) => g.onStart(pick), pick);
+    },
     get waiting(): boolean {
       return asked !== null;
     },
@@ -209,8 +253,12 @@ export async function openHome(): Promise<void> {
     const home = await buildHome(loader);
     home.launch.backdrop.start();
     if (!home.linked) {
-      await Promise.race([home.launch.backdrop.ready, new Promise((r) => window.setTimeout(r, PICTURE_WAIT_MS))]);
-      if (!home.waiting) loader.lift();
+      const story = home.progress.isNew ? new FirstStory(document.getElementById('ui-root') as HTMLElement, () => home.firstDrive()) : null;
+      await Promise.race([story?.ready ?? home.launch.backdrop.ready, new Promise((r) => window.setTimeout(r, PICTURE_WAIT_MS))]);
+      if (!home.waiting) {
+        loader.lift();
+        if (!story) home.announce((pick) => home.ride(pick));
+      }
       await drawn();
     }
     const { startGame } = await import('./main');

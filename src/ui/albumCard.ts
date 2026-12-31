@@ -25,7 +25,7 @@ export class AlbumCard {
   }
 
   /** `pictures` are addresses of images. */
-  show(name: string, pictures: readonly string[], act: AlbumActions): void {
+  show(name: string, pictures: readonly string[], points: number, act: AlbumActions): void {
     const close = (then: () => void) => (): void => {
       this.root.classList.replace('flex', 'hidden');
       this.keys.set(false);
@@ -40,7 +40,7 @@ export class AlbumCard {
       : '<p class="mt-2 text-base text-slate-100">You took no pictures. Press P next time, when the sky is at its best.</p>';
     this.root.innerHTML = /* html */ `
       <div role="dialog" aria-modal="true" aria-labelledby="album-title" class="glass-pill-light w-full ${n > 1 ? 'max-w-3xl' : 'max-w-lg'} rounded-2xl p-5 sm:p-6">
-        <p class="text-sm font-bold text-teal-100">${name}</p>
+        <p class="flex justify-between gap-4 text-sm font-bold text-teal-100"><span>${name}</span>${points ? `<span class="text-base text-emerald-300">+${points} points</span>` : ''}</p>
         <h2 id="album-title" class="text-2xl font-black leading-tight">${n ? 'Your album' : 'Ernakulam South'}</h2>
         ${grid}
         <div class="mt-5 flex flex-wrap gap-2">

@@ -3,7 +3,7 @@
 // Starter signals and speed boards along a line, shared by the Blue Line and the pink line.
 import * as THREE from 'three';
 import { starterSignalS } from '../sim/berth';
-import type { TrackSpline } from '../sim/spline';
+import type { SlowZone, TrackSpline } from '../sim/spline';
 import type { StationData } from '../types';
 import { platformZone } from './corridor';
 import { GeoBatch, at, canvasTexture, frameAt } from './geoKit';
@@ -26,6 +26,10 @@ export interface LineSigns {
     held?: ReadonlySet<string>,
     race?: SignalLights
   ) => void;
+  /** Puts up the boards of a limit that holds for the first drive only, or hides them. */
+  setLesson: (zone: SlowZone | null) => void;
+  /** The lights of the signal at the head of a station's platform. */
+  lightsOf: (stationIdx: number, reversed: boolean) => THREE.Object3D[];
   dispose: () => void;
 }
 
@@ -172,7 +176,10 @@ export function buildLineSigns(
   geometries.push(boardGeo, boardPole);
   const boardMats = new Map<number, THREE.MeshBasicMaterial>();
   const boards: Array<{ s: number; group: THREE.Group }> = [];
-  function addBoard(s: number, limit: number, reversed: boolean): void {
+  /** Boards of the first drive, which has a low limit of its own; put up when it is first needed. */
+  let lesson: Array<{ s: number; group: THREE.Group }> | null = null;
+  let lessonOn = false;
+  function addBoard(s: number, limit: number, reversed: boolean): { s: number; group: THREE.Group } {
     const z = platforms.find((p) => s > p.from - 3 && s < p.to + 3);
     if (z) s = reversed ? z.to + 4 : z.from - 4;
     let m = boardMats.get(limit);
@@ -192,7 +199,13 @@ export function buildLineSigns(
     disc.position.y = 1.95;
     g.add(pole, disc);
     group.add(g);
-    boards.push({ s, group: g });
+    const board = { s, group: g };
+    boards.push(board);
+    return board;
+  }
+  function setLesson(zone: SlowZone | null): void {
+    lessonOn = !!zone;
+    if (zone && !lesson) lesson = [addBoard(zone.from, zone.kmh, false), addBoard(zone.to, spline.limitAt(zone.to + 10), false)];
   }
   for (let i = 1; i < spline.samples.length; i++) {
     const a = spline.samples[i - 1];
@@ -251,7 +264,7 @@ export function buildLineSigns(
       sig.amber.color.setHex(showAmber ? 0xffb020 : 0x2a1c04);
       sig.red.color.setHex(showRed ? 0xff3626 : 0x2a0606);
     }
-    for (const b of boards) b.group.visible = Math.abs(b.s - worldS) < 700;
+    for (const b of boards) b.group.visible = Math.abs(b.s - worldS) < 700 && (lessonOn || !lesson?.includes(b));
   }
 
   function dispose(): void {
@@ -260,5 +273,8 @@ export function buildLineSigns(
     sigMats.forEach((m) => m.dispose());
   }
 
-  return { group, update, dispose };
+  const lightsOf = (stationIdx: number, reversed: boolean): THREE.Object3D[] =>
+    signals.find((sig) => sig.stationIdx === stationIdx && sig.reversed === reversed)?.group.children.slice(-3) ?? [];
+
+  return { group, update, setLesson, lightsOf, dispose };
 }

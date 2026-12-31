@@ -11,6 +11,8 @@ interface MapPoint {
 
 export interface MapModalCallbacks {
   onSelectStation: (station: StationData, direction: 'south' | 'north') => void;
+  /** Why a trip cannot start at a station yet, or null if it can. */
+  lockNote?: (station: StationData) => string | null;
 }
 
 /**
@@ -219,6 +221,7 @@ export class MapModal {
       if (PHONE) this.hover(p.x, p.y);
       if (this.hoveredStation) {
         const st = this.hoveredStation;
+        if (this.cb.lockNote?.(st)) return;
         this.close();
         this.cb.onSelectStation(st, this.direction);
       }
@@ -251,11 +254,12 @@ export class MapModal {
     }
     this.hoveredStation = hit;
     if (hit) {
-      this.canvas.style.cursor = 'pointer';
+      const lock = this.cb.lockNote?.(hit) ?? null;
+      this.canvas.style.cursor = lock ? 'not-allowed' : 'pointer';
       this.hoverEl.innerHTML = `
         <div class="font-extrabold text-teal-300">${hit.code} · ${hit.name}</div>
         <div class="font-ml text-[11px] text-white/90">${hit.nameMl}</div>
-        <div class="text-[10px] text-slate-300 mt-0.5">${(hit.s / 1000).toFixed(2)} km · Click to start here</div>
+        <div class="text-[10px] text-slate-300 mt-0.5">${(hit.s / 1000).toFixed(2)} km · ${lock ?? 'Click to start here'}</div>
       `;
       this.hoverEl.style.left = `${Math.min(this.canvas.clientWidth - 180, sx + 14)}px`;
       this.hoverEl.style.top = `${Math.max(10, sy - 58)}px`;

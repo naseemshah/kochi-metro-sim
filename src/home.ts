@@ -9,6 +9,7 @@ import { SoundEngine } from './audio/soundEngine';
 import { ChallengeStore } from './challenges/store';
 import { FIRST_DRIVE } from './onboarding/coach';
 import { FirstStory } from './onboarding/story';
+import { PHONE } from './phone';
 import { createStationLevels, levelInfo } from './progress/levels';
 import { browserStorage, ProgressStore } from './progress/store';
 import { FAILED_AT, buildRescueTrack } from './sim/rescueTrack';
@@ -246,6 +247,8 @@ const drawn = (): Promise<void> =>
   });
 
 export async function openHome(): Promise<void> {
+  // PhoneStage sets it too, but only comes with the game
+  if (PHONE) document.documentElement.classList.add('phone');
   /** On the page from the start: a blurred picture, then the loader between the first screen and a ride. */
   const loader = new RideLoader(document.getElementById('boot-loader') as HTMLElement, new FactDeck(browserStorage()));
   try {

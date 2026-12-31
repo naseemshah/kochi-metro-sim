@@ -92,7 +92,8 @@
     </style>
     <script>
       // A small touch screen, by the same rule as PHONE in src/phone.ts. src/boot.ts does not start the game there.
-      if (matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) <= 540) {
+      // The build fills in its mode: the copy with everything open can be played on a phone too.
+      if ('%MODE%' !== 'unlocked' && matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) <= 540) {
         document.documentElement.classList.add('use-laptop');
       } else {
         // What the first screen needs, all at once rather than each after the last

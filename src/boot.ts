@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The first script of the page. On a phone index.html asks for a laptop instead, so nothing more is fetched
-// there. The phone controls stay in the code, unused for now.
+// there. The phone controls are used only in the copy with everything open (`--mode unlocked`).
 import { COUNTS_VISITS, followAnswer } from './analytics';
 
 const phoneNote = document.documentElement.classList.contains('use-laptop') ? document.getElementById('laptop-note') : null;

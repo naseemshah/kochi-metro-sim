@@ -17,26 +17,45 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 <img src="docs/screenshots/map.jpg" width="480" alt="Satellite map in the game: the Blue Line, the Pink Line and the proposed airport link, with their stations">
 
-## What's in it
+## Features
 
-- **Screens:** for laptops, desktop computers and tablets. A phone shows a message asking to open the game on a laptop.
-- **Trips:** choose From and To on the home page and drive between any two stations, in either direction. Muttom Yard is in both lists: yard trains run to and from Muttom only, either into the yard by a crossover and over the washer, or out of it by the second ramp. Pink Line stations are listed as a preview of a line under construction. Includes a zoomable corridor map, with Roads, Waterways, Parks, and Speed Limits toggles, that can also start a trip. A trip can be linked with `?from=ALVA&to=EDAP`.
-- **Pink Line preview:** the Phase 2 line under construction, JLN Stadium to Infopark (11 stations, about 10 km), driven by hand or in ATO. Trains leave from platform 1 at JLN Stadium onto the line's own viaduct and cross above both Blue Line tracks; trains towards JLN Stadium stop at platform 2. Roads, buildings, water and greenery along it come from OpenStreetMap, with the well-known places drawn by hand from Palarivattom to Infopark; heights, and the sizes of a few buildings missing from the map, are estimates. Unofficial, and details may differ from the line that is built.
-- **Choosing the line and changing tracks:** at JLN Stadium pick the Blue Line to Aluva or the Pink Line to Infopark; the points slide across while the starter signal stays red. At Aluva, Thrippunithura, and Infopark the train can change tracks and go back the other way.
-- **First day:** a new player meets Latha, a senior train operator, in a three-picture story and then drives from Cochin University to Edappally with Latha in the cab: a tour of the screen, setting off, slowing down for a limit (a 45 km/h zone that is there for this drive only), and stopping at the board, with another try after an overshoot. It can be taken again from Controls on the home page.
-- **Levels:** station stops, easy goals and challenge medals earn points, and points open the line in five steps: Aluva to Edappally, on to Vyttila, on to Thrippunithura, the Pink Line with Muttom Yard, and the airport link, each with its challenges. Stops made before earn half, and those of the autopilot nothing. The rules are in [levels.ts](src/progress/levels.ts) and [store.ts](src/progress/store.ts); progress stays in the browser. While developing, `?unlock=1` opens everything.
-- **Challenges:** short runs with a story, checkpoints and medals, on their own tab of the home page. Playable now: **Diwali Sky**, a ride by night under fireworks of a dozen kinds, past rows of lamps and two drone shows, with nothing to win; **Catch the Boat**, from M. G. Road to Vyttila before the ferry leaves; **First Train Out**, looking for what a storm left on the line; **The Chaya Test**, with a full glass of tea on the desk from Town Hall to Vyttila; **No Power**, where the supply dies between stations and you coast to the platform; **Rescue from CUSAT**, where you run non-stop to CUSAT, stop at the signals that are red, couple up to a failed train and tow it to the yard; **Edavapathi**, five stops as the monsoon breaks, each with its own grip on the rail and no automatic braking to help; **Green Corridor**, a heart in a box carried 12 km without a stop, fast but gently, over wet slopes and past crowded platforms; and **Night Race**, from Maharaja's College to Vyttila without speed protection, where fast bends wear the wheels until they sway, slide and lift. More challenges are coming soon. Best results stay in the browser.
-- **Race a friend:** the Night Race also runs between two computers, side by side on the two tracks. On the Multiplayer tab of the home page, one player makes a room and sends the link or its five-letter code; nobody signs in. Alone, you race your own best run.
-- **Home page:** a train on the viaduct on a dry day, and the Periyar bridges at Aluva at night or in rain (stills, with smaller ones for phones). It makes no sound. An icon links to this repository. While a ride loads, the picture stays up for at least three seconds with a fact about Kochi Metro; the facts and their sources are in [rideFacts.ts](src/ui/rideFacts.ts).
-- **Gameplay map:** press `G` or click the minimap during a regular run for an offline Sentinel-2 satellite map of the metro region, rendered from local zoom-level tiles and centered on the lines, with the phase legend and controls in a side panel, Phase 1, Phase 2, and proposed Phase 3 corridors, station markers, and a direction-aware current-train marker. Drag, pinch, or scroll to explore; zooming runs from the whole network to the imagery's native detail. The Train button recenters on the train, and Fit all brings back the whole network. The map pauses the run. The separate home-page corridor map remains the trip picker.
-- **Weather:** day or night, each with or without rain.
-- **North of Aluva:** NH 544 continues past the terminus to the Periyar and over the two arched Marthanda Varma bridges (1940 and 2002), with slip roads, crossings, signs, river banks, and the far bank.
-- **Aluva to Kalamassery:** NH 544 follows its mapped course where it leaves the viaduct: the twin flyover beside Aluva station, the Container Road junction past Muttom, and the two bridges over the railway at Kalamassery. The viaduct stands on portal piers where the southbound carriageway passes below it.
-- **Aluva & Muttom Yard:** Extended Aluva dead-end spur on its own pier with buffer stops and the glazed highway footbridge. Drivable Muttom Yard spur over the railway, ramp, drive-through train washer, OSM track centrelines, sheds, solar canopies, and 10 parked trainsets.
-- **Landmarks along the line:** LuLu Mall, Kochi Marriott, and the Edappally metro-coach skywalk; Ginger hotel and Njalakam Juma Masjid (Kalamassery); Kinder Hospital (Pathadipalam); Pothys (Kaloor); Seematti; ibis hotel and Centre Square Mall (MG Road); The Chennai Silks; Malayala Manorama (Manorama Junction); Choice Paradise; Changampuzha Park, CUSAT gate, JLN Stadium (at its mapped place and size, with its ring of eateries, parked cars and autos, the Stadium Road arch, and the golden football), Lisie Hospital, Maharaja's College, GCDA and Rajiv Gandhi Indoor Stadium, Vyttila Mobility Hub with Water Metro jetty, and Kaniyampuzha River bridge.
-- **Track & surroundings:** Steel truss bridge before Thrippunithura, the Ernakulam South cantilever curve, 750 V DC third-rail hood, M-headed starter signals, and the mapped Indian Railways main line alongside and under the viaduct with electrification, stations, and parked trains. The first line of buildings, walls, trees and ground on both sides of the Blue Line, of the Pink Line from Palarivattom to Infopark, and of the airport line from Aluva to past Kariyad, follows notes made by eye ([docs/front-row.md](docs/front-row.md)); landmarks keep their names and ordinary shops have invented ones. Behind it, infill houses/shops/sheds and procedural grass, bushes, and trees keep clear of buildings, stations, and tracks.
-- **Stations & people:** Platforms with LED train boards, louvred walls, signage, and Blender-sculpted passengers and guards who wait near the train berth, sit, and board.
-- **Simulation & cab:** 60 Hz 1D spline physics, CBTC/ATP curves, starter signal interlock, ATO autopilot, and missed-stop scoring if you run past a station without opening doors. The Speed button runs ordinary trips at 2x or 3x between stops; every stop, and every challenge and race, is at normal speed. Randomly assigned river trainset per run (25 total), interactive 3D cab desk with drag-to-look controls, 3-screen console (TCMS, ATP speedometer, platform cameras), trilingual PA queue (`ML → EN → HI`), day or night with or without rain, live Open-Meteo weather sync, and tabbed graphics settings.
+### Lines
+
+| Line | Route | Stations | Status of the real line |
+| --- | --- | --- | --- |
+| Blue Line | Aluva to Thrippunithura Terminal | 25 | Open |
+| Pink Line | JLN Stadium to Infopark | 11 | Under construction |
+| Airport Line | Aluva to the airport | 9 | Proposed, not approved |
+
+Trips run between any two stations on the same line, in either direction. Depot runs go between Muttom and Muttom Yard only. The Pink Line follows public documents, with estimates where they are silent ([sources](#pink-line-sources)). The Airport Line has no published alignment, so its route here is our own.
+
+### Driving
+
+- Manual control with three power notches, three brake notches and an emergency brake, or ATO.
+- 1D train physics at a fixed 60 Hz, with gradients, curve speed limits and weaker traction and braking in rain.
+- CBTC/ATP speed supervision with braking curves. The train brakes itself if you go too fast. It will not take power until the doors are shut and the starter signal is green.
+- Each stop is scored out of 100, split evenly between stopping accuracy, punctuality, comfort and safety.
+- A clickable 3D cab with TCMS, speedometer and platform camera screens, plus chase and trackside views.
+- 2x and 3x speed between stops on ordinary trips.
+
+### Progression
+
+- A short guided first drive, from Cochin University to Edappally.
+- Five levels that open the lines in stages. Points come from stops, goals and challenge medals. The rules are in [levels.ts](src/progress/levels.ts) and [store.ts](src/progress/store.ts).
+- Eight challenges: Diwali Sky, Catch the Boat, The Chaya Test, First Train Out, No Power, Edavapathi, Rescue from CUSAT and Green Corridor. They are defined in [registry.ts](src/challenges/registry.ts).
+- Progress is stored in the browser. There are no accounts.
+
+Night Race and two-player races are in the code but switched off for now.
+
+### World
+
+- Buildings, roads, water and terrain come from open map data. Landmarks such as LuLu Mall, JLN Stadium and Vyttila Mobility Hub are modelled in code.
+- The first row of buildings along the track follows notes made by eye, in [docs/front-row.md](docs/front-row.md). Ordinary shops have invented names.
+- Day or night, with or without rain. Unless you choose the weather yourself, it follows live conditions in Kochi from Open-Meteo.
+- Announcements in Malayalam, English and Hindi.
+- An offline Sentinel-2 satellite map with the lines, stations and your train.
+
+The game runs on laptops, desktops and tablets. Phones get a message asking to open it on a laptop.
 
 ## Run locally
 
@@ -46,6 +65,14 @@ npm test      # Vitest suite (75 files, 551 tests)
 npm run build # TypeScript check + production bundle
 npm run dev   # Local dev server
 ```
+
+### URL parameters
+
+| Parameter | Effect |
+| --- | --- |
+| `?start=1&from=ALVA&to=EDAP` | Starts that trip at once. Add `nonstop=1` to skip the stops between. Ignored for new players and for routes that are still locked. |
+| `?weather=night-rain` | Sets the weather: `day`, `night`, `day-rain` or `night-rain`. |
+| `?unlock=1` | Opens every route and challenge. Dev server only. |
 
 ## Deploy
 

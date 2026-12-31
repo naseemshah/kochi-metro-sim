@@ -274,6 +274,16 @@ button.level-card:hover .lc-next { text-decoration: underline; text-underline-of
   .lp ol { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .lp-line { display: none; }
 }
+/* A phone held upright: one thing under the other. Only the copy with everything open runs on phones */
+@media (max-width: 700px) {
+  .phone .home-top { flex-wrap: wrap; gap: 0; }
+  .phone #home-level { order: -1; flex: 1 0 100%; }
+  .phone .lp h1 { font-size: 36px; }
+  .phone .lp-back { min-height: 44px; }
+  .phone .lp ol { grid-template-columns: minmax(0, 1fr); margin-top: 12px; }
+  .phone .lp li img { height: 130px; }
+  .phone .lp-text h2 { min-height: 0; }
+}
 @media (max-height: 640px) {
   .tr-next img { height: 60px; width: 100px; }
 }

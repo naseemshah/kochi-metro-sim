@@ -780,6 +780,22 @@
 .phone [data-tab='controls'] {
   display: none !important;
 }
+/* Held sideways, the picture and the buttons of a challenge leave little room for its text */
+@media (max-height: 540px) and (orientation: landscape) {
+  .phone #challenges-page [data-panel] > :first-child {
+    height: 56px;
+  }
+  .phone #challenges-page [data-panel] > :last-child {
+    flex-direction: row;
+  }
+  .phone #challenges-page [data-panel] > :last-child > button {
+    flex: 1;
+  }
+}
+/* Nothing but keys, and a first day that teaches them */
+.phone #home-keys {
+  display: none;
+}
 .phone body {
   background: #08212b;
   overscroll-behavior: none;

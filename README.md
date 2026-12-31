@@ -80,7 +80,7 @@ A service without an id is left out, and the build says so. The copy with everyt
 
 ### A copy with everything open
 
-For yourself: every route and challenge is open from the start, and the first day does not play. The public game is not changed.
+For yourself: every route and challenge is open from the start, the first day does not play, and phones get the touch controls instead of the note about a laptop. The public game is not changed.
 
 ```bash
 npm run dev:unlocked   # http://localhost:5174

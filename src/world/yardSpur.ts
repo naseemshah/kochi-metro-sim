@@ -32,7 +32,8 @@ import {
   tube,
   type TrackMaterials,
 } from './trackShapes';
-import { addPierColumn } from './pierLook';
+import { addPierColumn, addPierPart } from './pierLook';
+import { WALL_RUN_M } from './rainStains';
 import { addWallCables } from './wallCables';
 import type { Line } from './yardGeometry';
 import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
@@ -174,7 +175,7 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
     const keep = (d: number): boolean => !onSlab(d) && (side === 1 || leftClear(d));
     const wall = (lat: (i: number) => number, f: (r: number) => Profile) => moved(f, (d) => side * lat(inner(d)));
     for (const run of runs(side === 1 ? wallFromD : 0, driveFoot, keep, slab)) {
-      b.ribbon('concrete', D, run, (d) => parapetAt(inner(d), side), capped);
+      b.ribbon('concrete', D, run, (d) => parapetAt(inner(d), side), { ...capped, rainRunM: WALL_RUN_M });
       for (const u of HANDRAIL_UPS) b.ribbon('galv', D, run, wall((i) => i + 0.13, (r) => tube(r, u, 0.045)), capped);
       addWallCables(b, { path: D, steps: run, side, wall: inner, ups: CABLE_UPS, ends: [side === -1 || run[0] > wallFromD, true] });
       const [d0, d1] = [run[0], run[run.length - 1]];
@@ -187,7 +188,7 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
         const r = side * (inner(d) + 0.36);
         const down: Profile = [[r, -0.8], [r, -railY(d)]];
         return side === 1 ? down : [down[1], down[0]];
-      });
+      }, { rainRunM: WALL_RUN_M });
     }
   }
   // Abutment where the piers end and the solid ramp begins
@@ -222,18 +223,19 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
       d += 1;
       continue;
     }
+    const part = (draw: () => void): void => addPierPart(b, p.y + GIRDER_BOTTOM, 0, draw);
     if (push > 0.5) {
       const l = mid - width / 2;
       const r = Math.max(mid + width / 2, off + 1.3);
-      b.box('pier', r - l, 1.5, 2.1, frameAt(D, d, (l + r) / 2, GIRDER_BOTTOM - 0.75));
+      part(() => b.box('pier', r - l, 1.5, 2.1, frameAt(D, d, (l + r) / 2, GIRDER_BOTTOM - 0.75)));
     } else {
       const fit = new THREE.Matrix4().makeScale(width / HAMMERHEAD_W, 1, 1);
-      b.add('pier', head, frameAt(D, d, off, GIRDER_BOTTOM).multiply(fit));
+      part(() => b.add('pier', head, frameAt(D, d, off, GIRDER_BOTTOM).multiply(fit)));
     }
     const ground = frameAt(D, d, off, -p.y);
     const h = p.y + GIRDER_BOTTOM - (push > 0.5 ? 1.4 : HAMMERHEAD_H);
     addPierColumn(b, column, ground, h);
-    b.box('pier', 3.4, 0.5, 3.4, ground.clone().multiply(at(0, 0.25, 0)));
+    part(() => b.box('pier', 3.4, 0.5, 3.4, ground.clone().multiply(at(0, 0.25, 0))));
     d += PIER_SPACING_M;
   }
   for (const g of [head, column]) g.dispose();

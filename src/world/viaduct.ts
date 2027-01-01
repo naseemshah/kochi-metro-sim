@@ -6,7 +6,8 @@ import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
 import { portalLegs } from './nh544';
 import { makeConcretePbrSet } from './pbrTextures';
-import { addPierColumn, makePierTexture, makePlateTexture, plateKit } from './pierLook';
+import { addPierColumn, addPierPart, makePierTexture, makePlateTexture, plateKit } from './pierLook';
+import { WALL_RUN_M, stained } from './rainStains';
 import { BLUE_WALLS, CANTILEVER_SPAN, LONG_SPAN_PIERS, TRUSS_BRIDGE, longSpanDepth, platformZone, type Zone } from './corridor';
 import {
   GeoBatch,
@@ -291,7 +292,7 @@ export function buildViaduct(
   const panelTex = makePanelTexture();
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
   const mats = {
-    concrete: std({
+    concrete: stained(std({
       map: concretePbr.map,
       normalMap: concretePbr.normalMap,
       normalScale: new THREE.Vector2(0.22, 0.22),
@@ -299,7 +300,7 @@ export function buildViaduct(
       color: 0xc4c1b8,
       roughness: 1,
       metalness: 0,
-    }),
+    })),
     deck: std({ map: concretePbr.map, color: 0xa9a69d, roughness: 0.95, metalness: 0 }),
     plinth: std({ map: concretePbr.map, color: 0xb9b6ac, roughness: 0.92, metalness: 0 }),
     bedFar: std({ map: trackBedTex, color: 0xe2dfd6, roughness: 0.9, metalness: 0 }),
@@ -308,7 +309,7 @@ export function buildViaduct(
     third: std({ color: 0x9a9d9a, roughness: 0.55, metalness: 0.25 }),
     galv: std({ color: 0xa8b0b2, roughness: 0.45, metalness: 0.6 }),
     cable: std({ color: 0x23272a, roughness: 0.8, metalness: 0.1 }),
-    pier: std({ map: pierTex, roughness: 0.95, metalness: 0 }),
+    pier: stained(std({ map: pierTex, roughness: 0.95, metalness: 0 })),
     plate: std({ map: plateTex, roughness: 0.6, metalness: 0 }),
     lamp: std({ color: 0xfff8dc, emissive: 0xffe7a8, emissiveIntensity: 0.2 }),
     clip: std({ color: 0x2c2724, roughness: 0.7, metalness: 0.5 }),
@@ -424,11 +425,12 @@ export function buildViaduct(
     const m = frameAt(line, s, centre(s), 0);
     const ground = m.clone().multiply(at(0, -y, 0));
     const top = GIRDER_BOTTOM;
+    const part = (draw: () => void): void => addPierPart(b, y + top, 0, draw);
     if (spot.legs) {
       // A beam long enough for both columns and for the deck above
       const [r0, r1] = spot.legs.map((r) => r - centre(s));
       const [a, c] = [Math.min(r0 - 1.15, -HAMMERHEAD_W / 2), Math.max(r1 + 1.15, HAMMERHEAD_W / 2)];
-      b.box('pier', c - a, PORTAL_BEAM_H, 2.1, m.clone().multiply(at((a + c) / 2, top - PORTAL_BEAM_H / 2, 0)));
+      part(() => b.box('pier', c - a, PORTAL_BEAM_H, 2.1, m.clone().multiply(at((a + c) / 2, top - PORTAL_BEAM_H / 2, 0))));
       for (const r of [r0, r1]) {
         const foot = ground.clone().multiply(at(r, 0, 0));
         addPierColumn(b, far ? columnFar : column, foot, y + top - PORTAL_BEAM_H + 0.05);
@@ -436,12 +438,12 @@ export function buildViaduct(
       }
       return;
     }
-    b.add('pier', hammerhead, m.clone().multiply(at(0, top, 0)));
+    part(() => b.add('pier', hammerhead, m.clone().multiply(at(0, top, 0))));
     const h = y + top - 1.55;
     addPierColumn(b, far ? columnFar : column, ground, h);
     if (far) return;
     plates.add(b, ground, pierNumbers.get(spot)!);
-    b.box('pier', 3.4, 0.5, 3.4, ground.clone().multiply(at(0, 0.25, 0)));
+    part(() => b.box('pier', 3.4, 0.5, 3.4, ground.clone().multiply(at(0, 0.25, 0))));
   }
 
   const oppositeLine: PathLike = {
@@ -464,7 +466,7 @@ export function buildViaduct(
         b.ribbon('concrete', line, steps, [
           [-4.6, -0.85], [-4.5, 1.02], [-4.24, 1.02], [-4.24, -0.42], [4.24, -0.42], [4.24, 1.02],
           [4.5, 1.02], [4.6, -0.85], ...low,
-        ], { closed: true, offset: centre });
+        ], { closed: true, offset: centre, rainRunM: WALL_RUN_M });
         if (sec.kind === 'cantilever') b.ribbon('paint', line, longSteps(sec.from, sec.to), longGirder, { closed: true, caps: true, offset: centre, color: PALE });
         addBlueWall(b, sec, steps);
       } else {
@@ -491,7 +493,7 @@ export function buildViaduct(
           const [rail, color] = blueAt(side, sec) ? ['paint', WHITE] : ['galv', undefined];
           for (const run of openings.filter((o) => o.side === side).reduce((runs, o) => runs.flatMap((r) => stepsOutside(r, o)), [steps])) {
             const [a, z] = [run[0], run[run.length - 1]];
-            b.ribbon('concrete', line, run, parapetAt(4.24, side), endCaps);
+            b.ribbon('concrete', line, run, parapetAt(4.24, side), { ...endCaps, rainRunM: WALL_RUN_M });
             for (const u of HANDRAIL_UPS) b.ribbon(rail, line, run, tube(side * 4.37, u, 0.045), { ...endCaps, color });
             addWallCables(b, { path: line, steps: run, side, wall: 4.24, ups: CABLE_UPS, offset: centre, ends: [wallEnds(side, a, -0.05), wallEnds(side, z, 0.05)] });
             // A post where the wall opens, so that the railing does not end in the air

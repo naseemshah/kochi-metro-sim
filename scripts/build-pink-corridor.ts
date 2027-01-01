@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PINK_CENTRE, PINK_END_C, PINK_STOPS } from '../src/sim/pinkLine';
 import { PINK_ROAD, isPinkLand, roadClearance } from '../src/world/pinkRoad';
+import { type Fate, type MainRoad, pointsCut, runsToMain } from './road-ends';
 
 export const QUERY = `[out:json][timeout:120][bbox:9.990,76.303,10.020,76.372];
 (way["building"];relation["building"];way["highway"];way["natural"="water"];relation["natural"="water"];
@@ -280,43 +281,45 @@ const WIDTH: Record<string, number> = {
   trunk_link: 6, primary_link: 6, secondary_link: 6,
 };
 const roads: Array<[number, number, number, number[]]> = [];
+const laid: Array<{ hw: string; line: P[]; fate: Fate[] }> = [];
 for (const [e, pts] of wayPts) {
   const hw = e.tags!.highway;
-  const width = WIDTH[hw];
   // Bridges over the main road are built by hand; so is the main road itself
-  if (!width || e.tags!.tunnel || (e.tags!.bridge && hw === 'trunk')) continue;
+  if (!WIDTH[hw] || (e.tags!.tunnel && e.tags!.tunnel !== 'building_passage') || (e.tags!.bridge && hw === 'trunk')) continue;
   const g: P[] = [];
   pts.forEach((p, i) => {
     const q = pts[i + 1];
     if (!q) return void g.push(ease(p[0], p[1]));
+    // Straight parts keep a vertex every 10 m, for the ground they lie on is not flat
     const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 10));
     for (let k = 0; k < n; k++) g.push(ease(p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n));
   });
-  let run: P[] = [];
-  const flush = (): void => {
-    if (run.length > 1) {
-      // Straight parts keep a vertex every 10 m, for the ground they lie on is not flat
-      const mid = run[run.length >> 1];
-      roads.push([locate(mid[0], mid[1]).c, width, /trunk|primary|secondary/.test(hw) ? 2 : /tertiary/.test(hw) ? 1 : 0, flatOf(run)]);
-    }
-    run = [];
-  };
-  g.forEach((p, i) => {
+  const fate = g.map((p, i): Fate => {
     const q = g[i + 1] ?? g[i - 1];
     const l = locate(p[0], p[1]);
     const t = lineAt(l.c);
     const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
     const along = Math.abs((q[0] - p[0]) * t.rz - (q[1] - p[1]) * t.rx) / len;
+    if (l.dist > ROAD_REACH_M || l.c <= 0 || !isPinkLand(p[0], p[1], toBlue(p[0], p[1]))) return 'out';
     const underMain = l.c > PINK_ROAD.from && l.c < PINK_ROAD.to && l.dist < (isMain(e, l.c) || /^(trunk|primary|secondary)/.test(hw) ? 40 : 14) && along > 0.75;
-    const onBlue = !isPinkLand(p[0], p[1], toBlue(p[0], p[1]));
-    if (l.dist > ROAD_REACH_M || l.c <= 0 || underMain || onBlue) return flush();
-    run.push(p);
-    if (run.length >= 26) {
-      flush();
-      run.push(p);
-    }
+    return underMain ? 'main' : 'keep';
   });
-  flush();
+  laid.push({ hw, line: g, fate });
+}
+const pinkRoad: MainRoad = {
+  half: PINK_ROAD.half,
+  locate,
+  at: (c, right) => {
+    const p = lineAt(c);
+    return [p.x + p.rx * right, p.z + p.rz * right];
+  },
+};
+const cut = pointsCut(laid);
+for (const { hw, line: g, fate } of laid) {
+  for (const run of runsToMain(g, fate, WIDTH[hw], cut, pinkRoad)) {
+    const mid = run[run.length >> 1];
+    roads.push([locate(mid[0], mid[1]).c, WIDTH[hw], /trunk|primary|secondary/.test(hw) ? 2 : /tertiary/.test(hw) ? 1 : 0, flatOf(run)]);
+  }
 }
 roads.sort((a, b) => a[0] - b[0]);
 

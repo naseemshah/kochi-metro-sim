@@ -10,6 +10,7 @@ import { buildPinkLine } from '../../sim/pinkLine';
 import { TrackSpline } from '../../sim/spline';
 import { CAR_HALF_WIDTH_M, COACH_LENGTH_M, HALF_BOGIE_M } from '../corridor';
 import { BOARD_RADIUS_M, ON_WALL, buildLineSigns, type LineSignOptions } from '../lineSigns';
+import { ON_GIRDER, PINK_HANDRAIL_UPS } from '../pinkViaduct';
 import { HANDRAIL_UPS } from '../trackShapes';
 import type { StationData, TrackData } from '../../types';
 
@@ -67,7 +68,7 @@ describe('Speed boards', () => {
   });
 
   it('leave as much on the Pink Line, and 25 cm in the tunnel to the airport', () => {
-    expect(closest(pink.axis.spline, pink.axis.stations, { boardMount: () => ({ lateralM: 4.68, upM: 1.95, footM: -0.42 }) }).gap).toBeGreaterThan(0.4);
+    expect(closest(pink.axis.spline, pink.axis.stations, { boardMount: () => ON_GIRDER }).gap).toBeGreaterThan(0.4);
     expect(closest(air.axis.spline, air.axis.stations, {}).gap).toBeGreaterThan(0.4);
     const inTunnel = { boardMount: () => ({ lateralM: 4.15, upM: 1.95, footM: -0.42 }), boardsFrom: air.axis.sAt(air.cuttingC) };
     expect(closest(air.axis.spline, air.axis.stations, inTunnel).gap).toBeGreaterThan(0.25);
@@ -99,5 +100,6 @@ describe('Speed boards', () => {
 
   it('are above the handrail that they stand behind', () => {
     expect(ON_WALL.upM - BOARD_RADIUS_M).toBeGreaterThan(Math.max(...HANDRAIL_UPS) + 0.045);
+    expect(ON_GIRDER.upM - BOARD_RADIUS_M).toBeGreaterThan(Math.max(...PINK_HANDRAIL_UPS) + 0.045);
   });
 });

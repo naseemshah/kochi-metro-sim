@@ -15,7 +15,8 @@ import { BOARD_RADIUS_M, ON_WALL, buildLineSigns, type BoardMount, type LineSign
 import { PLAIN_ROAD_FROM_C, planAirportPiers, type AirportPier } from './airportPiers';
 import { HIGHWAY_ON, leavesHighwayC } from './airportRoad';
 import { CARRIAGEWAY_HALF, type NorthRoad } from './northRoad';
-import { addPierColumn } from './pierLook';
+import { addPierColumn, addPierPart } from './pierLook';
+import { WALL_RUN_M } from './rainStains';
 import { PIT } from './stationAccess';
 import { STATION_CEILING, buildStations, type StationsSystem } from './stations';
 import {
@@ -316,12 +317,13 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     const foot = (r: number): THREE.Matrix4 => m.clone().multiply(at(r, -y, 0));
     // Feet go deep enough for the river bed
     const DEEP = 6;
-    if (beam) b.box('pier', beam.to - beam.from, beam.top - beam.bottom, 2.1, m.clone().multiply(at((beam.from + beam.to) / 2, (beam.top + beam.bottom) / 2, 0)));
-    else b.add('pier', head, m.clone().multiply(at(0, GIRDER_BOTTOM, 0)));
+    const part = (draw: () => void): void => addPierPart(b, y + GIRDER_BOTTOM, 0, draw);
+    if (beam) part(() => b.box('pier', beam.to - beam.from, beam.top - beam.bottom, 2.1, m.clone().multiply(at((beam.from + beam.to) / 2, (beam.top + beam.bottom) / 2, 0))));
+    else part(() => b.add('pier', head, m.clone().multiply(at(0, GIRDER_BOTTOM, 0))));
     for (const r of legs) {
       const h = y + (beam ? beam.bottom + 0.1 : GIRDER_BOTTOM - 1.4);
       addPierColumn(b, far ? columnFar : column, foot(r).multiply(at(0, -DEEP, 0)), h + DEEP, DEEP);
-      if (!far && c > PLAIN_ROAD_FROM_C) b.box('pier', 2.6, 0.5, 3.4, foot(r).multiply(at(0, 0.25, 0)));
+      if (!far && c > PLAIN_ROAD_FROM_C) part(() => b.box('pier', 2.6, 0.5, 3.4, foot(r).multiply(at(0, 0.25, 0))));
     }
   };
 
@@ -349,14 +351,14 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
       const kind = line.structureAt(sec.mid);
       const zone = zoneAt(sec.mid);
       if (far && kind === 'viaduct' && !zone) {
-        b.ribbon('concrete', M, cs, farDeck, { closed: true });
+        b.ribbon('concrete', M, cs, farDeck, { closed: true, rainRunM: WALL_RUN_M });
         continue;
       }
       b.ribbon('deck', M, cs, SLAB, { closed: true, caps: true });
       if (zone) continue;
       if (kind === 'viaduct' || kind === 'ramp') {
         for (const side of [1, -1] as const) {
-          b.ribbon('concrete', M, cs, parapetAt(4.24, side), { closed: true, caps: true });
+          b.ribbon('concrete', M, cs, parapetAt(4.24, side), { closed: true, caps: true, rainRunM: WALL_RUN_M });
           if (far) continue;
           for (const u of HANDRAIL_UPS) b.ribbon('galv', M, cs, tube(side * 4.37, u, 0.045), { closed: true, caps: true });
           addWallCables(b, { path: M, steps: cs, side, wall: 4.24, ups: CABLE_UPS, ends: [cablesEnd(side, sec.from, -0.05), cablesEnd(side, sec.to, 0.05)] });
@@ -374,7 +376,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
         // Cable trays and a walkway along the right wall, lamps on both
         if (kind === 'cutting') {
           for (const side of [1, -1] as const) {
-            b.ribbon('concrete', M, cs, cuttingWall(side), { closed: true, caps: true });
+            b.ribbon('concrete', M, cs, cuttingWall(side), { closed: true, caps: true, rainRunM: WALL_RUN_M });
             // Freeboard parapet coping safety rails along the U-trough edge
             for (const lift of [0.46, 0.9]) b.ribbon('galv', M, cs, cuttingRail(side, lift), { closed: true });
           }

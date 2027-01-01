@@ -111,6 +111,21 @@ describe('front row of the airport line', () => {
     for (const e of front.edges) for (let i = 0; i < e.line.length; i += 2) expect(solid.isBlocked(e.line[i], e.line[i + 1], 0)).toBe(false);
   });
 
+  it('lets nothing grow on the highway past Kariyad', () => {
+    const open: string[] = [];
+    HIGHWAY_ON.slice(1).forEach(([x1, z1], i) => {
+      const [x0, z0] = HIGHWAY_ON[i];
+      const l = Math.hypot(x1 - x0, z1 - z0);
+      for (let t = 0; t <= 1; t += 0.25) {
+        for (const r of [-HIGHWAY_HALF_M, -5, 0, 5, HIGHWAY_HALF_M]) {
+          const [x, z] = [x0 + (x1 - x0) * t - ((z1 - z0) / l) * r, z0 + (z1 - z0) * t + ((x1 - x0) / l) * r];
+          if (!plan.isBlocked(x, z, 0.5)) open.push(`${Math.round(x)}, ${Math.round(z)}`);
+        }
+      }
+    });
+    expect(open).toEqual([]);
+  });
+
   it('leaves the road and the way into every station free', () => {
     const stops = AIRPORT_STOPS.slice(1).filter((st) => !st.underground).map((st) => ({ name: st.name, c: line.stationC(st.code) }));
     const check = (x: number, z: number, c: number, what: string): void => {

@@ -133,7 +133,7 @@ TERMINAL = {
 # The doors are announced in English, and in Malayalam for those who chose Malayalam only
 DOORS = {
     "doors_open": {
-        "ml": "വാതിലുകൾ ഇടതുവശത്ത് തുറക്കുന്നു. ട്രെയിനും പ്ലാറ്റ്‌ഫോമും തമ്മിലുള്ള ഗ്യാപ് ശ്രദ്ധിക്കുക.",
+        "ml": "വാതിലുകൾ ഇടതുവശത്ത് തുറക്കുന്നു. ട്രെയിനും പ്ലാറ്റ്‌ഫോമും തമ്മിലുള്ള അകലം ശ്രദ്ധിക്കുക.",
         "en": "Doors are opening on the left. Please mind the gap between the train and the platform.",
     },
     "doors_closing": {

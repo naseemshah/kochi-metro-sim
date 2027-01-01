@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
+import { STAIN, reachAt, type Stain } from './rainStains';
 import type { TrackSpline } from '../sim/spline';
 
 const from = new THREE.Color();
@@ -26,6 +27,8 @@ export interface RibbonOptions {
   color?: number;
   /** Chainage where the texture starts along the sweep. */
   v0?: number;
+  /** Rain runs down the upright faces from the section's top edge, this many metres at most. */
+  rainRunM?: number;
 }
 
 interface Bucket {
@@ -34,6 +37,8 @@ interface Bucket {
   uv: number[];
   col: number[];
   idx: number[];
+  /** Only on pieces that the rain has marked. */
+  stain?: number[];
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -96,6 +101,24 @@ export class GeoBatch {
     b.uv.push(u, v);
     b.col.push(c.r, c.g, c.b);
     return b.pos.length / 3 - 1;
+  }
+
+  /** How many corners the pieces of this material have so far. */
+  count(key: string): number {
+    return (this.buckets.get(key)?.pos.length ?? 0) / 3;
+  }
+
+  /** Marks the corners added since `from`. */
+  stain(key: string, from: number, at: (p: THREE.Vector3, n: THREE.Vector3, i: number) => Stain): this {
+    const b = this.bucket(key);
+    for (let i = from; i < b.pos.length / 3; i++) this.mark(b, i, at(vA.fromArray(b.pos, i * 3), vB.fromArray(b.nor, i * 3), i - from));
+    return this;
+  }
+
+  private mark(b: Bucket, i: number, stain: Stain): void {
+    const list = (b.stain ??= []);
+    while (list.length < i * 3) list.push(0);
+    for (let k = 0; k < 3; k++) list[i * 3 + k] = stain[k];
   }
 
   /** Adds any geometry; its own vertex colours are kept unless `color` is given. */
@@ -194,6 +217,7 @@ export class GeoBatch {
       const pose = spline.sampleAt(s);
       const shift = opts.offset ? opts.offset(s) : 0;
       const pr = at0(s);
+      const top = opts.rainRunM ? Math.max(...pr.map(([, u]) => u)) : 0;
       let run = 0;
       for (let j = 0; j < segs; j++) {
         const [r0, u0] = pr[j];
@@ -204,7 +228,8 @@ export class GeoBatch {
         vB.set(pose.rx * nr, nu, pose.rz * nr);
         for (const [r, u, d] of [[r0, u0, 0], [r1, u1, len]]) {
           vA.set(pose.x + pose.rx * (shift + r), pose.y + u, pose.z + pose.rz * (shift + r));
-          this.vert(b, vA, vB, (run + d) * us, (s - (opts.v0 ?? 0)) * vs, c);
+          const i = this.vert(b, vA, vB, (run + d) * us, (s - (opts.v0 ?? 0)) * vs, c);
+          if (opts.rainRunM && Math.abs(nu) < 0.5) this.mark(b, i, [s, reachAt(top - u, opts.rainRunM), 0]);
         }
         run += len;
       }
@@ -251,6 +276,10 @@ export class GeoBatch {
       g.setAttribute('normal', new THREE.Float32BufferAttribute(b.nor, 3));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
       if (withColor) g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+      if (b.stain) {
+        while (b.stain.length < b.pos.length) b.stain.push(0);
+        g.setAttribute(STAIN, new THREE.Float32BufferAttribute(b.stain, 3));
+      }
       g.setIndex(b.idx);
       g.computeBoundingSphere();
       out.set(key, g);

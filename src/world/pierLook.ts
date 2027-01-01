@@ -4,6 +4,7 @@
 // shutter ended, and on the main line a round yellow plate with the pier's number.
 import * as THREE from 'three';
 import { GeoBatch, at, canvasTexture, seededRandom } from './geoKit';
+import { PIER_RUN_M, dustAt, pierStain, reachAt } from './rainStains';
 
 /** The concrete's mean colour. The daylight in the game is bluish, so this is warmer than it looks there. */
 export const PIER_COLOR = 0xb4a28c;
@@ -13,6 +14,9 @@ const COLUMN_R = 0.95;
 const LIFT_M = 3;
 /** One tile of the texture: once round a column, and two lifts high. */
 const TILE_M = 6;
+
+/** From the deck's underside to where the column comes out of its crosshead. */
+const HEAD_M = 1.6;
 
 const PLATE_R = 0.32;
 const PLATE_UP_M = 2;
@@ -76,7 +80,21 @@ export function addPierColumn(b: GeoBatch, column: THREE.BufferGeometry, foot: T
   const { position, uv } = column.attributes;
   const turns = column.userData.turns ??= Array.from({ length: uv.count }, (_, i) => uv.getX(i));
   for (let i = 0; i < uv.count; i++) uv.setXY(i, turns[i] * TILE_M, position.getY(i) * h - below);
+  const from = b.count('pier');
   b.add('pier', column, foot.clone().multiply(new THREE.Matrix4().makeScale(1, h, 1)));
+  // Each column has its own streaks; they run there and back, so that they meet behind it
+  const own = (foot.elements[12] * 7.3 + foot.elements[14] * 3.1) % 970;
+  b.stain('pier', from, (_, __, i) => {
+    const up = position.getY(i) * h;
+    return [own + Math.abs(turns[i] - 0.5) * TILE_M, reachAt(HEAD_M + h - up, PIER_RUN_M), dustAt(up - below)];
+  });
+}
+
+/** Any other part of a pier that `draw` adds: water comes from `topY`, dust from `groundY`. */
+export function addPierPart(b: GeoBatch, topY: number, groundY: number, draw: () => void): void {
+  const from = b.count('pier');
+  draw();
+  b.stain('pier', from, (p, n) => pierStain(p, n, topY, groundY));
 }
 
 // The plate's texture: the yellow disc with its P on the left, the ten digits on the right

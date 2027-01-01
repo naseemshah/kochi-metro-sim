@@ -518,7 +518,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     clips.instanceMatrix.needsUpdate = brackets.instanceMatrix.needsUpdate = true;
   }
 
-  const signs = buildLineSigns(axis.spline, stations, mats.galv, { boardLateralM: 4.68, boardsFrom: axis.sAt(PINK_PAIRED_C), turnback: true });
+  const signs = buildLineSigns(axis.spline, stations, mats.galv, { boardMount: () => ({ lateralM: 4.68, upM: 1.95, footM: FLOOR }), boardsFrom: axis.sAt(PINK_PAIRED_C), turnback: true });
   group.add(signs.group);
 
   function update(c0: number, budget = 1): void {

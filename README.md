@@ -34,6 +34,8 @@ Trips run between any two stations on the same line, in either direction. Depot 
 - Manual control with three power notches, three brake notches and an emergency brake, or ATO.
 - 1D train physics at a fixed 60 Hz, with gradients, curve speed limits and weaker traction and braking in rain.
 - CBTC/ATP speed supervision with braking curves. The train brakes itself if you go too fast. It will not take power until the doors are shut and the starter signal is green.
+- Points at Aluva, Muttom, Pathadipalam, Palarivattom and Thrippunithura, with extra signals ahead of them at Pathadipalam and Palarivattom.
+- On ordinary trips with stops a signal is sometimes red, by chance. Non-stop runs are left alone. Reds are short and cost no points. The odds are in [randomReds.ts](src/sim/randomReds.ts).
 - Each stop is scored out of 100, split evenly between stopping accuracy, punctuality, comfort and safety.
 - A clickable 3D cab with TCMS, speedometer and platform camera screens, plus chase and trackside views.
 - 2x and 3x speed between stops on ordinary trips.

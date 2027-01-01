@@ -102,7 +102,9 @@ import type { Box } from './onboarding/placeCard';
 import { boxOfElements, boxOfObjects } from './onboarding/screenBox';
 import { lastOpen, nextTrip } from './progress/nextTrip';
 import type { TripPoints } from './progress/store';
-import { YardInterlocking, muttomCrossover, smooth01 } from './sim/yardRoute';
+import { RED_NEAR_M, RandomReds } from './sim/randomReds';
+import { homeSignals, layStationPoints } from './sim/stationPoints';
+import { YardInterlocking, muttomCrossover, smooth01, stopAtRed } from './sim/yardRoute';
 import type { TripPick } from './sim/tripPick';
 import { isNight, isRain, rainOf, wetnessIn } from './sim/weather';
 
@@ -217,6 +219,11 @@ export async function startGame(home: Home): Promise<void> {
   let dwellElapsed = 0;
   let signalClearTimer = 0; // Realistic 1.4s RED -> GREEN starter signal release delay after doors close!
   let awaitingSignalGreen = false;
+  /** Signals that are red by chance on an ordinary trip. */
+  const reds = new RandomReds();
+  const homes = homeSignals(allStations);
+  /** The starter signal is one of them. */
+  let heldByChance = false;
   let protecting = false;
   let doorClosingAnnouncing = false;
   let finishDoorClosing: (() => void) | null = null;
@@ -388,6 +395,7 @@ export async function startGame(home: Home): Promise<void> {
   const viaduct = buildViaduct(forwardSpline, allStations, [
     { ...ALUVA_CROSSOVER, path: trips.crossovers.fromAluva },
     { ...muttomCrossover(yardRoute), path: trips.crossovers.muttom },
+    ...layStationPoints(southboundSpline, allStations),
     {
       ...TRIPUNITHURA_CROSSOVER,
       path: {
@@ -649,6 +657,8 @@ export async function startGame(home: Home): Promise<void> {
     dwellElapsed = 0;
     signalClearTimer = 0;
     awaitingSignalGreen = false;
+    reds.reset();
+    heldByChance = false;
     doorClosingAnnouncing = false;
     finishDoorClosing = null;
     pendingDoorOpenTimer = 0;
@@ -849,6 +859,13 @@ export async function startGame(home: Home): Promise<void> {
     // Hold starter signal RED until announcement finishes and doors fully shut + 1.4s route clearance!
     awaitingSignalGreen = true;
     signalClearTimer = 1.4;
+    const next = activeStations[st.index + 1];
+    if (redsAllowed() && st.index > 0 && next && !st.isYard && !next.isYard && scoredStationIndices.has(st.index)) {
+      const extraSec = reds.starter(st.code);
+      signalClearTimer += extraSec;
+      heldByChance = extraSec > 0;
+      moveTimetable(extraSec, st.index + 1);
+    }
     if (trip.positioning && st.index === 0) {
       // The trip itself starts with this departure
       trip.positioning = false;
@@ -878,6 +895,25 @@ export async function startGame(home: Home): Promise<void> {
     ) {
       headForNextStation();
     }
+  }
+
+  /** Only ordinary trips that stop on the way meet signals that are red by chance. */
+  function redsAllowed(): boolean {
+    return !inLaunch && !runFinished && !currentPick.nonStop && !challenges.engaged && !firstDrive.on && !yardLocking() && !trip.tow && !trip.positioning;
+  }
+
+  /** What a red signal costs is added to the booked times from this stop on, so that it costs no points. */
+  function moveTimetable(sec: number, fromIdx: number): void {
+    if (sec <= 0) return;
+    activeStations = activeStations.map((st) => (st.index >= fromIdx ? { ...st, schedSec: st.schedSec + sec } : st));
+    trip = { ...trip, stations: activeStations };
+  }
+
+  /** Metres to a signal ahead of points that is red, once the train is near it. */
+  function redAheadM(): number | null {
+    const sig = reds.redHome;
+    const m = sig ? (sig.s - toWorldS(sim.s)) * (trip.north ? -1 : 1) : Infinity;
+    return m > 0 && m <= RED_NEAR_M ? m : null;
   }
 
   function headForNextStation(): void {
@@ -935,7 +971,7 @@ export async function startGame(home: Home): Promise<void> {
       toStopM: next.s - sim.s,
       speedMs: sim.speedMs,
       forward: sim.direction === 1,
-      held: sim.doorsOpen || sim.doorTarget === 1 || doorClosingAnnouncing || awaitingSignalGreen,
+      held: sim.doorsOpen || sim.doorTarget === 1 || doorClosingAnnouncing || awaitingSignalGreen || redAheadM() !== null,
     });
     return between ? chosenSpeed : 1;
   }
@@ -2301,8 +2337,11 @@ export async function startGame(home: Home): Promise<void> {
     // A challenge that sets the grip of the rail replaces the ordinary wet rail
     let railGrip = gripNow();
     const isFinalSt = targetStationIdx >= activeStations.length - 1;
-    const atpTargetS = (stationS: number): number =>
-      yardLocking()?.atpTargetS(sim.s, stationS) ?? challenges.atpTargetS(rulesContext(), stationS);
+    const atpTargetS = (stationS: number): number => {
+      const redM = redAheadM();
+      if (redM !== null) return stopAtRed(sim.s + redM, sim.s, stationS);
+      return yardLocking()?.atpTargetS(sim.s, stationS) ?? challenges.atpTargetS(rulesContext(), stationS);
+    };
     let latestCbtc = protection(cbtc.update(sim.s, sim.speedMs, atpTargetS(targetSt.s), activeSpline, !railGrip && isRain(currentWeather), trip.tow?.share ?? railGrip?.atpShare ?? challengeBrakeFactor));
 
     if (!inLaunch && !runFinished && !isPaused) {
@@ -2310,6 +2349,9 @@ export async function startGame(home: Home): Promise<void> {
       if (challenges.live) steps.reset(Math.max(0, Math.min(3, friendRace.now - (challenges.rules as RaceRules).t)));
       else steps.add(simDt);
       while (steps.step()) {
+        if (redsAllowed() && !trip.pinkC && !trip.airC) {
+          moveTimetable(reds.update(FIXED_DT, toWorldS(sim.s), trip.north, sim.speedMs, homes), targetStationIdx);
+        }
         const st = activeStations[targetStationIdx];
         const under = activeSpline.profileUnderTrain(sim.s, trip.tow?.lengthM ?? TRAIN_CONSTANTS.lengthM);
         yardLocking()?.update(FIXED_DT, sim.s);
@@ -2426,6 +2468,7 @@ export async function startGame(home: Home): Promise<void> {
           signalClearTimer -= FIXED_DT;
           if (signalClearTimer <= 0 && pointsLeft <= 0) {
             awaitingSignalGreen = false;
+            heldByChance = false;
             signalClearTimer = 0;
             if (clockFromGreen) sim.elapsedSec = 0;
             clockFromGreen = false;
@@ -2522,6 +2565,7 @@ export async function startGame(home: Home): Promise<void> {
     const trainDark = onAir ? darknessAt(airLine, airC) : 0;
     train3d.setUnderground(trainDark > 0.2);
     const called = scoredStationIndices.has(targetStationIdx);
+    viaduct.signs.holdHome(inLaunch ? null : reds.redHome?.s ?? null, !inLaunch && !!currentPick.nonStop);
     viaduct.updateSignals(
       worldS,
       toYard || onRescue || onAir ? -1 : blueIdx,
@@ -2822,6 +2866,8 @@ export async function startGame(home: Home): Promise<void> {
         scheduleDeltaSec: liveDelta,
         runElapsedSec: sim.elapsedSec,
         signalState: holdRedSignal ? 'red' : 'green',
+        heldByChance,
+        redAheadM: redAheadM(),
         cameraMode,
         facingDesk: cabControls.facingDesk,
         muted: sound.isMuted,
@@ -2867,7 +2913,7 @@ export async function startGame(home: Home): Promise<void> {
       rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkScenery, pinkLine, airLine, airportWorld, chooseLine, changeTrack, challenges, landmarks, sound, hud, THREE, forwardSpline, allStations,
       get sim() { return sim; }, get gameSpeed() { return gameSpeed(); }, get pace() { return pace; }, changeSpeed,
       get diwali() { return diwali; }, setDiwaliView, takePicture, launchOwn, get pictures() { return pictures; },
-      trips, startTrip, applyWeatherAll, backToLaunch, launch, progress, firstDrive, startFirstDrive,
+      trips, startTrip, reds, applyWeatherAll, backToLaunch, launch, progress, firstDrive, startFirstDrive,
       get trip() { return { ...trip, targetStationIdx, stationScores, awaitingSignalGreen }; },
       setNotch: (n: Notch) => { currentMode = 'drive'; manualNotch = n; },
       setFreeCam: (fn: (() => void) | null) => { freeCam = fn; },

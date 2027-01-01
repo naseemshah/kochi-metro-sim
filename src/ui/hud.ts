@@ -52,6 +52,10 @@ export interface HudUpdateData {
   scheduleDeltaSec: number;
   runElapsedSec: number;
   signalState: 'green' | 'red';
+  /** The train waits at the platform for the line ahead, longer than it takes to set the signal. */
+  heldByChance?: boolean;
+  /** Metres to a red signal between stations. */
+  redAheadM?: number | null;
   cameraMode: CameraMode;
   /** The cab's own displays are in view, so speed and lever need not be repeated. */
   facingDesk: boolean;
@@ -609,9 +613,13 @@ export class HudController {
         tone = 'text-amber-300 font-bold';
       }
     } else if (d.signalState === 'red') {
-      left = 'Doors shut';
+      left = d.heldByChance ? 'Waiting for the line ahead' : 'Doors shut';
       action = 'Hold · red signal';
       tone = 'text-red-400 font-bold';
+    } else if (d.redAheadM != null) {
+      left = 'Red signal ahead';
+      action = d.speedKmh < 0.5 ? 'Wait for green' : d.brakeSoon && d.notch >= 0 ? 'Brake now' : `Stop in ${Math.round(d.redAheadM / 10) * 10} m`;
+      tone = 'text-red-400 font-bold tabular-nums';
     } else if (d.hint !== undefined) {
       action = d.hint;
       tone = 'text-amber-200 font-bold';

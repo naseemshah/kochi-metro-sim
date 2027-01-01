@@ -48,6 +48,11 @@ export function touchPrompt(d: TouchData, tip = ''): TouchPrompt {
   if (d.doorsClosing) return { text: 'Doors closing' };
   if (closeDoors) return { action: closeDoors };
   if (d.signalState === 'red') return { text: 'Wait for the green signal' };
+  if (d.redAheadM != null) {
+    if (stopped) return { text: 'Wait for the green signal' };
+    const late = d.brakeSoon && d.notch >= 0 && !d.atoEnabled;
+    return { text: late ? 'Red signal. Brake now' : 'Red signal ahead', need: late ? 'brake' : undefined };
+  }
   if (d.hint !== undefined) {
     const text = phoneWords(d.hint);
     return { text, need: /horn/i.test(text) ? 'horn' : /reverse/i.test(text) ? 'direction' : undefined };

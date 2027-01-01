@@ -2,6 +2,7 @@
 import type { CameraMode, GraphicsQuality, GraphicsSettings, TrainsetInfo, WeatherMode } from '../types';
 import type { AnnouncementLangMode } from '../audio/announcements';
 import { isNight, isRain, weatherOf } from '../sim/weather';
+import { KEY_LIST, keyNames } from './keyList';
 
 export interface SettingsCallbacks {
   onChangeWeather: (w: WeatherMode) => void;
@@ -165,17 +166,7 @@ export class SettingsDrawer {
         <!-- CONTROLS TAB -->
         <div data-pane="controls" class="hidden flex-col gap-3">
           <div class="rounded-2xl bg-black/30 border border-white/10 p-3 text-xs text-slate-300 space-y-1.5">
-            <div class="flex justify-between"><span>Throttle Up / Brake</span><kbd class="text-white font-mono">W/S or ↑/↓</kbd></div>
-            <div class="flex justify-between"><span>Coast (Neutral)</span><kbd class="text-white font-mono">X</kbd></div>
-            <div class="flex justify-between"><span>Reverse / Set back</span><kbd class="text-amber-300 font-mono">R</kbd></div>
-            <div class="flex justify-between"><span>Emergency Brake</span><kbd class="text-red-300 font-mono">Space</kbd></div>
-            <div class="flex justify-between"><span>Doors Open / Close</span><kbd class="text-white font-mono">E</kbd></div>
-            <div class="flex justify-between"><span>Horn</span><kbd class="text-white font-mono">H</kbd></div>
-            <div class="flex justify-between"><span>Big Map</span><kbd class="text-white font-mono">G</kbd></div>
-            <div class="flex justify-between"><span>Cycle Camera</span><kbd class="text-white font-mono">C</kbd></div>
-            <div class="flex justify-between"><span>Toggle ATO Autopilot</span><kbd class="text-white font-mono">A</kbd></div>
-            <div class="flex justify-between"><span>Mute Audio</span><kbd class="text-white font-mono">M</kbd></div>
-            <div class="flex justify-between"><span>Settings Drawer</span><kbd class="text-white font-mono">Esc</kbd></div>
+            ${KEY_LIST.map((r) => `<div class="flex justify-between gap-3"><span>${r.does}</span><kbd class="shrink-0 ${r.key === 'Space' ? 'text-red-300' : 'text-white'} font-mono">${keyNames(r)}</kbd></div>`).join('')}
           </div>
         </div>
 

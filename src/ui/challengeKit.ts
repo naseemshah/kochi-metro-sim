@@ -22,6 +22,10 @@ export const MEDAL_FILL: Record<Medal, string> = { bronze: '#d08a55', silver: '#
 
 export const pictureOf = (c: ChallengeInfo): string => `/challenges/${c.id}.webp`;
 export const reducedMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Draws the eye to a button that has to be pressed first. */
+export const nudge = (el: HTMLElement): void => {
+  if (!reducedMotion()) el.animate([{ scale: 1 }, { scale: 1.16 }, { scale: 1 }], { duration: 260, easing: 'ease-out' });
+};
 
 /** Three discs, filled up to the medal won, with the same in words for screen readers. */
 export function medalDiscs(c: ChallengeInfo, medal: Medal | null, size = 12, light = false, seen = false): string {

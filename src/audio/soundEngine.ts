@@ -559,6 +559,14 @@ export class SoundEngine {
     this.playTone(320, 0.035, 0.045, 'triangle', 0);
   }
 
+  /** The key turns, and the desk checks itself with two soft notes. */
+  playTrainOn(): void {
+    this.playNotchClick();
+    if (!this.ctx || this.muted) return;
+    this.playTone(660, 0.14, 0.05, 'sine', 0.35);
+    this.playTone(990, 0.2, 0.05, 'sine', 0.55);
+  }
+
   /** The buzzer of the intercom in the cab, twice. */
   playIntercomBuzz(): void {
     if (!this.ctx || this.muted) return;

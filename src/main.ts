@@ -72,6 +72,7 @@ import { SatelliteMapModal } from './ui/satelliteMapModal';
 import { RouteCard, type RouteCardState } from './ui/routeCard';
 import { YardGuide } from './ui/yardGuide';
 import { ALUVA_CROSSOVER, PINK_CENTRE, TRIPUNITHURA_CROSSOVER, pinkGroundAt } from './sim/pinkLine';
+import { TrainKey } from './sim/trainKey';
 import { DWELL_SEC, POINTS_SEC, endTripAt, standingAt, toNonStopStations, type JlnLine, type StartedTrip, type Trip } from './sim/trips';
 import { buildAirportWorld, cutTrenches, darknessAt, groundOpenings, type AirportWorld } from './world/airportWorld';
 import { airportTunnel, type TunnelTrack } from './world/tunnelCamera';
@@ -268,6 +269,7 @@ export async function startGame(home: Home): Promise<void> {
   const cbtc = new CbtcController();
   const ato = new AtoController();
   let sim: PhysicsState = createInitialPhysicsState(allStations[0].s);
+  const trainKey = new TrainKey();
 
   /** Covers the screen with the loader until the world stands and `begin` has done its work. */
   async function behindLoader(view: RideView, begin: () => void | Promise<void>): Promise<void> {
@@ -653,6 +655,7 @@ export async function startGame(home: Home): Promise<void> {
   /** Puts the train on a new trip, standing where the last one left it or at a station. */
   function beginTrip(start: StartedTrip): void {
     trip = start.trip;
+    trainKey.begin(start);
     activeSpline = trip.spline;
     activeStations = trip.stations;
     yardLocking()?.reset();
@@ -989,7 +992,7 @@ export async function startGame(home: Home): Promise<void> {
   function rulesContext(): RulesContext {
     return {
       sim, stations: activeStations, targetIdx: targetStationIdx,
-      called: scoredStationIndices.has(targetStationIdx), waiting: awaitingSignalGreen, protecting,
+      called: scoredStationIndices.has(targetStationIdx), waiting: awaitingSignalGreen, switchedOff: !trainKey.on, protecting,
       bendM: activeSpline.bendAt(sim.s), limitKmh: activeSpline.limitAt(sim.s),
       // The view shakes by the same clock. Several steps may still be due before the next picture
       cabSec: elapsedPlayerSec - steps.left,
@@ -1024,7 +1027,25 @@ export async function startGame(home: Home): Promise<void> {
     chosenSpeed = nextSpeed(chosenSpeed);
   }
 
+  /** Nothing on the desk answers before the key is turned. Says so, and points at the key. */
+  function switchedOff(): boolean {
+    if (trainKey.on) return false;
+    sound.unlock();
+    sound.playNotchClick();
+    hud.nudgeKey();
+    touch?.nudgeKey();
+    return true;
+  }
+
+  function turnKey(): void {
+    sound.unlock();
+    if (!trainKey.turn()) return;
+    sound.playTrainOn();
+    train3d.cab.wake();
+  }
+
   function toggleAto(): void {
+    if (switchedOff()) return;
     if (challenges.playing && !challenges.autoKmh) return challenges.say('No autopilot in challenges.');
     if (firstDrive.beforeFirstStop) return firstDrive.say('This stop is yours. The autopilot comes after it.');
     currentMode = currentMode === 'ato' ? 'drive' : 'ato';
@@ -1049,6 +1070,7 @@ export async function startGame(home: Home): Promise<void> {
   }
 
   function hornDown(): void {
+    if (switchedOff()) return;
     if (!inLaunch && challenges.playing && challenges.rules instanceof FirstTrainRules) {
       sound.unlock();
       sound.playNotchClick();
@@ -1068,6 +1090,7 @@ export async function startGame(home: Home): Promise<void> {
   }
 
   function toggleDoorsAction(): void {
+    if (switchedOff()) return;
     sound.unlock();
     if (challenges.takesKey('doors', rulesContext())) return;
     if (sim.doorTarget === 1 && challenges.holdsDoors(rulesContext())) return;
@@ -1336,7 +1359,7 @@ export async function startGame(home: Home): Promise<void> {
     const inCab = (...actions: string[]): Box | null => {
       if (cameraMode !== 'cab') return null;
       const { cab } = train3d;
-      const objects = actions[0] === 'dial' ? [cab.dial] : cab.targets.filter((o) => actions.includes(cab.hotspotOf(o)?.action ?? ''));
+      const objects = actions[0] === 'dial' ? [cab.dial] : cab.targets.filter((o) => !cab.hotspotOf(o)?.spare && actions.includes(cab.hotspotOf(o)?.action ?? ''));
       return objects.length ? boxOfObjects(objects, rig.camera, { w: innerWidth, h: innerHeight }) : null;
     };
     switch (spot) {
@@ -1345,7 +1368,7 @@ export async function startGame(home: Home): Promise<void> {
       case 'limit': return el('hud-top-limit') ?? el('hud-limit-circle');
       case 'dial': return inCab('dial') ?? el('hud-drive');
       case 'lever': return inCab('lever') ?? el('hud-drive');
-      case 'doors': return inCab('doorsOpen', 'doorsClose') ?? el('hud-next');
+      case 'doors': return inCab('doors') ?? el('hud-next');
       case 'signal': {
         const lights = viaduct.signs.lightsOf(allStations.findIndex((st) => st.code === activeStations[targetStationIdx - 1]?.code), trip.north);
         return boxOfObjects(lights, rig.camera, { w: innerWidth, h: innerHeight });
@@ -1372,6 +1395,7 @@ export async function startGame(home: Home): Promise<void> {
 
   function backToLaunch(): void {
     endFirstDrive();
+    trainKey.begin(null);
     tripResult.hide();
     inLaunch = true;
     sound.quiet();
@@ -1439,13 +1463,16 @@ export async function startGame(home: Home): Promise<void> {
   });
 
   const hudCallbacks: HudCallbacks = {
+    onTurnKey: () => turnKey(),
     onSelectNotch: (n) => {
+      if (switchedOff()) return;
       sound.unlock();
       if (currentMode === 'ato') currentMode = 'drive';
       manualNotch = n;
       sound.playNotchClick();
     },
     onToggleDirection: () => {
+      if (switchedOff()) return;
       sound.unlock();
       if (currentMode === 'ato') currentMode = 'drive';
       if (toggleDirection(sim)) {
@@ -1465,6 +1492,7 @@ export async function startGame(home: Home): Promise<void> {
     onToggleDoors: () => toggleDoorsAction(),
     onHorn: (down) => (down ? hornDown() : sound.hornUp()),
     onEmergencyBrake: () => {
+      if (switchedOff()) return;
       sound.unlock();
       currentMode = 'drive';
       manualNotch = -4;
@@ -1521,6 +1549,7 @@ export async function startGame(home: Home): Promise<void> {
   /** The live scene with no home screen, no HUD and no train running. */
   function openStage(): void {
     inLaunch = true;
+    trainKey.begin(null);
     sound.quiet();
     runFinished = false;
     stageCab = false;
@@ -1732,7 +1761,7 @@ export async function startGame(home: Home): Promise<void> {
     const rules = !inLaunch && challenges.rules instanceof NoPowerRules ? challenges.rules : null;
     if (inLaunch && stageCut !== null) stageCut += simDt;
     const since = rules ? sim.elapsedSec : inLaunch ? stageCut : null;
-    const light = since === null ? 1 : emergencyLight(since);
+    const light = !trainKey.on ? 0.05 : since === null ? 1 : emergencyLight(since);
     supplyLost = since !== null && since >= 0.35;
     if (inLaunch && stageCut !== null) trainKit.setLookUp(smooth01(Math.min(1, Math.max(0, (stageCut - 0.4) / 1.3))));
     if (light !== coachLight) {
@@ -2057,6 +2086,7 @@ export async function startGame(home: Home): Promise<void> {
   const cabControls = new CabControls(canvas, uiRoot, rig.camera, train3d.cab, {
     getNotch: () => (currentMode === 'ato' ? sim.notch : manualNotch),
     onNotch: (n) => {
+      if (switchedOff()) return;
       sound.unlock();
       if (currentMode === 'ato') currentMode = 'drive';
       manualNotch = n;
@@ -2064,6 +2094,8 @@ export async function startGame(home: Home): Promise<void> {
     },
     onHorn: (down) => (down ? hornDown() : sound.hornUp()),
     onAction: (action) => {
+      if (action === 'key') return turnKey();
+      if (switchedOff()) return;
       sound.unlock();
       switch (action) {
         case 'doorsOpen':
@@ -2077,8 +2109,17 @@ export async function startGame(home: Home): Promise<void> {
           manualNotch = currentMode !== 'ato' && manualNotch === -4 ? -3 : -4;
           currentMode = 'drive';
           break;
+        case 'doors':
+          toggleDoorsAction();
+          break;
         case 'ato':
-          toggleAto();
+          if (currentMode !== 'ato') toggleAto();
+          break;
+        case 'atoOff':
+          if (currentMode === 'ato') toggleAto();
+          break;
+        case 'pa':
+          if (tripService().riders) sound.announceStation(activeStations[targetStationIdx], false);
           break;
         case 'direction':
           if (currentMode === 'ato') currentMode = 'drive';
@@ -2097,6 +2138,8 @@ export async function startGame(home: Home): Promise<void> {
     train3d.cab.placeCamera(camera, cabControls.look, sim.speedMs, elapsedPlayerSec);
 
   // Keyboard controls
+  /** Of these, the doors, the horn and the autopilot see to it themselves. */
+  const NEEDS_POWER = new Set(['ArrowUp', 'KeyW', 'ArrowDown', 'KeyS', 'Space', 'KeyX', 'KeyR']);
   window.addEventListener('keydown', (e) => {
     if (settingUp) return;
     if (inLaunch) {
@@ -2115,7 +2158,15 @@ export async function startGame(home: Home): Promise<void> {
     ) {
       return;
     }
+    if (!trainKey.on && NEEDS_POWER.has(e.code)) {
+      e.preventDefault();
+      if (!e.repeat) switchedOff();
+      return;
+    }
     switch (e.code) {
+      case 'KeyK':
+        turnKey();
+        break;
       case 'ArrowUp':
       case 'KeyW':
         e.preventDefault();
@@ -2232,6 +2283,7 @@ export async function startGame(home: Home): Promise<void> {
     startTrip(qp.get('ato') === '1' ? 'ato' : 'drive', pick);
     const qs = Number(qp.get('s'));
     if (Number.isFinite(qs) && qs > 0) {
+      trainKey.begin(null);
       sim.s = Math.min(activeSpline.totalLengthM - 5, qs);
       // Match targetStationIdx to the nearest upcoming station ahead of jumped position
       const nextAhead = activeStations.findIndex((st) => st.s >= sim.s - 20);
@@ -2301,6 +2353,7 @@ export async function startGame(home: Home): Promise<void> {
         boardingPct: null,
         inService: true,
         dwellRemainingSec: null,
+        switchedOff: !trainKey.on,
         weather: currentWeather,
         elapsedSec: 0,
         playerSec: 0,
@@ -2390,6 +2443,7 @@ export async function startGame(home: Home): Promise<void> {
 
     // Nothing moves behind the satellite map, so the last picture of the world stays up. Drawing it again,
     // blurred, would take the frames that dragging and zooming the map need. A resize clears it.
+    rig.setDeskView(cameraMode === 'cab' && !inLaunch && cabControls.atDesk);
     const canvasSize = `${canvas.width} ${canvas.height}`;
     const resting = isPaused && !satelliteMap.root.classList.contains('hidden') && canvasSize === drawnSize;
     drawnSize = canvasSize;
@@ -2455,7 +2509,7 @@ export async function startGame(home: Home): Promise<void> {
 
         let commandNotch: Notch = manualNotch;
         let commandDemand: number | undefined;
-        if (currentMode === 'ato') {
+        if (currentMode === 'ato' && trainKey.on) {
           sim.direction = 1;
           const atoOut = ato.update(
             FIXED_DT,
@@ -2552,7 +2606,8 @@ export async function startGame(home: Home): Promise<void> {
           if (nextLine !== trips.lineAtJln(trip)) applyNonStopLineSwitch(nextLine);
         }
 
-        if (pointsLeft > 0) pointsLeft = Math.max(0, pointsLeft - FIXED_DT);
+        // Control sets the way out once the train is switched on
+        if (pointsLeft > 0 && trainKey.on) pointsLeft = Math.max(0, pointsLeft - FIXED_DT);
         // Unlock, slide over, lock. They go back once a train for Infopark is clear of them.
         const pointsTo = (trip.scope === 'pink' || queuedJlnLine === 'pink') && toPinkC(sim.s) < 260 ? 1 : 0;
         if (pointsPos !== pointsTo && pointsLeft < POINTS_SEC - 0.7) {
@@ -2615,6 +2670,8 @@ export async function startGame(home: Home): Promise<void> {
           },
           FIXED_DT
         );
+        // The trip is timed from the green signal, so the clock does not run before the key is turned
+        if (!trainKey.on) sim.elapsedSec = 0;
 
         if (challenges.playing) {
           challenges.step(rulesContext(), FIXED_DT);
@@ -2714,6 +2771,7 @@ export async function startGame(home: Home): Promise<void> {
             atMuttom: toYard
               ? sim.doorsOpen || (scoredStationIndices.has(muttomIdx) && !muttomDone)
               : scoredStationIndices.has(muttomIdx),
+            off: !trainKey.on,
             waiting: awaitingSignalGreen,
             secured: runFinished,
             interlocking: locking,
@@ -2779,7 +2837,8 @@ export async function startGame(home: Home): Promise<void> {
       runElapsedSec: sim.elapsedSec,
       camera: onRescue && !trip.tow && distToStopM < 62 ? couplerCamera : undefined,
       markKmh: inLaunch ? null : challenges.markKmh(rulesContext()),
-      dark: coachLight < 0.5,
+      dark: coachLight < 0.5 && trainKey.on,
+      switchedOff: !trainKey.on,
       supplyLost,
     };
     if (onRescue) rescueWorld().update({ trip, s: renderS, clear: (id) => (id !== 'RS1' || !awaitingSignalGreen) && challenges.signalClear(id), elapsedSec: elapsedRenderSec });
@@ -2973,6 +3032,7 @@ export async function startGame(home: Home): Promise<void> {
         sim.elapsedSec > curTarget.schedSec ? sim.elapsedSec - curTarget.schedSec : lastScoredDelta;
 
       const now: HudUpdateData = {
+        switchedOff: !trainKey.on,
         speedKmh: sim.speedMs * 3.6,
         permittedKmh: sim.direction === -1 ? 25 : latestCbtc.permittedSpeedKmh,
         staticLimitKmh: latestCbtc.staticLimitKmh,

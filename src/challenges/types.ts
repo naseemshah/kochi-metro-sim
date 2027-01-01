@@ -240,6 +240,8 @@ export interface RulesContext {
   called: boolean;
   /** Standing at a red signal while the route is set. */
   waiting?: boolean;
+  /** The key has not been turned yet. */
+  switchedOff?: boolean;
   /** The automatic protection is braking the train. */
   protecting?: boolean;
   /** Radius of the curve at the cab in metres, negative where it turns left. */

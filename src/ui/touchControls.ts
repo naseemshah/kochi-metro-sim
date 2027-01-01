@@ -4,6 +4,7 @@
 // one place at the bottom for what to do next. The look is in touchControls.css.
 import type { CameraMode, Notch, StationScore } from '../types';
 import type { JlnLine } from '../sim/trips';
+import { nudge } from './challengeKit';
 import { speedWords, type HudCallbacks } from './hud';
 import { touchPrompt, type TouchData, type TouchNeed } from './touchPrompt';
 
@@ -24,6 +25,7 @@ const ICON = {
   emergency: 'M8.5 3 H15.5 L21 8.5 V15.5 L15.5 21 H8.5 L3 15.5 V8.5 Z M12 7.5 V12.5 M12 16.3 V16.4',
   horn: 'M3 10 V14 H7 L17 18 V6 L7 10 Z M21 9.5 V14.5',
   menu: 'M4 6.5 H20 M4 12 H20 M4 17.5 H20',
+  key: 'M12.5 8 A4.5 4.5 0 1 1 3.5 8 A4.5 4.5 0 1 1 12.5 8 M11.2 11.2 L20 20 M17 17 L14.5 19.5',
   open: 'M12 4 V20 M8 8.5 L4 12 L8 15.5 M16 8.5 L20 12 L16 15.5',
   shut: 'M12 4 V20 M4 8.5 L8 12 L4 15.5 M20 8.5 L16 12 L20 15.5',
   up: 'M5 15 L12 8 L19 15',
@@ -153,7 +155,11 @@ export class TouchControls {
     this.click('#touch-speed', () => this.cb.onChangeSpeed());
     this.click('#touch-camera', () => this.cb.onCycleCamera());
     this.click('#touch-direction', () => this.changeDirection());
-    this.click('#touch-action', () => (this.shownAction === 'drive' ? this.cb.onToggleAto() : this.cb.onToggleDoors()));
+    this.click('#touch-action', () => {
+      if (this.shownAction === 'key') this.cb.onTurnKey();
+      else if (this.shownAction === 'drive') this.cb.onToggleAto();
+      else this.cb.onToggleDoors();
+    });
     this.click('#touch-menu', () => this.setMenu(true));
     this.root.querySelectorAll('[data-resume]').forEach((b) => b.addEventListener('click', () => this.setMenu(false)));
     this.click('#touch-auto', () => this.cb.onToggleAto());
@@ -204,6 +210,7 @@ export class TouchControls {
   private step(by: 1 | -1): void {
     const now = this.cb.getNotch();
     const d = this.data;
+    if (d?.switchedOff) return this.say('Turn the key first');
     if (by > 0 && now >= 0 && d) {
       if (d.doorsOpen || d.doorsClosing) return this.say('Close the doors first');
       if (d.signalState === 'red') return this.say('Wait for the green signal');
@@ -264,6 +271,7 @@ export class TouchControls {
   private changeDirection(): void {
     const d = this.data;
     if (!d) return;
+    if (d.switchedOff) return this.say('Turn the key first');
     if (d.doorsOpen || d.doorsClosing) return this.say('Close the doors first');
     if (d.speedKmh > 0.5) return this.say('Stop the train to change direction');
     this.cb.onToggleDirection();
@@ -277,6 +285,11 @@ export class TouchControls {
       if (this.data) this.drawPrompt(this.data);
     }, 2200);
     if (this.data) this.drawPrompt(this.data);
+  }
+
+  /** Something was pressed that needs the key first. */
+  nudgeKey(): void {
+    nudge(this.el('#touch-action'));
   }
 
   closeMenu(): void {

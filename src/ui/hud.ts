@@ -6,8 +6,12 @@ import type { OsmCorridorData } from '../world/scenery';
 import type { LiveWeatherInfo } from '../world/weatherApi';
 import { isNight, isRain } from '../sim/weather';
 import { nextSpeed, type GameSpeed } from '../sim/gameSpeed';
+import { nudge } from './challengeKit';
+import { KEY_LIST } from './keyList';
 
 export interface HudCallbacks {
+  /** Switches on a train that has stood in the yard. */
+  onTurnKey: () => void;
   onSelectNotch: (n: Notch) => void;
   onToggleDirection: () => void;
   onToggleAto: () => void;
@@ -27,6 +31,8 @@ export interface HudCallbacks {
 }
 
 export interface HudUpdateData {
+  /** The key has not been turned yet, and nothing answers. */
+  switchedOff?: boolean;
   speedKmh: number;
   permittedKmh: number;
   staticLimitKmh: number;
@@ -101,6 +107,13 @@ function fmtCountdown(sec: number): string {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
+/** The keys beside the small map, four to a column. */
+function keyColumns(): string {
+  const rows = KEY_LIST.filter((r) => r.short);
+  return [0, 4, 8].map((i) => `<div class="flex flex-col gap-1">${rows.slice(i, i + 4)
+    .map((r) => `<div class="whitespace-nowrap"><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">${r.key}</kbd> ${r.short}</div>`).join('')}</div>`).join('');
+}
+
 /** What the speed button does, for its tooltip and for screen readers. */
 export function speedWords(chosen: GameSpeed): string {
   const now = chosen === 1 ? 'Game speed 1x' : `Game speed ${chosen}x between stops, 1x near them`;
@@ -118,6 +131,7 @@ export class HudController {
   private stationActionEl!: HTMLElement;
   private dotRailEl!: HTMLElement;
   private coachTipEl!: HTMLElement;
+  private keyBtnEl!: HTMLElement;
 
   private weatherTextEl!: HTMLElement;
   private weatherSubEl!: HTMLElement;
@@ -235,6 +249,9 @@ export class HudController {
         <!-- Contextual subtle coach tip pill (hidden while cruising cleanly) -->
         <div id="hud-coach-tip" class="hidden glass-pill rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white/95 shadow-lg text-center"></div>
 
+        <!-- Every ride out of the yard begins with this, whatever the view -->
+        <button id="hud-key-btn" class="hidden pointer-events-auto cursor-pointer rounded-full bg-amber-300 hover:bg-amber-200 px-5 py-2.5 text-sm font-extrabold text-slate-950 shadow-lg">Turn the key <kbd class="ml-1 px-1.5 py-0.5 rounded bg-slate-950/15 font-mono">K</kbd></button>
+
         <!-- Compact pause status indicator (only visible when Esc pauses game) -->
         <div id="hud-paused" class="hidden glass-pill rounded-full px-4 py-1 text-[11px] font-extrabold tracking-widest uppercase text-amber-300 border border-amber-300/40">Paused · Press Esc to resume</div>
 
@@ -265,21 +282,7 @@ export class HudController {
         </div>
 
         <div id="hud-keybinds" class="hidden lg:flex glass-pill rounded-xl px-3 py-2 text-[10px] text-slate-200 gap-3 relative pr-6">
-          <div class="flex flex-col gap-1">
-            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">W</kbd> Power</div>
-            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">E</kbd> Doors</div>
-            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">H</kbd> Horn</div>
-          </div>
-          <div class="flex flex-col gap-1">
-            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">S</kbd> Brake</div>
-            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">A</kbd> ATO</div>
-            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">C</kbd> View</div>
-          </div>
-          <div class="flex flex-col gap-1">
-            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">X</kbd> Coast</div>
-            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">R</kbd> Reverse</div>
-            <div><kbd class="px-1 py-0.5 rounded bg-white/15 font-mono text-white">Space</kbd> EB</div>
-          </div>
+          ${keyColumns()}
           <button id="hud-kb-close" class="pointer-events-auto cursor-pointer absolute top-1 right-1.5 text-slate-400 hover:text-white text-xs leading-none">×</button>
         </div>
       </div>
@@ -353,6 +356,12 @@ export class HudController {
     this.stationActionEl = q('#hud-st-action');
     this.dotRailEl = q('#hud-dot-rail');
     this.coachTipEl = q('#hud-coach-tip');
+    this.keyBtnEl = q('#hud-key-btn');
+    this.keyBtnEl.addEventListener('click', () => {
+      this.cb.onTurnKey();
+      // Or the space bar would press it again
+      this.keyBtnEl.blur();
+    });
 
     this.weatherTextEl = q('#hud-weather-text');
     this.weatherSubEl = q('#hud-weather-sub');
@@ -569,6 +578,11 @@ export class HudController {
     ctx.restore();
   }
 
+  /** Something was pressed that needs the key first. */
+  nudgeKey(): void {
+    nudge(this.keyBtnEl);
+  }
+
   setLiveWeather(info: LiveWeatherInfo | null): void {
     this.liveWeather = info;
   }
@@ -603,7 +617,10 @@ export class HudController {
     let action = '';
     let tone = 'text-slate-300';
     let tip = '';
-    if (d.interventionActive) {
+    this.keyBtnEl.classList.toggle('hidden', !d.switchedOff);
+    if (d.switchedOff) {
+      left = 'The train is switched off';
+    } else if (d.interventionActive) {
       left = 'Automatic protection braking';
       action = `Limit ${Math.round(d.permittedKmh)} km/h`;
       tone = 'text-red-400 font-bold';

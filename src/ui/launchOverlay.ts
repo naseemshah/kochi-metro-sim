@@ -10,6 +10,7 @@ import { YARD_STATION_CODE } from '../sim/yardRoute';
 import type { StationData, TrainsetInfo, WeatherMode } from '../types';
 import { creditsHtml } from './credits';
 import { HomeBackdrop } from './homeBackdrop';
+import { KEY_LIST, keyNames } from './keyList';
 import { LevelCard } from './levelCard';
 import { StationPicker } from './stationPicker';
 
@@ -66,23 +67,6 @@ const YARD: Station = { code: YARD_STATION_CODE, name: 'Muttom Yard', nameMl: '�
 const YARD_NOTE = 'Yard trains run to and from Muttom only';
 const OPEN_ICON = 'M4 8 L11 15 L18 8';
 const LOCK_ICON = 'M5 10 H17 V19 H5 Z M7.5 10 V7 A3.5 3.5 0 0 1 14.5 7 V10';
-
-const KEYS: ReadonlyArray<readonly [string, string]> = [
-  ['W or ↑', 'More power, or less brake'],
-  ['S or ↓', 'More brake, or less power'],
-  ['X', 'Coast'],
-  ['Space', 'Emergency brake'],
-  ['E', 'Open or close the doors'],
-  ['G', 'Open the big map'],
-  ['A', 'Let the train drive itself, or take over'],
-  ['R', 'Reverse, when stopped'],
-  ['C', 'Change the view'],
-  ['← →', 'Look round the cab'],
-  ['H', 'Horn'],
-  ['M', 'Sound on or off'],
-  ['1 or 2', 'Choose the line at JLN Stadium'],
-  ['Esc', 'Pause and settings'],
-];
 
 const icon = (d: string, size = 22, width = 2.8): string =>
   `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"></path></svg>`;
@@ -309,7 +293,7 @@ export class LaunchOverlay {
       <footer class="home-foot">Unofficial fan prototype, not affiliated with KMRL. Map data from OpenStreetMap, Microsoft, Copernicus and ESA. Weather from Open-Meteo.${this.cb.onCookies ? ' <button type="button" id="home-cookies">Cookie choices</button>' : ''}</footer>
       <dialog id="home-controls" class="home-dialog" aria-labelledby="home-controls-title">
         <h2 id="home-controls-title">Controls</h2>
-        <dl>${KEYS.map(([k, what]) => `<div><dt>${k}</dt><dd>${what}</dd></div>`).join('')}</dl>
+        <dl>${KEY_LIST.map((r) => `<div><dt>${keyNames(r)}</dt><dd>${r.does}</dd></div>`).join('')}</dl>
         <button type="button" id="home-first-drive">Take the first drive again, with Latha</button>
         <button type="button" class="home-dialog-close">Close</button>
       </dialog>

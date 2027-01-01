@@ -285,7 +285,8 @@ export class RescueRules implements ChallengeRules {
         : ctx.sim.speedMs < 0.05 ? `Move up to within ${RESCUE.waitM} m of the red signal.` : 'Red signal ahead. Stop before it.';
     if (st.part === PART.out) {
       if (st.over) rows.push({ label: 'Over the limit', value: `${st.over} ×`, tone: 'bad' });
-      note = ctx.waiting ? 'Control is setting your route. You go against the usual direction.' : redNote;
+      note = ctx.switchedOff ? 'Your train is switched off. Turn the key (K). The clock waits for you.'
+        : ctx.waiting ? 'Control is setting your route. You go against the usual direction.' : redNote;
     } else if (st.part === PART.find) {
       const inBand = gap >= RESCUE.band[0] && gap <= RESCUE.band[1];
       rows.push({ label: 'To the train', value: `${Math.max(0, gap).toFixed(gap < 60 ? 1 : 0)} m`, tone: inBand ? 'good' : gap < RESCUE.band[0] ? 'bad' : undefined });

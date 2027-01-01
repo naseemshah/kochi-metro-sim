@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// What lies about on the Blue Line's deck besides the rails, after photographs taken from the ends of its
+// What lies about on the decks of the Blue and the Pink Line besides the rails, after photographs taken from the ends of its
 // platforms: ties and orange conduits between the plinths, a walkway of loose slabs over the cables along
 // each wall, transponders, gates at the platform ends, and the cabinets, machines and check rails of the
 // points. All of it is small, so it only exists near the train, in short pieces of a few draw calls each.
@@ -31,8 +31,24 @@ export interface TrackKitOptions {
   points: readonly KitPoints[];
   /** Chainages of the signals that stand between the tracks. */
   signals: readonly number[];
+  /** How the walls stand, where that is not as on the Blue Line. */
+  deck?: Partial<DeckShape>;
   /** `slab` is concrete and `paint` plain, both with vertex colours. */
   materials: { slab: THREE.Material; paint: THREE.Material; railWeb: THREE.Material; railHead: THREE.Material };
+}
+
+export interface DeckShape {
+  /** From the middle of the deck to the face of its wall. */
+  wallM: number;
+  /** Top of the walkway, and middle of the cables on the wall above it. */
+  walkTop: number;
+  cablesUp: number;
+  /** Where the camera poles stand on the wall: metres from the middle, and its top. */
+  pole: { at: number; up: number };
+  /** Chainage of one of the joints between the spans. */
+  jointS: number;
+  /** There is room for cabinets between the two tracks. */
+  cabinets: boolean;
 }
 
 export interface TrackKit {
@@ -46,10 +62,10 @@ export interface TrackKit {
 const PIECE_M = 100;
 export const KIT_RANGE_M = 260;
 
-/** From the middle of the deck to the face of its wall, and to both edges of the walkway. */
 const WALL_M = 4.24;
-export const WALKWAY_M = { from: 3.62, to: 4.22 } as const;
-const WALKWAY_TOP = 0.24;
+const BLUE_DECK: DeckShape = { wallM: WALL_M, walkTop: 0.24, cablesUp: 0.5, pole: { at: 4.37, up: 1.02 }, jointS: 12, cabinets: true };
+/** From the face of the wall back to both edges of the walkway. */
+const WALKWAY_BACK_M = { from: 0.62, to: 0.02 } as const;
 const SLAB_M = 1;
 const PLATFORM_TOP = 1.1;
 /** Half the width of the cabinets between the tracks; the trains leave 0.4 m on either side of the middle. */
@@ -75,6 +91,10 @@ export function buildTrackKit(o: TrackKitOptions): TrackKit {
   const group = new THREE.Group();
   group.name = 'track-kit';
   const { line, centre, opposite } = o;
+  const shape: DeckShape = { ...BLUE_DECK, ...o.deck };
+  const WALL = shape.wallM;
+  const TOP = shape.walkTop;
+  const WALKWAY = { from: WALL - WALKWAY_BACK_M.from, to: WALL - WALKWAY_BACK_M.to };
   const mats: Record<string, THREE.Material> = { ...o.materials, tall: o.materials.paint };
   const pipe = new THREE.CylinderGeometry(0.06, 0.06, 1, 7, 1, true).rotateZ(Math.PI / 2);
   const onPoints = (s: number, margin = 0): KitPoints | undefined => o.points.find((p) => s > p.from - margin && s < p.to + margin);
@@ -118,38 +138,38 @@ export function buildTrackKit(o: TrackKitOptions): TrackKit {
       }
     }
     // Joints between the spans
-    for (const s of every(from, to, 25, 12)) {
+    for (const s of every(from, to, 25, shape.jointS)) {
       if (o.bare(s) || inPlatform(s)) continue;
-      b.box('paint', 2 * WALL_M, 0.016, 0.16, spot(s, 1, 0, DECK_TOP + 0.004), C.joint);
+      b.box('paint', 2 * WALL, 0.016, 0.16, spot(s, 1, 0, DECK_TOP + 0.004), C.joint);
     }
   }
 
   // --- Along the walls ------------------------------------------------------------------------------
   function addWallSide(b: GeoBatch, from: number, to: number, side: 1 | -1): void {
     const rand = seededRandom(Math.round(from) * 2 + side + 7);
-    const width = WALKWAY_M.to - WALKWAY_M.from;
-    const mid = (WALKWAY_M.from + WALKWAY_M.to) / 2;
+    const width = WALKWAY.to - WALKWAY.from;
+    const mid = (WALKWAY.from + WALKWAY.to) / 2;
     for (const s of every(from, to, SLAB_M, SLAB_M / 2)) {
       if (!walk(side, s - SLAB_M / 2) || !walk(side, s + SLAB_M / 2)) continue;
       // Loose slabs, no two of them quite level
       const shade = Math.round(150 + rand() * 62);
-      const m = spot(s, side, mid + (rand() - 0.5) * 0.025, WALKWAY_TOP - 0.04 + (rand() - 0.5) * 0.014);
+      const m = spot(s, side, mid + (rand() - 0.5) * 0.025, TOP - 0.04 + (rand() - 0.5) * 0.014);
       b.box('slab', width, 0.075, SLAB_M - 0.025, m.multiply(at(0, 0, 0, (rand() - 0.5) * 0.012, 0, (rand() - 0.5) * 0.02)), (shade << 16) | ((shade - 3) << 8) | (shade - 11));
     }
     for (const s of every(from, to, 2)) {
       if (!walk(side, s - 0.5) || !walk(side, s + 0.5)) continue;
-      const leg = WALKWAY_TOP - 0.08 - DECK_TOP;
-      b.box('paint', 0.07, leg, 0.07, spot(s, side, WALKWAY_M.from + 0.06, DECK_TOP + leg / 2), C.steel);
-      b.box('paint', width, 0.05, 0.05, spot(s, side, mid, -0.14), C.steel);
+      const leg = TOP - 0.08 - DECK_TOP;
+      b.box('paint', 0.07, leg, 0.07, spot(s, side, WALKWAY.from + 0.06, DECK_TOP + leg / 2), C.steel);
+      b.box('paint', width, 0.05, 0.05, spot(s, side, mid, Math.max(DECK_TOP + 0.04, TOP - 0.38)), C.steel);
     }
     // Cleats that hold the three cables on the wall, and a box that they pass through now and then
     for (const s of every(from, to, 1.5, 0.4)) {
-      if (walk(side, s)) b.box('paint', 0.1, 0.44, 0.045, spot(s, side, WALL_M - 0.05, 0.5), C.galv);
+      if (walk(side, s)) b.box('paint', 0.1, 0.44, 0.045, spot(s, side, WALL - 0.05, shape.cablesUp), C.galv);
     }
     for (const s of every(from, to, 50, side === 1 ? 17 : 41)) {
       if (!walk(side, s - 1) || !walk(side, s + 1)) continue;
-      b.box('paint', 0.17, 0.5, 0.36, spot(s, side, WALL_M - 0.085, 0.52), C.cabinet);
-      b.box('paint', 0.01, 0.1, 0.14, spot(s, side, WALL_M - 0.176, 0.62), C.sticker);
+      b.box('paint', 0.17, 0.5, 0.36, spot(s, side, WALL - 0.085, shape.cablesUp + 0.02), C.cabinet);
+      b.box('paint', 0.01, 0.1, 0.14, spot(s, side, WALL - 0.176, shape.cablesUp + 0.12), C.sticker);
     }
     // The cables under the walkway were only laid down, not fixed
     let run: number[] = [];
@@ -157,8 +177,8 @@ export function buildTrackKit(o: TrackKitOptions): TrackKit {
       if (run.length > 1) {
         for (const [k, color] of [C.black, C.dark, 0x676c6e, C.black].entries()) {
           const wave = (s: number): Profile => tube(
-            side * (WALKWAY_M.from + 0.05 + k * 0.1 + 0.045 * Math.sin(s * 0.83 + k * 2.1) + 0.03 * Math.sin(s * 2.17 + k)),
-            -0.085 + 0.03 * Math.sin(s * 1.31 + k * 1.7), 0.045
+            side * (WALKWAY.from + 0.05 + k * 0.1 + 0.045 * Math.sin(s * 0.83 + k * 2.1) + 0.03 * Math.sin(s * 2.17 + k)),
+            TOP - 0.325 + 0.03 * Math.sin(s * 1.31 + k * 1.7), 0.045
           );
           b.ribbon('paint', line, run, wave, { closed: true, offset: centre, color });
         }
@@ -180,10 +200,10 @@ export function buildTrackKit(o: TrackKitOptions): TrackKit {
         if (s < from || s >= to) continue;
         for (const side of [1, -1] as const) {
           if (![0.5, 2, 3.5].every((d) => walk(side, s + way * d))) continue;
-          const mid = (WALKWAY_M.from + WALKWAY_M.to) / 2;
-          const wide = WALKWAY_M.to - WALKWAY_M.from;
+          const mid = (WALKWAY.from + WALKWAY.to) / 2;
+          const wide = WALKWAY.to - WALKWAY.from;
           // Steps down to the walkway
-          for (const k of [0, 1, 2]) {
+          for (let k = 0; PLATFORM_TOP - 0.04 - k * 0.22 > TOP + 0.2; k++) {
             const top = PLATFORM_TOP - 0.04 - k * 0.22;
             b.box('slab', wide, top - DECK_TOP, 0.3, spot(s + way * (0.17 + k * 0.3), side, mid, (top + DECK_TOP) / 2), 0xaaa79d);
           }
@@ -197,7 +217,7 @@ export function buildTrackKit(o: TrackKitOptions): TrackKit {
           for (const [y, w, h] of [[0.94, 0.3, 0.045], [0.865, 0.24, 0.018], [0.825, 0.27, 0.018], [0.785, 0.2, 0.018]]) bar(0, y, w, h, C.label, 0.056);
           // A camera on a pole, on the wall at the end that trains leave by
           if (side !== -way) continue;
-          const pole = spot(s + way * 2.1, side, 4.37, 1.02);
+          const pole = spot(s + way * 2.1, side, shape.pole.at, shape.pole.up);
           b.box('tall', 0.1, 3.1, 0.1, pole.clone().multiply(at(0, 1.55, 0)), C.galv);
           b.box('tall', 0.24, 0.42, 0.18, pole.clone().multiply(at(0, 1.3, 0)), C.cabinetEdge);
           b.box('tall', 0.5, 0.05, 0.05, pole.clone().multiply(at(-side * 0.25, 3.05, 0)), C.galv);
@@ -247,7 +267,7 @@ export function buildTrackKit(o: TrackKitOptions): TrackKit {
 
   function addPoints(b: GeoBatch, p: KitPoints, from: number, to: number): void {
     const here = (s: number): boolean => s >= from && s < to;
-    for (const s of cabinetSpots(p, o.signals, o.platforms)) if (here(s)) addCabinet(b, s, s < p.from ? 1 : -1);
+    for (const s of shape.cabinets ? cabinetSpots(p, o.signals, o.platforms) : []) if (here(s)) addCabinet(b, s, s < p.from ? 1 : -1);
 
     // The machine beside the tips of the blades, with its rods
     for (const [s, outward] of [[p.from + 1.6, 1], [p.to - 1.6, -1]] as const) {

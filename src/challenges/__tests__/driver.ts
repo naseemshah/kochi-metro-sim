@@ -44,6 +44,8 @@ export interface Driver {
   brakes: number;
   /** Never asks the rail for more than it holds, and brakes earlier for it. */
   feelsGrip?: boolean;
+  /** For one who cannot see far: whether the stop ahead is known yet, and the speed to keep to, km/h. */
+  eyes?: (ctx: RulesContext) => { knowsStop: boolean; kmh: number };
 }
 export const DRIVERS = {
   careful: { delay: 0.6, margin: 5, brake: 0.45, power: 2, brakes: 2 },
@@ -81,7 +83,7 @@ export function driveChallenge(
     const st = trip.stations[idx];
     const trouble = rules.trouble?.(ctx()) ?? null;
     const grip = trouble?.grip ?? Infinity;
-    const cb = cbtc.update(sim.s, sim.speedMs, st.s, trip.spline, false, trouble?.atpShare);
+    const cb = cbtc.update(sim.s, sim.speedMs, rules.atpTargetS?.(ctx(), st.s) ?? st.s, trip.spline, false, trouble?.atpShare);
     const dist = st.s - sim.s;
     const shut = !sim.doorsOpen && sim.doorTarget === 0;
     if (sim.doorTarget === 1 && called && idx < trip.stations.length - 1) {
@@ -113,7 +115,9 @@ export function driveChallenge(
         const limit = Math.min(80, trip.spline.limitAt(sim.s + ahead + q)) / 3.6 - m;
         aim = Math.min(aim, Math.sqrt(limit * limit + 2 * brake * q));
       }
-      const stop = Math.sqrt(2 * brake * Math.max(0, dist - ahead * 0.7));
+      const eyes = d.eyes?.(ctx());
+      if (eyes) aim = Math.min(aim, eyes.kmh / 3.6);
+      const stop = eyes?.knowsStop === false ? Infinity : Math.sqrt(2 * brake * Math.max(0, dist - ahead * 0.7));
       const target = Math.max(Math.min(aim, stop), dist > 0.3 ? 0.25 : 0);
       const braking = stop < aim && v > target - 0.2 ? -brake : 0;
       const want = dist < 0.25 ? -1.1 : braking + 0.6 * (target - v);

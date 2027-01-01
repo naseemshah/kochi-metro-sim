@@ -81,10 +81,13 @@ import { buildPinkViaduct } from './world/pinkViaduct';
 import { buildPinkScenery } from './world/pinkScenery';
 import { blueDistance } from './world/pinkPlan';
 import { PINK_FLYOVER_C } from './world/pinkRoad';
+import { buildSlowTrain, type SlowTrain } from './world/slowTrain';
+import { buildStationSmoke, type StationSmoke } from './world/stationSmoke';
 import { BLADE_M } from './world/switchPoints';
 import { ChallengeController } from './challenges/controller';
 import { IntercomVoice } from './audio/intercom';
 import { Coach2Rules, VOICE_LINES } from './challenges/rules/coach2';
+import { GreyMorningRules } from './challenges/rules/greyMorning';
 import { CorridorRules } from './challenges/rules/corridor';
 import { DIWALI } from './challenges/rules/diwali';
 import { FirstTrainRules } from './challenges/rules/firsttrain';
@@ -110,7 +113,7 @@ import { RED_NEAR_M, RandomReds } from './sim/randomReds';
 import { homeSignals, layStationPoints } from './sim/stationPoints';
 import { YardInterlocking, muttomCrossover, smooth01, stopAtRed } from './sim/yardRoute';
 import type { TripPick } from './sim/tripPick';
-import { isNight, isRain, rainOf, wetnessIn } from './sim/weather';
+import { isNight, isRain, rainOf, reachInSmoke, wetnessIn } from './sim/weather';
 
 const STORAGE_BEST_KEY = 'kochi_metro_best_pct_v1';
 
@@ -444,7 +447,7 @@ export async function startGame(home: Home): Promise<void> {
   void passengersReady.then(() => {
     const riders = stations3d.riders();
     if (!riders) return;
-    trainKit.setRiders(riders.make, riders.material);
+    trainKit.setRiders(riders.make, riders.material, riders.masks);
     landmarks.addDiners(riders.make, riders.material);
   });
   const train3d = buildTrain(currentTrainset, trainKit);
@@ -533,7 +536,9 @@ export async function startGame(home: Home): Promise<void> {
     steady.reset();
     rig.setResolution(1);
     rig.applyGraphics(currentGraphics);
-    viaduct.setKit(!currentGraphics.powerSaver && currentGraphics.quality !== 'performance');
+    const smallThings = !currentGraphics.powerSaver && currentGraphics.quality !== 'performance';
+    viaduct.setKit(smallThings);
+    pinkViaduct.setKit(smallThings);
     const effChunkRadius = currentGraphics.powerSaver
       ? 2
       : Math.max(2, Math.min(4, Math.round((currentGraphics.detailPct / 100) * 3)));
@@ -678,13 +683,11 @@ export async function startGame(home: Home): Promise<void> {
     scenery.setKeepOut(trip.keepOut ?? null);
     hud.hideRunSummary();
     tripResult.hide();
-    const startWorldS = toWorldS(sim.s);
-    for (let i = 0; i < 6; i++) scenery.update(startWorldS, 0, 0, trip.north);
-    viaduct.update(startWorldS, 8);
+    buildRound(sim.s);
     pinkViaduct.update(toPinkC(sim.s), 8);
     if (trip.pinkC) {
       void pinkScenery.load();
-      pinkScenery.prewarm(toPinkC(sim.s), rig.camera);
+      buildPinkRound();
     }
     const onAir = !!trip.airC;
     landmarks.setAluvaOpen(onAir);
@@ -949,6 +952,30 @@ export async function startGame(home: Home): Promise<void> {
     if (challenges.noAutoBrake) return { ...c, interventionActive: false };
     if (!challenges.unprotected) return c;
     return { ...c, permittedSpeedKmh: c.staticLimitKmh, overspeedWarning: false, brakeSoon: false, interventionActive: false };
+  }
+
+  /** Grey Morning runs kilometres from the Blue Line and in smoke: nothing of what stands there is ever seen. */
+  const farInSmoke = (): boolean => challenges.showing === 'greymorning' && trip.scope === 'pinkReturn';
+  const blueWorld = [viaduct.group, scenery.group, depot3d.group, landmarks.group, street.group, ...(railway ? [railway.group] : []), ...(periyar?.groups ?? [])];
+
+  /** How far the surroundings of the Pink Line have to be built, metres from the train. */
+  function worldReachM(): number {
+    if (!farInSmoke()) return Infinity;
+    if (challenges.rules instanceof GreyMorningRules) return challenges.rules.worldM(rulesContext());
+    return shotSky?.smoke === undefined ? Infinity : reachInSmoke(shotSky.sightM!, shotSky.smoke);
+  }
+
+  /** Builds the Blue Line and what stands along it round a place of this trip, where any of it can be seen. */
+  function buildRound(s: number): void {
+    if (farInSmoke()) return scenery.clear();
+    for (let i = 0; i < 6; i++) scenery.update(toWorldS(s), 0, 0, trip.north);
+    viaduct.update(toWorldS(s), 8);
+  }
+
+  /** The same for the Pink Line, all at once. */
+  function buildPinkRound(): void {
+    pinkScenery.setReach(worldReachM());
+    pinkScenery.prewarm(toPinkC(sim.s), rig.camera);
   }
 
   /** The run as the rules of a challenge see it. */
@@ -1293,9 +1320,7 @@ export async function startGame(home: Home): Promise<void> {
     sound.clearPaQueue();
     rig.cutCamera();
     steps.reset();
-    const ws = toWorldS(sim.s);
-    for (let i = 0; i < 6; i++) scenery.update(ws, 0, 0, trip.north);
-    viaduct.update(ws, 8);
+    buildRound(sim.s);
   }
 
   /** Where a part of the cab or of the HUD is on the screen. */
@@ -1516,12 +1541,11 @@ export async function startGame(home: Home): Promise<void> {
     scoredStationIndices.clear();
     awaitingSignalGreen = false;
     targetStationIdx = Math.max(0, activeStations.findIndex((st) => st.s >= s - 20));
-    for (let i = 0; i < 6; i++) scenery.update(toWorldS(s), 0, 0, on.north);
-    viaduct.update(toWorldS(s), 8);
+    buildRound(s);
     if (!on.pinkC) return;
     pinkViaduct.update(toPinkC(s), 8);
     void pinkScenery.load().then(() => {
-      if (trip === on) pinkScenery.prewarm(toPinkC(sim.s), rig.camera);
+      if (trip === on) buildPinkRound();
     });
   }
 
@@ -1659,6 +1683,25 @@ export async function startGame(home: Home): Promise<void> {
       rig.scene.add(coach2Scene.group);
     }
     return coach2Scene;
+  }
+  let stationSmoke: StationSmoke | null = null;
+  /** Slower computers draw fewer clouds. */
+  const smokeShare = (g: GraphicsSettings): number => (g.powerSaver || g.quality === 'performance' ? 0.45 : g.quality === 'balanced' ? 0.75 : 1);
+  function smokeWorld(): StationSmoke {
+    if (!stationSmoke) {
+      stationSmoke = buildStationSmoke();
+      rig.scene.add(stationSmoke.group);
+    }
+    return stationSmoke;
+  }
+  let slowTrain: SlowTrain | null = null;
+  /** The train that creeps along ahead in Grey Morning, another one than the player's. */
+  function slowTrainWorld(): SlowTrain {
+    if (!slowTrain) {
+      slowTrain = buildSlowTrain(trainKit, trainsets.find((t) => t.name === 'PAMPA' && t.id !== currentTrainset.id) ?? trainsets.find((t) => t.id !== currentTrainset.id)!);
+      rig.scene.add(slowTrain.group);
+    }
+    return slowTrain;
   }
   let corridorScene: CorridorScene | null = null;
   /** The wet slopes, the work zone and the box, made when Green Corridor first needs them. */
@@ -1976,9 +2019,7 @@ export async function startGame(home: Home): Promise<void> {
       sim.demandMs2 = 0;
       manualNotch = 0;
       cbtc.reset();
-      const ws = toWorldS(s);
-      for (let i = 0; i < 6; i++) scenery.update(ws, 0, 0, trip.north);
-      viaduct.update(ws, 8);
+      buildRound(s);
     },
     freeze: () => {
       runFinished = true;
@@ -2188,9 +2229,7 @@ export async function startGame(home: Home): Promise<void> {
       // Match targetStationIdx to the nearest upcoming station ahead of jumped position
       const nextAhead = activeStations.findIndex((st) => st.s >= sim.s - 20);
       if (nextAhead > 0) targetStationIdx = nextAhead;
-      const wJumpS = toWorldS(sim.s);
-      for (let i = 0; i < 8; i++) scenery.update(wJumpS, 0, 0, trip.north);
-      viaduct.update(wJumpS, 8);
+      buildRound(sim.s);
       pinkViaduct.update(toPinkC(sim.s), 8);
       if (trip.airC) airportWorld().update(trip.airC(sim.s), 8);
     }
@@ -2215,7 +2254,7 @@ export async function startGame(home: Home): Promise<void> {
   async function sceneryLoaded(): Promise<void> {
     if (trip.pinkC) {
       await pinkScenery.load();
-      pinkScenery.prewarm(toPinkC(sim.s), rig.camera);
+      buildPinkRound();
     }
     if (trip.airC) {
       const sc = airportScenery();
@@ -2468,18 +2507,21 @@ export async function startGame(home: Home): Promise<void> {
           }
           headForNextStation();
         }
-        if (distToSt < 240 && distToSt > 120 && announcedApproachIdx !== st.index) {
+        // Where the driver cannot tell where the platform is, nothing is said before it is found
+        const unknown = challenges.stopHidden(rulesContext());
+        const approachFrom = challenges.playing && challenges.rules?.stopHidden ? 60 : 120;
+        if (!unknown && distToSt < 240 && distToSt > approachFrom && announcedApproachIdx !== st.index) {
           announcedApproachIdx = st.index;
           if (tripService().riders) sound.triggerAnnouncement('arriving', st, 'left');
         }
-        if (distToSt <= 95 && distToSt > 10 && !st.isYard && announcedDoorsOpenIdx !== st.index) {
+        if (!unknown && distToSt <= 95 && distToSt > 10 && !st.isYard && announcedDoorsOpenIdx !== st.index) {
           announcedDoorsOpenIdx = st.index;
           if (tripService().riders) sound.triggerAnnouncement('doors_open', st, 'left');
         }
 
         // The guard stands at the head end of the platform: two short blasts to
         // clear the edge as the train runs in
-        if (distToSt < 135 && distToSt > 40 && sim.speedMs > 4 && trip.scope !== 'rescue' && !challenges.rules?.runsThrough && whistledArrivalIdx !== st.index) {
+        if (distToSt < 135 && distToSt > 40 && sim.speedMs > 4 && trip.scope !== 'rescue' && !challenges.rules?.runsThrough && !challenges.rules?.answer && whistledArrivalIdx !== st.index) {
           whistledArrivalIdx = st.index;
           sound.playGuardWhistle('arrival', distToSt * 0.6, -0.35);
         }
@@ -2570,6 +2612,9 @@ export async function startGame(home: Home): Promise<void> {
         if (challenges.playing) {
           challenges.step(rulesContext(), FIXED_DT);
           if (runFinished) break;
+          const guardM = challenges.answer();
+          // Quieter from far off, but never lost under the motors: it is what the driver listens for
+          if (guardM !== null) sound.playGuardWhistle('answer', guardM * 0.3, -0.35);
         }
       }
     }
@@ -2585,7 +2630,8 @@ export async function startGame(home: Home): Promise<void> {
     const curTarget = activeStations[targetStationIdx] ?? activeStations[activeStations.length - 1];
     const distToStopM = curTarget.s - sim.s;
     const sky = inLaunch ? shotSky : challenges.sky(rulesContext());
-    const boardHidden = !inLaunch && !!sky?.sightM && distToStopM > sky.sightM;
+    const stopHidden = !inLaunch && challenges.stopHidden(rulesContext());
+    const boardHidden = stopHidden || (!inLaunch && !!sky?.sightM && distToStopM > sky.sightM);
 
     const holdRedSignal = sim.doorsOpen || awaitingSignalGreen;
     // The run to the yard has its own northbound starter signal, drawn with the depot
@@ -2637,8 +2683,11 @@ export async function startGame(home: Home): Promise<void> {
       if (airWorld) airWorld.group.visible = false;
       if (airScenery) airScenery.group.visible = false;
     }
-    viaduct.update(worldS);
+    const alone = farInSmoke();
+    for (const g of blueWorld) g.visible = !alone;
+    if (!alone) viaduct.update(worldS);
     pinkViaduct.update(pinkC);
+    pinkScenery.setReach(worldReachM());
     pinkScenery.update(pinkC, simDt, elapsedRenderSec, rig.camera);
     pinkViaduct.setPoints(smooth01(pointsPos));
     routeCard.update(routeCardState(), smooth01(pointsPos));
@@ -2713,6 +2762,7 @@ export async function startGame(home: Home): Promise<void> {
       stoppingStations: activeStations,
       distToNextM: distToStopM,
       boardHidden,
+      stopHidden,
       boardingPct,
       inService: service.riders,
       dwellRemainingSec: Number.isFinite(dwellCountdown) ? dwellCountdown : null,
@@ -2748,6 +2798,14 @@ export async function startGame(home: Home): Promise<void> {
     if (onCorridor) {
       corridorWorld().update(true, challenges.rules instanceof CorridorRules ? challenges.rules : null, simDt, elapsedRenderSec);
     } else corridorScene?.update(false, null, 0, 0);
+    const grey = challenges.playing && challenges.rules instanceof GreyMorningRules ? challenges.rules : null;
+    const masked = !!sky && sky.smoke !== undefined;
+    pinkStations3d.setMasked(masked);
+    trainKit.setMasked(masked);
+    if (sky?.smoke) smokeWorld().update({ spline: activeSpline, stations: activeStations, s: renderS, smoke: sky.smoke, sightM: sky.sightM!, share: smokeShare(currentGraphics), torn: grey?.torn(rulesContext()) }, elapsedRenderSec);
+    else stationSmoke?.update(null, elapsedRenderSec);
+    if (grey?.ahead) slowTrainWorld().update({ spline: activeSpline, tailS: grey.ahead.s, sightM: sky!.sightM! }, rig.camera.position);
+    else slowTrain?.update(null, rig.camera.position);
     const rainK = rig.setStorm(sky, simDt, skyAtOnce);
     skyAtOnce = false;
     // The first drops bring on the wipers and the headlights; the world gets wet little by little
@@ -2799,12 +2857,14 @@ export async function startGame(home: Home): Promise<void> {
     } else raceSound.update(null);
 
     scenery.setOtherTrains(!challenges.alone);
-    scenery.update(worldS, simDt, elapsedRenderSec, trip.north);
-    railway?.update(worldS);
-    landmarks.update(elapsedRenderSec, rig.camera.position);
-    periyar?.update(elapsedRenderSec);
+    if (!farInSmoke()) {
+      scenery.update(worldS, simDt, elapsedRenderSec, trip.north);
+      railway?.update(worldS);
+      landmarks.update(elapsedRenderSec, rig.camera.position);
+      periyar?.update(elapsedRenderSec);
+    }
     airPlanes?.update(elapsedRenderSec);
-    street.update(worldS);
+    if (!farInSmoke()) street.update(worldS);
 
     let cameraTrackS = renderS;
     if (director) {
@@ -2923,6 +2983,7 @@ export async function startGame(home: Home): Promise<void> {
         stations: activeStations,
         distToStopM,
         boardHidden,
+        stopHidden,
         routeProgress,
         stationIdx: targetStationIdx,
         totalStations: activeStations.length,
@@ -2941,6 +3002,7 @@ export async function startGame(home: Home): Promise<void> {
         line: trip.pinkC ? 'Pink Line' : trip.airC ? 'Airport Line' : 'Blue Line',
         gradePct: leadPose.grade * 100,
         weather: currentWeather,
+        place: challenges.playing ? challenges.rules!.place?.(rulesContext()) : undefined,
         mode: currentMode,
         dwellRemainingSec: Number.isFinite(dwellCountdown) ? dwellCountdown : null,
         hint: challenges.hint(rulesContext()),

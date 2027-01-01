@@ -56,6 +56,7 @@ export interface StationsSystem {
   figures: PassengerSystem['figures'];
   setKeepClear: PassengerSystem['setKeepClear'];
   loadFaces: PassengerSystem['loadFaces'];
+  setMasked: PassengerSystem['setMasked'];
   updatePassengers: (
     dt: number,
     elapsedSec: number,
@@ -1314,7 +1315,7 @@ export function* buildStationsSteps(
     signTextures.forEach((t) => t.dispose());
   }
 
-  return { group, lamps, setWeather, setPower, setLampLight: (k) => { lampLight = k; }, updateLights, setPlayerTrain, loadPassengers: people.load, riders: people.riders, figures: people.figures, setKeepClear: people.setKeepClear, loadFaces: people.loadFaces, updatePassengers, dispose };
+  return { group, lamps, setWeather, setPower, setLampLight: (k) => { lampLight = k; }, updateLights, setPlayerTrain, loadPassengers: people.load, riders: people.riders, figures: people.figures, setKeepClear: people.setKeepClear, loadFaces: people.loadFaces, setMasked: people.setMasked, updatePassengers, dispose };
 }
 
 export const buildStations = (...args: Parameters<typeof buildStationsSteps>): StationsSystem => finish(buildStationsSteps(...args));

@@ -45,6 +45,8 @@ export interface HudUpdateData {
   distToStopM: number;
   /** The board is beyond what the driver can see, so its distance is not given. */
   boardHidden?: boolean;
+  /** Nor may the map show where it is. */
+  stopHidden?: boolean;
   routeProgress: number;
   stationIdx: number;
   totalStations: number;
@@ -69,6 +71,8 @@ export interface HudUpdateData {
   line: string;
   gradePct: number;
   weather: WeatherMode;
+  /** Place and day of a story, in place of the weather. */
+  place?: { title: string; sub: string };
   mode: GameMode;
   dwellRemainingSec: number | null;
   /** What to do next, in place of the usual line at the top. */
@@ -539,6 +543,7 @@ export class HudController {
       const dy = (st.z - center.z) * scale;
       if (Math.hypot(dx, dy) > half - 6) continue;
       const isTarget = st.index === d.nextStation.index;
+      if (d.stopHidden && isTarget) continue;
       ctx.fillStyle = isTarget ? '#facc15' : '#ffffff';
       ctx.beginPath();
       ctx.arc(half + dx, half + dy, isTarget ? 7 : 4.5, 0, Math.PI * 2);
@@ -670,7 +675,10 @@ export class HudController {
       this.schedChipEl.textContent = `-${fmtCountdown(absDelta)} early`;
       this.schedChipEl.className = 'text-sky-300';
     }
-    if (this.liveWeather && this.liveWeather.suggestedMode === d.weather) {
+    if (d.place) {
+      this.weatherTextEl.textContent = d.place.title;
+      this.weatherSubEl.textContent = d.place.sub;
+    } else if (this.liveWeather && this.liveWeather.suggestedMode === d.weather) {
       this.weatherTextEl.textContent = `Kochi · ${this.liveWeather.temperatureC}°C · ${this.liveWeather.label}`;
       this.weatherSubEl.textContent = `Live · Cloud ${Math.round(this.liveWeather.cloudCoverPct)}% · Open-Meteo`;
     } else {

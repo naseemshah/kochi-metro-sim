@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import { DOOR_OFFSETS_M, PLATFORM_TOP_M, PLATFORM_WIDTH_M, platformEdgeAt } from './corridor';
 import type { WeatherMode } from '../types';
+import { MASK_COLOURS, maskGeometry, maskPicture, wearsMask } from './faceMask';
 import { GeoBatch, at, frameAt, seededRandom } from './geoKit';
 import type { RiderSpot } from './metroTrain';
 import { ABOARD_M, EXIT_LANE_HALF_M, QUEUE_M, STAND_BACK_M, pointOn, stepWalk, walkPath } from './platformRules';
@@ -17,6 +18,8 @@ import { PEOPLE_BASE, peopleData, type LodInfo, type PersonInfo } from './people
  */
 const FULL_DETAIL_M = 26;
 const VISIBLE_M = 300;
+/** Farther off a mask is less than a dot. */
+const MASK_M = 90;
 
 const CLOTHES = [
   0xf2f3f1, 0xe9e4d8, 0xb9cfe4, 0x7fa3cc, 0x2f4d86, 0x27354f, 0x8d2f36, 0xc96a5a, 0xd9a441, 0x5f7f5c, 0x9cc0a5, 0x6f5a86,
@@ -46,6 +49,7 @@ interface Walker {
   heading: number;
   phase: number;
   stride: number;
+  mask?: THREE.SkinnedMesh;
 }
 
 interface FaceInfo extends LodInfo {
@@ -64,6 +68,12 @@ export interface FaceKit {
 
 /** The same spots and seed give the same people; `close` gives them the detail to be seen from a few metres. */
 export type MakeRiders = (spots: RiderSpot[], seed: number, close?: boolean) => THREE.BufferGeometry;
+
+/** The masks of the people that `MakeRiders` gives for the same spots and seed. */
+export interface RiderMasks {
+  make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry;
+  material: () => THREE.Material;
+}
 
 /** One person with a skeleton, for somebody else to move about. */
 export interface Figure {
@@ -104,10 +114,12 @@ export interface PassengerSystem {
   /** Loads the people; the platforms are usable, just empty, until it finishes. */
   load: () => Promise<void>;
   /** One mesh of low-detail people for the inside of a coach; null until loaded. */
-  riders: () => { make: MakeRiders; material: THREE.Material } | null;
+  riders: () => { make: MakeRiders; material: THREE.Material; masks: RiderMasks } | null;
   /** People to be moved one by one; null until loaded. */
   figures: () => MakeFigure | null;
   setKeepClear: (zones: KeepClear[]) => void;
+  /** Two in three people put on a face mask, or take it off. */
+  setMasked: (on: boolean) => void;
   /** Heads fine enough to fill the screen. Fetched on the first call, which only a close-up makes. */
   loadFaces: () => Promise<FaceKit | null>;
   setWeather: (mode: WeatherMode, wet?: number) => void;
@@ -410,9 +422,43 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
   // Under station and saloon lights at night people pick up a little of their own colour, like the
   // surfaces round them, so they never fall to black between the lamps
   const uGlow = { value: 0 };
+  let masked = false;
+  let maskBatch: THREE.BatchedMesh | null = null;
+  /** Made when the first mask is put on. */
+  let makeMasks: (() => void) | null = null;
+  let maskMat: THREE.MeshStandardMaterial | null = null;
+  const maskMaterial = (): THREE.MeshStandardMaterial => {
+    if (!maskMat) {
+      const map = maskPicture();
+      maskMat = new THREE.MeshStandardMaterial({ map, alphaTest: 0.5, roughness: 0.9, vertexColors: true });
+      maskMat.onBeforeCompile = glowing(0.12);
+      maskMat.customProgramCacheKey = () => 'km-mask';
+      disposables.push(map, maskMat);
+    }
+    return maskMat;
+  };
+  function setMasked(on: boolean): void {
+    if (on === masked) return;
+    masked = on;
+    sinceLod = 1;
+    if (on) makeMasks?.();
+    if (maskBatch) maskBatch.visible = on;
+    for (const a of walkers) if (a.mask) a.mask.visible = on;
+  }
+  const glowing = (glow: number) => (sh: THREE.WebGLProgramParametersWithUniforms): void => {
+    sh.uniforms.uGlow = uGlow;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uGlow;')
+      .replace('#include <emissivemap_fragment>', `totalEmissiveRadiance += diffuseColor.rgb * (${glow.toFixed(2)} + uGlow);`);
+  };
   function setWeather(mode: WeatherMode, wet = rainOf(mode)): void {
     uGlow.value = byWeather(mode, wet, 0.03, 0.1, 0.3);
   }
+
+  const SWAY = `float km_ph = batchingMatrix[3].x * 1.7 + batchingMatrix[3].z * 2.3;
+          float km_h = smoothstep(0.1, 1.4, position.y);
+          transformed.x += sin(uTime * 0.55 + km_ph) * 0.011 * km_h;
+          transformed.z += sin(uTime * 0.41 + km_ph * 1.3) * 0.007 * km_h;`;
 
   function shade(m: THREE.MeshStandardMaterial, batched: boolean): void {
     m.onBeforeCompile = (sh) => {
@@ -427,10 +473,7 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
           ${
             batched
               ? `// Breathing, and a slow shift of weight above planted feet, each in their own time
-          float km_ph = batchingMatrix[3].x * 1.7 + batchingMatrix[3].z * 2.3;
-          float km_h = smoothstep(0.1, 1.4, position.y);
-          transformed.x += sin(uTime * 0.55 + km_ph) * 0.011 * km_h;
-          transformed.z += sin(uTime * 0.41 + km_ph * 1.3) * 0.007 * km_h;
+          ${SWAY}
           transformed += normal * (sin(uTime * 1.55 + km_ph) * 0.0022) * exp(-pow((position.y - 1.2) / 0.16, 2.0));`
               : ''
           }`
@@ -479,12 +522,7 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       .filter(({ p }) => !p.sit && p.name !== 'guard' && !p.name.endsWith('_suitcase'));
     disposables.push(...geos.flat());
     const lit = (m: THREE.MeshStandardMaterial, glow = 0.16): THREE.MeshStandardMaterial => {
-      m.onBeforeCompile = (sh) => {
-        sh.uniforms.uGlow = uGlow;
-        sh.fragmentShader = sh.fragmentShader
-          .replace('#include <common>', '#include <common>\nuniform float uGlow;')
-          .replace('#include <emissivemap_fragment>', `totalEmissiveRadiance += diffuseColor.rgb * (${glow.toFixed(2)} + uGlow);`);
-      };
+      m.onBeforeCompile = glowing(glow);
       m.customProgramCacheKey = () => `km-aboard-${glow}`;
       disposables.push(m);
       return m;
@@ -495,10 +533,20 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       face: THREE.BufferGeometry;
       raised: THREE.BufferGeometry;
     }
-    const seatAll = (b: GeoBatch, spots: RiderSpot[], seed: number, close?: (spot: RiderSpot, p: PersonInfo) => Close | null, inFull = false): void => {
+    const cut = new Map<string, THREE.BufferGeometry>();
+    const maskOf = (p: PersonInfo, far: THREE.BufferGeometry): THREE.BufferGeometry => {
+      let g = cut.get(p.name);
+      if (!g) {
+        g = maskGeometry(far, p.neck, LOOKS_DOWN[p.name]);
+        disposables.push(g);
+        cut.set(p.name, g);
+      }
+      return g;
+    };
+    const seatAll = (b: GeoBatch, spots: RiderSpot[], seed: number, close?: (spot: RiderSpot, p: PersonInfo) => Close | null, inFull = false, masksOnly = false): void => {
       const r = seededRandom(seed);
       const met: string[] = [];
-      for (const spot of spots) {
+      for (const [i, spot] of spots.entries()) {
         const pool = spot.seated ? seated : upright;
         // Nobody sits within sight of their double
         let k = Math.floor(r() * pool.length);
@@ -509,6 +557,11 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
         }
         const { p, g: far, full } = pool[k];
         const dye = tintFor(p.name, Math.floor(r() * 1e6));
+        if (masksOnly) {
+          const m = spot.matrix.clone().multiply(at(0, p.sit ? -p.floor : 0, 0));
+          if (wearsMask(seed * 101 + i)) b.add('mask', maskOf(p, far), m, MASK_COLOURS[i % 3]);
+          continue;
+        }
         const fine = close?.(spot, p);
         const g = fine?.body ?? (inFull ? full : far);
         const m = spot.matrix.clone().multiply(at(0, p.sit ? -p.floor : 0, 0));
@@ -534,7 +587,15 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       seatAll(b, spots, seed, undefined, close);
       return b.geometries(true).get('people')!;
     };
-    riderKit = { make, material: aboard };
+    const masks: RiderMasks = {
+      make: (spots, seed) => {
+        const b = new GeoBatch();
+        seatAll(b, spots, seed, undefined, false, true);
+        return b.geometries(true).get('mask') ?? new THREE.BufferGeometry();
+      },
+      material: maskMaterial,
+    };
+    riderKit = { make, material: aboard, masks };
 
     fetchFaces = async () => {
       const [list, raw, skin, bumps] = await Promise.all([
@@ -688,6 +749,58 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
         stride: 0,
       });
     }
+
+    makeMasks = () => {
+      makeMasks = null;
+      const wearers = placements.map((_, i) => i).filter((i) => wearsMask(i));
+      const kinds = [...new Set(wearers.map((i) => personOf[i]))];
+      const cuts = new Map(kinds.map((k) => [k, maskGeometry(geos[k][0], posed[k].p.neck, LOOKS_DOWN[posed[k].p.name])]));
+      disposables.push(...cuts.values());
+      const corners = [...cuts.values()].reduce((n, g) => n + g.attributes.position.count, 0);
+      const map = maskPicture();
+      const cloth = new THREE.MeshStandardMaterial({ map, alphaTest: 0.5, roughness: 0.9 });
+      const glow = glowing(0.1);
+      cloth.onBeforeCompile = (sh) => {
+        glow(sh);
+        sh.uniforms.uTime = uTime;
+        // It sways with the one who wears it
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nuniform float uTime;')
+          .replace('#include <begin_vertex>', `#include <begin_vertex>\n${SWAY}`);
+      };
+      cloth.customProgramCacheKey = () => 'km-mask-crowd';
+      const own = new THREE.BatchedMesh(placements.length, corners, corners, cloth);
+      own.sortObjects = false;
+      own.frustumCulled = false;
+      const ids = new Map([...cuts].map(([k, g]) => [k, own.addGeometry(g)]));
+      const first = ids.values().next().value!;
+      placements.forEach((_, i) => {
+        const id = own.addInstance(ids.get(personOf[i]) ?? first);
+        batch!.getMatrixAt(i, m);
+        own.setMatrixAt(id, m);
+        own.setColorAt(id, new THREE.Color(MASK_COLOURS[i % 3]));
+        own.setVisibleAt(id, false);
+      });
+      maskBatch = own;
+      group.add(own);
+      const worn = new THREE.MeshStandardMaterial({ map, alphaTest: 0.5, roughness: 0.9 });
+      worn.onBeforeCompile = glow;
+      worn.customProgramCacheKey = () => 'km-mask-walker';
+      disposables.push(map, cloth, worn);
+      const walkerCuts = movers.map((p, k) => {
+        const g = maskGeometry(moverGeos[k][0], p.neck);
+        disposables.push(g);
+        return g;
+      });
+      walkers.forEach((a, i) => {
+        if (i % 3 === 2) return;
+        a.mask = new THREE.SkinnedMesh(walkerCuts[i % movers.length], worn);
+        a.mask.frustumCulled = false;
+        a.mask.bind(a.mesh.skeleton, a.mesh.bindMatrix);
+        a.root.add(a.mask);
+      });
+    };
+    if (masked) makeMasks();
   }
 
   /** Hips, knees and elbows over one stride; `k` fades the whole gait in and out. */
@@ -750,11 +863,14 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
     for (let i = 0; i < placements.length; i++) {
       const pl = placements[i];
       let want = -1;
+      let mask = false;
       if (waiting && Math.abs(pl.s - worldS) < VISIBLE_M + 160) {
         const d = pos.setFromMatrixPosition(pl.matrix).distanceTo(eye);
         want = d < FULL_DETAIL_M ? 0 : d < VISIBLE_M ? 1 : -1;
         if (want >= 0 && keepClear.some((z) => inZone(pos, z))) want = -1;
+        mask = want >= 0 && d < MASK_M && masked && wearsMask(i);
       }
+      maskBatch?.setVisibleAt(i, mask);
       if (want === lodState[i]) continue;
       lodState[i] = want;
       batch.setVisibleAt(i, want >= 0);
@@ -827,8 +943,9 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
   function dispose(): void {
     disposed = true;
     batch?.dispose();
+    maskBatch?.dispose();
     disposables.forEach((d) => d.dispose());
   }
 
-  return { shadowMaterial, addCrowd, load, riders: () => riderKit, figures: () => makeFigure, setKeepClear, loadFaces, setWaiting, setWeather, group, update, dispose };
+  return { shadowMaterial, addCrowd, load, riders: () => riderKit, figures: () => makeFigure, setKeepClear, loadFaces, setMasked, setWaiting, setWeather, group, update, dispose };
 }

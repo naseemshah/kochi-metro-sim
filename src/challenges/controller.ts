@@ -7,6 +7,7 @@ import type { StationData, WeatherMode } from '../types';
 import { AlbumCard } from '../ui/albumCard';
 import { ChallengeHud } from '../ui/challengeHud';
 import { ChallengesPage } from '../ui/challengesPage';
+import { FactsCard } from '../ui/factsCard';
 import { Intercom } from '../ui/intercom';
 import { ResultCard } from '../ui/resultCard';
 import { StoryPlayer } from '../ui/storyPlayer';
@@ -62,6 +63,7 @@ export class ChallengeController {
   private readonly story: StoryPlayer;
   private readonly hud: ChallengeHud;
   private readonly intercom: Intercom;
+  private readonly facts: FactsCard;
   private readonly resultCard: ResultCard;
   private readonly album: AlbumCard;
   private run: Run | null = null;
@@ -84,6 +86,7 @@ export class ChallengeController {
       onFriend: () => host.raceFriend(),
     });
     this.story = new StoryPlayer(container, (shot) => host.stageShot(shot));
+    this.facts = new FactsCard(container);
     this.hud = new ChallengeHud(container);
     this.intercom = new Intercom(container, (key) => host.onCallKey(key));
     this.resultCard = new ResultCard(container);
@@ -293,6 +296,13 @@ export class ChallengeController {
     return text !== null;
   }
 
+  /** What answers the horn, said as it is heard. Gives the metres to a guard who whistles. */
+  answer(): number | null {
+    const a = this.playing ? this.run!.rules.answer?.() : null;
+    if (a) this.hud.say(a.text);
+    return a?.whistleM ?? null;
+  }
+
   /** Whether the challenge has an intercom, and so takes its keys. */
   press(key: CallKey, ctx: RulesContext): boolean {
     if (!this.playing || !this.run!.rules.press) return false;
@@ -308,6 +318,11 @@ export class ChallengeController {
   /** The recording of whoever speaks on the intercom. */
   get voice(): string | null {
     return (this.playing && this.run!.rules.voice) || null;
+  }
+
+  /** The next platform is lost in the smoke, and nothing may give it away. */
+  stopHidden(ctx: RulesContext): boolean {
+    return this.playing && !!this.run!.rules.stopHidden?.(ctx);
   }
 
   atpTargetS(ctx: RulesContext, stationS: number): number {
@@ -433,6 +448,11 @@ export class ChallengeController {
       });
       this.host.announce();
     };
+    if (play.trueStory) {
+      this.host.openStage();
+      this.host.stageShot(play.trueStory.shot);
+      return this.facts.show(play.trueStory, show);
+    }
     if (!play.outro) return show();
     this.host.openStage();
     this.story.play(play.outro(result), 'See the result', show);

@@ -7,6 +7,7 @@ describe('phoneWords', () => {
       'Tap Close doors. The clock starts then.'
     );
     expect(phoneWords('Everyone is in. Press E.')).toBe('Everyone is in. Tap Close doors.');
+    expect(phoneWords('Doors open for 14 s. Shut them with E when you decide.')).toBe('Doors open for 14 s. Tap Close doors when you decide.');
     expect(phoneWords('Hold for them, or press E and go.')).toBe('Hold for them, or tap Close doors and go.');
     expect(phoneWords('Stop at the 3C board, then press E to secure the train.')).toBe(
       'Stop at the 3C board, then tap Secure train.'

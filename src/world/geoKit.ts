@@ -25,6 +25,8 @@ export interface RibbonOptions {
   /** Close the two ends of a closed section. */
   caps?: boolean;
   color?: number;
+  /** Where the texture starts across the section, in tiles. */
+  u0?: number;
   /** Chainage where the texture starts along the sweep. */
   v0?: number;
   /** Rain runs down the upright faces from the section's top edge, this many metres at most. */
@@ -228,7 +230,7 @@ export class GeoBatch {
         vB.set(pose.rx * nr, nu, pose.rz * nr);
         for (const [r, u, d] of [[r0, u0, 0], [r1, u1, len]]) {
           vA.set(pose.x + pose.rx * (shift + r), pose.y + u, pose.z + pose.rz * (shift + r));
-          const i = this.vert(b, vA, vB, (run + d) * us, (s - (opts.v0 ?? 0)) * vs, c);
+          const i = this.vert(b, vA, vB, (opts.u0 ?? 0) + (run + d) * us, (s - (opts.v0 ?? 0)) * vs, c);
           if (opts.rainRunM && Math.abs(nu) < 0.5) this.mark(b, i, [s, reachAt(top - u, opts.rainRunM), 0]);
         }
         run += len;

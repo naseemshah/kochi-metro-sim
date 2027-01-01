@@ -12,7 +12,7 @@ import type { Notch, StationData, WeatherMode } from '../types';
 import type { GhostBook } from './ghost';
 
 export type ChallengeId =
-  | 'boat' | 'tea' | 'diwali' | 'nopower' | 'edavapathi' | 'firsttrain' | 'flood' | 'corridor' | 'nightshift' | 'rescue' | 'race' | 'coach2';
+  | 'boat' | 'tea' | 'diwali' | 'nopower' | 'edavapathi' | 'firsttrain' | 'flood' | 'corridor' | 'nightshift' | 'rescue' | 'race' | 'coach2' | 'greymorning';
 export type ChallengeGroup = 'easy' | 'medium' | 'hard';
 export type Medal = 'bronze' | 'silver' | 'gold';
 export const MEDALS: readonly Medal[] = ['bronze', 'silver', 'gold'];
@@ -47,6 +47,15 @@ export interface StoryShot {
   sightM?: number;
   /** A sky in place of the one that goes with the weather. */
   sky?: SkyState;
+}
+
+/** What really happened, for a challenge that tells of something real. */
+export interface TrueStory {
+  words: string[];
+  /** `source` is its number in the list of sources. */
+  facts: Array<{ text: string; source: number }>;
+  /** The view behind it. */
+  shot: StoryShot;
 }
 
 /** What the rules of a challenge may need of the world. */
@@ -124,6 +133,8 @@ export interface ChallengePlay {
   scenes?: Record<string, StoryShot[]>;
   /** The scene after the run, before the result. */
   outro?: (r: ChallengeResult) => StoryShot[];
+  /** Shown after the run in place of a scene, whatever the result. */
+  trueStory?: TrueStory;
 }
 
 export interface RunSetup {
@@ -185,6 +196,8 @@ export interface ChallengeHudState {
   /** The line ahead, drawn as a strip under the rows. */
   strip?: { spanM: number; marks: StripMark[] };
   note?: string;
+  /** A second, smaller card on the left: people to look after. Too much for a phone. */
+  aside?: { title: string; items: Array<{ name: string; line: string; tone?: 'warn' | 'bad' }> };
 }
 
 /** Something on the line ahead: metres from the cab to where it begins and ends. */
@@ -271,6 +284,15 @@ export interface ChallengeRules {
   start?(part: number): PartStart;
   /** H or E was pressed. A text to show, '' for nothing to say, or null to let the key do its usual work. */
   key?(which: 'horn' | 'doors', ctx: RulesContext): string | null;
+  /**
+   * Who answers the horn: given once, when it is heard. With a distance in metres a guard whistles there.
+   * Where this is present, the guards do not whistle by themselves as the train runs in.
+   */
+  answer?(): { text: string; whistleM?: number } | null;
+  /** Place and day, in place of the weather in the corner. */
+  /** The driver cannot tell where the next platform is, so no screen, map or announcement may give it away. */
+  stopHidden?(ctx: RulesContext): boolean;
+  place?(ctx: RulesContext): { title: string; sub: string };
   /** A key of the intercom was pressed. */
   press?(key: CallKey, ctx: RulesContext): void;
   /** A caller waits for the driver to pick up. */

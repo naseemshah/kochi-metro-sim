@@ -516,28 +516,27 @@ export function makeWaterNormalMap(size = 256): THREE.CanvasTexture {
 /**
  * Generates a realistic PMREM sky/ground environment map so glass windows, rails,
  * clearcoat car bodies, stainless steel, and wet monsoon asphalt reflect authentic light!
+ * One generator draws them all: a new one would compile its shaders again and hold up that frame.
+ * Each picture is freed when the next is drawn.
  */
-export function buildProceduralEnvMap(
-  renderer: THREE.WebGLRenderer,
-  topHex: string,
-  horizonHex: string,
-  groundHex: string,
-  sunHex: string,
-  sunDir: THREE.Vector3
-): THREE.Texture {
+export interface EnvMapper {
+  draw: (topHex: string, horizonHex: string, groundHex: string, sunHex: string, sunDir: THREE.Vector3) => THREE.Texture;
+  dispose: () => void;
+}
+
+export function createEnvMapper(renderer: THREE.WebGLRenderer): EnvMapper {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
 
   const envScene = new THREE.Scene();
   const geo = new THREE.SphereGeometry(20, 24, 14);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     uniforms: {
-      uTop: { value: new THREE.Color(topHex) },
-      uHor: { value: new THREE.Color(horizonHex) },
-      uGnd: { value: new THREE.Color(groundHex) },
-      uSun: { value: new THREE.Color(sunHex) },
-      uSunDir: { value: sunDir.clone().normalize() },
+      uTop: { value: new THREE.Color() },
+      uHor: { value: new THREE.Color() },
+      uGnd: { value: new THREE.Color() },
+      uSun: { value: new THREE.Color() },
+      uSunDir: { value: new THREE.Vector3() },
     },
     vertexShader: /* glsl */ `
       #include <common>
@@ -569,9 +568,25 @@ export function buildProceduralEnvMap(
   const sphere = new THREE.Mesh(geo, mat);
   envScene.add(sphere);
 
-  const rt = pmrem.fromScene(envScene, 0.04);
-  geo.dispose();
-  mat.dispose();
-  pmrem.dispose();
-  return rt.texture;
+  let shown: THREE.WebGLRenderTarget | null = null;
+  return {
+    draw(topHex, horizonHex, groundHex, sunHex, sunDir) {
+      const u = mat.uniforms;
+      u.uTop.value.set(topHex);
+      u.uHor.value.set(horizonHex);
+      u.uGnd.value.set(groundHex);
+      u.uSun.value.set(sunHex);
+      u.uSunDir.value.copy(sunDir).normalize();
+      const next = pmrem.fromScene(envScene, 0.04);
+      shown?.dispose();
+      shown = next;
+      return next.texture;
+    },
+    dispose() {
+      shown?.dispose();
+      geo.dispose();
+      mat.dispose();
+      pmrem.dispose();
+    },
+  };
 }

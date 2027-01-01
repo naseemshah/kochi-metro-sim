@@ -47,7 +47,7 @@ export const LEVELS: readonly Level[] = [
   },
   {
     n: 4, points: 3000, phase: 2, opens: 'the Pink Line', name: 'Pink Line and Muttom Yard', about: 'JLN Stadium to Infopark',
-    challenges: ['coach2', 'edavapathi'], extra: 'New yard runs', picture: '/onboarding/pink.webp',
+    challenges: ['coach2', 'edavapathi', 'greymorning'], extra: 'New yard runs', picture: '/onboarding/pink.webp',
     news: { title: 'The Pink Line is open', text: 'JLN Stadium to Infopark. The real line is still being built, so details may differ.', go: 'Drive the Pink Line' },
     routes: [{ from: 'JLSD', to: 'INFO' }, { from: 'MUTT', to: YARD_STATION_CODE }, { from: 'ALVA', to: 'TRPT' }],
   },

@@ -37,10 +37,10 @@ describe('saved medals', () => {
 });
 
 describe('the list of challenges', () => {
-  it('has twelve, with 30 medals', () => {
-    expect(CHALLENGES.map((c) => c.group)).toEqual([...Array(3).fill('easy'), ...Array(5).fill('medium'), ...Array(4).fill('hard')]);
-    expect(MEDAL_TOTAL).toBe(30);
-    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(12);
+  it('has thirteen, with 33 medals', () => {
+    expect(CHALLENGES.map((c) => c.group)).toEqual([...Array(3).fill('easy'), ...Array(5).fill('medium'), ...Array(5).fill('hard')]);
+    expect(MEDAL_TOTAL).toBe(33);
+    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(13);
   });
 
   it('names real stations and sources, and runs that a train can make', () => {
@@ -54,7 +54,7 @@ describe('the list of challenges', () => {
       if (setup) expect(trips.between(setup.from, setup.to)?.north, c.id).toBe(setup.north);
       else expect(c.play.parts, c.id).toBeTruthy();
       expect(story.length).toBeLessThanOrEqual(4);
-      expect(briefing.rules.length).toBeLessThanOrEqual(3);
+      expect(briefing.rules.length).toBeLessThanOrEqual(4);
     }
   });
 

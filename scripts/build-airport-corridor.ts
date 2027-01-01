@@ -11,6 +11,8 @@ import { join } from 'node:path';
 import { AIRPORT_STOPS, buildAirportLine } from '../src/sim/airportLine';
 import { TrackSpline } from '../src/sim/spline';
 import type { StationData, TrackData } from '../src/types';
+import { HIGHWAY_HALF_M, HIGHWAY_ON } from '../src/world/airportRoad';
+import { type Fate, type MainRoad, pointsCut, runsToMain } from './road-ends';
 
 type P = [number, number];
 interface El {
@@ -233,36 +235,50 @@ const WIDTH: Record<string, number> = {
 
 const krydHighwayEndC = air.stationC('KRYD') + 66;
 const roads: Array<[number, number, number, number[]]> = [];
+/** A mapped bridge up to this long crosses a stream: on the game's level ground the road just goes on. So it does above the tunnel. */
+const SHORT_BRIDGE_M = 30;
+const lengthOf = (g: P[]): number => g.reduce((sum, p, i) => (i ? sum + Math.hypot(p[0] - g[i - 1][0], p[1] - g[i - 1][1]) : 0), 0);
+/** Whether a point lies on the highway past Kariyad that airportWorld.ts draws, up to just before its end. */
+function onDrawnHighway([x, z]: P): boolean {
+  const last = HIGHWAY_ON[HIGHWAY_ON.length - 1];
+  if (Math.hypot(x - last[0], z - last[1]) < 14) return false;
+  return HIGHWAY_ON.slice(1).some((b, i) => {
+    const a = HIGHWAY_ON[i];
+    const [dx, dz] = [b[0] - a[0], b[1] - a[1]];
+    const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz)));
+    return Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z) < HIGHWAY_HALF_M;
+  });
+}
+const laid: Array<{ hw: string; line: P[]; fate: Fate[] }> = [];
 for (const e of raw.elements) {
   const hw = e.tags?.highway;
-  const width = hw ? WIDTH[hw] : undefined;
-  if (!width || !e.geometry?.length || e.tags!.tunnel || e.tags!.bridge) continue;
+  if (!hw || !WIDTH[hw] || !e.geometry?.length || e.tags!.tunnel) continue;
   const pts = e.geometry.map(proj);
-  let run: P[] = [];
-  const flush = (): void => {
-    if (run.length > 1) {
-      const mid = run[run.length >> 1];
-      roads.push([Math.round(locate(mid[0], mid[1]).c), width, /trunk|primary|secondary/.test(hw!) ? 2 : /tertiary/.test(hw!) ? 1 : 0, flatOf(run)]);
-    }
-    run = [];
-  };
-  pts.forEach((p, i) => {
+  // The raised drive of the terminal is left out everywhere
+  if (e.tags!.bridge && lengthOf(pts) > SHORT_BRIDGE_M && (hw === 'unclassified' || locate(pts[0][0], pts[0][1]).c < air.mouthC + 60)) continue;
+  const fate = pts.map((p, i): Fate => {
     const q = pts[i + 1] ?? pts[i - 1];
     const l = locate(p[0], p[1]);
     const t = lineAt(l.c);
     const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
     const along = Math.abs((q[0] - p[0]) * t.rz - (q[1] - p[1]) * t.rx) / len;
-    const underMainHighway = l.c < krydHighwayEndC && l.dist < 16 && along > 0.72;
-    const inCutting = l.c >= air.cuttingC - 8 && l.c <= air.mouthC + 8 && l.dist < 12;
-    const inAluva = l.c < ALUVA_NORTH_CUTOFF_C;
-    if (l.dist > ROAD_REACH_M || l.c <= 0 || inAluva || underMainHighway || inCutting) return flush();
-    run.push(p);
-    if (run.length >= 26) {
-      flush();
-      run.push(p);
-    }
+    const inCutting = l.c >= air.cuttingC - 8 && l.c <= air.mouthC + 3 && l.dist < 12;
+    if (l.dist > ROAD_REACH_M || l.c < ALUVA_NORTH_CUTOFF_C || inCutting) return 'out';
+    // The game draws the highway itself, also where the line has left it
+    if (hw === 'trunk' && i < pts.length - 1 && onDrawnHighway(p) && onDrawnHighway(q)) return 'out';
+    if (l.c >= krydHighwayEndC || l.dist >= 16 || along <= 0.72) return 'keep';
+    // The highway itself is not led anywhere; what joins it is
+    return hw === 'trunk' ? 'out' : 'main';
   });
-  flush();
+  laid.push({ hw, line: pts, fate });
+}
+const highway: MainRoad = { half: HIGHWAY_HALF_M, locate, at: (c, right) => [lineAt(c).x + lineAt(c).rx * right, lineAt(c).z + lineAt(c).rz * right] };
+const cut = pointsCut(laid);
+for (const { hw, line, fate } of laid) {
+  for (const run of runsToMain(line, fate, WIDTH[hw], cut, highway)) {
+    const mid = run[run.length >> 1];
+    roads.push([Math.round(locate(mid[0], mid[1]).c), WIDTH[hw], /trunk|primary|secondary/.test(hw) ? 2 : /tertiary/.test(hw) ? 1 : 0, flatOf(run)]);
+  }
 }
 roads.sort((a, b) => a[0] - b[0]);
 

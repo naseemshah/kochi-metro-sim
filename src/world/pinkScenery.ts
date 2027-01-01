@@ -37,6 +37,8 @@ export interface PinkScenery {
   /** Builds the stretch round `c` at once, for use behind a loading screen or on a jump. */
   prewarm: (c: number, camera: THREE.Camera) => void;
   setChunkRadius: (r: number) => void;
+  /** Builds no further than this, metres from the train: in smoke the rest is never seen. */
+  setReach: (m: number) => void;
   setWeather: (mode: WeatherMode, wet?: number) => void;
   readonly plan: PinkPlan | null;
   dispose: () => void;
@@ -104,6 +106,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
   let weather: WeatherMode = 'day';
   let wetNow = 0;
   let radius = 3;
+  let reachM = Infinity;
   const chunks = new Map<number, Chunk>();
   let building: { index: number; work: Generator<void, void> } | null = null;
 
@@ -468,14 +471,15 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
     group.visible = true;
     const w = world!;
     const cur = Math.floor(Math.max(0, c) / CHUNK_M);
-    const [lo, hi] = [Math.max(1, cur - radius), Math.min(Math.floor((PINK_END_C - 1) / CHUNK_M), cur + radius)];
+    const r = Math.min(radius, Math.max(1, Math.ceil(reachM / CHUNK_M)));
+    const [lo, hi] = [Math.max(1, cur - r), Math.min(Math.floor((PINK_END_C - 1) / CHUNK_M), cur + r)];
     for (const i of [...chunks.keys()]) if (i < lo || i > hi) dropChunk(i);
     const bare = !chunks.has(Math.max(1, cur));
     const chunkEnd = atOnce ? Infinity : c > 0 && (bare || building?.index === cur) ? performance.now() + 8 : end;
     do {
       if (!building) {
         let next: number | null = null;
-        for (let k = 0; k <= radius && next === null; k++) {
+        for (let k = 0; k <= r && next === null; k++) {
           for (const i of [cur + k, cur - k]) if (next === null && i >= lo && i <= hi && !chunks.has(i)) next = i;
         }
         if (next === null) break;
@@ -534,6 +538,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
     load,
     update: (c, dt, t, camera) => update(c, dt, t, camera),
     prewarm: (c, camera) => update(c, 0, 0, camera, true),
+    setReach: (m) => void (reachM = m),
     setChunkRadius: (r) => void (radius = Math.max(2, Math.min(4, Math.round(r)))),
     setWeather,
     get plan() {

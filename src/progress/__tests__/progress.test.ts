@@ -50,11 +50,11 @@ describe('levels', () => {
     expect(challengeLevel('diwali')).toBe(1);
   });
 
-  it('opens Coach 2 Calling with the Pink Line, and at once where everything is open', () => {
-    expect(levelInfo(challengeLevel('coach2')).points).toBe(3000);
+  it.each(['coach2', 'greymorning'] as const)('opens %s with the Pink Line, and at once where everything is open', (id) => {
+    expect(levelInfo(challengeLevel(id)).points).toBe(3000);
     const at = (points: number, all = false): boolean => {
       const storage = memory({ kochi_metro_progress_v1: JSON.stringify({ points, started: true }) });
-      return new ProgressStore(levels, { storage, all }).opensChallenge('coach2');
+      return new ProgressStore(levels, { storage, all }).opensChallenge(id);
     };
     expect([at(2999), at(3000), at(0, true)]).toEqual([false, true, true]);
   });

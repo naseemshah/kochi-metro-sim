@@ -29,6 +29,8 @@ export interface Sky {
   rain: number;
   /** How far one can see, metres; null for as far as ever. */
   sightM: number | null;
+  /** Smoke from a fire, on a dry day: 1 brown and dark, 0 almost gone. Left out where there is none. */
+  smoke?: number;
 }
 
 /**
@@ -43,6 +45,20 @@ export function skyBetween(from: Sky, to: Sky, k: number): Sky {
   const b = to.sightM ?? CLEAR_SIGHT_M;
   return { rain: mix(from.rain, to.rain, k), sightM: a * (b / a) ** (k * k * (3 - 2 * k)) };
 }
+
+/** Nearer than this everything is drawn, however thick the smoke: lamps shine further than walls show. */
+const LEAST_REACH_M = 160;
+
+/**
+ * How far the world has to be drawn in smoke. At twice the sight nothing is left of a wall, but where the smoke
+ * is thin the sky shows above it, and a tower would still stand out against that: so it goes further there.
+ */
+export function reachInSmoke(sightM: number, smoke: number): number {
+  return Math.max(LEAST_REACH_M, sightM * Math.max(2, 1.15 / skyShare(smoke)));
+}
+
+/** How much of the smoke lies between the eye and the sky: thin smoke lies low. */
+export const skyShare = (smoke: number): number => mix(0.12, 1, smoke);
 
 /** Reads a saved or linked mode. Rain by day used to be called "monsoon". */
 export function parseWeather(v: unknown): WeatherMode | null {

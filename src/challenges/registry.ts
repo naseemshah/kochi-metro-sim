@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The twelve challenges, as data, from the simplest to the most complex.
+// The thirteen challenges, as data, from the simplest to the most complex.
 import { BOAT, BoatRules } from './rules/boat';
 import { COACH2, Coach2Rules } from './rules/coach2';
 import { FIRST_TRAIN, FirstTrainRules } from './rules/firsttrain';
 import { RESCUE, RescueRules } from './rules/rescue';
 import { EDAVAPATHI, EdavapathiRules, MAX_POINTS } from './rules/edavapathi';
+import { EVERYBODY, GREY, GreyMorningRules } from './rules/greyMorning';
 import { NO_POWER, NoPowerRules } from './rules/nopower';
 import { DIWALI, DiwaliRules } from './rules/diwali';
 import { paceGhost } from './rules/paceTrain';
@@ -541,6 +542,67 @@ export const CHALLENGES: ChallengeInfo[] = [
       createRules: ({ blue, stations, ghosts }) => new RaceRules(bendsOf(blue), ghosts.best ?? paceGhost(blue, stations), ghosts),
     },
   },
+  {
+    id: 'greymorning', name: 'Grey Morning', group: 'hard',
+    line: 'Bring them out of the smoke.',
+    place: 'Infopark to Civil Station Jn', minutes: '12 min', skill: 'Driving blind',
+    hard: ['You see 45 metres of track, no more', 'The protection shows your speed but does not brake', 'Every second with the doors open lets smoke in'],
+    tale: '6 March 2023. The waste plant at Brahmapuram has burned for four days, two kilometres from Infopark.',
+    stretch: ['INFO', 'CVSJ'], sources: [17, 18, 19],
+    medals: {
+      bronze: `${GREY.medals.bronze.people} of ${EVERYBODY} people out`,
+      silver: `${GREY.medals.silver.people}, and ${GREY.medals.silver.air}% clean air`,
+      gold: `${GREY.medals.gold.people}, and ${GREY.medals.gold.air}% clean air`,
+    },
+    play: {
+      story: [
+        {
+          lines: ["Monday, 6 March 2023. There's smoke everywhere!"],
+          weather: 'day', on: 'pinkReturn', trainS: 649.4, sec: 14, sky: { rain: 0, sightM: 230, smoke: 0.8 },
+          from: [775, 34, 36], to: [745, 26, 27], look: [630, 0, 14],
+        },
+        {
+          lines: ['Two kilometres from here, two hundred people are fighting a fire inside a hill of waste.'],
+          weather: 'day', on: 'pinkReturn', trainS: 649.4, sec: 14, sky: { rain: 0, sightM: 300, smoke: 0.72 },
+          from: [500, 0, 112], to: [480, 0, 122], look: [200, -200, 48],
+        },
+        {
+          lines: ['There was no Pink Line that morning.', 'This is the train that could have run.'],
+          weather: 'day', on: 'pinkReturn', trainS: 649.4, trainMs: 4, sec: 14, sky: { rain: 0, sightM: 75, smoke: 1 },
+          from: [728, -4.6, 16.2], to: [724, -4.2, 15], look: [690, 0, 14],
+        },
+        {
+          lines: ['The night shift at Infopark wants to go home.'],
+          weather: 'day', on: 'pinkReturn', trainS: 649.4, sec: 14, sky: { rain: 0, sightM: 60, smoke: 1 },
+          from: [600, -4.4, 15.5], to: [612, -4.4, 15.3], look: [650, -2.6, 14.3],
+        },
+      ],
+      briefing: {
+        goal: 'Four stops to Civil Station Junction. Bring out as many people as you can, and keep the air in the coaches clean.',
+        rules: [
+          'You can see only 45 metres ahead. From 30 km/h, the train needs 35 metres to stop.',
+          'Sound the horn near a platform. The guard there answers with a whistle. Come in at the safe speed: people at the edge cannot see you.',
+          'People are still on the stairs when the doors open. Wait for them, but smoke comes in all the while.',
+          'There is a slow train somewhere ahead.',
+        ],
+        keys: [['H', 'Horn'], ['E', 'Doors'], ['S', 'Brake']],
+      },
+      setup: { from: 'INFO', to: 'CVSJ', north: false, weather: 'day', doorsOpen: true, noAutoBrake: true, alone: true },
+      createRules: () => new GreyMorningRules(),
+      trueStory: {
+        words: ['The firefighters stayed for nearly two weeks.', 'Many of them were ill. Most of us never learned their names.'],
+        facts: [
+          { text: 'The waste plant at Brahmapuram caught fire on 2 March 2023, at about 4 pm.', source: 17 },
+          { text: 'On the night of 4 March, a resident near Infopark could see about two feet.', source: 18 },
+          { text: 'In the first week, more than 120 firefighters, 30 fire engines and two Navy helicopters fought it. At least 20 of them fell ill.', source: 19 },
+        ],
+        shot: {
+          lines: [], weather: 'day', on: 'pinkReturn', trainS: 649.4, sec: 20, sky: { rain: 0, sightM: 90, smoke: 1 },
+          from: [745, -12, 24], to: [735, -12, 22], look: [640, 0, 14],
+        },
+      },
+    },
+  },
 ];
 
 /** Not finished yet: shown only while developing. */
@@ -580,4 +642,7 @@ export const SOURCES: Source[] = [
   { n: 14, title: 'Onmanorama, Deepavali in Kerala', url: 'https://onmanorama.com/travel/essential-kerala/celebrating-deepavali-in-kerala.html' },
   { n: 15, title: 'Free Press Journal, Chennai Metro, 2 December 2025', url: 'https://www.freepressjournal.in/india/chennai-metro-train-halts-in-tunnel-on-blue-line-amid-rain-due-to-cyclone-ditwah-passengers-walk-to-reach-nearest-station-video' },
   { n: 16, title: 'Onmanorama, the railway crossing at Ernakulam South, 22 July 2019', url: 'https://www.onmanorama.com/news/kerala/2019/07/22/kochi-metro-complete-trial-run-canteliver-bridge.html' },
+  { n: 17, title: 'Onmanorama, 4 March 2023', url: 'https://www.onmanorama.com/news/kerala/2023/03/04/brahmapuram-waste-plant-fire-flames-smoke.html' },
+  { n: 18, title: 'The News Minute, 6 March 2023', url: 'https://www.thenewsminute.com/article/can-t-sleep-due-smell-burning-rubber-residents-affected-brahmapuram-fire-174155' },
+  { n: 19, title: 'Gulf News, 9 March 2023', url: 'https://gulfnews.com/world/asia/india/kerala-waste-dump-fire-all-you-want-to-know-about-it-1.1678288387342' },
 ];

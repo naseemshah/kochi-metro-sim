@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import type { TrainsetInfo, WeatherMode } from '../types';
-import type { FaceKit } from './passengers';
+import type { FaceKit, RiderMasks } from './passengers';
 import { COACH_LAYOUT, HALF_BOGIE_M } from './corridor';
 import { GeoBatch, at, canvasTexture, seededRandom } from './geoKit';
 import { byWeather, isNight, mix, rainOf } from '../sim/weather';
@@ -25,6 +25,8 @@ export interface MetroTrain {
   setOccupied: (occupied: boolean) => void;
   /** Drops interiors and running gear from the scene when they are too far away to make out. */
   setNear: (near: boolean) => void;
+  /** Gives this train tail lamps of its own, lit and seen through haze; returns how to set how much comes through, 0 to 1. */
+  ownTailLamps: () => (through: number) => void;
   dispose: () => void;
 }
 
@@ -42,7 +44,9 @@ export interface MetroTrainKit {
    */
   createParked: (frames: [THREE.Matrix4[], THREE.Matrix4[], THREE.Matrix4[]]) => ParkedTrains;
   /** Seats people in every train, those already made and those still to come. */
-  setRiders: (make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry, material: THREE.Material) => void;
+  setRiders: (make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry, material: THREE.Material, masks?: RiderMasks) => void;
+  /** Two in three riders of every train put on a face mask. */
+  setMasked: (on: boolean) => void;
   setWeather: (mode: WeatherMode, wet?: number) => void;
   /** Riders near `eye`, a place in the world inside some coach, get heads fit for a close-up; null puts the plain ones back. */
   setCloseUp: (kit: FaceKit | null, eye?: THREE.Vector3) => void;
@@ -1068,6 +1072,14 @@ export function createMetroTrainKit(): MetroTrainKit {
   const halo = (c: number) =>
     new THREE.SpriteMaterial({ map: haloTex, color: c, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
   const headHalo = halo(0xeaf2ff);
+  let lampPicture: THREE.Texture | null = null;
+  /** A lamp itself and the glow it makes in haze. */
+  const lampTex = (): THREE.Texture => (lampPicture ??= canvasTexture(64, 64, (ctx) => {
+    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    for (const [at, a] of [[0, 1], [0.14, 1], [0.24, 0.5], [0.5, 0.16], [1, 0]]) g.addColorStop(at, `rgba(255,255,255,${a})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+  }));
   const tailHalo = halo(0xff2a20);
 
   function meshes(
@@ -1133,8 +1145,30 @@ export function createMetroTrainKit(): MetroTrainKit {
     const m = new THREE.Mesh(riders.geos[coach], riders.material);
     m.matrixAutoUpdate = false;
     detail.add(m);
+    if (masked) putMasks(detail, coach);
   };
-  function setRiders(make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry, material: THREE.Material): void {
+  let riderMasks: RiderMasks | null = null;
+  let maskGeos: THREE.BufferGeometry[] | null = null;
+  let masked = false;
+  let worn: THREE.Mesh[] = [];
+  function putMasks(detail: THREE.Group, coach: number): void {
+    if (!riderMasks) return;
+    const { make, material } = riderMasks;
+    maskGeos ??= geos.map((g, i) => make(g.riders, 71 + i));
+    const m = new THREE.Mesh(maskGeos[coach], material());
+    m.matrixAutoUpdate = false;
+    detail.add(m);
+    worn.push(m);
+  }
+  function setMasked(on: boolean): void {
+    if (on === masked) return;
+    masked = on;
+    worn.forEach((m) => m.removeFromParent());
+    worn = [];
+    if (on) cabins.forEach((list, i) => list.forEach((detail) => putMasks(detail, i)));
+  }
+  function setRiders(make: (spots: RiderSpot[], seed: number) => THREE.BufferGeometry, material: THREE.Material, masks?: RiderMasks): void {
+    riderMasks = masks ?? null;
     riders = { geos: geos.map((g, i) => make(g.riders, 71 + i)), material };
     cabins.forEach((list, i) => list.forEach((detail) => seat(detail, i)));
   }
@@ -1216,6 +1250,7 @@ export function createMetroTrainKit(): MetroTrainKit {
       });
     }
 
+    const own: THREE.Material[] = [];
     let doors = -1;
     function setDoors(progress: number, closing = false, elapsedSec = 0): void {
       const sweepClosing = closing || (doors >= 0 && progress < doors - 1e-4);
@@ -1259,7 +1294,26 @@ export function createMetroTrainKit(): MetroTrainKit {
       setNear: (near) => {
         for (const x of details) x.visible = near;
       },
+      ownTailLamps: () => {
+        // The haze is in `through`, or the lamps would go out with the train they hang on. Laid over it, not added to
+        // it: red on top of bright smoke would come out white
+        const glow = new THREE.SpriteMaterial({ map: lampTex(), color: 0xff2814, transparent: true, depthWrite: false, fog: false, toneMapped: false });
+        const line = new THREE.MeshBasicMaterial({ color: 0xff2814, transparent: true, fog: false, toneMapped: false });
+        const halos: THREE.Sprite[] = [];
+        coaches[2].traverse((o) => {
+          if (o instanceof THREE.Sprite && o.material === tailHalo) {
+            o.material = glow;
+            halos.push(o);
+          } else if (o instanceof THREE.Mesh && o.material === tail) o.material = line;
+        });
+        own.push(glow, line);
+        return (through) => {
+          glow.opacity = line.opacity = through;
+          for (const h of halos) h.scale.setScalar(1.7);
+        };
+      },
       dispose: () => {
+        for (const m of own) m.dispose();
         signTex.dispose();
         sign.dispose();
         extDoorMat.dispose();
@@ -1332,14 +1386,16 @@ export function createMetroTrainKit(): MetroTrainKit {
 
   function dispose(): void {
     riders?.geos.forEach((g) => g.dispose());
+    maskGeos?.forEach((g) => g.dispose());
     parkedMats.forEach((x) => x.dispose());
     for (const g of geos) {
       for (const set of [g.body, g.detail, ...g.leaves]) set.forEach((x) => x.dispose());
     }
     bellowsGeo.dispose();
+    lampPicture?.dispose();
     for (const m of [...Object.values(mats), headHalo, tailHalo]) m.dispose();
     for (const t of [maskTex, maskRough, steelTex, roofTex, roofRelief, shadeTex, haloTex]) t.dispose();
   }
 
-  return { createTrain, createParked, setRiders, setCloseUp, setLookUp, setWeather, setCabinLight, dispose };
+  return { createTrain, createParked, setRiders, setMasked, setCloseUp, setLookUp, setWeather, setCabinLight, dispose };
 }

@@ -492,9 +492,10 @@ export class SoundEngine {
 
   /**
    * The platform guard's whistle: a short double as the train runs in, one long blast to send it off.
+   * An answer to the horn is two long ones, from someone who wants to be found.
    * `pan` is -1 for a platform on the left, 1 for the right; `distanceM` is how far off the guard is.
    */
-  playGuardWhistle(kind: 'arrival' | 'departure', distanceM = 25, pan = -0.6): void {
+  playGuardWhistle(kind: 'arrival' | 'departure' | 'answer', distanceM = 25, pan = -0.6): void {
     if (!this.ctx || !this.whistleBus || this.muted) return;
     const t = this.ctx.currentTime + 0.03;
     this.whistleBus.pan.setValueAtTime(pan, t);
@@ -502,6 +503,9 @@ export class SoundEngine {
     if (kind === 'arrival') {
       blowWhistle(this.ctx, this.whistleBus, t, 0.24, level * 0.9);
       blowWhistle(this.ctx, this.whistleBus, t + 0.36, 0.55, level);
+    } else if (kind === 'answer') {
+      blowWhistle(this.ctx, this.whistleBus, t, 0.7, level);
+      blowWhistle(this.ctx, this.whistleBus, t + 0.95, 1.1, level);
     } else {
       blowWhistle(this.ctx, this.whistleBus, t, 1.35, level);
     }

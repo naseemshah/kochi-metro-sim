@@ -4,10 +4,10 @@ import { chaseInTunnel, tracksideInTunnel, tracksideLook, tunnelAnchor, type Tun
 import { PHONE, viewSize } from '../phone';
 import type { CameraMode, GraphicsSettings, SplinePose, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
-import { buildProceduralEnvMap } from './pbrTextures';
+import { createEnvMapper } from './pbrTextures';
 import type { GeoMeta, LoadedGeoLayers, TerrainShape } from './geoLayers';
 import type { LiveWeatherInfo } from './weatherApi';
-import { CLEAR_SIGHT_M, isNight, isRain, mix, wetnessIn } from '../sim/weather';
+import { CLEAR_SIGHT_M, isNight, isRain, mix, reachInSmoke, skyShare, wetnessIn } from '../sim/weather';
 import { mixHex } from './geoKit';
 
 /** Ground built to its own shape beside another line, in the same material as the terrain. */
@@ -112,12 +112,15 @@ function makeFallbackGroundTexture(): THREE.CanvasTexture {
 
 /** Where the near and far slices of a frame meet, in metres from the camera. */
 const SLICE_M = 25;
+/** Radius of the sky. */
+const SKY_M = 5200;
 
 /** Where the light comes from, as seen from the middle of the shadow map. */
 const SUN_FROM = {
   // From the side and a little ahead on the way south: light from behind the camera hides every shadow
   day: new THREE.Vector3(-144, 126, 58),
   grey: new THREE.Vector3(88, 122, -68),
+  morning: new THREE.Vector3(178, 82, 34),
   night: new THREE.Vector3(-60, 90, -55),
 };
 /** Daylight under an open sky, where the sun does most of the work, and under full cloud, where the sky does. */
@@ -176,7 +179,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     uFogCol: { value: fog.color },
     uFogDensity: { value: 0 },
   };
-  const skyGeo = new THREE.SphereGeometry(5200, 40, 24);
+  const skyGeo = new THREE.SphereGeometry(SKY_M, 40, 24);
   const skyMat = new THREE.ShaderMaterial({
     uniforms: skyUniforms,
     side: THREE.BackSide,
@@ -369,7 +372,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
 
   // Attached Copernicus GLO-30 + ESA WorldCover terrain handle
   let terrainHandle: ReturnType<LoadedGeoLayers['buildTerrainMesh']> | null = null;
-  let envTex: THREE.Texture | null = null;
+  const envMapper = createEnvMapper(renderer);
   let envKey = '';
 
   // Stars for Night mode
@@ -431,7 +434,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   let currentCamMode: CameraMode = 'chase';
   let lightningTimer = 9;
   /** The weather a challenge brings; it moves towards `stormTo`. */
-  let storm: { rain: number; sightM: number } | null = null;
+  let storm: { rain: number; sightM: number; smoke?: number } | null = null;
   let windVec = new THREE.Vector2(4.2, -2.2);
 
   // Smooth camera tracking state
@@ -446,10 +449,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     const key = [top, hor, gnd, sun, ...sDir.toArray()].join();
     if (key === envKey) return;
     envKey = key;
-    const next = buildProceduralEnvMap(renderer, top, hor, gnd, sun, sDir);
-    if (envTex) envTex.dispose();
-    envTex = next;
-    scene.environment = envTex;
+    scene.environment = envMapper.draw(top, hor, gnd, sun, sDir);
   }
 
   let tunnelDarkness = 0;
@@ -606,7 +606,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       rebuildEnvMap('#334750', '#6d858c', '#24332c', '#d0e2e6', sDir);
     }
     if (newMoon) dimForNewMoon();
-    if (storm) applyStorm(storm.rain, storm.sightM);
+    if (storm) applySky(storm);
   }
 
   let currentDetailScale = 1.0;
@@ -653,7 +653,10 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
    */
   function draw(): void {
     const gl = renderer.getContext();
-    const { near, far } = camera;
+    const { near, far: clear } = camera;
+    // What the smoke has swallowed is not drawn at all, and the sky comes as near as that
+    const far = storm?.smoke === undefined ? clear : Math.min(clear, reachInSmoke(storm.sightM, storm.smoke));
+    skyDome.scale.setScalar(Math.min(1, (far * 0.97) / SKY_M));
     const { background } = scene;
     const shadows = renderer.shadowMap.autoUpdate;
     const slice = (from: number, to: number, d0: number, d1: number): void => {
@@ -695,7 +698,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       scene.background = background;
     }
     camera.near = near;
-    camera.far = far;
+    camera.far = clear;
     camera.updateProjectionMatrix();
   }
 
@@ -759,8 +762,49 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     rainMesh.visible = rain > 0.02;
   }
 
+  const SMOKE = {
+    fog: [new THREE.Color('#dccfb8'), new THREE.Color('#8c7b66')],
+    zenith: [new THREE.Color('#3f86c4'), new THREE.Color('#6e6253')],
+    horizon: [new THREE.Color('#e9dcc0'), new THREE.Color('#94836d')],
+    sky: [new THREE.Color('#ffead0'), new THREE.Color('#e2c8a4')],
+  };
+  /** Morning: low in the east, so that it comes in from the side and throws long shadows once it is through. */
+  const MORNING_SUN = SUN_FROM.morning.clone().normalize();
+  const MORNING_TINT = new THREE.Color('#ffbd74');
+  /** What shiny things mirror: sky, horizon, ground and sun, in clear air and in the thick of it. */
+  const MIRRORED = [['#2168b2', '#7a6c5a'], ['#dcebf0', '#9a8870'], ['#3d5242', '#4a4236'], ['#ffe2b0', '#b8a07c']].map((p) => p.map((c) => new THREE.Color(c)));
+  const mirrored = new THREE.Color();
+  /** Over a dry day, which the weather has set already. */
+  function applySmoke(smoke: number, sightM: number): void {
+    const tint = (to: THREE.Color, pair: THREE.Color[]) => to.lerpColors(pair[0], pair[1], smoke);
+    setDaylight(mix(0.5, 0.95, smoke));
+    sunFrom.copy(SUN_FROM.morning);
+    skyUniforms.uSunDir.value.copy(MORNING_SUN);
+    // In small steps, for each one is drawn anew
+    const step = Math.round(smoke * 40) / 40;
+    const [top, hor, gnd, sun] = MIRRORED.map(([clear, thick]) => `#${mirrored.lerpColors(clear, thick, step).getHexString()}`);
+    rebuildEnvMap(top, hor, gnd, sun, MORNING_SUN);
+    tint(fog.color, SMOKE.fog);
+    fog.density = 1.732 / sightM;
+    // Thin smoke lies low, with the sky open above it
+    skyUniforms.uFogDensity.value = fog.density * skyShare(smoke);
+    tint(skyUniforms.uZenithTint.value as THREE.Color, SMOKE.zenith);
+    tint(skyUniforms.uHorizonTint.value as THREE.Color, SMOKE.horizon);
+    tint(hemiLight.color, SMOKE.sky);
+    hemiLight.intensity *= mix(0.85, 0.95, smoke);
+    // It breaks through late, and then warm
+    const through = (1 - smoke) ** 1.5;
+    sunLight.color.lerp(MORNING_TINT, 0.9);
+    sunLight.intensity *= mix(0.25, 1.8, through);
+  }
+
+  function applySky(s: { rain: number; sightM: number; smoke?: number }): void {
+    if (s.smoke === undefined) applyStorm(s.rain, s.sightM);
+    else applySmoke(s.smoke, s.sightM);
+  }
+
   /** Brings the sky of a challenge, over some seconds unless it is `atOnce`; null gives the ordinary one back. */
-  function setStorm(to: { rain: number; sightM: number | null } | null, dt: number, atOnce = false): number {
+  function setStorm(to: { rain: number; sightM: number | null; smoke?: number } | null, dt: number, atOnce = false): number {
     if (!to) {
       if (storm) {
         storm = null;
@@ -772,12 +816,18 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       return isRain(weather) ? 1 : 0;
     }
     const far = to.sightM ?? CLEAR_SIGHT_M;
-    if (!storm || atOnce) storm = { rain: to.rain, sightM: far };
+    // Smoke and rain each change things the other leaves alone, so between them the plain day comes back
+    if (storm && (storm.smoke === undefined) !== (to.smoke === undefined)) {
+      storm = null;
+      applyWeather(weather);
+    }
+    if (!storm || atOnce) storm = { rain: to.rain, sightM: far, smoke: to.smoke };
     const k = 1 - Math.exp(-dt / 3.5);
     storm.rain += (to.rain - storm.rain) * k;
     // By share, so that the last hundred metres take as long to close as the first thousand
     storm.sightM *= (far / storm.sightM) ** k;
-    applyStorm(storm.rain, storm.sightM);
+    if (storm.smoke !== undefined && to.smoke !== undefined) storm.smoke += (to.smoke - storm.smoke) * k;
+    applySky(storm);
     return storm.rain;
   }
 
@@ -1148,7 +1198,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
 
   function dispose(): void {
     terrainHandle?.dispose();
-    envTex?.dispose();
+    envMapper.dispose();
     groundGeo.dispose();
     groundMat.dispose();
     fallbackTex.dispose();

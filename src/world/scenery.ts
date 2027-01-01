@@ -62,6 +62,8 @@ export interface OsmCorridorData {
 export interface ScenerySystem {
   group: THREE.Group;
   update: (trainS: number, dt: number, elapsedSec: number, oppSouthbound?: boolean) => void;
+  /** Takes everything away that stands along the line; `update` builds it again. */
+  clear: () => void;
   setWeather: (mode: WeatherMode, wet?: number) => void;
   setChunkRadius: (r: number) => void;
   /** Keeps the other trains off a stretch of the line, or lets them back on. */
@@ -1065,6 +1067,19 @@ export function* buildScenerySteps(
     });
   }
 
+  function dropChunk(idx: number, handle: ChunkHandle): void {
+    group.remove(handle.group);
+    handle.disposables.forEach((g) => g.dispose());
+    infill.disposeChunk(idx * CHUNK_SIZE_M);
+    if (handle.vegChunk) vegetation.disposeChunk(handle.vegChunk);
+    loadedChunks.delete(idx);
+    if (building?.index === idx) building = null;
+  }
+
+  function clear(): void {
+    for (const [idx, handle] of loadedChunks) dropChunk(idx, handle);
+  }
+
   function update(trainS: number, dt: number, elapsedSec: number, oppSouthbound = false): void {
     // Animate Periyar River / Backwater surface ripples seamlessly
     waterNormal.offset.x = (elapsedSec * 0.032) % 1;
@@ -1075,14 +1090,7 @@ export function* buildScenerySteps(
     const maxC = Math.min(maxChunk, curChunk + activeRadiusChunks);
 
     for (const [idx, handle] of loadedChunks) {
-      if (idx < minC || idx > maxC) {
-        group.remove(handle.group);
-        handle.disposables.forEach((g) => g.dispose());
-        infill.disposeChunk(idx * CHUNK_SIZE_M);
-        if (handle.vegChunk) vegetation.disposeChunk(handle.vegChunk);
-        loadedChunks.delete(idx);
-        if (building?.index === idx) building = null;
-      }
+      if (idx < minC || idx > maxC) dropChunk(idx, handle);
     }
 
     // While driving, spend a few milliseconds a frame on the next chunk, nearest ahead first. A jump
@@ -1217,5 +1225,5 @@ export function* buildScenerySteps(
     mapped: (from: number, to: number): UnifiedBuilding[] => [...bldgByChunk.values()].flat().filter((b) => b.sApprox >= from && b.sApprox < to),
     infill: infill.buildings,
   };
-  return { group, update, setWeather, setChunkRadius, setKeepOut, setOtherTrains, setWindowLight, dispose, aiTrains, kit, houses };
+  return { group, update, clear, setWeather, setChunkRadius, setKeepOut, setOtherTrains, setWindowLight, dispose, aiTrains, kit, houses };
 }

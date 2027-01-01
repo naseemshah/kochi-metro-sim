@@ -106,6 +106,30 @@ describe('small things on the deck', () => {
   });
 });
 
+describe('small things on the Pink Line', () => {
+  const PINK = -4.2;
+  const WALL = 4.45;
+  const k = kit({
+    centre: () => PINK / 2, opposite: () => PINK, points: [], signals: [],
+    deck: { wallM: WALL, walkTop: -0.04, cablesUp: 0.2, pole: { at: 4.58, up: 0.95 }, jointS: 6, cabinets: false },
+  });
+  k.update(9300, true);
+  const all = corners(k.group);
+
+  it('leave room for the trains, and stay between its walls', () => {
+    expect(all.length).toBeGreaterThan(10_000);
+    expect(all.filter((c) => c.up > 0.3 && c.up < 3.9 && [0, PINK].some((t) => Math.abs(c.right - t) < 1.55)).slice(0, 5)).toEqual([]);
+    expect(all.filter((c) => c.up < 0.9 && Math.abs(c.right - PINK / 2) > WALL + 0.06).slice(0, 5)).toEqual([]);
+  });
+
+  it('have their walkway below the cables on the wall', () => {
+    const slabs = all.filter((c) => Math.abs(c.right - PINK / 2) > 3.9 && c.s > 9080 && c.s < 9190 && c.up > -0.1 && c.up < 0.9);
+    expect(slabs.some((c) => c.up < 0)).toBe(true);
+    // What is higher is fixed to the wall itself
+    expect(slabs.filter((c) => c.up > 0.02 && WALL - Math.abs(c.right - PINK / 2) > 0.2).slice(0, 5)).toEqual([]);
+  });
+});
+
 describe('cabinets beside points', () => {
   it('keep clear of signals and platforms', () => {
     expect(cabinetSpots({ from: 100, to: 150 }, [], [])).toEqual([96, 154]);

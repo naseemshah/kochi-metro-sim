@@ -94,6 +94,11 @@ export const columnGeometry = (segments = 20): THREE.BufferGeometry =>
 export interface TrackMaterials {
   concrete: THREE.MeshStandardMaterial;
   deck: THREE.MeshStandardMaterial;
+  /** Top of the deck in full detail. */
+  bed: THREE.MeshStandardMaterial;
+  /** Loose concrete pieces and painted things, both with colours of their own. */
+  slab: THREE.MeshStandardMaterial;
+  paint: THREE.MeshStandardMaterial;
   plinth: THREE.MeshStandardMaterial;
   railHead: THREE.MeshStandardMaterial;
   railWeb: THREE.MeshStandardMaterial;

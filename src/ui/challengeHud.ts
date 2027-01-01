@@ -49,6 +49,7 @@ export interface CardButton {
 
 export class ChallengeHud {
   private readonly panel = document.createElement('div');
+  private readonly aside = document.createElement('section');
   private readonly message = document.createElement('div');
   private readonly cardEl = document.createElement('div');
   private readonly keys = new KeyTrap((e) => {
@@ -69,7 +70,9 @@ export class ChallengeHud {
     this.message.setAttribute('role', 'status');
     this.cardEl.id = 'challenge-card';
     this.cardEl.className = 'pointer-events-auto fixed inset-0 z-30 hidden items-center justify-center overflow-y-auto bg-slate-950/65 p-4 text-white';
-    container.append(this.panel, this.message, this.cardEl);
+    this.aside.id = 'challenge-aside';
+    this.aside.className = 'pointer-events-none fixed left-4 top-[268px] z-[9] hidden w-[300px] max-w-[40vw] rounded-2xl glass-pill px-4 pb-3.5 pt-3 text-white';
+    container.append(this.panel, this.aside, this.message, this.cardEl);
   }
 
   update(name: string, state: ChallengeHudState | null): void {
@@ -77,6 +80,12 @@ export class ChallengeHud {
     if (key === this.drawn) return;
     this.drawn = key;
     this.panel.classList.toggle('hidden', !state);
+    const aside = PHONE ? undefined : state?.aside;
+    this.aside.classList.toggle('hidden', !aside);
+    if (aside) {
+      this.aside.innerHTML = /* html */ `<div class="text-xs font-bold text-teal-200">${aside.title}</div>${aside.items
+        .map((i) => `<p class="mt-2 text-sm font-bold leading-snug">${i.name}</p><p class="text-[13px] leading-snug ${i.tone ? TONE[i.tone] : 'text-slate-200'}">${i.line}</p>`).join('')}`;
+    }
     if (!state) return;
     this.panel.innerHTML = /* html */ `
       <div class="text-xs font-bold text-teal-200">${name}</div>

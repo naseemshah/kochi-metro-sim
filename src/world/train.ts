@@ -35,6 +35,8 @@ export interface TrainUpdateInput {
   distToNextM: number;
   /** The board is out of sight in the rain, so no display says how far it is. */
   boardHidden?: boolean;
+  /** Nobody can tell how far along the train is, so the route shows no train between two stations. */
+  stopHidden?: boolean;
   /** A second mark on the speedometer, km/h: the speed a train without power needs. */
   markKmh?: number | null;
   /** The supply is gone: the cab lamp is out. */
@@ -256,7 +258,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     const firstY = 78;
     const lastY = 260;
     const rowGap = route.visibleCount > 1 ? Math.min(32, (lastY - firstY) / (route.visibleCount - 1)) : 32;
-    const markerY = firstY + (route.trainPosition - route.firstVisibleIndex) * rowGap;
+    const markerY = firstY + ((input.stopHidden ? Math.floor(route.trainPosition) : route.trainPosition) - route.firstVisibleIndex) * rowGap;
     const visibleRows = route.rows.slice(route.firstVisibleIndex, route.firstVisibleIndex + route.visibleCount);
 
     if (route.visibleCount > 1) {
@@ -321,10 +323,12 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     }
 
     // The moving train marker is smaller than the station nodes; at a stop it sits inside the node.
-    ctx.fillStyle = '#0284c7';
-    ctx.beginPath();
-    ctx.arc(34, Math.max(firstY - 5, Math.min(lastY + 5, markerY)), 4, 0, Math.PI * 2);
-    ctx.fill();
+    if (!input.stopHidden) {
+      ctx.fillStyle = '#0284c7';
+      ctx.beginPath();
+      ctx.arc(34, Math.max(firstY - 5, Math.min(lastY + 5, markerY)), 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Right vertical Power / Brake notch gauge
     ctx.fillStyle = '#cbd5e1';
@@ -426,7 +430,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     const distClamped = input.boardHidden ? 1000 : Math.max(0, Math.min(1000, input.distToNextM));
     const distFrac = 1 - Math.sqrt(distClamped / 1000);
     const fillH = Math.max(0, (1 - distFrac) * barH);
-    ctx.fillStyle = input.distToNextM < 180 ? '#facc15' : '#38bdf8';
+    ctx.fillStyle = input.distToNextM < 180 && !input.stopHidden ? '#facc15' : '#38bdf8';
     ctx.fillRect(barX + 4, barBot - fillH, 12, fillH);
 
     // Speedometer dial shifted nicely right of the braking tape

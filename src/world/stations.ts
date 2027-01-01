@@ -5,7 +5,7 @@ import { LineClock, nextTrains, type Approach, type DueTrain, type PlayerTrain }
 import type { ServiceState } from '../sim/service';
 import type { StationData, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
-import { DOOR_OFFSETS_M, PLATFORM_TOP_M, PLATFORM_WIDTH_M, platformEdgeAt, platformZone } from './corridor';
+import { DOOR_OFFSETS_M, PLATFORM_TOP_M, PLATFORM_WIDTH_M, floorMarkOffsets, platformEdgeAt, platformZone } from './corridor';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, ribbonSteps, seededRandom, type Profile } from './geoKit';
 import { buildPassengers, type PassengerSystem } from './passengers';
 import { ROOF_TILE_M, dirtyPaint, grimeMap, paintGrime, roofGrimeMap } from './grime';
@@ -798,6 +798,7 @@ export function* buildStationsSteps(
       const no = side === 1 ? 1 : 2;
       const stopS = noseStopS(st, side === 1);
       const doors = DOOR_OFFSETS_M.map((o) => stopS + side * o);
+      const marks = floorMarkOffsets(side === 1 ? to - stopS : stopS - from).map((o) => stopS + side * o);
       const ways = access[side];
       const wells = [ways.lift, ...ways.flights.map((f) => f.taken)];
       const openings = under ? [] : wells;
@@ -962,8 +963,8 @@ export function* buildStationsSteps(
           uv: [1 / 0.3, 1 / 0.3],
           steps: ribbonSteps(spline, s0, s1, 6),
         });
-      // The paths meet the edge between doors, clear of the queues
-      const gaps = doors.slice(1).map((s, k) => (s + doors[k]) / 2);
+      // The paths meet the edge between the painted places, clear of the queues
+      const gaps = marks.slice(1).map((s, k) => (s + marks[k]) / 2);
       const gapNear = (s: number) => gaps.reduce((a, b) => (Math.abs(b - s) < Math.abs(a - s) ? b : a));
       const ends = [gapNear(ways.liftS - 5), gapNear(ways.liftS + 5)];
       const heads = ways.flights.map((f) => f.startS - f.dir * 1.0);
@@ -973,8 +974,8 @@ export function* buildStationsSteps(
       for (const s of heads) tile(s - 0.3, s + 0.3, LANE[1], 3.4);
       for (const s of ends) tile(s - 0.42, s + 0.42, 0.95, LANE[0]);
 
-      // Queue and exit marking at every door
-      for (const s of doors) {
+      // Queue and exit marking at every door, and on along the rest of the platform
+      for (const s of marks) {
         const m = spot(side, s, YELLOW_LINE_M.to + MARK.d / 2, T + 0.011, side === 1 ? -Math.PI / 2 : Math.PI / 2);
         detail.add('doorMark', markGeo, m);
       }

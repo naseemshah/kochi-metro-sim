@@ -397,7 +397,6 @@ export class LaunchOverlay {
       const st = this.stations.get(this.pick[side])!;
       const locked = this.opt.rules.locked(this.pick, side);
       (f as HTMLButtonElement).disabled = locked;
-      f.setAttribute('aria-label', `${side === 'from' ? 'From' : 'To'}: ${st.name}`);
       f.classList.toggle('locked', locked);
       f.querySelector('[data-name]')!.textContent = st.name;
       const sub = f.querySelector<HTMLElement>('[data-sub]')!;

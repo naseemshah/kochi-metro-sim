@@ -89,6 +89,8 @@ const ROAD_EDGE_M = 13.5;
 /** The picture of the deck is this wide, with each track this far from its nearer edge. */
 const BED_W_M = 8.48;
 const BED_TRACK_M = 2.39;
+/** Half the width of the strip in the middle of the picture that no rail has stained. */
+const BED_FOLD_M = 0.5;
 /** Only from this distance between the tracks on does each lie on its own half of that picture. */
 const BED_APART_M = 3.2;
 const DETAIL_M = 150;
@@ -195,9 +197,20 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
   for (const run of runs(0, apartD, onDeck, slab)) {
     b.ribbon('bed', D, run, (d) => [[bedL(d), DECK_TOP], [wallR(d), DECK_TOP]], { uv: bedUv, u0: (d) => (BED_TRACK_M + bedL(d)) / BED_W_M });
   }
+  // Past this far from a track the picture would show the other one, its dirt and its puddles, where none is
+  const midway = (d: number): number => Math.min(BED_W_M / 2 - BED_TRACK_M, gap(d) / 2);
   for (const run of runs(apartD, driveFoot, onDeck, slab)) {
-    b.ribbon('bed', D, run, (d) => [[bedL(d), DECK_TOP], [gap(d) / 2, DECK_TOP]], { uv: bedUv, u0: (d) => (BED_TRACK_M + bedL(d)) / BED_W_M });
-    b.ribbon('bed', D, run, (d) => [[gap(d) / 2, DECK_TOP], [wallR(d), DECK_TOP]], { uv: bedUv, u0: (d) => 1 - (BED_TRACK_M + gap(d) / 2) / BED_W_M });
+    b.ribbon('bed', D, run, (d) => [[bedL(d), DECK_TOP], [midway(d), DECK_TOP]], { uv: bedUv, u0: (d) => (BED_TRACK_M + bedL(d)) / BED_W_M });
+    b.ribbon('bed', D, run, (d) => [[gap(d) - midway(d), DECK_TOP], [wallR(d), DECK_TOP]], { uv: bedUv, u0: (d) => 1 - (BED_TRACK_M + midway(d)) / BED_W_M });
+    // The wide gap gets the plain strip from the middle of the picture, folded to and fro so that no seam shows
+    const widest = Math.max(...run.map((d) => gap(d) - 2 * midway(d)));
+    for (let k = 0; k * BED_FOLD_M < widest; k++) {
+      const at = (i: number) => (d: number): number => Math.min(midway(d) + i * BED_FOLD_M, gap(d) - midway(d));
+      const [from, to] = [at(k), at(k + 1)];
+      b.ribbon('bed', D, run, (d) => [[from(d), DECK_TOP], [to(d), DECK_TOP]], {
+        uv: [(k % 2 ? -1 : 1) / BED_W_M, 1 / BED_TILE_M], u0: 0.5 + (k % 2 ? BED_FOLD_M / BED_W_M : 0),
+      });
+    }
   }
 
   // ---------------------------------------------------------------- edge walls, handrails, cables

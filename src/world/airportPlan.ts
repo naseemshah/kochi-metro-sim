@@ -170,11 +170,12 @@ export function* planAirportLineSteps(src: AirportPlanSource): Generator<void, A
   }
 
   const leavesC = leavesHighwayC(line);
-  /** Everything solid but the buildings and the street: landmarks, side roads, water, open cutting, station halls, airfield. */
+  /** Everything solid but the buildings and the street: landmarks, side roads, water, open cutting, station halls, airfield, and the highway past Kariyad. */
   const reserve = (): FootprintIndex => {
     const index = createFootprintIndex();
     for (const b of sites) index.addPolygon(boxCorners(b), b.site.pad ?? 2);
     for (const r of data.roads) index.addPolyline(r[3], r[1] / 2);
+    index.addPolyline(HIGHWAY_ON.flat(), HIGHWAY_HALF_M + 0.2);
     for (const w of data.waters) index.addPolygon(w[1], 0.8);
     for (const c of data.canals) index.addPolyline(c[2], c[1] / 2 + 0.5);
     index.addTrackStrip(land, leavesC, line.cuttingC - 10, 0, 7.5);
@@ -211,7 +212,6 @@ export function* planAirportLineSteps(src: AirportPlanSource): Generator<void, A
         if (half) obstacles.addTrackStrip(land, c, c + 20, (side * half) / 2, half / 2);
       }
     }
-    obstacles.addPolyline(HIGHWAY_ON.flat(), HIGHWAY_HALF_M + 0.2);
     yield;
     front = yield* planFrontageSteps({
       spline: land,
@@ -287,7 +287,10 @@ export function* planAirportLineSteps(src: AirportPlanSource): Generator<void, A
         ...buildings.map((b) => [b[0], b[1], b[2], b[3]] as const),
         ...(front?.buildings ?? []).map((b) => [b.s, b.h, 0, b.flat] as const),
       ],
-      roads: data.roads.map((r) => [r[0], r[1], r[2] ? 1 : 0, r[3]] as [number, number, number, number[]]),
+      roads: [
+        ...data.roads.map((r) => [r[0], r[1], r[2] ? 1 : 0, r[3]] as [number, number, number, number[]]),
+        [Math.round(leavesC), 2 * HIGHWAY_HALF_M, 1, HIGHWAY_ON.flat()],
+      ],
       waters: data.waters,
       parks: data.greens.map((g) => [g[0], g[2]] as const),
     },

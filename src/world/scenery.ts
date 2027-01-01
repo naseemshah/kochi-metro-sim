@@ -319,7 +319,18 @@ function buildOsmRoads(items: Array<[number, number, number, number[]]>, y: numb
       if (i > 0 && i < n - 1) {
         const [ax, az] = [flat[i * 2] - flat[i * 2 - 2], flat[i * 2 + 1] - flat[i * 2 - 1]];
         const [bx, bz] = [flat[i * 2 + 2] - flat[i * 2], flat[i * 2 + 3] - flat[i * 2 + 1]];
-        if (ax * bx + az * bz > 0.995 * Math.hypot(ax, az) * Math.hypot(bx, bz)) continue;
+        const [la, lb] = [Math.hypot(ax, az) || 1, Math.hypot(bx, bz) || 1];
+        if (ax * bx + az * bz > 0.995 * la * lb) {
+          // A slight bend only leaves a thin wedge open on its outside: one triangle closes it
+          const turn = ax * bz - az * bx;
+          if (Math.abs(turn) < 1e-4 * la * lb) continue;
+          const out = turn > 0 ? -hw : hw;
+          const [x, z] = [flat[i * 2], flat[i * 2 + 1]];
+          const b = pos.length / 3;
+          pos.push(x, y, z, x - (az / la) * out, y, z + (ax / la) * out, x - (bz / lb) * out, y, z + (bx / lb) * out);
+          idx.push(b, turn > 0 ? b + 1 : b + 2, turn > 0 ? b + 2 : b + 1);
+          continue;
+        }
       }
       const b = pos.length / 3;
       // Place bend/end caps slightly below the straight quads so overlapping join triangles are never coplanar

@@ -4,6 +4,9 @@ Fetches REAL OpenStreetMap buildings (footprints + levels/heights), roads, river
 and parks strictly along the 27.9 km Kochi Metro Blue Line corridor using the public
 Overpass API, projects them into local metres matching `track_blue_line.json`,
 and writes compact chunked JSON (`public/data/osm_corridor.json`) for 60 FPS streaming.
+
+Roads are taken by their middle point, so some stop where the next one is left out. Afterwards run
+`npx tsx scripts/mend-osm-roads.ts <overpass.json>`, which adds the missing pieces.
 """
 import json
 import math
@@ -187,7 +190,9 @@ def main():
                     )
                     major = 1 if hw in ("motorway", "trunk", "primary", "secondary") else 0
                     flat = []
-                    for x, z in pts[:: (2 if len(pts) > 20 else 1)]:
+                    # Every other point of a long road, but always its last one, where it meets the next road
+                    kept = pts[::2] + ([pts[-1]] if len(pts) % 2 == 0 else []) if len(pts) > 20 else pts
+                    for x, z in kept:
                         flat.extend([x, z])
                     if len(flat) >= 4:
                         roads.append([s_approx, width, major, flat])

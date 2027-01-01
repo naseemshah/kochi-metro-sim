@@ -115,7 +115,7 @@ export function buildAnnouncement(
 
   if (kind === 'doors_open') {
     const en = `Doors are opening on the ${sideEn}. Please mind the gap between the train and the platform.`;
-    const ml = `വാതിലുകൾ ${sideMl} തുറക്കുന്നു. ട്രെയിനും പ്ലാറ്റ്‌ഫോമും തമ്മിലുള്ള ഗ്യാപ് ശ്രദ്ധിക്കുക.`;
+    const ml = `വാതിലുകൾ ${sideMl} തുറക്കുന്നു. ട്രെയിനും പ്ലാറ്റ്‌ഫോമും തമ്മിലുള്ള അകലം ശ്രദ്ധിക്കുക.`;
     const hi = `दरवाजे ${sideHi} ओर खुल रहे हैं। कृपया ट्रेन और प्लेटफॉर्म के बीच की दूरी का ध्यान रखें।`;
     return {
       kind,

@@ -4,6 +4,7 @@ import type { CameraMode, Notch, StationData, TrainsetInfo, WeatherMode } from '
 import { NOTCH_LABELS } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import { finishShadersSteps, graphicsCaughtUp, inSlices } from './steps';
+import { screenSharpness } from './geoKit';
 import { buildCabCockpit, type CabCockpit } from './cabCockpit';
 import type { MetroTrainKit } from './metroTrain';
 import { isNight, isRain } from '../sim/weather';
@@ -148,36 +149,25 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
       }`,
   });
 
-  const tcmsCanvas = document.createElement('canvas');
-  const tcmsScale = 3;
-  tcmsCanvas.width = 512 * tcmsScale;
-  tcmsCanvas.height = 360 * tcmsScale;
-  const tcmsCtx = tcmsCanvas.getContext('2d')!;
-  tcmsCtx.setTransform(tcmsScale, 0, 0, tcmsScale, 0, 0);
-  const tcmsTex = new THREE.CanvasTexture(tcmsCanvas);
-  tcmsTex.colorSpace = THREE.SRGBColorSpace;
-  tcmsTex.anisotropy = 4;
-  tcmsTex.minFilter = THREE.LinearMipmapLinearFilter;
-  tcmsTex.magFilter = THREE.LinearFilter;
-
-  const speedoCanvas = document.createElement('canvas');
-  speedoCanvas.width = 512;
-  speedoCanvas.height = 360;
-  const speedoCtx = speedoCanvas.getContext('2d')!;
-  const speedoTex = new THREE.CanvasTexture(speedoCanvas);
-  speedoTex.colorSpace = THREE.SRGBColorSpace;
-  speedoTex.anisotropy = 4;
-
-  const cctvCanvas = document.createElement('canvas');
-  cctvCanvas.width = 512;
-  cctvCanvas.height = 360;
-  const cctvCtx = cctvCanvas.getContext('2d')!;
-  const cctvTex = new THREE.CanvasTexture(cctvCanvas);
-  cctvTex.colorSpace = THREE.SRGBColorSpace;
-  cctvTex.anisotropy = 4;
+  // Screens are drawn in units of 512 by 360, with as many pixels as the player's display can show
+  const fine = 2 * screenSharpness();
+  const screenCanvas = (w: number, h: number): [CanvasRenderingContext2D, THREE.CanvasTexture] => {
+    const c = document.createElement('canvas');
+    c.width = Math.round(w * fine);
+    c.height = Math.round(h * fine);
+    const ctx = c.getContext('2d')!;
+    ctx.scale(c.width / w, c.height / h);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return [ctx, t];
+  };
+  const [tcmsCtx, tcmsTex] = screenCanvas(512, 360);
+  const [speedoCtx, speedoTex] = screenCanvas(512, 360);
+  const [cctvCtx, cctvTex] = screenCanvas(512, 360);
 
   // REAL live 3D Platform CCTV camera + render target (just like Delhi NCR Drive!)
-  const cctvRT = new THREE.WebGLRenderTarget(512, 360, {
+  const cctvRT = new THREE.WebGLRenderTarget(Math.round(512 * fine), Math.round(360 * fine), {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     format: THREE.RGBAFormat,
@@ -185,12 +175,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
   const prevClear = new THREE.Color();
   const cctvCam = new THREE.PerspectiveCamera(CCTV_FOV, 512 / 360, 0.2, 160);
   const cctvScreenMat = new THREE.MeshBasicMaterial({ map: cctvTex });
-  const cctvOverlayCanvas = document.createElement('canvas');
-  cctvOverlayCanvas.width = 512;
-  cctvOverlayCanvas.height = 36;
-  const cctvOverlayCtx = cctvOverlayCanvas.getContext('2d')!;
-  const cctvOverlayTex = new THREE.CanvasTexture(cctvOverlayCanvas);
-  cctvOverlayTex.colorSpace = THREE.SRGBColorSpace;
+  const [cctvOverlayCtx, cctvOverlayTex] = screenCanvas(512, 36);
   let lastCctvRender = -999;
 
   const cab = buildCabCockpit(tcmsTex, speedoTex, cctvScreenMat, cctvOverlayTex);
@@ -243,15 +228,15 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillStyle = input.supplyLost ? '#b91c1c' : '#0f3f4c';
     ctx.fillRect(0, 0, 512, 44);
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 18px Inter, sans-serif';
+    ctx.font = '800 23px Inter, sans-serif';
     ctx.textAlign = 'left';
     const originName = input.routeStations[0]?.name ?? input.nextStation.name;
     const destName = input.routeStations[input.routeStations.length - 1]?.name ?? 'Thrippunithura';
-    ctx.fillText(fitText(ctx, `From ${originName} to ${destName}`, 348), 14, 29);
+    ctx.fillText(fitText(ctx, `From ${originName} to ${destName}`, 362), 14, 30);
     ctx.textAlign = 'right';
     ctx.fillStyle = input.supplyLost ? '#ffffff' : input.atoActive ? '#6ee7b7' : '#bae6fd';
-    ctx.font = '700 17px Inter, sans-serif';
-    ctx.fillText(input.supplyLost ? 'Supply lost' : input.atoActive ? 'ATO On' : 'On time', 494, 29);
+    ctx.font = '800 21px Inter, sans-serif';
+    ctx.fillText(input.supplyLost ? 'Supply lost' : input.atoActive ? 'ATO On' : 'On time', 498, 30);
 
     // Keep every station in view by following the train through a bounded itinerary window.
     const route = layoutTcmsRoute(input.routeStations, input.stoppingStations, input.s, input.speedMs);
@@ -293,13 +278,13 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
 
       ctx.textAlign = 'left';
       ctx.fillStyle = isTrainAtStation ? '#0f172a' : '#334155';
-      ctx.font = isTrainAtStation ? '800 16px Inter, sans-serif' : '600 15px Inter, sans-serif';
-      ctx.fillText(fitText(ctx, station.name, 276), 54, y + 5);
+      ctx.font = isTrainAtStation ? '800 21px Inter, sans-serif' : '700 20px Inter, sans-serif';
+      ctx.fillText(fitText(ctx, station.name, 262), 54, y + 7);
 
       ctx.textAlign = 'right';
       ctx.fillStyle = action === 'STOP' ? '#0f3f4c' : '#64748b';
-      ctx.font = '700 12px Inter, sans-serif';
-      ctx.fillText(action, 382, y + 4);
+      ctx.font = '800 15px Inter, sans-serif';
+      ctx.fillText(action, 384, y + 5);
     });
 
     if (route.rows.length > route.visibleCount) {
@@ -314,11 +299,11 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
       ctx.fillRect(391, trackTop + thumbTravel * startRatio, 5, thumbHeight);
       ctx.textAlign = 'right';
       ctx.fillStyle = '#475569';
-      ctx.font = '600 10px Inter, sans-serif';
+      ctx.font = '700 13px Inter, sans-serif';
       ctx.fillText(
         `${route.firstVisibleIndex + 1}-${route.firstVisibleIndex + route.visibleCount}/${route.rows.length}`,
         388,
-        68
+        64
       );
     }
 
@@ -334,9 +319,9 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillStyle = '#cbd5e1';
     ctx.fillRect(402, 62, 86, 212);
     ctx.fillStyle = '#334155';
-    ctx.font = '700 15px Inter, sans-serif';
+    ctx.font = '800 19px Inter, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('Power', 445, 82);
+    ctx.fillText('Power', 445, 84);
     ctx.fillText('Brake', 445, 260);
 
     const n = input.notch;
@@ -353,8 +338,8 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
       ctx.fillRect(422, midY, 46, h);
     }
     ctx.fillStyle = '#0f172a';
-    ctx.font = '800 22px Inter, sans-serif';
-    ctx.fillText(NOTCH_LABELS[n], 445, midY + 8);
+    ctx.font = '800 28px Inter, sans-serif';
+    ctx.fillText(NOTCH_LABELS[n], 445, midY + 10);
 
     // 3-coach door indicators
     const coachLabels = ['Coach 1', 'Coach 2', 'Coach 3'];
@@ -366,30 +351,30 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
       ctx.fillRect(x, 286, 146, 36);
       ctx.strokeRect(x, 286, 146, 36);
       ctx.fillStyle = '#0f172a';
-      ctx.font = '700 15px Inter, sans-serif';
+      ctx.font = '800 19px Inter, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(coachLabels[c], x + 73, 309);
+      ctx.fillText(coachLabels[c], x + 73, 311);
     }
 
     // Bottom status bar (Boarding XX% / Departure in MM:SS or All doors shut)
     ctx.fillStyle = '#dbe4ec';
     ctx.fillRect(0, 330, 512, 30);
-    ctx.font = '700 15px Inter, sans-serif';
+    ctx.font = '800 19px Inter, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillStyle = input.doorsOpen ? '#b45309' : '#065f46';
     if (input.doorsOpen && input.boardingPct !== null) {
-      ctx.fillText(`Boarding ${Math.round(input.boardingPct)}%`, 16, 350);
+      ctx.fillText(`Boarding ${Math.round(input.boardingPct)}%`, 16, 352);
     } else if (input.doorsOpen) {
-      ctx.fillText('Doors open', 16, 350);
+      ctx.fillText('Doors open', 16, 352);
     } else {
-      ctx.fillText('All doors shut', 16, 350);
+      ctx.fillText('All doors shut', 16, 352);
     }
     ctx.textAlign = 'right';
     ctx.fillStyle = '#334155';
     if (input.dwellRemainingSec !== null && input.doorsOpen) {
-      ctx.fillText(`Departure in ${fmtClock(input.dwellRemainingSec)}`, 496, 350);
+      ctx.fillText(`Departure in ${fmtClock(input.dwellRemainingSec)}`, 496, 352);
     } else {
-      ctx.fillText(input.boardHidden ? 'Out of sight' : `${Math.max(0, Math.round(input.distToNextM))} m`, 496, 350);
+      ctx.fillText(input.boardHidden ? 'Out of sight' : `${Math.max(0, Math.round(input.distToNextM))} m`, 496, 352);
     }
 
     tcmsTex.needsUpdate = true;
@@ -401,7 +386,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillRect(0, 0, 512, 360);
 
     // Left vertical braking-distance tape bar (just like the reference ATP display!)
-    const barX = 48;
+    const barX = 56;
     const barTop = 62;
     const barBot = 282;
     const barH = barBot - barTop;
@@ -413,7 +398,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.stroke();
 
     ctx.fillStyle = '#94a3b8';
-    ctx.font = '600 13px Inter, sans-serif';
+    ctx.font = '700 17px Inter, sans-serif';
     ctx.textAlign = 'right';
     for (const [m, frac] of [
       ['1000', 0],
@@ -454,7 +439,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.stroke();
 
     ctx.fillStyle = '#cbd5e1';
-    ctx.font = '700 19px Inter, sans-serif';
+    ctx.font = '800 24px Inter, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (let spd = 0; spd <= 100; spd += 10) {
@@ -468,7 +453,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
       ctx.lineTo(cx + Math.cos(a) * (r - 3), cy + Math.sin(a) * (r - 3));
       ctx.stroke();
       if (spd % 20 === 0) {
-        ctx.fillText(String(spd), cx + Math.cos(a) * (r - 40), cy + Math.sin(a) * (r - 40));
+        ctx.fillText(String(spd), cx + Math.cos(a) * (r - 43), cy + Math.sin(a) * (r - 43));
       }
     }
 
@@ -495,28 +480,44 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
 
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
-    ctx.arc(cx, cy, 40, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 44, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = input.atpWarning ? '#fca5a5' : '#ffffff';
-    ctx.font = '800 40px Inter, sans-serif';
-    ctx.fillText(String(Math.round(spdKmh)), cx, cy - 2);
+    ctx.font = '800 46px Inter, sans-serif';
+    ctx.fillText(String(Math.round(spdKmh)), cx, cy - 4);
     ctx.fillStyle = '#94a3b8';
-    ctx.font = '600 13px Inter, sans-serif';
-    ctx.fillText('km/h', cx, cy + 23);
+    ctx.font = '700 17px Inter, sans-serif';
+    ctx.fillText('km/h', cx, cy + 25);
 
     // Top bar
     ctx.textAlign = 'left';
     ctx.fillStyle = '#5eead4';
-    ctx.font = '700 15px Inter, sans-serif';
+    ctx.font = '800 20px Inter, sans-serif';
     ctx.fillText(currentTrainset.name, 16, 26);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#f8fafc';
     ctx.fillText(input.unprotected ? 'ATP off' : `ATP ${Math.round(input.permittedKmh)}`, 494, 26);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 17px Inter, sans-serif';
+    ctx.fillText(input.unprotected ? 'Cut-out' : input.atoActive ? 'Automatic' : 'Coded manual', 498, 52);
+
+    // What the train is doing, in the gap of the dial, and the two keys of the real screen
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 25px Inter, sans-serif';
+    ctx.fillText(input.speedMs < 0.05 ? 'STOP' : input.notch > 0 ? 'POWER' : input.notch < 0 ? 'BRAKE' : 'COAST', cx, cy + 92);
+    ctx.font = '800 15px Inter, sans-serif';
+    ['MENU', 'CREW ID'].forEach((t, i) => {
+      ctx.fillStyle = '#7fb2cf';
+      ctx.fillRect(418, 246 + i * 32, 82, 27);
+      ctx.fillStyle = '#05131c';
+      ctx.fillText(t, 459, 260 + i * 32);
+    });
 
     // Bottom status bar: target distance + run clock
     ctx.textAlign = 'left';
     ctx.fillStyle = input.doorsOpen ? '#fbbf24' : '#cbd5e1';
-    ctx.font = '700 16px Inter, sans-serif';
+    ctx.font = '800 21px Inter, sans-serif';
     ctx.fillText(
       input.doorsOpen
         ? 'Doors open'
@@ -526,7 +527,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     );
     ctx.textAlign = 'right';
     ctx.fillStyle = '#94a3b8';
-    ctx.font = '700 16px Inter, sans-serif';
+    ctx.font = '800 21px Inter, sans-serif';
     ctx.fillText(fmtClock(input.runElapsedSec), 494, 334);
 
     speedoTex.needsUpdate = true;
@@ -537,16 +538,16 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillStyle = '#070a0e';
     ctx.fillRect(0, 0, 512, 360);
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
-    ctx.font = '600 16px Inter, sans-serif';
+    ctx.font = '700 20px Inter, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText('Cameras', 18, 28);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#94a3b8';
-    ctx.font = '700 22px Inter, sans-serif';
+    ctx.font = '800 28px Inter, sans-serif';
     ctx.fillText('Platform cameras', 256, 168);
     ctx.fillStyle = '#64748b';
-    ctx.font = '500 17px Inter, sans-serif';
-    ctx.fillText('Picture at the next stop', 256, 198);
+    ctx.font = '600 22px Inter, sans-serif';
+    ctx.fillText('Picture at the next stop', 256, 204);
     cctvTex.needsUpdate = true;
   }
 
@@ -556,12 +557,12 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     ctx.fillStyle = 'rgba(5, 10, 15, 0.78)';
     ctx.fillRect(0, 0, 512, 36);
     ctx.fillStyle = '#f8fafc';
-    ctx.font = '700 17px Inter, sans-serif';
+    ctx.font = '800 21px Inter, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(input.camera?.title ?? `${input.nextStation.name}, left side`, 14, 24);
+    ctx.fillText(input.camera?.title ?? `${input.nextStation.name}, left side`, 14, 26);
     ctx.textAlign = 'right';
     ctx.fillStyle = input.doorsOpen ? '#fbbf24' : '#34d399';
-    ctx.fillText(input.doorsOpen && input.inService ? '● BOARDING' : '● LIVE', 498, 24);
+    ctx.fillText(input.doorsOpen && input.inService ? '● BOARDING' : '● LIVE', 500, 26);
     cctvOverlayTex.needsUpdate = true;
   }
 

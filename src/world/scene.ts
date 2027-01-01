@@ -46,6 +46,8 @@ export interface SceneRig {
   applyGraphics: (g: GraphicsSettings) => void;
   /** Draws with this share of the quality's resolution along each side, 1 for all of it. */
   setResolution: (share: number) => void;
+  /** In the cab the desk has small lettering to read, so the picture gets more of the display's own pixels. */
+  setCabView: (on: boolean) => void;
   attachTerrain: (geo: LoadedGeoLayers, spline: TrackSpline, cut?: (material: THREE.Material) => void, corridor?: GroundCorridor) => void;
   updateEnvironment: (dt: number, focusPos: THREE.Vector3, elapsedSec: number) => void;
   updateCamera: (
@@ -611,6 +613,8 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
 
   let currentDetailScale = 1.0;
   let fullRatio = renderer.getPixelRatio();
+  let quality: GraphicsSettings['quality'] = 'balanced';
+  let cabView = false;
   let share = 1;
 
   function setResolution(to: number): void {
@@ -618,11 +622,21 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     renderer.setPixelRatio(Math.min(fullRatio, Math.max(LEAST_RATIO, fullRatio * share)));
   }
 
-  function applyGraphics(g: GraphicsSettings): void {
-    const effQuality = g.powerSaver ? 'performance' : g.quality;
-    const maxPr = effQuality === 'performance' ? 1.0 : effQuality === 'balanced' ? 1.5 : 2.0;
-    fullRatio = Math.min(window.devicePixelRatio || 1, maxPr);
+  function chooseRatio(): void {
+    const most = quality === 'performance' ? 1.0 : quality === 'balanced' && (!cabView || PHONE) ? 1.5 : 2.0;
+    fullRatio = Math.min(window.devicePixelRatio || 1, most);
     setResolution(share);
+  }
+
+  function setCabView(on: boolean): void {
+    if (on === cabView) return;
+    cabView = on;
+    chooseRatio();
+  }
+
+  function applyGraphics(g: GraphicsSettings): void {
+    const effQuality = (quality = g.powerSaver ? 'performance' : g.quality);
+    chooseRatio();
     renderer.setSize(...viewSize(), false);
 
     const useShadows = !g.powerSaver && g.shadows && effQuality !== 'performance';
@@ -1231,6 +1245,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     lightFromBursts,
     applyGraphics,
     setResolution,
+    setCabView,
     attachTerrain,
     updateEnvironment,
     updateCamera,

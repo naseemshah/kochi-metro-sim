@@ -12,10 +12,18 @@ import * as THREE from 'three';
 export interface CabLight {
   /** Patches a material so it is lit as part of the cab. */
   apply: <T extends THREE.MeshStandardMaterial>(mat: T) => T;
+  /** Patches a pane, which needs no more than its tint and a sheen where it is seen at a slant. */
+  glass: <T extends THREE.MeshBasicMaterial>(mat: T) => T;
+  /** Patches a display, so that daylight greys its black a little, more so towards the top. */
+  screen: <T extends THREE.MeshBasicMaterial>(mat: T) => T;
+  /** Patches a lit material that carries lettering, so that it stays crisp when seen small. */
+  print: <T extends THREE.MeshStandardMaterial>(mat: T) => T;
   /** Call once the camera is final for the frame. */
   sync: (camera: THREE.Camera, cabWorld: THREE.Matrix4) => void;
   /** Ceiling lamp and glow from the displays. */
   setLamps: (lamp: number, glow: number) => void;
+  /** How bright the sky is that glass mirrors, 0 to 1. */
+  setVeil: (k: number) => void;
 }
 
 const FUNCTIONS = /* glsl */ `
@@ -77,7 +85,7 @@ const AMBIENT = /* glsl */ `
   float sky = cabSky( cabP, cabN );
   // Light that has bounced off the lining loses most of the sky's blue
   float grey = dot( reflectedLight.indirectDiffuse, vec3( 0.3, 0.5, 0.2 ) ) / max( 1e-4, dot( material.diffuseColor, vec3( 0.3, 0.5, 0.2 ) ) );
-  reflectedLight.indirectDiffuse = mix( reflectedLight.indirectDiffuse, grey * material.diffuseColor * vec3( 1.03, 1.0, 0.95 ), 0.65 ) * sky;
+  reflectedLight.indirectDiffuse = mix( reflectedLight.indirectDiffuse, grey * material.diffuseColor * vec3( 1.005, 1.0, 0.99 ), 0.65 ) * sky;
   reflectedLight.indirectSpecular *= min( 1.0, sky * 0.45 );
   vec3 up = vec3( 0.0, 3.1, 0.5 ) - cabP;
   float lamp = ( max( 0.0, dot( cabN, normalize( up ) ) ) * 0.85 + 0.15 ) / ( 0.7 + dot( up, up ) );
@@ -87,6 +95,9 @@ const AMBIENT = /* glsl */ `
 }
 `;
 
+/** Takes the next sharper of the small copies of a picture, half a step early. */
+const CRISP = THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D( map, vMapUv, -0.6 )');
+
 const SUN_CALL = 'getDirectionalLightInfo( directionalLight, directLight );';
 
 export function createCabLight(): CabLight {
@@ -94,6 +105,7 @@ export function createCabLight(): CabLight {
     uViewToCab: { value: new THREE.Matrix4() },
     uCabLamp: { value: new THREE.Color(0, 0, 0) },
     uCabGlow: { value: new THREE.Color(0, 0, 0) },
+    uCabVeil: { value: new THREE.Color(0, 0, 0) },
   };
   const chunk = THREE.ShaderChunk.lights_fragment_begin;
   if (!chunk.includes(SUN_CALL)) throw new Error('cabLight: three.js light chunk has changed');
@@ -102,23 +114,58 @@ export function createCabLight(): CabLight {
     SUN_CALL,
     `${SUN_CALL}
     #if UNROLLED_LOOP_INDEX == 0
-      directLight.color *= cabSun( ( uViewToCab * vec4( - vViewPosition, 1.0 ) ).xyz, normalize( mat3( uViewToCab ) * directLight.direction ) );
+      float sunIn = cabSun( ( uViewToCab * vec4( - vViewPosition, 1.0 ) ).xyz, normalize( mat3( uViewToCab ) * directLight.direction ) );
+      directLight.color *= sunIn;
+      // Where no sun comes in, the shadow map need not be read
+      directLight.visible = sunIn > 0.003;
     #else
       directLight.color *= 0.12;
     #endif`
   );
   const world = new THREE.Matrix4();
-
-  return {
-    apply: (mat) => {
+  const lit = <T extends THREE.MeshStandardMaterial>(mat: T, crisp: boolean): T => {
       mat.onBeforeCompile = (sh) => {
         Object.assign(sh.uniforms, uniforms);
+        if (crisp) sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', CRISP);
         sh.fragmentShader = sh.fragmentShader
           .replace('#include <common>', `#include <common>\n${FUNCTIONS}`)
           .replace('#include <lights_fragment_begin>', lights)
           .replace('#include <aomap_fragment>', `#include <aomap_fragment>\n${AMBIENT}`);
       };
-      mat.customProgramCacheKey = () => 'cab-light';
+      mat.customProgramCacheKey = () => (crisp ? 'cab-print' : 'cab-light');
+      return mat;
+  };
+
+  return {
+    apply: (mat) => lit(mat, false),
+    print: (mat) => lit(mat, true),
+    glass: (mat) => {
+      mat.onBeforeCompile = (sh) => {
+        sh.uniforms.uCabVeil = uniforms.uCabVeil;
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying float vSheen;')
+          .replace('#include <project_vertex>', `#include <project_vertex>
+            float slant = 1.0 - abs( dot( normalize( normalMatrix * normal ), normalize( mvPosition.xyz ) ) );
+            vSheen = 0.015 + 0.5 * slant * slant * slant * slant;`);
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying float vSheen;\nuniform vec3 uCabVeil;')
+          .replace('#include <opaque_fragment>', `float through = ( 1.0 - diffuseColor.a ) * ( 1.0 - vSheen );
+            outgoingLight = ( outgoingLight * diffuseColor.a + uCabVeil * vSheen ) / max( 1e-3, 1.0 - through );
+            diffuseColor.a = 1.0 - through;
+            #include <opaque_fragment>`);
+      };
+      mat.customProgramCacheKey = () => 'cab-glass';
+      return mat;
+    },
+    screen: (mat) => {
+      mat.onBeforeCompile = (sh) => {
+        sh.uniforms.uCabVeil = uniforms.uCabVeil;
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform vec3 uCabVeil;')
+          .replace('#include <map_fragment>', CRISP)
+          .replace('#include <opaque_fragment>', 'outgoingLight += uCabVeil * ( 0.012 + 0.02 * vMapUv.y * vMapUv.y );\n#include <opaque_fragment>');
+      };
+      mat.customProgramCacheKey = () => 'cab-screen';
       return mat;
     },
     sync: (camera, cabWorld) => {
@@ -129,5 +176,6 @@ export function createCabLight(): CabLight {
       uniforms.uCabLamp.value.setRGB(1, 0.93, 0.82).multiplyScalar(lamp);
       uniforms.uCabGlow.value.setRGB(0.55, 0.85, 1).multiplyScalar(glow);
     },
+    setVeil: (k) => void uniforms.uCabVeil.value.setRGB(0.78, 0.9, 1).multiplyScalar(k),
   };
 }

@@ -20,6 +20,8 @@ const KEY_TURN = 1.7;
 const HINT_KEY = 'kochi_metro_cab_hint_v1';
 /** On a phone the buttons cover what the desk offers, so the driver looks up at the track. */
 const REST_PITCH = PHONE ? 0.08 : CAB_REST_PITCH;
+/** Low enough for every control on the desk to be in view. */
+const DESK_PITCH = -0.75;
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
@@ -60,7 +62,7 @@ export class CabControls {
     this.hint = document.createElement('div');
     this.hint.className =
       'hidden pointer-events-none fixed z-20 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 glass-pill rounded-xl px-4 py-2 text-sm font-semibold text-white text-center';
-    this.hint.textContent = 'Drag to look around. Click or tap the desk controls to use them.';
+    this.hint.textContent = 'Drag to look around, or press V to look down at the desk. Click its controls to use them.';
     container.append(this.tip, this.centreBtn, this.hint);
     try {
       this.hintDone ||= localStorage.getItem(HINT_KEY) === '1';
@@ -86,8 +88,10 @@ export class CabControls {
         e.preventDefault();
         this.keys.add(e.code);
         this.dismissHint();
-      } else if (e.code === 'KeyV') {
-        this.recentre();
+      } else if (e.code === 'KeyV' && !e.repeat) {
+        // Down to the whole desk from the resting view, and back to it from anywhere else
+        if (this.lookingAway) this.recentre();
+        else this.goal.pitch = DESK_PITCH;
       }
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -124,8 +128,11 @@ export class CabControls {
     const k = 1 - Math.exp(-dt * 14);
     this.look.yaw += (this.goal.yaw - this.look.yaw) * k;
     this.look.pitch += (this.goal.pitch - this.look.pitch) * k;
-    const away = Math.abs(this.goal.yaw) > 0.3 || Math.abs(this.goal.pitch - REST_PITCH) > 0.3;
-    this.centreBtn.classList.toggle('hidden', !away);
+    this.centreBtn.classList.toggle('hidden', !this.lookingAway);
+  }
+
+  private get lookingAway(): boolean {
+    return Math.abs(this.goal.yaw) > 0.3 || Math.abs(this.goal.pitch - REST_PITCH) > 0.3;
   }
 
   private recentre(): void {

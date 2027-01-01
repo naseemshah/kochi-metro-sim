@@ -325,6 +325,13 @@ export function seededRandom(seed: number): () => number {
   };
 }
 
+/** How sharp the player's display is beside a 4K one, 1 at most: text need not be drawn finer than it can show. */
+export function screenSharpness(): number {
+  if (typeof window === 'undefined' || !window.screen) return 0.6;
+  const across = Math.max(window.screen.width, window.screen.height) * Math.min(window.devicePixelRatio || 1, 2);
+  return Math.min(1, Math.max(0.6, across / 3840));
+}
+
 export function canvasTexture(
   w: number,
   h: number,

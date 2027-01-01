@@ -1329,7 +1329,7 @@ export async function startGame(home: Home): Promise<void> {
     const inCab = (...actions: string[]): Box | null => {
       if (cameraMode !== 'cab') return null;
       const { cab } = train3d;
-      const objects = actions[0] === 'dial' ? [cab.dial] : cab.targets.filter((o) => actions.includes(cab.hotspotOf(o)?.action ?? ''));
+      const objects = actions[0] === 'dial' ? [cab.dial] : cab.targets.filter((o) => !cab.hotspotOf(o)?.spare && actions.includes(cab.hotspotOf(o)?.action ?? ''));
       return objects.length ? boxOfObjects(objects, rig.camera, { w: innerWidth, h: innerHeight }) : null;
     };
     switch (spot) {
@@ -1338,7 +1338,7 @@ export async function startGame(home: Home): Promise<void> {
       case 'limit': return el('hud-top-limit') ?? el('hud-limit-circle');
       case 'dial': return inCab('dial') ?? el('hud-drive');
       case 'lever': return inCab('lever') ?? el('hud-drive');
-      case 'doors': return inCab('doorsOpen', 'doorsClose') ?? el('hud-next');
+      case 'doors': return inCab('doors') ?? el('hud-next');
       case 'signal': {
         const lights = viaduct.signs.lightsOf(allStations.findIndex((st) => st.code === activeStations[targetStationIdx - 1]?.code), trip.north);
         return boxOfObjects(lights, rig.camera, { w: innerWidth, h: innerHeight });
@@ -2070,8 +2070,17 @@ export async function startGame(home: Home): Promise<void> {
           manualNotch = currentMode !== 'ato' && manualNotch === -4 ? -3 : -4;
           currentMode = 'drive';
           break;
+        case 'doors':
+          toggleDoorsAction();
+          break;
         case 'ato':
-          toggleAto();
+          if (currentMode !== 'ato') toggleAto();
+          break;
+        case 'atoOff':
+          if (currentMode === 'ato') toggleAto();
+          break;
+        case 'pa':
+          if (tripService().riders) sound.announceStation(activeStations[targetStationIdx], false);
           break;
         case 'direction':
           if (currentMode === 'ato') currentMode = 'drive';
@@ -2383,6 +2392,7 @@ export async function startGame(home: Home): Promise<void> {
 
     // Nothing moves behind the satellite map, so the last picture of the world stays up. Drawing it again,
     // blurred, would take the frames that dragging and zooming the map need. A resize clears it.
+    rig.setCabView(cameraMode === 'cab' && !inLaunch);
     const canvasSize = `${canvas.width} ${canvas.height}`;
     const resting = isPaused && !satelliteMap.root.classList.contains('hidden') && canvasSize === drawnSize;
     drawnSize = canvasSize;

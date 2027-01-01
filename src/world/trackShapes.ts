@@ -4,6 +4,7 @@
 // are built from the same parts. Points are [right, up] in metres from the track or deck centre, with
 // the rail top close to 0.06.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Profile } from './geoKit';
 
 export const HALF_GAUGE = 1.435 / 2 + 0.036;
@@ -53,8 +54,21 @@ export const troughAt = (r: number): Profile => [[r - 0.42, -0.08], [r + 0.42, -
 export const HANDRAIL_UPS = [1.3, 1.58, 1.86];
 export const CABLE_UPS = [0.35, 0.5, 0.65];
 
-export const clipGeometry = (): THREE.BufferGeometry => new THREE.BoxGeometry(0.34, 0.05, 0.16);
-export const bracketGeometry = (): THREE.BufferGeometry => new THREE.BoxGeometry(0.3, 0.34, 0.07).translate(0, -0.06, 0);
+/** Boxes as one geometry, each [wide, high, deep, x, y, z], without the undersides, which nobody sees. */
+function boxes(list: ReadonlyArray<readonly [number, number, number, number, number, number]>): THREE.BufferGeometry {
+  const parts = list.map(([w, h, d, x, y, z]) => new THREE.BoxGeometry(w, h, d).translate(x, y, z));
+  const merged = mergeGeometries(parts)!;
+  parts.forEach((g) => g.dispose());
+  // A box's fourth face is the one below: six corners out of its thirty-six
+  merged.setIndex(Array.from(merged.index!.array).filter((_, i) => Math.floor((i % 36) / 6) !== 3));
+  return merged;
+}
+/** Base plate under a rail with a spring clip on either side of it. */
+export const clipGeometry = (): THREE.BufferGeometry =>
+  boxes([[0.37, 0.028, 0.2, 0, -0.008, 0], [0.075, 0.055, 0.12, -0.115, 0.03, 0], [0.075, 0.055, 0.12, 0.115, 0.03, 0]]);
+/** Stand of the third rail: a foot on the deck, a post, and the arm that holds the cover. */
+export const bracketGeometry = (): THREE.BufferGeometry =>
+  boxes([[0.22, 0.05, 0.2, 0, -0.375, 0], [0.08, 0.44, 0.08, 0, -0.15, 0], [0.3, 0.09, 0.1, 0, 0.1, 0]]);
 
 export const HAMMERHEAD_W = 8.2;
 export const HAMMERHEAD_H = 1.6;

@@ -527,6 +527,7 @@ export async function startGame(home: Home): Promise<void> {
     steady.reset();
     rig.setResolution(1);
     rig.applyGraphics(currentGraphics);
+    viaduct.setKit(!currentGraphics.powerSaver && currentGraphics.quality !== 'performance');
     const effChunkRadius = currentGraphics.powerSaver
       ? 2
       : Math.max(2, Math.min(4, Math.round((currentGraphics.detailPct / 100) * 3)));

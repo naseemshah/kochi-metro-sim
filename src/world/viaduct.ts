@@ -48,9 +48,11 @@ import {
   tube,
   type TrackMaterials,
 } from './trackShapes';
+import { starterSignalS } from '../sim/berth';
 import { homeSignals } from '../sim/stationPoints';
 import { byWeather, mix, rainOf } from '../sim/weather';
 import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
+import { BED_TILE_M, buildTrackKit, makeBedTextures } from './trackKit';
 import { addWallCables, type WallOpening } from './wallCables';
 
 /** A track that crosses from one side of the deck to the other, followed by forward chainage. */
@@ -69,6 +71,8 @@ export interface ViaductSystem {
   signs: Pick<LineSigns, 'setLesson' | 'holdHome' | 'lightsOf'>;
   /** Hides Aluva's north buffer stops when carrying on onto the Airport line. */
   setNorthOpen: (open: boolean) => void;
+  /** Whether the small things on the deck are drawn: walkways, cables, conduits, gates, cabinets. */
+  setKit: (on: boolean) => void;
   /** Leaves the edge wall out where other tracks leave the deck. Call before the first `update`. */
   openWalls: (openings: WallOpening[]) => void;
   /** Called with every piece of full-detail viaduct as it is built, before it is shown. May yield. */
@@ -224,6 +228,8 @@ interface Chunk {
   near: THREE.Group | null;
 }
 
+const DECK_DRY = 0x8f8b82;
+
 const CHUNK_M = 250;
 const NEAR_RANGE_M = 620;
 
@@ -290,6 +296,10 @@ export function buildViaduct(
   const pierTex = makePierTexture();
   const plateTex = makePlateTexture();
   const panelTex = makePanelTexture();
+  const bedTex = makeBedTextures(spline.getTrackCentreAt(0));
+  // Boxes carry their texture coordinates in metres, and a tile of concrete is 4 m wide
+  const slabTex = concretePbr.map.clone();
+  slabTex.repeat.set(0.25, 0.25);
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
   const mats = {
     concrete: stained(std({
@@ -301,12 +311,16 @@ export function buildViaduct(
       roughness: 1,
       metalness: 0,
     })),
-    deck: std({ map: concretePbr.map, color: 0xa9a69d, roughness: 0.95, metalness: 0 }),
-    plinth: std({ map: concretePbr.map, color: 0xb9b6ac, roughness: 0.92, metalness: 0 }),
-    bedFar: std({ map: trackBedTex, color: 0xe2dfd6, roughness: 0.9, metalness: 0 }),
+    deck: std({ map: concretePbr.map, color: DECK_DRY, roughness: 0.95, metalness: 0 }),
+    /** Top of the deck in full detail. */
+    bed: std({ map: bedTex.map, roughnessMap: bedTex.roughnessMap, roughness: 1, metalness: 0 }),
+    plinth: std({ map: concretePbr.map, color: 0x9c978c, roughness: 0.92, metalness: 0 }),
+    /** Loose concrete pieces, each with a shade of its own. */
+    slab: std({ map: slabTex, vertexColors: true, roughness: 0.95, metalness: 0 }),
+    bedFar: std({ map: trackBedTex, color: 0xb9b5aa, roughness: 0.9, metalness: 0 }),
     railHead: std({ color: 0xdfe5ea, roughness: 0.18, metalness: 0.95 }),
     railWeb: std({ color: 0x54382a, roughness: 0.78, metalness: 0.4 }),
-    third: std({ color: 0x9a9d9a, roughness: 0.55, metalness: 0.25 }),
+    third: std({ color: 0xc2c3bc, roughness: 0.55, metalness: 0.25 }),
     galv: std({ color: 0xa8b0b2, roughness: 0.45, metalness: 0.6 }),
     cable: std({ color: 0x23272a, roughness: 0.8, metalness: 0.1 }),
     pier: stained(std({ map: pierTex, roughness: 0.95, metalness: 0 })),
@@ -487,7 +501,12 @@ export function buildViaduct(
       const steps = ribbonSteps(spline, sec.from, sec.to);
       const C = { closed: true, offset: centre };
       const endCaps = { ...C, caps: true };
-      b.ribbon('deck', line, steps, slab, endCaps);
+      if (sec.kind === 'truss') b.ribbon('deck', line, steps, slab, endCaps);
+      else {
+        // Its top is a picture of its own, a hair above the rest of it
+        b.ribbon('deck', line, steps, slab.map(([r, u]): [number, number] => [r, u > -0.5 ? u - 0.015 : u]), endCaps);
+        b.ribbon('bed', line, steps, [[-4.24, -0.42], [4.24, -0.42]], { offset: centre, uv: [1 / 8.48, 1 / BED_TILE_M] });
+      }
       if (sec.kind === 'open' || sec.kind === 'cantilever') {
         for (const side of [1, -1] as const) {
           const [rail, color] = blueAt(side, sec) ? ['paint', WHITE] : ['galv', undefined];
@@ -544,7 +563,7 @@ export function buildViaduct(
       if (z > a) addCrossoverRails(b, x.path, a, z, [line, oppositeLine]);
     }
     yield;
-    return b.build(mats, ['railHead', 'cable', 'lamp', 'deck', 'plate']);
+    return b.build(mats, ['railHead', 'cable', 'lamp', 'deck', 'bed', 'plate']);
   }
 
   /**
@@ -668,6 +687,21 @@ export function buildViaduct(
     brackets.instanceMatrix.needsUpdate = true;
   }
 
+  // Where another track leaves the deck it comes near the wall well before the wall opens for it
+  const LEAVING_M = 40;
+  const kit = buildTrackKit({
+    line, centre, opposite, wallAt, from: -DEAD_END_M, to: total,
+    leaving: (side, s) => openings.some((o) => o.side === side && s > o.from - LEAVING_M && s < o.to + LEAVING_M),
+    bare: (s) => kindAt(s) === 'truss',
+    platforms,
+    points: crossovers,
+    signals: [...homeSignals(stations).map((h) => h.s), ...stations.flatMap((st) => [starterSignalS(st, false), starterSignalS(st, true)])],
+    materials: { slab: mats.slab, paint: mats.paint, railWeb: mats.railWeb, railHead: mats.railHead },
+  });
+  // Nothing in it reaches into another track, so opening the walls leaves it alone
+  kit.group.userData.keepWhole = true;
+  group.add(kit.group);
+
   let chunkBuilt: ((piece: THREE.Group, fromS: number, toS: number) => void | Generator<void, void>) | null = null;
   let building: { chunk: Chunk; piece: THREE.Group | null; work: Generator<void, void> } | null = null;
 
@@ -691,6 +725,7 @@ export function buildViaduct(
 
   function update(worldS: number, budget = 1): void {
     placeFastenings(worldS);
+    kit.update(worldS, budget > 1);
     const ordered = chunks
       .map((c) => ({ c, d: Math.max(0, c.from - worldS, worldS - c.to) }))
       .sort((p, q) => p.d - q.d);
@@ -777,8 +812,11 @@ export function buildViaduct(
     mats.concrete.roughness = mix(1, 0.6, wet);
     mixHex(mats.pier.color, 0xffffff, 0xc6c4be, wet);
     mats.pier.roughness = mix(0.95, 0.6, wet);
-    mixHex(mats.deck.color, 0xa9a69d, 0x74736d, wet);
+    mixHex(mats.deck.color, DECK_DRY, 0x62615b, wet);
     mats.deck.roughness = mix(0.95, 0.35, wet);
+    mixHex(mats.bed.color, 0xffffff, 0xa4a6a6, wet);
+    mats.bed.roughness = mix(1, 0.5, wet);
+    mats.slab.roughness = mix(0.95, 0.4, wet);
     mats.plinth.roughness = mix(0.92, 0.45, wet);
     mats.bridgeSteel.roughness = mix(0.55, 0.3, wet);
     mats.paint.roughness = mix(0.7, 0.45, wet);
@@ -803,6 +841,10 @@ export function buildViaduct(
     panelTex.dispose();
     buffer.dispose();
     signs.dispose();
+    kit.dispose();
+    slabTex.dispose();
+    bedTex.map.dispose();
+    bedTex.roughnessMap.dispose();
     Object.values(mats).forEach((m) => m.dispose());
   }
 
@@ -816,6 +858,7 @@ export function buildViaduct(
     setNorthOpen: (open) => {
       northBuffer.visible = !open;
     },
+    setKit: kit.setOn,
     openWalls: (list) => {
       openings = list;
       signs.clearOpenings(list);

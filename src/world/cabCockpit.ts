@@ -31,6 +31,7 @@ export type CabAction =
   | 'doors'
   | 'pa'
   | 'lampTest'
+  | 'key'
   | 'direction'
   | 'headlight'
   | 'cabLight'
@@ -38,6 +39,8 @@ export type CabAction =
   | 'lever';
 
 export interface CabState {
+  /** The key is turned. Without it every screen, lamp and button is dark. */
+  on: boolean;
   notch: Notch;
   doorsOpen: boolean;
   doorClosingAnnouncing?: boolean;
@@ -79,6 +82,8 @@ export interface CabCockpit {
   dragNotch: (from: Notch, up: number, camera: THREE.PerspectiveCamera, viewH: number) => Notch;
   setHover: (action: CabAction | null) => void;
   setPressed: (action: CabAction | null) => void;
+  /** The key has been turned: the desk lights up bit by bit, all its lamps at first. */
+  wake: () => void;
   placeCamera: (camera: THREE.PerspectiveCamera, look: CabLook, speedMs: number, elapsedSec: number) => void;
   /** Call once the camera is final, just before drawing. */
   syncLight: (camera: THREE.Camera) => void;
@@ -735,11 +740,9 @@ function buildStatic(b: GeoBatch): void {
   cyl('gloss', 0.0165, 0.013, 0.026, mic.clone().multiply(upright), GRIP, 24);
   cyl('accent', 0.0128, 0.0128, 0.002, mic.clone().multiply(at(0, 0, 0.0128)).multiply(upright), 0x9a9c9a, 24);
 
-  // Controller plate: key with a ring, and the collar under the direction switch
+  // Controller plate: the lock of the key, and the collar under the direction switch
   const key = topFrame(TOP.key, 0.001);
   cyl('metal', 0.0125, 0.014, 0.012, key.clone().multiply(at(0, 0, 0.006)).multiply(upright), 0xb4b8b8, 24);
-  const bow = new THREE.TorusGeometry(0.0125, 0.004, 8, 24);
-  b.add('gloss', bow, key.clone().multiply(at(0, 0, 0.028, 0.6)), GRIP);
   cyl('gloss', 0.0175, 0.019, 0.005, topFrame(TOP.direction).multiply(at(0, 0, 0.0025)).multiply(upright), 0x1d1f20, 28);
 
   // Both ends of the worktop
@@ -958,7 +961,8 @@ export function buildCabCockpit(
   const lampMat = basic({ color: 0x2c3032 });
   mesh(new THREE.BoxGeometry(0.12, 0.012, 1.1), lampMat, cab, at(0, 3.196, 0.55));
 
-  mesh(new THREE.PlaneGeometry(0.36, 0.72), basic({ map: keep(rearDoorTexture()), color: 0xb8b8b8 }), cab, at(0, 2.52, 2.384, 0, Math.PI, 0));
+  const saloonMat = basic({ map: keep(rearDoorTexture()), color: 0xb8b8b8 });
+  mesh(new THREE.PlaneGeometry(0.36, 0.72), saloonMat, cab, at(0, 2.52, 2.384, 0, Math.PI, 0));
 
   // Displays. The small one on the left shows the line, and the platform while there is a picture of it
   const screenOf = (w: number) => new THREE.PlaneGeometry(w, w * 0.7031);
@@ -1039,11 +1043,11 @@ export function buildCabCockpit(
   const ebLampMat = std({ color: 0xb8221c, roughness: 0.3, emissive: 0xb8221c, emissiveIntensity: 0.1 });
   mesh(capGeo, ebLampMat, cab, onRight(RIGHT.emergency));
   const knobs: Partial<Record<CabAction, THREE.Object3D>> = {};
-  const rotary = (frame: THREE.Matrix4, geo: THREE.BufferGeometry, spot: CabHotspot) => {
+  const rotary = (frame: THREE.Matrix4, geo: THREE.BufferGeometry, spot: CabHotspot, hit: THREE.BufferGeometry = hitGeo) => {
     const root = mount(frame);
     const mat = std({ vertexColors: true, roughness: 0.42, emissive: 0x2fb7b2, emissiveIntensity: 0 });
     knobs[spot.action] = mesh(geo, mat, root);
-    target(spot, hitGeo, root, at(0, 0, 0.01));
+    target(spot, hit, root, at(0, 0, 0.01));
     register(spot, [{ mat, base: 0, lit: 0 }]);
   };
   const knobGeo = knobShape(0);
@@ -1051,6 +1055,15 @@ export function buildCabCockpit(
   rotary(onLeft([LEFT.headlight, LEFT.knobY]), knobGeo, { action: 'headlight', label: 'Headlights', key: '' });
   rotary(onLeft([LEFT.cabLight, LEFT.knobY]), knobGeo, { action: 'cabLight', label: 'Cab light', key: '' });
   rotary(topFrame(TOP.direction, 0.004), knobShape(0.016), { action: 'direction', label: 'Forward / reverse', key: 'R' });
+  // The key stands upright in its lock, so that it shows which way it is turned
+  const keySpot: CabHotspot = { action: 'key', label: 'Turn the key', key: 'K' };
+  const keyGeo = fuse((g) => {
+    g.box('x', 0.0032, 0.0085, 0.014, at(0, 0, 0.005), 0xc9cccc);
+    g.add('x', new THREE.TorusGeometry(0.0115, 0.0042, 8, 24).rotateY(Math.PI / 2), at(0, 0, 0.0235), GRIP);
+  });
+  rotary(topFrame(TOP.key, 0.013), keyGeo, keySpot, hitGeo.clone().scale(1, 1, 3).translate(0, 0, 0.006));
+  // Amber, like the button that asks for it
+  controls.get('key')!.mats[0].mat.emissive.setHex(0xffa51e);
 
   // Mushrooms: the emergency brake at both ends, with its turn-to-release arrows
   const ebHead = fuse((g) => {
@@ -1149,19 +1162,41 @@ export function buildCabCockpit(
   let testSec = 0;
   let wipePhase = 0;
   let lampOn = -1;
+  let on = true;
+  let waking = false;
+  let glowSec = 0;
+  /** From 0 as the key turns to 1 with the desk awake. */
+  let awake = 1;
+  const WAKE_SEC = 1.3;
 
-  function setLamps(on: boolean): void {
-    const key = (on ? 1 : 0) + (isNight(weather) ? 2 : isRain(weather) ? 4 : 0);
+  /** Displays dim themselves after dark, and come up last as the desk wakes. */
+  function setScreens(): void {
+    const k = (isNight(weather) ? 0.72 : 1) * (on ? smooth(0.55, 1, awake) : 0);
+    for (const m of [tcmsMat, speedoMat, cctvMat]) m.color.setScalar(k);
+  }
+
+  function setLamps(lit: boolean): void {
+    const key = (lit ? 1 : 0) + (isNight(weather) ? 2 : isRain(weather) ? 4 : 0) + (on ? 8 : 0);
     if (key === lampOn) return;
     lampOn = key;
     const night = isNight(weather);
-    light.setLamps(on ? (night ? 3.3 : 5) : night ? 0.12 : 0, night ? 0.07 : 0.02);
+    light.setLamps(lit ? (night ? 3.3 : 5) : night ? 0.12 : 0, !on ? 0 : night ? 0.07 : 0.02);
+    (shellMats.lamp as THREE.MeshBasicMaterial).color.setScalar(on ? 1 : 0.15);
+    saloonMat.color.setHex(on ? 0xb8b8b8 : 0x2a2c2c);
     light.setVeil(night ? 0.012 : isRain(weather) ? 0.4 : 0.62);
-    lampMat.color.setHex(on ? 0xfff4e2 : 0x2c3032);
+    lampMat.color.setHex(lit ? 0xfff4e2 : 0x2c3032);
   }
 
   function update(st: CabState, dt: number, handDt: number): void {
-    setLamps(st.cabLight);
+    const turned = st.on !== on;
+    on = st.on;
+    if (turned) awake = on && !waking ? 1 : 0;
+    if (!on) waking = false;
+    if (turned || awake < 1) {
+      if (on) awake = Math.min(1, awake + handDt / WAKE_SEC);
+      setScreens();
+    }
+    setLamps(st.cabLight && on);
     small.material = cctvOverlayMesh.visible ? cctvMat : tcmsMat;
     const k = 1 - Math.exp(-handDt * 16);
     leverAngle += ((-LEVER_ANGLE[st.notch] * Math.PI) / 180 - leverAngle) * k;
@@ -1173,13 +1208,14 @@ export function buildCabCockpit(
     showCylinder(brakeBar);
     // The brake pipe is full with the brakes off, loses air as they go on, and empties in an emergency
     pipeBar += ((st.notch === -4 ? 0 : 5 - Math.max(0, -st.notch) * 0.5) - pipeBar) * (1 - Math.exp(-dt * (st.notch === -4 ? 5 : 2)));
+    if (!on) pipeBar = 0;
     showPipe(pipeBar);
     // Braking draws on the main reservoir, and the compressor fills it again
     reservoirBar += (8.6 - brakeBar * 0.3 - reservoirBar) * (1 - Math.exp(-dt * 0.5));
     showReservoir(reservoirBar);
 
     if (pressed !== 'lampTest') testSec = Math.max(0, testSec - handDt);
-    const test = testSec > 0;
+    const test = on && testSec > 0;
     capsMat.color.setScalar(test ? 5 : 1);
 
     const lit: Partial<Record<CabAction, boolean>> = {
@@ -1193,14 +1229,19 @@ export function buildCabCockpit(
       const down = pressed === action || (action === 'emergency' && st.notch === -4);
       c.t += ((down ? 1 : 0) - c.t) * (1 - Math.exp(-handDt * 30));
       for (const press of c.press) press?.(c.t);
-      for (const m of c.mats) m.mat.emissiveIntensity = (lit[action] || test ? m.lit : m.base) + (hover === action ? 0.3 : 0);
+      for (const m of c.mats) m.mat.emissiveIntensity = (!on ? 0 : lit[action] || test ? m.lit : m.base) + (hover === action ? 0.3 : 0);
     }
-    ebLampMat.emissiveIntensity = st.notch === -4 || test ? 0.95 : 0.1;
+    // The one thing to do in a dark cab glows softly
+    if (!on) controls.get('key')!.mats[0].mat.emissiveIntensity += 0.35 + 0.25 * Math.sin((glowSec += handDt) * 4);
+    keySpot.label = on ? 'The train is on' : 'Turn the key';
+    keySpot.key = on ? '' : 'K';
+    ebLampMat.emissiveIntensity = !on ? 0 : st.notch === -4 || test ? 0.95 : 0.1;
     const turn: Array<[CabAction, boolean]> = [
       ['wiper', st.wiper],
       ['headlight', st.headlight],
       ['cabLight', st.cabLight],
       ['direction', st.direction === 1],
+      ['key', on],
     ];
     for (const [action, right] of turn) {
       const o = knobs[action]!;
@@ -1208,9 +1249,10 @@ export function buildCabCockpit(
     }
 
     // Blades finish their sweep before parking
-    if (st.wiper || wipePhase > 0) {
+    const wiping = st.wiper && on;
+    if (wiping || wipePhase > 0) {
       wipePhase += dt / WIPER.periodSec;
-      if (wipePhase >= 1) wipePhase = st.wiper ? wipePhase % 1 : 0;
+      if (wipePhase >= 1) wipePhase = wiping ? wipePhase % 1 : 0;
     }
     const sweep = WIPER.rest + (0.5 - 0.5 * Math.cos(wipePhase * Math.PI * 2)) * WIPER.turn;
     for (const w of wipers) w.set(sweep);
@@ -1247,6 +1289,10 @@ export function buildCabCockpit(
       // Started here, as a quick click can come and go between two frames
       if (a === 'lampTest') testSec = 2;
     },
+    wake: () => {
+      waking = true;
+      testSec = WAKE_SEC;
+    },
     placeCamera: (camera, look, speedMs, t) => {
       cab.updateWorldMatrix(true, false);
       // The head moves with the gaze, which is what makes near things slide against far ones
@@ -1274,9 +1320,7 @@ export function buildCabCockpit(
     },
     setWeather: (mode) => {
       weather = mode;
-      const night = isNight(mode);
-      // Displays dim themselves after dark
-      for (const m of [tcmsMat, speedoMat, cctvMat]) m.color.setScalar(night ? 0.72 : 1);
+      setScreens();
     },
     setRain: (k) => rainOnGlass.set(k, isNight(weather)),
     update,

@@ -19,7 +19,7 @@ export type TouchNeed = 'brake' | 'power' | 'direction' | 'horn' | 'emergency';
 export interface TouchPrompt {
   text?: string;
   /** The button in the middle. `doors` opens, closes or secures, as the label says. */
-  action?: { do: 'doors' | 'drive'; label: string; icon?: 'open' | 'shut'; main?: boolean; fillPct?: number };
+  action?: { do: 'doors' | 'drive' | 'key'; label: string; icon?: 'open' | 'shut' | 'key'; main?: boolean; fillPct?: number };
   limit?: { kmh: number; inM: number };
   /** Metres to the stop board, for the stopping bar. */
   barM?: number;
@@ -36,6 +36,7 @@ export function touchPrompt(d: TouchData, tip = ''): TouchPrompt {
   const back = d.direction === -1;
   const over = Math.abs(m).toFixed(1);
   if (d.finished) return {};
+  if (d.switchedOff) return { text: tip || 'The train is switched off', action: { do: 'key', label: 'Turn the key', icon: 'key', main: true } };
   if (d.interventionActive) return { text: 'The train is braking itself' };
   if (d.overspeedWarning) {
     return { text: `Brake to ${Math.round(d.permittedKmh)}`, need: d.notch > -3 && !d.atoEnabled ? 'brake' : undefined };

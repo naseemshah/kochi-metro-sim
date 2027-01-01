@@ -10,6 +10,8 @@ export interface YardGuideState {
   s: number;
   muttomDone: boolean;
   atMuttom: boolean;
+  /** The key has not been turned yet. */
+  off: boolean;
   /** Points are being set, so the train may not leave yet. */
   waiting: boolean;
   secured: boolean;
@@ -87,6 +89,7 @@ export class YardGuide {
   private wayOut(d: YardGuideState): [string, string] {
     const x = this.exit;
     if (d.secured || d.atMuttom) return ['Muttom', 'The train is in service. Passengers can get on.'];
+    if (d.off) return ['Leaving Muttom Yard', 'The train has stood here switched off. Turn the key (K) to wake it up.'];
     if (d.waiting) return ['Leaving Muttom Yard', 'The way out is being set. Wait for the green signal.'];
     const red = d.interlocking.nextRed(d.s);
     if (red && red.s - d.s < 230) return [`Signal ${red.id} is red`, 'Slow down. It clears once the points onto the main line are set.'];

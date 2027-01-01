@@ -363,7 +363,7 @@ export const CHALLENGES: ChallengeInfo[] = [
           'Stop 20 to 35 m short of the train and sound the horn (H) to call control. Then touch it at 2 km/h or less.',
           'Towing, you have half the power and half the brakes. On the ramp, B1 will not hold you. Stop at the 3C board and press E.',
         ],
-        keys: [['W / S', 'Power and brake'], ['H', 'Horn: call control'], ['E', 'Secure the trains']],
+        keys: [['K', 'Turn the key'], ['W / S', 'Power and brake'], ['H', 'Horn: call control'], ['E', 'Secure the trains']],
       },
       createRules: ({ rescue }) => new RescueRules(rescue),
       parts: ['the yard', 'the last 250 m', 'where you called control', 'the start of the tow'],

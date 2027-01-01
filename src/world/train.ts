@@ -44,6 +44,8 @@ export interface TrainUpdateInput {
   dark?: boolean;
   /** The third rail is dead and the train runs on its battery: the left screen says so. */
   supplyLost?: boolean;
+  /** The key has not been turned yet: no lights, and a dark desk. */
+  switchedOff?: boolean;
   boardingPct: number | null;
   /** False on runs to or from the yard, which carry nobody. */
   inService: boolean;
@@ -662,10 +664,11 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
 
   let weather: WeatherMode = 'day';
   let underground = false;
+  let off = false;
   const switches: Record<CabSwitch, boolean> = { headlight: false, cabLight: true, wiper: false };
 
   function applyHeadlights(): void {
-    const on = switches.headlight;
+    const on = switches.headlight && !off;
     coneMat.uniforms.uOpacity.value = !on ? 0 : isNight(weather) || underground ? 0.22 : isRain(weather) ? 0.15 : 0.03;
     headlightSpot.intensity = !on ? 0 : isNight(weather) || underground ? 24 : 14;
   }
@@ -697,6 +700,10 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
 
   function update(input: TrainUpdateInput, spline: TrackSpline): void {
     train.place(spline, input.s, 1);
+    if (off !== !!input.switchedOff) {
+      off = !off;
+      applyHeadlights();
+    }
     const doorsClosing = Boolean(input.doorClosingAnnouncing) || (!input.doorsOpen && input.doorProgress > 0.01);
     train.setDoors(input.doorProgress, doorsClosing, input.elapsedSec);
     train.setOccupied(input.inService);
@@ -716,6 +723,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
           doorClosingAnnouncing: input.doorClosingAnnouncing,
           atoActive: input.atoActive,
           direction: input.direction,
+          on: !off,
           ...switches,
           cabLight: switches.cabLight && !input.dark,
           elapsedSec: input.elapsedSec,

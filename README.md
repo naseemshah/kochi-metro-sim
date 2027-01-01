@@ -129,6 +129,7 @@ Anyone with that address can open it, unless you put Cloudflare Access in front.
 
 | Key | Action |
 | --- | --- |
+| `K` | Turn the key (rides from Muttom Yard start switched off) |
 | `W` / `↑` | Power up |
 | `S` / `↓` | Brake |
 | `X` | Coast (neutral) |
@@ -138,7 +139,7 @@ Anyone with that address can open it, unless you put Cloudflare Access in front.
 | `A` | Toggle ATO autopilot |
 | `C` | Cycle camera (`Cab` / `Chase` / `Trackside`) |
 | `←` / `→` | Look around in cab |
-| `V` | Reset cab view ahead |
+| `V` | Look down at the desk, or ahead again |
 | `1` / `2` | At JLN Stadium: Blue Line to Aluva / Pink Line to Infopark |
 | `H` | Horn (hold) |
 | `M` | Mute audio |

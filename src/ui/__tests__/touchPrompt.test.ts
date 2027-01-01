@@ -222,4 +222,10 @@ describe('touchPrompt', () => {
       need: 'direction',
     });
   });
+
+  it('asks for the key before anything else, and keeps its button while it says why', () => {
+    const action = { do: 'key', label: 'Turn the key', icon: 'key', main: true };
+    expect(touchPrompt(base({ switchedOff: true, signalState: 'red' }))).toEqual({ text: 'The train is switched off', action });
+    expect(touchPrompt(base({ switchedOff: true }), 'Turn the key first')).toEqual({ text: 'Turn the key first', action });
+  });
 });

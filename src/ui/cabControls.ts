@@ -170,6 +170,8 @@ export class CabControls {
       this.cb.onHorn(true);
     } else {
       this.cb.onAction(spot.action);
+      // Turned once and done with, so its tip goes as well
+      if (spot.action === 'key') this.showTip(null);
     }
   }
 

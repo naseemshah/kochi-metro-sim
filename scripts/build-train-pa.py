@@ -10,7 +10,8 @@ No respelling works for some names. Those are written in Malayalam between brace
 sentence is spoken with a stand-in word, cut at the pauses around it, and the Malayalam voice, pitched
 up a little, says that part instead.
 
-Each announcement is written twice: NAME.mp3 (Malayalam, English, Hindi) and NAME_en.mp3.
+Each announcement is written once for each choice in the settings: NAME_ml.mp3 (Malayalam),
+NAME_ml_en.mp3 (Malayalam, English) and NAME.mp3 (Malayalam, English, Hindi).
 
 Needs ffmpeg:
     uv run --with edge-tts --with numpy scripts/build-train-pa.py            # everything
@@ -129,10 +130,16 @@ TERMINAL = {
     "en": ["This is the terminal station. All passengers are requested to alight."],
     "hi": ["यह अंतिम स्टेशन है। कृपया सभी यात्री यहीं उतरें।"],
 }
-# The game asks for the door messages in English only
+# The doors are announced in English, and in Malayalam for those who chose Malayalam only
 DOORS = {
-    "doors_open_en": "Doors are opening on the left. Please mind the gap between the train and the platform.",
-    "doors_closing_en": "Doors are closing. Please stand clear of the doors.",
+    "doors_open": {
+        "ml": "വാതിലുകൾ ഇടതുവശത്ത് തുറക്കുന്നു. ട്രെയിനും പ്ലാറ്റ്‌ഫോമും തമ്മിലുള്ള അകലം ശ്രദ്ധിക്കുക.",
+        "en": "Doors are opening on the left. Please mind the gap between the train and the platform.",
+    },
+    "doors_closing": {
+        "ml": "വാതിലുകൾ അടയുന്നു. ദയവായി വാതിലുകളിൽ നിന്ന് മാറി നിൽക്കുക.",
+        "en": "Doors are closing. Please stand clear of the doors.",
+    },
 }
 
 
@@ -252,8 +259,8 @@ def write(name: str, x: np.ndarray) -> None:
 async def announcement(sp: Speaker, name: str, texts: dict[str, list[str]], chime: np.ndarray | None) -> None:
     ml, en, hi = await asyncio.gather(*(sp.speech(lang, texts[lang]) for lang in ("ml", "en", "hi")))
     lead = [] if chime is None else [chime, silence(0.45)]
-    await asyncio.to_thread(write, name, np.concatenate([*lead, joined([ml, en, hi], LANGUAGE)]))
-    await asyncio.to_thread(write, f"{name}_en", np.concatenate([*lead, en]))
+    for ending, spoken in (("_ml", [ml]), ("_ml_en", [ml, en]), ("", [ml, en, hi])):
+        await asyncio.to_thread(write, name + ending, np.concatenate([*lead, joined(spoken, LANGUAGE)]))
 
 
 async def main(only: list[str]) -> None:
@@ -270,10 +277,11 @@ async def main(only: list[str]) -> None:
         jobs.append(announcement(sp, f"stations/{code}_arrive", arrive, chime))
     if not only:
         jobs.append(announcement(sp, "terminal", TERMINAL, None))
-        for name, text in DOORS.items():
-            async def door(name: str = name, text: str = text) -> None:
-                await asyncio.to_thread(write, name, await sp.speech("en", [text]))
-            jobs.append(door())
+        for name, texts in DOORS.items():
+            for lang, text in texts.items():
+                async def door(name: str = f"{name}_{lang}", lang: str = lang, text: str = text) -> None:
+                    await asyncio.to_thread(write, name, await sp.speech(lang, [text]))
+                jobs.append(door())
     await asyncio.gather(*jobs)
     print(f"{len(jobs)} announcements written")
 

@@ -2,7 +2,14 @@
 import type { StationData } from '../types';
 
 export type AnnouncementKind = 'next' | 'arriving' | 'doors_open' | 'doors_closing';
-export type AnnouncementLangMode = 'trilingual' | 'english' | 'off';
+/** The languages spoken, in this order. */
+export type AnnouncementLangMode = 'ml' | 'ml_en' | 'ml_en_hi' | 'off';
+export const DEFAULT_LANG_MODE: AnnouncementLangMode = 'ml_en';
+
+/** The choice kept from an earlier visit. Anything else, such as the old 'trilingual', becomes the default. */
+export function parseLangMode(saved: unknown): AnnouncementLangMode {
+  return saved === 'ml' || saved === 'ml_en' || saved === 'ml_en_hi' || saved === 'off' ? saved : DEFAULT_LANG_MODE;
+}
 
 export interface AnnouncementPayload {
   kind: AnnouncementKind;
@@ -10,16 +17,19 @@ export interface AnnouncementPayload {
   captionEn: string;
   captionMl: string;
   captionHi: string;
-  /** Clip in public/audio/, without `.mp3`. The English version has `_en` after it. */
+  /** Clip in public/audio/, without `.mp3` and the ending for its languages. */
   customAudioKey: string;
   /** Follow-up clips played after `customAudioKey` (the last-stop notice). */
   extraAudioKeys?: string[];
 }
 
 /** The clips to play for an announcement, in order. All are made by scripts/build-train-pa.py. */
-export function announcementClips(payload: AnnouncementPayload, englishOnly: boolean): string[] {
-  const keys = [payload.customAudioKey, ...(payload.extraAudioKeys ?? [])];
-  return englishOnly ? keys.map((k) => `${k}_en`) : keys;
+export function announcementClips(payload: AnnouncementPayload, mode: AnnouncementLangMode): string[] {
+  if (mode === 'off') return [];
+  // The doors are announced in one language, to be done before they move
+  const doors = payload.kind === 'doors_open' || payload.kind === 'doors_closing';
+  const ending = mode === 'ml' ? '_ml' : doors ? '_en' : mode === 'ml_en' ? '_ml_en' : '';
+  return [payload.customAudioKey, ...(payload.extraAudioKeys ?? [])].map((k) => k + ending);
 }
 
 /** Landmarks spoken on arrival. Keep in step with LANDMARKS in scripts/build-train-pa.py. */
@@ -105,7 +115,7 @@ export function buildAnnouncement(
 
   if (kind === 'doors_open') {
     const en = `Doors are opening on the ${sideEn}. Please mind the gap between the train and the platform.`;
-    const ml = `വാതിലുകൾ ${sideMl} തുറക്കുന്നു. ട്രെയിനും പ്ലാറ്റ്‌ഫോമും തമ്മിലുള്ള ഗ്യാപ് ശ്രദ്ധിക്കുക.`;
+    const ml = `വാതിലുകൾ ${sideMl} തുറക്കുന്നു. ട്രെയിനും പ്ലാറ്റ്‌ഫോമും തമ്മിലുള്ള അകലം ശ്രദ്ധിക്കുക.`;
     const hi = `दरवाजे ${sideHi} ओर खुल रहे हैं। कृपया ट्रेन और प्लेटफॉर्म के बीच की दूरी का ध्यान रखें।`;
     return {
       kind,

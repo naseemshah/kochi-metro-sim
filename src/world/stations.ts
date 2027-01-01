@@ -8,8 +8,10 @@ import type { TrackSpline } from '../sim/spline';
 import { DOOR_OFFSETS_M, PLATFORM_TOP_M, PLATFORM_WIDTH_M, floorMarkOffsets, platformEdgeAt, platformZone } from './corridor';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, ribbonSteps, seededRandom, type Profile } from './geoKit';
 import { buildPassengers, type PassengerSystem } from './passengers';
+import { lightHall } from './hallLight';
 import { ROOF_TILE_M, dirtyPaint, grimeMap, paintGrime, roofGrimeMap } from './grime';
-import { makePierTexture } from './pierLook';
+import { addPierPart, makePierTexture } from './pierLook';
+import { stained } from './rainStains';
 import { EXIT_LANE_HALF_M, QUEUE_M, YELLOW_LINE_M } from './platformRules';
 import {
   LIFT_HALF_M,
@@ -558,6 +560,8 @@ const LOWER_CHORD_M = 0.95;
 /** Floor of the concourse below the rails. */
 const CONCOURSE_FLOOR_M = 5.9;
 
+/** The tube lights hang this far in from the edge of a platform. */
+const TUBES_IN_M = 0.9;
 /** Half the width of the piers under a station, which stand in the median of the road. */
 export const STATION_PIER_HALF_M = 1.1;
 /** Ceiling of the underground stations: over the platforms, and over the tracks. */
@@ -651,7 +655,7 @@ export function* buildStationsSteps(
     garden: std({ map: tex.garden, roughness: 0.95 }),
     concrete: std({ map: tex.slab, color: 0xb7b4ab, roughness: 0.95 }),
     // As the piers of the viaduct: see pierLook.ts
-    pier: std({ map: tex.pier, roughness: 0.95 }),
+    pier: stained(std({ map: tex.pier, roughness: 0.95 })),
     led: std({ color: 0xffffff, emissive: 0xf4fbff, emissiveIntensity: 1, roughness: 0.4 }),
     blob: people.shadowMaterial,
     yellow: lit({ color: 0xe9bd2c, roughness: 0.6 }),
@@ -856,7 +860,7 @@ export function* buildStationsSteps(
         }
         if (last) return;
         // One unbroken line of tube lights over the edge
-        for (const f of [0.25, 0.75]) detail.box('led', 0.11, 0.06, bay * 0.47, spot(side, s + bay * f, 0.9, 4.36));
+        for (const f of [0.25, 0.75]) detail.box('led', 0.11, 0.06, bay * 0.47, spot(side, s + bay * f, TUBES_IN_M, 4.36));
         if (under) {
           // Recessed LED strips flanked by HVAC/smoke-extract plenum louvres and acoustic soffit ribs
           for (const f of [0.25, 0.75]) {
@@ -1144,27 +1148,33 @@ export function* buildStationsSteps(
     /** Rail above the street. */
     const y = spline.sampleAt(mid).y - (opts.groundAt?.(mid) ?? 0);
     const open = opts.openBelow?.code === st.code ? opts.openBelow : null;
-    if (open) for (const x of [-7.6, 7.6]) shell.box('pier', 1.3, 1.5, 27, frameAt(spline, mid, centre(mid) + x, -6.75));
-    for (let s = cFrom + 4; s <= cTo - 3; s += 13.3) {
-      if (open && Math.abs(s - mid) < 6) continue;
-      // One pier in the median with arms to both sides, so that the lanes below stay free
-      const m = frameAt(spline, s, centre(s), 0);
-      shell.box('pier', 2 * STATION_PIER_HALF_M, y - 6, 1.8, m.clone().multiply(at(0, -(y + 6) / 2, 0)));
-      if (Math.round((s - cFrom) / 13.3) % 2 === 0) {
-        shell.box('garden', 2 * STATION_PIER_HALF_M + 0.2, 3.6, 2, m.clone().multiply(at(0, -y + 2.2, 0)));
-      }
-      shell.box('pier', 4.4, 0.9, 1.8, m.clone().multiply(at(0, -7.45, 0)));
-      shell.box('pier', 16.6, 1.1, 1.8, m.clone().multiply(at(0, -6.5, 0)));
-    }
-    // Open platform ends stand on hammerhead piers
-    for (const [a, b] of [[from, cFrom], [cTo, to]]) {
-      for (let s = a + 6; s < b - 2; s += 12) {
+    // Rain and road dust mark the piers like those of the open line; under the concourse the water starts lower
+    const [railY, street] = [spline.sampleAt(mid).y, spline.sampleAt(mid).y - y];
+    addPierPart(shell, railY - CONCOURSE_FLOOR_M, street, () => {
+      if (open) for (const x of [-7.6, 7.6]) shell.box('pier', 1.3, 1.5, 27, frameAt(spline, mid, centre(mid) + x, -6.75));
+      for (let s = cFrom + 4; s <= cTo - 3; s += 13.3) {
+        if (open && Math.abs(s - mid) < 6) continue;
+        // One pier in the median with arms to both sides, so that the lanes below stay free
         const m = frameAt(spline, s, centre(s), 0);
-        // Up to the underside of the deck
-        shell.box('pier', 15.6, 1.42, 1.8, m.clone().multiply(at(0, -1.39, 0)));
-        shell.box('pier', 2 * STATION_PIER_HALF_M, y - 2, 1.8, m.clone().multiply(at(0, -(y + 2) / 2, 0)));
+        shell.box('pier', 2 * STATION_PIER_HALF_M, y - 6, 1.8, m.clone().multiply(at(0, -(y + 6) / 2, 0)));
+        if (Math.round((s - cFrom) / 13.3) % 2 === 0) {
+          shell.box('garden', 2 * STATION_PIER_HALF_M + 0.2, 3.6, 2, m.clone().multiply(at(0, -y + 2.2, 0)));
+        }
+        shell.box('pier', 4.4, 0.9, 1.8, m.clone().multiply(at(0, -7.45, 0)));
+        shell.box('pier', 16.6, 1.1, 1.8, m.clone().multiply(at(0, -6.5, 0)));
       }
-    }
+    });
+    // Open platform ends stand on hammerhead piers
+    addPierPart(shell, railY - 0.68, street, () => {
+      for (const [a, b] of [[from, cFrom], [cTo, to]]) {
+        for (let s = a + 6; s < b - 2; s += 12) {
+          const m = frameAt(spline, s, centre(s), 0);
+          // Up to the underside of the deck
+          shell.box('pier', 15.6, 1.42, 1.8, m.clone().multiply(at(0, -1.39, 0)));
+          shell.box('pier', 2 * STATION_PIER_HALF_M, y - 2, 1.8, m.clone().multiply(at(0, -(y + 2) / 2, 0)));
+        }
+      }
+    });
     // Street entrances: a glazed hall on each side, with stairs, escalators and a lift
     for (const side of [1, -1] as const) {
       // Over another road both lead away from it, which leaves room for longer flights
@@ -1240,8 +1250,18 @@ export function* buildStationsSteps(
         near = b;
       }
     }
+    // By day the tubes are on as well, and the skylights help, but the eye is used to more
+    const hall = (near.under || isNight(weather) ? 1 : mix(0.6, 0.75, isRain(weather) ? wetNow : 0)) * power * lampLight;
+    const lit = (near.under || isNight(weather) ? 1 : isRain(weather) ? 0.35 * wetNow : 0) * power * lampLight;
+    // The Blue Line's stations say which hall is lit, unless one of another line is at hand
+    if (!opts.lamps || best < 500) {
+      const mid = (near.from + near.to) / 2;
+      const p = spline.sampleOffset(mid, centre(mid));
+      const tubes = spline.getTrackCentreAt(mid) / 2 + platformEdgeAt(spline, mid) + TUBES_IN_M;
+      lightHall({ x: p.x, y: p.y, z: p.z, rx: p.pose.rx, rz: p.pose.rz, half: (near.to - near.from) / 2, tubes }, hall);
+    }
     if (opts.lamps && best >= 260) return;
-    const k = (near.under || isNight(weather) ? 46 : isRain(weather) ? 16 * wetNow : 0) * power * lampLight;
+    const k = 46 * lit;
     lamps.forEach((l, i) => {
       l.intensity = best < 260 ? k : 0;
       const s = near.from + (near.to - near.from) * (i ? 0.73 : 0.27);

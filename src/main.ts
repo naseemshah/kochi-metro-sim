@@ -111,7 +111,7 @@ import { lastOpen, nextTrip } from './progress/nextTrip';
 import type { TripPoints } from './progress/store';
 import { RED_NEAR_M, RandomReds } from './sim/randomReds';
 import { homeSignals, layStationPoints } from './sim/stationPoints';
-import { YardInterlocking, muttomCrossover, smooth01, stopAtRed } from './sim/yardRoute';
+import { YardInterlocking, muttomCrossover, smooth01, spurStartS, stopAtRed } from './sim/yardRoute';
 import type { TripPick } from './sim/tripPick';
 import { isNight, isRain, rainOf, reachInSmoke, wetnessIn } from './sim/weather';
 
@@ -414,7 +414,12 @@ export async function startGame(home: Home): Promise<void> {
         },
       },
     },
-  ], { from: pinkLine.toeS - BLADE_M, to: pinkLine.toeS });
+  ], { from: pinkLine.toeS - BLADE_M, to: pinkLine.toeS }, [
+    // Where the two tracks of the Pink Line leave, and the one to the yard: all against the chainage
+    { s: pinkLine.toeS, side: 1, way: -1 },
+    { s: pinkLine.toeS, side: -1, way: -1 },
+    { s: yardRoute.worldS(spurStartS(forwardSpline, yardRoute)), side: -1, way: -1 },
+  ]);
   await breathe();
   const pinkViaduct = buildPinkViaduct(pinkLine, forwardSpline, pinkStations, viaduct.materials);
   await reached(0.1);
@@ -500,6 +505,7 @@ export async function startGame(home: Home): Promise<void> {
     if (!airWorld) {
       airWorld = buildAirportWorld(airLine, viaduct.materials, stations3d.lamps, northRoad);
       airWorld.setWeather(currentWeather);
+      airWorld.setKit(smallThings());
       airPlanes = buildApproachPlanes();
       airPlanes.setWeather(currentWeather);
       rig.scene.add(airPlanes.group);
@@ -531,14 +537,15 @@ export async function startGame(home: Home): Promise<void> {
 
   const steady = new SteadyFrames();
 
+  /** Whether the small things on the decks are drawn. */
+  const smallThings = (): boolean => !currentGraphics.powerSaver && currentGraphics.quality !== 'performance';
+
   function applyGraphicsAll(g: GraphicsSettings): void {
     currentGraphics = { ...g };
     steady.reset();
     rig.setResolution(1);
     rig.applyGraphics(currentGraphics);
-    const smallThings = !currentGraphics.powerSaver && currentGraphics.quality !== 'performance';
-    viaduct.setKit(smallThings);
-    pinkViaduct.setKit(smallThings);
+    for (const part of [viaduct, pinkViaduct, depot3d, airWorld]) part?.setKit(smallThings());
     const effChunkRadius = currentGraphics.powerSaver
       ? 2
       : Math.max(2, Math.min(4, Math.round((currentGraphics.detailPct / 100) * 3)));

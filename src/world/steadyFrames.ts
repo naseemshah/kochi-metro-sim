@@ -19,6 +19,14 @@ export function targetMs(fpsCap: number): number {
   return fpsCap > 0 ? Math.max(1, Math.ceil(60 / fpsCap - 0.05)) * REFRESH_MS : REFRESH_MS;
 }
 
+/**
+ * Is the page in front of the player? Browsers hold back the frames of a covered window, which looks like
+ * a slow computer, and some still call it visible. It has lost the focus by then.
+ */
+export function inFront(page: Pick<Document, 'hidden' | 'hasFocus'>): boolean {
+  return !page.hidden && page.hasFocus();
+}
+
 export class SteadyFrames {
   private step = 0;
   /** The step to go back up to; the ones above it were too slow. */

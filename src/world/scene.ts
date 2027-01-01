@@ -1062,6 +1062,8 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
         leadPose.y + 2.0,
         leadPose.z - leadPose.tz * lookBack
       );
+      const over = tunnel?.overAt(cameraS) ?? 0;
+      if (tunnel && over > 0) targetPos.lerp(tunnel.pointAt(cameraS, tunnel.offsetAt(cameraS), offsets.height), over);
       const depth = tunnel?.depthAt(cameraS) ?? 0;
       if (tunnel && depth > 0) {
         const shot = chaseInTunnel(tunnel, cameraS, leadPose.s);

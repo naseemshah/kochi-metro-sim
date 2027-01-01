@@ -15,6 +15,8 @@ export interface TunnelTrack {
   below: (s: number) => boolean;
   /** 0 in the open to 1 where the walls of the cutting stand higher than the camera. */
   depthAt: (s: number) => number;
+  /** 0 where the chase view stands beside the track to 1 where it has moved over it, out of the way of buildings. */
+  overAt: (s: number) => number;
   /** How far right of the middle of the deck the train runs. */
   offsetAt: (s: number) => number;
   /** A point `right` of the middle of the deck and `up` from the rails, seen the way the train goes. */
@@ -31,6 +33,8 @@ export interface Shot {
 const BELOW_M = -0.75;
 /** The rail's height over the street where the chase view starts to come down, and where it is down. */
 const COME_DOWN_M = { from: 1.5, to: -2 };
+/** Before that it moves over the track: on the ramp houses stand close by, and it is no longer above their roofs. */
+const MOVE_OVER_M = { from: 9, to: 5.5 };
 /** Straight behind the train: boards hang 1.6 m to one side of it and the signals stand as close on the other. */
 const CHASE_UP_M = 3.9;
 /** The trackside camera stands over the other track, clear of the coaches. */
@@ -46,6 +50,7 @@ export function airportTunnel(line: AirportLine, spline: TrackSpline, cAt: (s: n
   return {
     below: (s) => railAt(s) < BELOW_M,
     depthAt: (s) => smooth01((COME_DOWN_M.from - railAt(s)) / (COME_DOWN_M.from - COME_DOWN_M.to)),
+    overAt: (s) => smooth01((MOVE_OVER_M.from - railAt(s)) / (MOVE_OVER_M.from - MOVE_OVER_M.to)),
     offsetAt: (s) => {
       const p = spline.sampleAt(s);
       const m = line.pointAt(cAt(s));

@@ -18,7 +18,7 @@ import { platformZone } from './corridor';
 import { addPierColumn, addPierPart } from './pierLook';
 import { WALL_RUN_M } from './rainStains';
 import { GeoBatch, at, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
-import { buildLineSigns, type LineSigns } from './lineSigns';
+import { buildLineSigns, type BoardMount, type LineSigns } from './lineSigns';
 import {
   BRACKET_SPACING_M,
   CABLE_UPS,
@@ -66,6 +66,12 @@ const SOFFIT = -0.75;
 /** Track centre to the outer face of its girder, and to the inner face of its outer web. */
 const OUTER_M = 2.9;
 const WEB_IN_M = 2.35;
+/** Top of the outer web, with the handrail on it: how far out, and how high its two rails are. */
+const WEB_TOP = 0.95;
+const HANDRAIL_M = 2.6;
+export const PINK_HANDRAIL_UPS = [1.35, 1.75];
+/** Speed boards stand in line with the handrail, with the disc above it. */
+export const ON_GIRDER: BoardMount = { lateralM: PINK_TRACK_CENTRE_M / 2 + HANDRAIL_M, upM: 2.25, footM: WEB_TOP };
 /** Outer face of the Blue Line's edge wall and edge of its slab, from the middle of its deck. */
 const BLUE_WALL_M = 4.62;
 const BLUE_WALL_IN_M = 4.24;
@@ -434,11 +440,11 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
         });
         // The handrail stops at the platforms, which reach over the girder's edge there
         for (const open of zones.reduce((runs, z) => runs.flatMap((r) => stepsOutside(r, z)), [run])) {
-          for (const u of [1.35, 1.75]) b.ribbon('galv', path, open, tube(side * 2.6, u, 0.045), { closed: true, caps: true });
+          for (const u of PINK_HANDRAIL_UPS) b.ribbon('galv', path, open, tube(side * HANDRAIL_M, u, 0.045), { closed: true, caps: true });
         }
         const posts = [start[side] + 0.03, ...zones.flatMap((z) => [z.from, z.to])].filter((c) => c >= w && c < to);
         for (let c = Math.ceil(w / 2.5) * 2.5; c < to; c += 2.5) if (!zones.some((z) => near0(c, z))) posts.push(c);
-        for (const c of posts) b.box('galv', 0.05, 0.86, 0.05, frameAt(path, c, side * 2.6, 1.36));
+        for (const c of posts) b.box('galv', 0.05, 0.86, 0.05, frameAt(path, c, side * HANDRAIL_M, 1.36));
         for (let c = Math.ceil(w / PIER_M) * PIER_M; c < to; c += PIER_M) b.box('lamp', 0.1, 0.07, 0.3, frameAt(path, c, side * 2.3, 0.84));
       }
     }
@@ -520,7 +526,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     clips.instanceMatrix.needsUpdate = brackets.instanceMatrix.needsUpdate = true;
   }
 
-  const signs = buildLineSigns(axis.spline, stations, mats.galv, { boardMount: () => ({ lateralM: 4.68, upM: 1.95, footM: FLOOR }), boardsFrom: axis.sAt(PINK_PAIRED_C), turnback: true });
+  const signs = buildLineSigns(axis.spline, stations, mats.galv, { boardMount: () => ON_GIRDER, boardsFrom: axis.sAt(PINK_PAIRED_C), turnback: true });
   group.add(signs.group);
 
   function update(c0: number, budget = 1): void {

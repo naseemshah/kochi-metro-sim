@@ -12,12 +12,13 @@ import type { Notch, StationData, WeatherMode } from '../types';
 import type { GhostBook } from './ghost';
 
 export type ChallengeId =
-  | 'boat' | 'tea' | 'diwali' | 'nopower' | 'edavapathi' | 'firsttrain' | 'flood' | 'corridor' | 'nightshift' | 'rescue' | 'race';
+  | 'boat' | 'tea' | 'diwali' | 'nopower' | 'edavapathi' | 'firsttrain' | 'flood' | 'corridor' | 'nightshift' | 'rescue' | 'race' | 'coach2';
 export type ChallengeGroup = 'easy' | 'medium' | 'hard';
 export type Medal = 'bronze' | 'silver' | 'gold';
 export const MEDALS: readonly Medal[] = ['bronze', 'silver', 'gold'];
 
-/** A place beside the line: metres along the surveyed track of the Blue Line, to the right of it seen from Aluva, and up. */
+/** A place beside the line: metres along the surveyed track of the Blue Line, to the right of it seen from Aluva, and up.
+ *  In a shot on the Pink Line it is measured along the track of the train instead, in the direction it runs. */
 export type Spot = [s: number, right: number, up: number];
 
 /** One slow camera move with a line or two of text. */
@@ -40,8 +41,8 @@ export interface StoryShot {
   cue?: 'lights-out' | 'dark-station' | 'ferry-leaves' | 'tea-stall' | 'tea-glass' | 'lamp-balcony' | 'heart-box';
   /** The train runs past at this speed, m/s, in place of standing there. */
   trainMs?: number;
-  /** The train is on the return line, or on one of the rescue's two tracks, instead; `trainS` is then a place on it. */
-  on?: 'return' | 'rescueOut' | 'rescueTow';
+  /** The train is on the return line, on the Pink Line, or on one of the rescue's two tracks, instead; `trainS` is then a place on it. */
+  on?: 'return' | 'pink' | 'pinkReturn' | 'rescueOut' | 'rescueTow';
   /** Optional dawn sight distance in metres for pre-dawn story shots. */
   sightM?: number;
   /** A sky in place of the one that goes with the weather. */
@@ -96,7 +97,7 @@ export interface ChallengeInfo {
   hard: [string, string, string];
   /** Two lines of the story, for the page. */
   tale: string;
-  /** First and last station, by code, for the small line map. */
+  /** First and last station of one line, by code, for the small line map. */
   stretch: [string, string];
   /** What each medal needs; null where there are none to win. */
   medals: Record<Medal, string> | null;
@@ -195,6 +196,29 @@ export interface StripMark {
   text?: string;
 }
 
+/** The keys of the intercom: T, and the numbers of the replies. */
+export type CallKey = 'T' | '1' | '2' | '3' | '4';
+
+/** What the intercom shows. */
+export interface IntercomView {
+  /** What it is doing, in a word or two. */
+  state: string;
+  coach: 1 | 2 | 3;
+  tone: 'ring' | 'line' | 'done';
+  head?: string;
+  /** The words in the caller's own language. */
+  native?: { lang: string; text: string };
+  text?: string;
+  small?: string;
+  /** Where help can be sent. `on` is the one picked. */
+  stations?: Array<{ name: string; in: string; on: boolean }>;
+  options?: Array<{ key: CallKey; label: string; hint?: string; main?: boolean }>;
+  /** Bars that fill, `k` from 0 to 1. */
+  gauges?: Array<{ label: string; value: string; k: number }>;
+  rows?: Array<{ label: string; value: string; good: boolean }>;
+  note?: string;
+}
+
 export interface RulesContext {
   sim: Readonly<PhysicsState>;
   stations: readonly StationData[];
@@ -247,6 +271,14 @@ export interface ChallengeRules {
   start?(part: number): PartStart;
   /** H or E was pressed. A text to show, '' for nothing to say, or null to let the key do its usual work. */
   key?(which: 'horn' | 'doors', ctx: RulesContext): string | null;
+  /** A key of the intercom was pressed. */
+  press?(key: CallKey, ctx: RulesContext): void;
+  /** A caller waits for the driver to pick up. */
+  readonly ringing?: boolean;
+  /** The recording of whoever speaks on the intercom, by its file name; null while nobody does. */
+  readonly voice?: string | null;
+  /** The intercom; null while nobody calls. */
+  intercom?(ctx: RulesContext): IntercomView | null;
   /** The track with the limits of this run, which may change on the way. */
   spline?(): TrackSpline;
   /** Where the automatic protection wants the train to stop. */

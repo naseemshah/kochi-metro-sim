@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { noseStopS } from '../sim/berth';
 import * as THREE from 'three';
-import { nextTrain, type PlayerTrain } from '../sim/describer';
+import { LineClock, nextTrains, type Approach, type DueTrain, type PlayerTrain } from '../sim/describer';
 import type { ServiceState } from '../sim/service';
 import type { StationData, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
@@ -45,12 +45,15 @@ export interface StationsSystem {
   setPower: (k: number) => void;
   /** Only the two real lamps over the platforms: 1 as usual. */
   setLampLight: (k: number) => void;
-  updateLights: (worldS: number, weather: WeatherMode) => void;
+  /** `sec` is the time the game has run. `others` are the trains on the track the player's train is not on. */
+  updateLights: (worldS: number, weather: WeatherMode, sec?: number, others?: readonly { s: number }[]) => void;
   /** Announces the player's train on the platforms it comes to; `reversed` if it runs towards the start of the line. */
   setPlayerTrain: (train: PlayerTrain | null, reversed: boolean) => void;
   loadPassengers: () => Promise<void>;
   /** People for the inside of the trains, once loaded. */
   riders: PassengerSystem['riders'];
+  figures: PassengerSystem['figures'];
+  setKeepClear: PassengerSystem['setKeepClear'];
   loadFaces: PassengerSystem['loadFaces'];
   updatePassengers: (
     dt: number,
@@ -363,15 +366,12 @@ function makeVerticalGardenTexture(): THREE.CanvasTexture {
 const SHEET = { w: 1024, h: 768 };
 const REGION = {
   wall: [0, 0, 1024, 200],
-  pid1: [0, 200, 640, 130],
-  pid2: [0, 330, 640, 130],
   board: [640, 200, 330, 200],
   noEntry: [640, 400, 250, 100],
   clock: [640, 500, 230, 80],
   stop: [890, 400, 110, 130],
   plat1: [0, 460, 150, 270],
   plat2: [150, 460, 150, 270],
-  hood: [300, 460, 340, 60],
   flag1: [300, 520, 60, 110],
   flag2: [360, 520, 60, 110],
 } as const;
@@ -379,9 +379,10 @@ const REGION = {
 const NAVY = '#171f52';
 const LIME = '#a5c728';
 
-const USUAL_MIN = { pid1: 2, pid2: 5 };
-/** The train after the next one comes this much later. */
-const HEADWAY_MIN = 7;
+/** The LED boards of a station: both platforms in English, and below them the same in Malayalam. */
+const LED_SHEET = { w: 640, h: 520, row: 130 };
+/** How long the LED boards stay in one language. */
+const LANGUAGE_SEC = 4;
 
 /** Writes text, made smaller where it would be wider than `max`. */
 const fitText = (ctx: CanvasRenderingContext2D) => (t: string, x: number, y: number, px: number, max: number, w = 700): void => {
@@ -393,33 +394,37 @@ const fitText = (ctx: CanvasRenderingContext2D) => (t: string, x: number, y: num
   ctx.fillText(t, x, y);
 };
 
-/** LED train describer of one platform: amber dots on black. */
-function drawDescriber(ctx: CanvasRenderingContext2D, key: 'pid1' | 'pid2', st: StationData, dest: StationData, min: number): void {
-  const [x0, y, w, h] = REGION[key];
+/** LED train describer of one platform, in both languages: amber dots on black, and a row for each of the next two trains. */
+function drawDescriber(ctx: CanvasRenderingContext2D, platform: 1 | 2, st: StationData, trains: readonly DueTrain[]): void {
+  const { w, row: h } = LED_SHEET;
   const text = fitText(ctx);
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#0b0c0e';
-  ctx.fillRect(x0, y, w, h);
-  ctx.fillStyle = '#ffa526';
-  ctx.shadowColor = '#ff8a00';
-  ctx.shadowBlur = 5;
-  const ends = dest.code === st.code;
-  ctx.textAlign = 'left';
-  text(ends ? 'Train terminates here' : dest.name, 22, y + 42, 42, ends ? 590 : 450, 600);
-  text(ends ? 'ട്രെയിൻ ഇവിടെ അവസാനിപ്പിക്കുന്നു' : dest.nameMl, 22, y + 94, 38, ends ? 590 : 450, 600);
-  if (!ends) {
-    ctx.textAlign = 'right';
-    text(String(min), 618, y + 42, 42, 150, 600);
-    text(String(min + HEADWAY_MIN), 618, y + 94, 42, 150, 600);
+  for (const ml of [false, true]) {
+    const y = (platform - 1 + (ml ? 2 : 0)) * h;
+    ctx.fillStyle = '#0b0c0e';
+    ctx.fillRect(0, y, w, h);
+    ctx.fillStyle = '#ffa526';
+    ctx.shadowColor = '#ff8a00';
+    ctx.shadowBlur = 5;
+    trains.forEach(({ dest, min }, i) => {
+      const mid = y + (i ? 94 : 42);
+      const ends = dest.code === st.code;
+      ctx.textAlign = 'left';
+      text(String(i + 1), 22, mid, 42, 40, 600);
+      if (ml) text(ends ? 'ഇവിടെ അവസാനിക്കും' : dest.nameMl, 70, mid, 36, 400, 600);
+      else text(ends ? 'Terminates here' : dest.name, 70, mid, 40, 400, 600);
+      ctx.textAlign = 'right';
+      if (ml) text(`${min} മിനിറ്റ്`, 618, mid, 30, 138, 600);
+      else text(`${min} min`, 618, mid, 36, 138, 600);
+    });
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(8,8,10,0.55)';
+    for (let x = 0; x < w; x += 4) ctx.fillRect(x, y, 1.3, h);
+    for (let k = 0; k < h; k += 4) ctx.fillRect(0, y + k, w, 1.3);
   }
-  ctx.shadowBlur = 0;
-  ctx.fillStyle = 'rgba(8,8,10,0.55)';
-  for (let x = 0; x < w; x += 4) ctx.fillRect(x0 + x, y, 1.3, h);
-  for (let k = 0; k < h; k += 4) ctx.fillRect(x0, y + k, w, 1.3);
-  ctx.textAlign = 'center';
 }
 
-function makeSignSheet(st: StationData, ends: { up: StationData; down: StationData }): THREE.CanvasTexture {
+function makeSignSheet(st: StationData): THREE.CanvasTexture {
   return canvasTexture(SHEET.w, SHEET.h, (ctx) => {
     const text = fitText(ctx);
     ctx.textBaseline = 'middle';
@@ -432,10 +437,6 @@ function makeSignSheet(st: StationData, ends: { up: StationData; down: StationDa
     ctx.fillStyle = '#12343a';
     text(st.name, 512, 72, 84, 960, 800);
     text(`${st.nameMl}   ${st.nameHi}`, 512, 154, 50, 960);
-
-    // Trains keep left, so those on the right-hand track, at platform 1, are bound for the start of the line
-    drawDescriber(ctx, 'pid1', st, ends.down, USUAL_MIN.pid1);
-    drawDescriber(ctx, 'pid2', st, ends.up, USUAL_MIN.pid2);
 
     // Navy name board on posts
     ctx.fillStyle = NAVY;
@@ -507,11 +508,6 @@ function makeSignSheet(st: StationData, ends: { up: StationData; down: StationDa
       ctx.fillStyle = '#fff';
       text(String(n), f + 30, 551, 32, 40);
     }
-    // Hood over the LED boards
-    ctx.fillStyle = NAVY;
-    ctx.fillRect(300, 460, 340, 60);
-    ctx.fillStyle = LIME;
-    ctx.fillRect(632, 460, 8, 60);
     // Label on the third-rail cover
     ctx.fillStyle = '#d3242b';
     ctx.fillRect(420, 520, 220, 50);
@@ -530,7 +526,15 @@ function signQuad(w: number, h: number, region: keyof typeof REGION): THREE.Buff
   return g;
 }
 
-const BAY_M = 7.5;
+/** An LED board, showing its English half of the sheet. */
+function ledQuad(w: number, h: number, platform: 1 | 2): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(w, h);
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - ((platform - uv.getY(i)) * LED_SHEET.row) / LED_SHEET.h);
+  return g;
+}
+
+export const BAY_M = 7.5;
 /** Floor of the concourse below the rails. */
 const CONCOURSE_FLOOR_M = 5.9;
 
@@ -547,7 +551,7 @@ export const STATION_CEILING = { side: 5.6, middle: 6.3, middleHalf: 4.7 } as co
  * Built from photographs of the real platforms: polished blue-grey granite with a flamed edge and a
  * thin yellow line, short lengths of guiding tile, round grey-green columns on stone plinths,
  * tubular arches under a corrugated roof with skylight strips, grey panels in black frames with
- * white louvres above, amber LED boards under navy hoods, navy and lime platform signs.
+ * white louvres above, amber LED boards, navy and lime platform signs.
  */
 /** All stations of a line, one a step. */
 export function* buildStationsSteps(
@@ -648,9 +652,8 @@ export function* buildStationsSteps(
   const quads = {
     ext: signQuad(9.2, 1.8, 'wall'),
     entry: signQuad(3.1, 0.6, 'wall'),
-    pid1: signQuad(2.5, 0.51, 'pid1'),
-    pid2: signQuad(2.5, 0.51, 'pid2'),
-    hood: signQuad(2.3, 0.4, 'hood'),
+    pid1: ledQuad(2.5, 0.51, 1),
+    pid2: ledQuad(2.5, 0.51, 2),
     board: signQuad(1.05, 0.64, 'board'),
     noEntry: signQuad(0.8, 0.32, 'noEntry'),
     clock: signQuad(0.8, 0.28, 'clock'),
@@ -671,10 +674,41 @@ export function* buildStationsSteps(
   const centre = (s: number) => -spline.getTrackCentreAt(s) * 0.5;
   type Built = {
     shell: THREE.Group; detail: THREE.Group; from: number; to: number; under: boolean;
-    st: StationData; signTex: THREE.CanvasTexture;
-    /** What its two train describers say. */
-    shown: { pid1: string; pid2: string };
+    st: StationData; ledTex: THREE.CanvasTexture;
+    /** What the train describers of platforms 1 and 2 say. */
+    shown: [string, string];
   };
+
+  let player: PlayerTrain | null = null;
+  let playerReversed = false;
+  function setPlayerTrain(train: PlayerTrain | null, reversed: boolean): void {
+    player = train;
+    playerReversed = reversed;
+  }
+
+  /** Booked times towards the end of the line, and back. */
+  const clocks = { up: new LineClock(stations, false), down: new LineClock(stations, true) };
+
+  /** Sets the language of the describers of a station, and draws them again if they have something else to say. */
+  function updateDescribers(b: Built, worldS: number, sec: number, others: readonly { s: number }[]): void {
+    b.ledTex.offset.y = Math.floor(sec / LANGUAGE_SEC) % 2 ? -0.5 : 0;
+    for (const platform of [1, 2] as const) {
+      // Trains keep left, so those on the right-hand track, at platform 1, are bound for the start of the line
+      const reversed = platform === 1;
+      const dest = reversed ? termini.down : termini.up;
+      const clock = reversed ? clocks.down : clocks.up;
+      const code = b.st.code;
+      let trains: Approach[] = [];
+      if (playerReversed !== reversed) trains = others.map((o) => ({ dest, sec: clock.secTo(code, o.s) }));
+      else if (player?.codes.has(code)) trains = [{ dest: player.dest, sec: clock.secTo(code, worldS) }];
+      const next = nextTrains(trains, dest, sec - clock.bookedAt(code));
+      const shown = next.map((t) => `${t.dest.code} ${t.min}`).join();
+      if (b.shown[platform - 1] === shown) continue;
+      b.shown[platform - 1] = shown;
+      drawDescriber((b.ledTex.image as HTMLCanvasElement).getContext('2d')!, platform, b.st, next);
+      b.ledTex.needsUpdate = true;
+    }
+  }
 
   function buildStation(st: StationData, i: number): Built {
     const { from, to } = platformZone(st, spline);
@@ -821,11 +855,11 @@ export function* buildStationsSteps(
       });
 
       // Hanging signs face both ways along the platform
-      const hang = (q: keyof typeof quads, w: number, h: number, s: number, d: number, up: number, deep = 0.07) => {
+      const hang = (q: keyof typeof quads, w: number, h: number, s: number, d: number, up: number, deep = 0.07, mat = 'sign') => {
         const m = spot(side, s, d, up);
         detail.box('black', w + 0.05, h + 0.05, deep, m);
-        detail.add('sign', quads[q], m.clone().multiply(at(0, 0, deep / 2 + 0.012)));
-        detail.add('sign', quads[q], m.clone().multiply(at(0, 0, -deep / 2 - 0.012, 0, Math.PI)));
+        detail.add(mat, quads[q], m.clone().multiply(at(0, 0, deep / 2 + 0.012)));
+        detail.add(mat, quads[q], m.clone().multiply(at(0, 0, -deep / 2 - 0.012, 0, Math.PI)));
         for (const x of w > 0.7 ? [-w * 0.36, w * 0.36] : [0]) {
           detail.box('steel', 0.05, 4.6 - up, 0.05, m.clone().multiply(at(x, (4.6 - up + h) / 2, 0)));
         }
@@ -839,14 +873,8 @@ export function* buildStationsSteps(
       };
       const planterS = [0.055, 0.29, 0.66, 0.955].map((f) => beside(f, 0.5));
       for (const f of [0.1, 0.5, 0.9]) hang(no === 1 ? 'plat1' : 'plat2', 0.62, 1.12, along(f), 1.7, 3.55);
-      // LED train describers with a navy hood above
-      for (const f of [0.24, 0.76]) {
-        const s = along(f);
-        hang(no === 1 ? 'pid1' : 'pid2', 2.5, 0.51, s, 2.25, 3.35, 0.2);
-        const hood = spot(side, s, 2.25, 3.84);
-        detail.box('navy', 2.3, 0.4, 0.12, hood);
-        for (const z of [1, -1]) detail.add('sign', quads.hood, hood.clone().multiply(at(0, 0, z * 0.072, 0, z === 1 ? 0 : Math.PI)));
-      }
+      // LED train describers
+      for (const f of [0.24, 0.76]) hang(no === 1 ? 'pid1' : 'pid2', 2.5, 0.51, along(f), 2.25, 3.35, 0.2, 'describer');
       const head = side === 1 ? from : to;
       hang('clock', 0.8, 0.28, head + side * 4, 1.5, 3.3);
 
@@ -1110,22 +1138,26 @@ export function* buildStationsSteps(
       detail.add('sign', quads.entry, hall.clone().multiply(at(0, 2.62 - rise, front - 0.55)));
     }
     }
-    const signTex = makeSignSheet(st, termini);
-    signTextures.push(signTex);
+    const signTex = makeSignSheet(st);
+    // Apart from the other signs: it is drawn again as the trains come closer
+    const ledTex = canvasTexture(LED_SHEET.w, LED_SHEET.h, () => {});
+    signTextures.push(signTex, ledTex);
     const sign = std({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.25, roughness: 0.5 });
-    signMats.push(sign);
-    const all = { ...mats, sign };
+    const describer = std({ map: ledTex, emissive: 0xffffff, emissiveMap: ledTex, emissiveIntensity: 0.25, roughness: 0.5 });
+    signMats.push(sign, describer);
+    const all = { ...mats, sign, describer };
     const parts = moving.build(movingMats);
-    const built = {
+    const built: Built = {
       shell: shell.build(all, ['clear']),
-      detail: detail.build(all, ['led', 'clear', 'blob', 'sign', 'doorMark']),
+      detail: detail.build(all, ['led', 'clear', 'blob', 'sign', 'describer', 'doorMark']),
       from,
       to,
       under,
       st,
-      signTex,
-      shown: { pid1: `${termini.down.code} ${USUAL_MIN.pid1}`, pid2: `${termini.up.code} ${USUAL_MIN.pid2}` },
+      ledTex,
+      shown: ['', ''],
     };
+    updateDescribers(built, 0, 0, []);
     built.detail.add(...parts);
     built.detail.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -1151,27 +1183,7 @@ export function* buildStationsSteps(
   const lamps = opts.lamps ?? [new THREE.PointLight(0xfff1dc, 0, 60, 1.5), new THREE.PointLight(0xfff1dc, 0, 60, 1.5)];
   if (!opts.lamps) lamps.forEach((l) => group.add(l));
 
-  let player: PlayerTrain | null = null;
-  let playerReversed = false;
-  function setPlayerTrain(train: PlayerTrain | null, reversed: boolean): void {
-    player = train;
-    playerReversed = reversed;
-  }
-
-  /** Redraws the describers of a station if another train is due there now. */
-  function updateDescribers(b: Built): void {
-    for (const key of ['pid1', 'pid2'] as const) {
-      const usual = { dest: key === 'pid1' ? termini.down : termini.up, min: USUAL_MIN[key] };
-      const { dest, min } = nextTrain(b.st.code, usual, playerReversed === (key === 'pid1') ? player : null);
-      const shown = `${dest.code} ${min}`;
-      if (b.shown[key] === shown) continue;
-      b.shown[key] = shown;
-      drawDescriber((b.signTex.image as HTMLCanvasElement).getContext('2d')!, key, b.st, dest, min);
-      b.signTex.needsUpdate = true;
-    }
-  }
-
-  function updateLights(worldS: number, weather: WeatherMode): void {
+  function updateLights(worldS: number, weather: WeatherMode, sec = 0, others: readonly { s: number }[] = []): void {
     let near = built[0];
     let best = Infinity;
     for (const b of built) {
@@ -1179,7 +1191,7 @@ export function* buildStationsSteps(
       const d = Math.abs(mid - worldS);
       b.shell.visible = d < 1700;
       b.detail.visible = d < 420;
-      if (b.detail.visible) updateDescribers(b);
+      if (b.detail.visible) updateDescribers(b, worldS, sec, others);
       if (d < best) {
         best = d;
         near = b;
@@ -1260,7 +1272,7 @@ export function* buildStationsSteps(
     signTextures.forEach((t) => t.dispose());
   }
 
-  return { group, lamps, setWeather, setPower, setLampLight: (k) => { lampLight = k; }, updateLights, setPlayerTrain, loadPassengers: people.load, riders: people.riders, loadFaces: people.loadFaces, updatePassengers, dispose };
+  return { group, lamps, setWeather, setPower, setLampLight: (k) => { lampLight = k; }, updateLights, setPlayerTrain, loadPassengers: people.load, riders: people.riders, figures: people.figures, setKeepClear: people.setKeepClear, loadFaces: people.loadFaces, updatePassengers, dispose };
 }
 
 export const buildStations = (...args: Parameters<typeof buildStationsSteps>): StationsSystem => finish(buildStationsSteps(...args));

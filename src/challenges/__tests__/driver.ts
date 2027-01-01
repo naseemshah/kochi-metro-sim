@@ -56,8 +56,10 @@ const RATE = [-1.1, -0.737, -0.374, 0, 0.36, 0.68, 1];
 /** Time a player takes to press E once the doors may shut. */
 const REACTION_SEC = 1;
 
-/** Drives a challenge from its first doors to its end. `wait` keeps the doors open longer at a stop. */
-export function driveChallenge(rules: ChallengeRules, setup: RunSetup, d: Driver, wait: (code: string) => number = () => 0) {
+/** Drives a challenge from its first doors to its end. `wait` keeps the doors open longer at a stop, and `hands` does what else there is to do. */
+export function driveChallenge(
+  rules: ChallengeRules, setup: RunSetup, d: Driver, wait: (code: string) => number = () => 0, hands?: (ctx: RulesContext, sec: number) => void
+) {
   const trip: Trip = trips.between(setup.from, setup.to)!;
   const cbtc = new CbtcController();
   const sim = createInitialPhysicsState(trip.stations[0].s);
@@ -127,6 +129,7 @@ export function driveChallenge(rules: ChallengeRules, setup: RunSetup, d: Driver
     }, FIXED_DT);
     if (sim.sliding) slideSec += FIXED_DT;
     cabSec += FIXED_DT;
+    hands?.(ctx(), cabSec);
     const status = rules.step(ctx(), FIXED_DT);
     if (status !== 'running') return { status, stops, atp: cbtc.interventionCount, slideSec };
   }

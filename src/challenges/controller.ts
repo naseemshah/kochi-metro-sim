@@ -7,11 +7,12 @@ import type { StationData, WeatherMode } from '../types';
 import { AlbumCard } from '../ui/albumCard';
 import { ChallengeHud } from '../ui/challengeHud';
 import { ChallengesPage } from '../ui/challengesPage';
+import { Intercom } from '../ui/intercom';
 import { ResultCard } from '../ui/resultCard';
 import { StoryPlayer } from '../ui/storyPlayer';
 import { challenge, nextChallenge } from './registry';
 import { ChallengeStore } from './store';
-import type { ChallengeId, ChallengeInfo, ChallengePlay, ChallengeRules, ChallengeWorld, PartStart, RulesContext, RulesStatus, RunSetup, SkyState, StoryShot, TrainTrouble } from './types';
+import type { CallKey, ChallengeId, ChallengeInfo, ChallengePlay, ChallengeRules, ChallengeWorld, PartStart, RulesContext, RulesStatus, RunSetup, SkyState, StoryShot, TrainTrouble } from './types';
 
 export interface ChallengeHost {
   world: ChallengeWorld;
@@ -29,6 +30,8 @@ export interface ChallengeHost {
   startPart: (at: PartStart, setup: RunSetup | undefined) => void;
   /** Moves the train back smoothly after a soft bump without ending the run. */
   reposition: (s: number, message: string) => void;
+  /** A key of the intercom was clicked or tapped. */
+  onCallKey: (key: CallKey) => void;
   /** Stops the clock and the train. */
   freeze: () => void;
   showWeather: (w: WeatherMode) => void;
@@ -58,6 +61,7 @@ export class ChallengeController {
   private readonly page: ChallengesPage;
   private readonly story: StoryPlayer;
   private readonly hud: ChallengeHud;
+  private readonly intercom: Intercom;
   private readonly resultCard: ResultCard;
   private readonly album: AlbumCard;
   private run: Run | null = null;
@@ -68,9 +72,9 @@ export class ChallengeController {
   /** A challenge screen or run is up: the player's own weather and trips are set aside. */
   engaged = false;
 
-  constructor(container: HTMLElement, stations: StationData[], private readonly host: ChallengeHost, private readonly progress: ProgressStore, store = new ChallengeStore()) {
+  constructor(container: HTMLElement, lines: StationData[][], private readonly host: ChallengeHost, private readonly progress: ProgressStore, store = new ChallengeStore()) {
     this.store = store;
-    this.page = new ChallengesPage(container, stations, store, progress, {
+    this.page = new ChallengesPage(container, lines, store, progress, {
       onStory: (id) => this.tell(id),
       onPick: (id) => {
         if (this.engaged && challenge(id).play?.story.some((s) => s.aboard)) host.fetchFaces();
@@ -81,6 +85,7 @@ export class ChallengeController {
     });
     this.story = new StoryPlayer(container, (shot) => host.stageShot(shot));
     this.hud = new ChallengeHud(container);
+    this.intercom = new Intercom(container, (key) => host.onCallKey(key));
     this.resultCard = new ResultCard(container);
     this.album = new AlbumCard(container);
   }
@@ -140,7 +145,7 @@ export class ChallengeController {
     this.run = null;
     this.current = null;
     this.engaged = true;
-    this.hud.clear();
+    this.clearRun();
     this.host.openStage();
     this.host.stageIdle();
     this.page.show(id);
@@ -153,7 +158,7 @@ export class ChallengeController {
     this.current = null;
     this.engaged = false;
     this.page.hide();
-    this.hud.clear();
+    this.clearRun();
     this.host.restoreWeather();
     this.host.backToLaunch();
   }
@@ -193,7 +198,7 @@ export class ChallengeController {
     this.current = challenge(id);
     this.engaged = true;
     this.page.hide();
-    this.hud.clear();
+    this.clearRun();
     this.host.openStage();
     this.host.stageShot(this.current.play!.story[0]);
   }
@@ -202,6 +207,11 @@ export class ChallengeController {
   startMatch(id: ChallengeId, rules: ChallengeRules, match: { over: () => void; quit: () => void }): void {
     this.begin(id, rules);
     this.match = match;
+  }
+
+  private clearRun(): void {
+    this.hud.clear();
+    this.intercom.update(null);
   }
 
   private tell(id: ChallengeId): void {
@@ -283,6 +293,23 @@ export class ChallengeController {
     return text !== null;
   }
 
+  /** Whether the challenge has an intercom, and so takes its keys. */
+  press(key: CallKey, ctx: RulesContext): boolean {
+    if (!this.playing || !this.run!.rules.press) return false;
+    this.run!.rules.press(key, ctx);
+    return true;
+  }
+
+  /** Somebody waits for the driver to pick up. */
+  get ringing(): boolean {
+    return this.playing && !!this.run!.rules.ringing;
+  }
+
+  /** The recording of whoever speaks on the intercom. */
+  get voice(): string | null {
+    return (this.playing && this.run!.rules.voice) || null;
+  }
+
   atpTargetS(ctx: RulesContext, stationS: number): number {
     return (this.playing ? this.run!.rules.atpTargetS?.(ctx, stationS) : undefined) ?? stationS;
   }
@@ -319,6 +346,7 @@ export class ChallengeController {
 
   draw(ctx: RulesContext): void {
     this.hud.update(this.run?.info.name ?? '', this.playing ? this.run!.rules.hud(ctx) : null);
+    this.intercom.update(this.playing ? this.run!.rules.intercom?.(ctx) ?? null : null);
   }
 
   private settle(status: RulesStatus, ctx: RulesContext): void {
@@ -337,6 +365,7 @@ export class ChallengeController {
     r.over = true;
     this.host.freeze();
     this.hud.update('', null);
+    this.intercom.update(null);
     if (status === 'done') return this.finish(r);
     if ('scene' in status) {
       r.checkpoint = { idx: status.then, doorsOpen: false, state: r.rules.save() };
@@ -377,7 +406,7 @@ export class ChallengeController {
   }
 
   private showAlbum({ info }: Run, points: number): void {
-    this.hud.clear();
+    this.clearRun();
     this.album.show(info.name, this.host.pictures(), points, {
       again: () => this.begin(info.id),
       next: this.onwards(info.id),

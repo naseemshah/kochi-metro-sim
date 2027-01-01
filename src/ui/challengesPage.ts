@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The page where a challenge is picked: three groups of cards, and a panel about the one that was clicked.
-import { CHALLENGES, GROUPS, MEDAL_TOTAL, SOURCES } from '../challenges/registry';
+import { CHALLENGES, DRAFTS, GROUPS, MEDAL_TOTAL, SOURCES } from '../challenges/registry';
 import type { ChallengeStore } from '../challenges/store';
 import { MEDALS, type ChallengeId, type ChallengeInfo } from '../challenges/types';
 import { challengeLevel, levelInfo } from '../progress/levels';
@@ -10,6 +10,9 @@ import type { StationData } from '../types';
 import { GROUP_DOT, GROUP_NAME, GROUP_TEXT, KeyTrap, LIGHT_FOCUS, MEDAL_FILL, MEDAL_NAME, TRIP_BTN_MAIN, TRIP_BTN_SUB, medalDiscs, pictureOf } from './challengeKit';
 import { LOCK, icon, num } from './kit';
 import { levelBox } from './levelCard';
+
+/** While developing, also those that are not finished. */
+const LISTED = import.meta.env.DEV ? [...CHALLENGES, ...DRAFTS] : CHALLENGES;
 
 const TRIP_PILL = `cursor-pointer rounded-[10px] border-2 border-[#a3bfbf] bg-white hover:border-[#00696e] px-3.5 py-1.5 text-sm font-bold text-[#08212b] transition ${LIGHT_FOCUS}`;
 
@@ -31,7 +34,8 @@ export class ChallengesPage {
 
   constructor(
     container: HTMLElement,
-    private readonly stations: StationData[],
+    /** The stations of each line, in order. */
+    private readonly lines: StationData[][],
     private readonly store: ChallengeStore,
     private readonly progress: ProgressStore,
     private readonly cb: ChallengesPageCallbacks
@@ -85,7 +89,7 @@ export class ChallengesPage {
       (g) => /* html */ `
       <section aria-labelledby="ch-${g.id}">
         <h2 id="ch-${g.id}" class="mb-2.5 flex items-center gap-2 text-[17px] font-bold text-[#08212b]"><span class="h-3 w-3 rounded-full border border-[#08212b]/45 ${GROUP_DOT[g.id]}"></span>${g.name}</h2>
-        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">${CHALLENGES.filter((c) => c.group === g.id).map((c) => this.card(c)).join('')}</div>
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">${LISTED.filter((c) => c.group === g.id).map((c) => this.card(c)).join('')}</div>
       </section>`
     ).join('');
     this.cards().forEach((b) => {
@@ -155,7 +159,7 @@ export class ChallengesPage {
   }
 
   private detail(id: ChallengeId): void {
-    const c = CHALLENGES.find((x) => x.id === id)!;
+    const c = LISTED.find((x) => x.id === id)!;
     const rec = this.store.get(id);
     const best = rec.best ? `<p class="text-sm text-[#08212b]"><span class="text-[#3b5a62]">Your best:</span> <strong>${rec.best.figure}</strong> ${rec.best.caption}</p>` : '';
     const medals = c.medals
@@ -201,17 +205,18 @@ export class ChallengesPage {
   }
 
   private lineMap(c: ChallengeInfo): string {
-    const at = (code: string): number => this.stations.findIndex((s) => s.code === code);
+    const line = this.lines.find((l) => c.stretch.every((code) => l.some((s) => s.code === code)))!;
+    const at = (code: string): number => line.findIndex((s) => s.code === code);
     const [a, b] = c.stretch.map(at).sort((p, q) => p - q);
-    const x = (i: number): number => 6 + i * 12;
-    const dots = this.stations.map((_, i) => {
+    const x = (i: number): number => 6 + (i * 288) / (line.length - 1);
+    const dots = line.map((_, i) => {
       const on = i >= a && i <= b;
       return `<circle cx="${x(i)}" cy="8" r="${on ? 4 : 2.6}" class="${on ? 'fill-[#00696e]' : 'fill-[#a3bfbf]'}"/>`;
     });
     return /* html */ `
       <figure class="m-0 rounded-[8px] bg-[#eef5f5] px-2.5 py-2"><svg viewBox="0 0 300 16" class="block w-full" role="img" aria-label="${c.place}">
         <path d="M6 8H294" class="stroke-[#a3bfbf]" stroke-width="1.5"/><path d="M${x(a)} 8H${x(b)}" class="stroke-[#00696e]" stroke-width="3"/>${dots.join('')}
-      </svg><figcaption class="mt-1 flex justify-between text-xs text-[#3b5a62]"><span>Aluva</span><span class="font-bold text-[#00696e]">${c.place}</span><span>Thrippunithura</span></figcaption></figure>`;
+      </svg><figcaption class="mt-1 flex justify-between text-xs text-[#3b5a62]"><span>${line[0].name}</span><span class="font-bold text-[#00696e]">${c.place}</span><span>${line[line.length - 1].name.replace(/ Terminal$/, '')}</span></figcaption></figure>`;
   }
 
   private onKey(e: KeyboardEvent): void {

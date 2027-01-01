@@ -2,7 +2,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CHALLENGES, MEDAL_TOTAL, SOURCES, challenge, nextChallenge } from '../registry';
+import { CHALLENGES, DRAFTS, MEDAL_TOTAL, SOURCES, challenge, nextChallenge } from '../registry';
 import { ChallengeStore } from '../store';
 import type { ChallengeResult, Medal } from '../types';
 import { trips } from './driver';
@@ -37,17 +37,17 @@ describe('saved medals', () => {
 });
 
 describe('the list of challenges', () => {
-  it('has eleven, with 27 medals', () => {
-    expect(CHALLENGES.map((c) => c.group)).toEqual([...Array(3).fill('easy'), ...Array(4).fill('medium'), ...Array(4).fill('hard')]);
-    expect(MEDAL_TOTAL).toBe(27);
-    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(11);
+  it('has twelve, with 30 medals', () => {
+    expect(CHALLENGES.map((c) => c.group)).toEqual([...Array(3).fill('easy'), ...Array(5).fill('medium'), ...Array(4).fill('hard')]);
+    expect(MEDAL_TOTAL).toBe(30);
+    expect(new Set(CHALLENGES.map((c) => c.id)).size).toBe(12);
   });
 
   it('names real stations and sources, and runs that a train can make', () => {
-    const codes = new Set(trips.standard('full').stations.map((s) => s.code));
+    const lines = [trips.standard('full'), trips.standard('pink')].map((t) => new Set(t.stations.map((s) => s.code)));
     for (const c of CHALLENGES) {
       expect(c.hard).toHaveLength(3);
-      for (const code of c.stretch) expect(codes.has(code), `${c.id} ${code}`).toBe(true);
+      expect(lines.some((codes) => c.stretch.every((code) => codes.has(code))), c.id).toBe(true);
       for (const n of c.sources ?? []) expect(SOURCES.some((s) => s.n === n)).toBe(true);
       if (!c.play) continue;
       const { setup, story, briefing } = c.play;
@@ -55,6 +55,17 @@ describe('the list of challenges', () => {
       else expect(c.play.parts, c.id).toBeTruthy();
       expect(story.length).toBeLessThanOrEqual(4);
       expect(briefing.rules.length).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it('keeps unfinished challenges out of the list, on one line and with a run a train can make', () => {
+    const lines = [trips.standard('full'), trips.standard('pink')].map((t) => new Set(t.stations.map((s) => s.code)));
+    for (const c of DRAFTS) {
+      expect(CHALLENGES).not.toContain(c);
+      expect(challenge(c.id)).toBe(c);
+      expect(lines.some((codes) => c.stretch.every((code) => codes.has(code))), c.id).toBe(true);
+      const setup = c.play!.setup!;
+      expect(trips.between(setup.from, setup.to)?.north).toBe(setup.north);
     }
   });
 

@@ -10,6 +10,9 @@ import { isNight, isRain } from '../sim/weather';
 import { layoutTcmsRoute } from './tcmsRoute';
 import { cameraAtPlatform, platformCameraShot } from './platformCamera';
 
+/** The lens of the platform cameras, unless the picture asks for its own. */
+const CCTV_FOV = 58;
+
 export interface TrainUpdateInput {
   s: number;
   speedMs: number;
@@ -48,7 +51,7 @@ export interface TrainUpdateInput {
   playerSec: number;
   runElapsedSec: number;
   /** A picture for the right screen in place of the platform cameras. */
-  camera?: { from: THREE.Vector3; look: THREE.Vector3; title: string };
+  camera?: { from: THREE.Vector3; look: THREE.Vector3; title: string; fov?: number };
 }
 
 /** Switches on the desk that belong to the train itself. */
@@ -178,7 +181,7 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
     format: THREE.RGBAFormat,
   });
   const prevClear = new THREE.Color();
-  const cctvCam = new THREE.PerspectiveCamera(58, 512 / 360, 0.2, 160);
+  const cctvCam = new THREE.PerspectiveCamera(CCTV_FOV, 512 / 360, 0.2, 160);
   const cctvScreenMat = new THREE.MeshBasicMaterial({ map: cctvTex });
   const cctvOverlayCanvas = document.createElement('canvas');
   cctvOverlayCanvas.width = 512;
@@ -620,6 +623,11 @@ export function buildTrain(initialTrainset: TrainsetInfo, kit: MetroTrainKit): T
 
     updateCctvOverlay(input);
     aimCctvCam(spline, input.s, input.camera);
+    const fov = input.camera?.fov ?? CCTV_FOV;
+    if (cctvCam.fov !== fov) {
+      cctvCam.fov = fov;
+      cctvCam.updateProjectionMatrix();
+    }
     renderToCctvTarget(renderer, scene);
 
     if (cctvScreenMat.map !== cctvRT.texture) {

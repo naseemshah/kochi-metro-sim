@@ -178,6 +178,13 @@ function surface(
 
 /** Where the moulded nose begins, and how far it reaches at each height. */
 export const NOSE_Z = 9.25;
+/** The steel body ends here; from here on the cab is one moulding, painted black and turquoise. */
+const CAB_Z = 7.3;
+/** The picture on the moulding, in pixels: the nose unrolled, then the side of the cab. */
+const MASK = { w: 1536, h: 1024, nose: 1024, side: 512 };
+/** The moulding reaches down to here under the coupler. */
+const SKIRT_Y = 0.2;
+const maskV = (y: number): number => (y - 0.1) / 3.7;
 const NOSE: Array<[number, number]> = [
   [0.42, 1.55], [0.75, 1.74], [1.1, 1.84], [1.5, 1.85], [1.9, 1.79], [2.3, 1.64], [2.7, 1.42], [3.05, 1.17],
   [3.3, 0.94], [3.5, 0.7], [3.62, 0.5], [3.73, 0.3],
@@ -193,26 +200,50 @@ export function noseReach(y: number): number {
   }
   return NOSE[NOSE.length - 1][1];
 }
-const noseWidth = (y: number) => (y < 0.9 ? 1.4 - (0.9 - y) * 0.28 : halfWidth(y));
+/** Under the bumper the skirt draws in, to clear what stands beside the track. */
+const noseWidth = (y: number) => (y < 0.62 ? 1.32 - (0.62 - y) : y < 0.9 ? 1.4 - (0.9 - y) * 0.28 : halfWidth(y));
 /** Forward position of the nose skin at a point seen from the front. */
 export function noseZ(x: number, y: number, lift = 0): number {
   const w = noseWidth(y) || 1e-3;
   const q = Math.min(1, Math.abs(x) / w);
   return NOSE_Z + noseReach(y) * Math.pow(1 - q ** 3.2, 1 / 2.1) + lift;
 }
+const smooth = (a: number, b: number, v: number): number => {
+  const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+/** The bumper stands proud of the shell, with a hollow in the middle for the coupler. */
+function bumperLift(x: number, y: number): number {
+  const q = Math.min(1, Math.abs(x) / (noseWidth(y) || 1e-3));
+  const proud = 0.06 * (1 - smooth(0.96, 1.0, y)) * smooth(0.56, 0.62, y) * (1 - q ** 8);
+  const hollow = (1 - smooth(0.66, 0.74, Math.abs(x))) * (1 - smooth(0.87, 0.93, y)) * smooth(0.31, 0.37, y);
+  return proud - 0.45 * hollow;
+}
 function noseSkin(): THREE.BufferGeometry {
   return surface(
     (u, v) => {
-      const y = v < 0.94 ? 0.42 + (v / 0.94) * 3.2 : 3.62 + ((v - 0.94) / 0.06) * 0.11;
+      const y = v < 0.94 ? SKIRT_Y + (v / 0.94) * (3.62 - SKIRT_Y) : 3.62 + ((v - 0.94) / 0.06) * 0.11;
       const a = (1 - u * 2) * (Math.PI / 2);
       const q = Math.sign(Math.sin(a)) * Math.pow(Math.abs(Math.sin(a)), 0.72);
       const x = -q * noseWidth(y);
-      return [x, y, noseZ(x, y)];
+      return [x, y, noseZ(x, y, bumperLift(x, y))];
     },
-    56,
-    48,
-    ([x, y]) => [0.5 + x / 3.0, (y - 0.4) / 3.4]
+    64,
+    76,
+    ([, y], u) => [(u * MASK.nose) / MASK.w, maskV(y)]
   );
+}
+/** One side of the moulded cab behind the nose, from the sill up over the roof. */
+function cabSide(side: 1 | -1): THREE.BufferGeometry {
+  // It reaches a little under the nose, so that no slit shows along the joint
+  const g = sidePanel(CAB_Z, NOSE_Z + 0.02, 0.62, 3.73, [], side);
+  const { position, uv } = g.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const y = position.getY(i);
+    if (y < 0.9) position.setX(i, side * noseWidth(y));
+    uv.setXY(i, (MASK.nose + ((position.getZ(i) - CAB_Z) / (NOSE_Z - CAB_Z)) * MASK.side) / MASK.w, maskV(y));
+  }
+  return g;
 }
 /** A patch lying just off the nose skin, for lamps, displays and lettering. */
 function nosePatch(x0: number, x1: number, y0: number, y1: number, lift: number): THREE.BufferGeometry {
@@ -223,73 +254,214 @@ function nosePatch(x0: number, x1: number, y0: number, y1: number, lift: number)
   }, 10, 3);
 }
 
-/** Front view of the moulding: turquoise surround, black V-shaped screen, grey apron. */
+/** The moulded cab: turquoise shell, black V-shaped screen, black sides with the cab door, grey apron. */
 function makeMaskTexture(): THREE.CanvasTexture {
-  const S = 1024;
-  return canvasTexture(S, S, (ctx) => {
-    const X = (x: number) => (0.5 + x / 3.0) * S;
-    const Y = (y: number) => (1 - (y - 0.4) / 3.4) * S;
-    ctx.fillStyle = '#0aa3a8';
-    ctx.fillRect(0, 0, S, S);
-    const path = (pts: Array<[number, number]>, r = 0.12) => {
-      const all = [...pts, ...pts.slice().reverse().map(([x, y]) => [-x, y] as [number, number])];
+  type Pt = [number, number];
+  const Y = (y: number) => (1 - maskV(y)) * MASK.h;
+  /** A point of the nose as seen from the front. */
+  const front = ([x, y]: Pt): Pt => {
+    const q = Math.min(1, Math.abs(x) / noseWidth(y));
+    const a = Math.asin(Math.pow(q, 1 / 0.72));
+    return [(0.5 + (Math.sign(x) * a) / Math.PI) * MASK.nose, Y(y)];
+  };
+  /** A point of the nose as seen from the side. */
+  const flank = (s: number) => ([z, y]: Pt): Pt => {
+    const r = Math.min(1, Math.max(0, (z - NOSE_Z) / noseReach(y)));
+    return front([s * noseWidth(y) * Math.pow(1 - Math.pow(r, 2.1), 1 / 3.2), y]);
+  };
+  const cab = ([z, y]: Pt): Pt => [MASK.nose + ((z - CAB_Z) / (NOSE_Z - CAB_Z)) * MASK.side, Y(y)];
+  const TURQUOISE = '#009298';
+  const BLACK = '#0d1114';
+  const APRON = '#262c31';
+
+  return canvasTexture(MASK.w, MASK.h, (ctx) => {
+    /** Closed outline with rounded corners, followed in short steps because the picture is unrolled. */
+    const path = (pts: Pt[], to: (p: Pt) => Pt, r = 0.12) => {
       ctx.beginPath();
-      all.forEach(([x, y], i) => {
-        const [px, py] = all[(i + all.length - 1) % all.length];
-        const [nx, ny] = all[(i + 1) % all.length];
-        const d0 = Math.hypot(px - x, py - y) || 1;
-        const d1 = Math.hypot(nx - x, ny - y) || 1;
-        const k0 = Math.min(r, d0 / 2) / d0;
-        const k1 = Math.min(r, d1 / 2) / d1;
-        const a: [number, number] = [x + (px - x) * k0, y + (py - y) * k0];
-        const b: [number, number] = [x + (nx - x) * k1, y + (ny - y) * k1];
-        if (i === 0) ctx.moveTo(X(a[0]), Y(a[1]));
-        else ctx.lineTo(X(a[0]), Y(a[1]));
-        ctx.quadraticCurveTo(X(x), Y(y), X(b[0]), Y(b[1]));
+      let begun = false;
+      const go = (p: Pt) => {
+        const [x, y] = to(p);
+        if (begun) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+        begun = true;
+      };
+      const towards = (a: Pt, b: Pt, d: number): Pt => {
+        const k = d / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1);
+        return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+      };
+      const n = pts.length;
+      const corners = pts.map((p, i) => {
+        const before = pts[(i + n - 1) % n];
+        const after = pts[(i + 1) % n];
+        const reach = (o: Pt) => Math.min(r, Math.hypot(o[0] - p[0], o[1] - p[1]) / 2);
+        return { from: towards(p, before, reach(before)), p, to: towards(p, after, reach(after)) };
+      });
+      corners.forEach(({ from, p, to: end }, i) => {
+        for (let k = 0; k <= 6; k++) {
+          const t = k / 6;
+          const [a, b, c] = [(1 - t) ** 2, 2 * t * (1 - t), t * t];
+          go([from[0] * a + p[0] * b + end[0] * c, from[1] * a + p[1] * b + end[1] * c]);
+        }
+        const next = corners[(i + 1) % n].from;
+        for (let k = 1; k < 12; k++) go([end[0] + ((next[0] - end[0]) * k) / 12, end[1] + ((next[1] - end[1]) * k) / 12]);
       });
       ctx.closePath();
     };
-    // Black roof fairing running down into the screen
-    ctx.fillStyle = '#14181b';
-    ctx.fillRect(0, 0, S, Y(3.42));
-    // Screen surround
-    path([[1.2, 3.46], [1.22, 2.6], [1.02, 2.0], [0.42, 1.52], [0.05, 1.46]]);
-    ctx.fillStyle = '#0b0f12';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(214,232,232,0.5)';
-    ctx.lineWidth = 4;
-    ctx.stroke();
-    // Glass with a soft sky gradient
-    path([[1.08, 2.9], [1.08, 2.58], [0.9, 2.08], [0.05, 2.02]], 0.1);
-    const g = ctx.createLinearGradient(0, Y(2.95), 0, Y(2.0));
-    g.addColorStop(0, '#31434c');
-    g.addColorStop(1, '#141d22');
-    ctx.fillStyle = g;
-    ctx.fill();
-    // Lamp housings follow the V
-    for (const s of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(X(s * 1.26), Y(1.98));
-      ctx.lineTo(X(s * 0.58), Y(1.34));
-      ctx.lineTo(X(s * 0.62), Y(1.2));
-      ctx.lineTo(X(s * 1.3), Y(1.62));
-      ctx.closePath();
-      ctx.fillStyle = '#0d1113';
+    const both = (pts: Pt[]): Pt[] => [...pts, ...pts.slice().reverse().map(([x, y]): Pt => [-x, y])];
+    const fill = (c: string | CanvasGradient) => {
+      ctx.fillStyle = c;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(190,205,205,0.55)';
-      ctx.lineWidth = 3;
+    };
+    const line = (c: string, w: number) => {
+      ctx.strokeStyle = c;
+      ctx.lineWidth = w;
       ctx.stroke();
+    };
+
+    ctx.fillStyle = TURQUOISE;
+    ctx.fillRect(0, 0, MASK.w, MASK.h);
+
+    // The black of the sides sweeps down from the band over the doors and ends in a point beside the lamps
+    const sweep: Pt[] = [[6.9, 3.33], [7.9, 3.33], [8.7, 3.22], [9.28, 2.95], [9.58, 2.5], [9.66, 2.05], [9.6, 1.72], [9.2, 1.95], [6.9, 1.95]];
+    for (const s of [-1, 1]) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, MASK.nose, MASK.h);
+      ctx.clip();
+      path(sweep, flank(s), 0.16);
+      fill(BLACK);
+      ctx.restore();
     }
-    // Silver lower moulding and dark apron
-    ctx.fillStyle = '#b9c0c2';
-    ctx.fillRect(0, Y(1.14), S, Y(1.02) - Y(1.14));
-    ctx.fillStyle = '#22272a';
-    ctx.fillRect(0, Y(1.02), S, S - Y(1.02));
-    ctx.fillStyle = '#0c0e10';
-    for (let y = 0.92; y > 0.5; y -= 0.075) {
-      ctx.fillRect(X(-1.15), Y(y), X(-0.45) - X(-1.15), 9);
-      ctx.fillRect(X(0.45), Y(y), X(1.15) - X(0.45), 9);
+
+    // Screen surround, and the glass with a soft sky gradient
+    path(both([[0, 3.53], [0.38, 3.51], [0.72, 3.42], [0.99, 3.23], [1.13, 2.97], [1.14, 2.7], [1.07, 2.38], [0.93, 2.07], [0.7, 1.78], [0.4, 1.56], [0.1, 1.44], [0, 1.43]]), front, 0.16);
+    fill(BLACK);
+    line('rgba(0,0,0,0.5)', 3);
+    path(both([[0, 3.33], [0.42, 3.31], [0.76, 3.22], [0.97, 3.05], [1.03, 2.84], [1.0, 2.55], [0.87, 2.1], [0.4, 2.06], [0, 2.05]]), front, 0.1);
+    const sky = ctx.createLinearGradient(0, Y(3.33), 0, Y(2.05));
+    sky.addColorStop(0, '#141d21');
+    sky.addColorStop(0.3, '#1d292f');
+    sky.addColorStop(0.32, '#3a4a50');
+    sky.addColorStop(0.46, '#2b393f');
+    sky.addColorStop(0.48, '#1c272c');
+    sky.addColorStop(0.86, '#263238');
+    sky.addColorStop(1, '#3a464b');
+    fill(sky);
+    line('rgba(150,168,172,0.3)', 2);
+    // The mark of the metro at the foot of the surround
+    ctx.beginPath();
+    [[[-0.17, 1.68], [-0.17, 1.55]], [[-0.06, 1.68], [-0.155, 1.615], [-0.06, 1.55], [0.02, 1.68], [0.1, 1.55]], [[0.07, 1.63], [0.1, 1.68], [0.18, 1.55]]].forEach((l) =>
+      l.forEach((q, i) => {
+        const [x, y] = front(q as Pt);
+        if (i) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+      })
+    );
+    ctx.lineJoin = 'bevel';
+    line('#c5cccd', 4.5);
+
+    // Lamp housings: upright at the inner end, then swept outwards
+    for (const s of [-1, 1]) {
+      path(LAMP_HOUSING.map(([x, y]): Pt => [s * x, y]), front, 0.06);
+      fill('#0b0e10');
+      line('rgba(206,222,222,0.55)', 2);
     }
+
+    // Dark bumper and skirt, with ribs at each corner and the hollow for the coupler
+    ctx.fillStyle = APRON;
+    ctx.fillRect(0, Y(0.99), MASK.w, MASK.h);
+    for (const s of [-1, 1]) {
+      for (let y = 0.92; y > 0.68; y -= 0.042) {
+        path([[s * 0.84, y], [s * 1.2, y], [s * 1.2, y - 0.02], [s * 0.84, y - 0.02]], front, 0.002);
+        fill('#0d1012');
+      }
+    }
+    path(both([[0.71, 0.91], [0.71, 0.34]]), front, 0.06);
+    fill('#060708');
+
+    // Side of the cab
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(MASK.nose, 0, MASK.side, MASK.h);
+    ctx.clip();
+    path(sweep, cab, 0.16);
+    fill(BLACK);
+    // The crew's door: its joint, tall window and recessed handle
+    path([[CREW_DOOR.z0, 3.1], [CREW_DOOR.z1, 3.1], [CREW_DOOR.z1, 1.08], [CREW_DOOR.z0, 1.08]], cab, 0.1);
+    line('rgba(0,0,0,0.75)', 4);
+    path([[CREW_DOOR.z0 + 0.012, 3.088], [CREW_DOOR.z1 - 0.012, 3.088], [CREW_DOOR.z1 - 0.012, 1.092], [CREW_DOOR.z0 + 0.012, 1.092]], cab, 0.09);
+    line('rgba(255,255,255,0.13)', 2);
+    path([[7.9, 2.98], [8.22, 2.98], [8.22, 1.78], [7.9, 1.78]], cab, 0.03);
+    fill('#1a252b');
+    line('#c3cacc', 4);
+    path([[8.14, 1.7], [8.34, 1.7], [8.34, 1.47], [8.14, 1.47]], cab, 0.03);
+    fill('#067f82');
+    line('rgba(0,0,0,0.4)', 2);
+    path([[8.17, 1.64], [8.25, 1.64], [8.25, 1.53], [8.17, 1.53]], cab, 0.01);
+    fill('#c9cfd0');
+    ctx.restore();
+  });
+}
+
+/** How rough the moulding is by height, in the green channel: a matt bumper and skirt under the gloss of the shell. */
+function makeMaskRoughness(): THREE.CanvasTexture {
+  const t = canvasTexture(4, 256, (ctx) => {
+    ctx.fillStyle = `rgb(0,${Math.round(255 * 0.24)},0)`;
+    ctx.fillRect(0, 0, 4, 256);
+    ctx.fillStyle = `rgb(0,${Math.round(255 * 0.78)},0)`;
+    ctx.fillRect(0, (1 - maskV(0.99)) * 256, 4, 256);
+  });
+  t.colorSpace = THREE.NoColorSpace;
+  return t;
+}
+
+const CREW_DOOR = { z0: 7.75, z1: 8.45 };
+/** Outline of the right-hand lamp seen from the front, and the two lit lines inside it. */
+const LAMP_HOUSING: Array<[number, number]> = [
+  [0.61, 1.07], [0.66, 1.25], [0.76, 1.4], [0.95, 1.53], [1.28, 1.66], [1.24, 1.56], [1.05, 1.43], [0.9, 1.29], [0.83, 1.16], [0.8, 1.06],
+];
+const LAMP_LINES: Array<Array<[number, number]>> = [
+  [[0.67, 1.12], [0.715, 1.26], [0.81, 1.385], [0.98, 1.495], [1.19, 1.59]],
+  [[0.745, 1.11], [0.785, 1.22], [0.87, 1.335], [1.02, 1.445], [1.18, 1.54]],
+];
+
+/** Corrugated roof sheet. One tile is eight ribs across and 2.5 m along; `relief` gives the slopes for the light. */
+const RIB_M = 0.085;
+function makeRoofTexture(relief: boolean): THREE.CanvasTexture {
+  const t = canvasTexture(256, 64, (ctx) => {
+    for (let x = 0; x < 256; x++) {
+      const a = ((x + 0.5) / 32) * Math.PI * 2;
+      // Flat crests with narrow grooves between them
+      const groove = Math.pow(0.5 - 0.5 * Math.cos(a), 3);
+      if (relief) {
+        const slope = -3 * Math.pow(0.5 - 0.5 * Math.cos(a), 2) * 0.5 * Math.sin(a) * -0.75;
+        const l = Math.hypot(slope, 1);
+        ctx.fillStyle = `rgb(${Math.round(127.5 + (127.5 * slope) / l)},128,${Math.round(127.5 + 127.5 / l)})`;
+      } else {
+        const v = Math.round(232 - groove * 132);
+        ctx.fillStyle = `rgb(${v},${v + 2},${v + 2})`;
+      }
+      ctx.fillRect(x, 0, 1, 64);
+    }
+    if (relief) return;
+    ctx.fillStyle = 'rgba(60,68,72,0.45)';
+    ctx.fillRect(0, 0, 256, 1);
+  }, true);
+  if (relief) t.colorSpace = THREE.NoColorSpace;
+  return t;
+}
+
+/** Soft dark edge, full at the corner where u and v are 0. */
+function makeShadeTexture(): THREE.CanvasTexture {
+  return canvasTexture(64, 64, (ctx) => {
+    const img = ctx.createImageData(64, 64);
+    for (let y = 0; y < 64; y++) {
+      for (let x = 0; x < 64; x++) {
+        const d = Math.min(1, Math.hypot(x, 63 - y) / 62);
+        img.data[(y * 64 + x) * 4 + 3] = Math.round(255 * 0.62 * (1 - d) ** 1.7);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
   });
 }
 
@@ -376,33 +548,107 @@ interface CoachGeos {
   riders: RiderSpot[];
 }
 
-function addWindowFrame(b: GeoBatch, h: Hole, side: 1 | -1, out: number): void {
-  const t = 0.05;
+/** A flat outline drawn in [z, y] and laid against the body side, `out` from its skin. */
+function onSide(shape: THREE.Shape, side: 1 | -1, out: number): THREE.BufferGeometry {
+  const g = new THREE.ShapeGeometry(shape, 5);
+  const { position, normal } = g.attributes;
+  for (let i = 0; i < position.count; i++) {
+    const [z, y] = [position.getX(i), position.getY(i)];
+    const [nx, ny] = sideNormal(y);
+    position.setXYZ(i, side * (halfWidth(y) + out), y, z);
+    normal.setXYZ(i, side * nx, ny, 0);
+  }
+  if (side === 1) {
+    const idx = g.index!;
+    for (let i = 0; i < idx.count; i += 3) {
+      const keep = idx.getX(i + 1);
+      idx.setX(i + 1, idx.getX(i + 2));
+      idx.setX(i + 2, keep);
+    }
+  }
+  return g;
+}
+
+function roundRect<T extends THREE.Path>(p: T, h: Hole, grow: number, r: number): T {
+  const [x0, x1, y0, y1] = [h.z0 - grow, h.z1 + grow, h.y0 - grow, h.y1 + grow];
+  p.moveTo(x0 + r, y0);
+  p.lineTo(x1 - r, y0);
+  p.quadraticCurveTo(x1, y0, x1, y0 + r);
+  p.lineTo(x1, y1 - r);
+  p.quadraticCurveTo(x1, y1, x1 - r, y1);
+  p.lineTo(x0 + r, y1);
+  p.quadraticCurveTo(x0, y1, x0, y1 - r);
+  p.lineTo(x0, y0 + r);
+  p.quadraticCurveTo(x0, y0, x0 + r, y0);
+  return p;
+}
+
+/** Slim steel rim with rounded corners round a black seal, and the sides of the opening behind it. */
+function addWindowFrame(b: GeoBatch, h: Hole, side: 1 | -1, out: number, deep: number): void {
+  const ring = (key: string, outer: number, inner: number, r: number, lift: number, color: number) => {
+    const s = roundRect(new THREE.Shape(), h, outer, r + outer);
+    s.holes.push(roundRect(new THREE.Path(), h, inner, r + inner));
+    const g = onSide(s, side, out + lift);
+    b.add(key, g, undefined, color);
+    g.dispose();
+  };
+  ring('paint', 0.034, 0.004, 0.09, 0.008, 0xdde2e3);
+  ring('paint', 0.006, -0.028, 0.09, 0.006, 0x0c1012);
+  const t = 0.024;
   const mid = (h.y0 + h.y1) / 2;
-  const x = (y: number) => side * (halfWidth(y) + out - 0.045);
+  const x = (y: number) => side * (halfWidth(y) + out - deep / 2 - 0.002);
   const zc = (h.z0 + h.z1) / 2;
   const w = h.z1 - h.z0;
-  b.box('paint', 0.1, t, w + t, at(x(h.y0), h.y0 + 0.01, zc), 0x0f1315);
-  b.box('paint', 0.1, t, w + t, at(x(h.y1), h.y1 - 0.01, zc), 0x0f1315);
-  for (const z of [h.z0, h.z1]) b.box('paint', 0.1, h.y1 - h.y0, t, at(x(mid), mid, z), 0x0f1315);
+  for (const y of [h.y0 + t / 2, h.y1 - t / 2]) b.box('paint', deep, t, w, at(x(y), y, zc), 0x0f1315);
+  for (const z of [h.z0 + t / 2, h.z1 - t / 2]) b.box('paint', deep, h.y1 - h.y0, t, at(x(mid), mid, z), 0x0f1315);
 }
 
 function glazing(h: Hole, side: 1 | -1, inset: number): THREE.BufferGeometry {
   return sidePanel(h.z0, h.z1, h.y0, h.y1, [], side, inset);
 }
 
-/** One leaf of a double door, shut position. `dir` is the way it opens. */
-function addLeaf(b: GeoBatch, dz: number, dir: 1 | -1, side: 1 | -1): void {
-  const z0 = dir === 1 ? dz : dz - DOOR_HALF;
-  const z1 = z0 + DOOR_HALF;
-  const win: Hole = { z0: z0 + 0.15, z1: z1 - 0.15, y0: 1.72, y1: 2.82 };
+/** How thick a leaf is, how far its face stands off the body when shut, and how far it swings out to slide. */
+const LEAF = { thick: 0.05, proud: 0.006, out: 0.078, slide: 0.66 };
+
+/** One leaf of a double door, shut position. `dir` is the way it opens. Only leaves that move get a shadow. */
+function addLeaf(b: GeoBatch, dz: number, dir: 1 | -1, side: 1 | -1, moves: boolean): void {
+  const z0 = (dir === 1 ? dz : dz - DOOR_HALF) + 0.006;
+  const z1 = z0 + DOOR_HALF - 0.012;
+  const [y0, y1] = [FLOOR - 0.002, DOOR_TOP - 0.024];
+  const back = LEAF.thick - LEAF.proud;
+  const win: Hole = { z0: z0 + 0.145, z1: z1 - 0.145, y0: 1.72, y1: 2.82 };
   for (const inward of [false, true]) {
-    b.add('steel', sidePanel(z0 + 0.006, z1 - 0.006, FLOOR - 0.02, DOOR_TOP - 0.01, [win], side, inward ? 0.045 : 0.005, inward));
+    const skin = sidePanel(z0, z1, y0, y1, [win], side, inward ? back : -LEAF.proud, inward);
+    // Brushed upright, across the grain of the body, so that the two never run into one another
+    const { uv } = skin.attributes;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i) + 0.6, uv.getX(i));
+    b.add('steel', skin, undefined, 0xf1f4f5);
   }
-  addWindowFrame(b, win, side, 0.03);
+  addWindowFrame(b, win, side, LEAF.proud, LEAF.thick - 0.004);
   b.add('glass', glazing(win, side, 0.02));
-  const seam = dir === 1 ? z0 + 0.012 : z1 - 0.012;
-  b.box('paint', 0.06, DOOR_TOP - FLOOR - 0.02, 0.024, at(side * 1.415, (DOOR_TOP + FLOOR) / 2, seam), 0x0d1012);
+  // The four edges of the leaf, with a rubber seal down both sides of its face
+  const x = (y: number, u: number) => side * (halfWidth(y) + LEAF.proud - u * LEAF.thick);
+  const RUBBER = 0x14181a;
+  for (const z of [z0, z1]) {
+    b.add('steel', surface((u, v) => [x(y0 + (y1 - y0) * v, u), y0 + (y1 - y0) * v, z], 1, 8), undefined, z === (dir === 1 ? z0 : z1) ? RUBBER : 0x8d9598);
+  }
+  for (const y of [y0, y1]) b.add('steel', surface((u, v) => [x(y, u), y, z0 + (z1 - z0) * v], 1, 1), undefined, 0x8d9598);
+  const seam = dir === 1 ? z0 : z1;
+  const tail = dir === 1 ? z1 : z0;
+  const strip = (from: number, w: number, color: number) =>
+    b.add('paint', sidePanel(Math.min(from, from + w), Math.max(from, from + w), y0, y1, [], side, -LEAF.proud - 0.002), undefined, color);
+  strip(seam, dir * 0.024, RUBBER);
+  strip(tail, -dir * 0.014, 0x2a3033);
+  if (!moves) return;
+  // Its shadow on the body: behind the trailing edge and below. It lies inside the wall until the leaf comes out.
+  const [reach, drop] = [0.17, 0.15];
+  const low = Math.max(0.91, y0 - drop);
+  const wall = (y: number) => side * (halfWidth(y) + 0.021 - LEAF.out);
+  const patch = (za: number, zb: number, ya: number, yb: number, uvFn: (u: number, v: number) => [number, number]) =>
+    b.add('shade', surface((u, v) => [wall(ya + (yb - ya) * v), ya + (yb - ya) * v, za + (zb - za) * u], 1, 6, (_p, u, v) => uvFn(u, v)));
+  patch(tail, tail + dir * reach, y0, y1, (u) => [u, 0]);
+  patch(seam, tail, low, y0, (_u, v) => [1 - v, 0]);
+  patch(tail, tail + dir * reach, low, y0, (u, v) => [u, 1 - v]);
 }
 
 function addBogie(b: GeoBatch, z: number): void {
@@ -470,6 +716,69 @@ function addSeatRow(b: GeoBatch, z0: number, z1: number, side: 1 | -1, priority:
   }
 }
 
+/** Height of the roof skin at a distance from the middle. */
+function roofY(x: number): number {
+  for (let i = SECTION.length - 1; i > 0; i--) {
+    const [w1, y1] = SECTION[i];
+    const [w0, y0] = SECTION[i - 1];
+    if (x <= w0) return y1 + ((y0 - y1) * (x - w1)) / (w0 - w1);
+  }
+  return SECTION[0][1];
+}
+
+/** The corrugated sheet from gutter to gutter; its ribs run along the coach. */
+function roofSheet(z0: number, z1: number): THREE.BufferGeometry {
+  const half: Array<[number, number]> = [[halfWidth(3.33), 3.33], ...SECTION.filter(([, y]) => y > 3.34)];
+  const line = [...half, ...half.slice(0, -1).reverse().map(([x, y]): [number, number] => [-x, y])];
+  const along = [0];
+  for (let i = 1; i < line.length; i++) along.push(along[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
+  const n = line.length - 1;
+  return surface(
+    (u, v) => {
+      const [x, y] = line[Math.round(u * n)];
+      return [x, y, z0 + (z1 - z0) * v];
+    },
+    n,
+    1,
+    (p, u) => [along[Math.round(u * n)] / (RIB_M * 8), p[2] * 0.4]
+  );
+}
+
+/** Steel housing of an air-conditioning unit: upright sides with small openings, ramps at both ends, fans on top. */
+function addRoofUnit(b: GeoBatch, d: GeoBatch, zc: number): void {
+  const half: Array<[number, number]> = [[1.235, 3.42], [1.19, 3.72], [1.06, 3.86], [0.6, 3.92], [0, 3.93]];
+  const top = [...half, ...half.slice(0, -1).reverse().map(([x, y]): [number, number] => [-x, y])];
+  const flat = top.map(([x]): [number, number] => [x, roofY(Math.abs(x)) - 0.012]);
+  const L = 2.15;
+  const rings: Array<[Array<[number, number]>, number]> = [[flat, zc - L - 0.42], [top, zc - L], [top, zc + L], [flat, zc + L + 0.42]];
+  for (let r = 0; r < 3; r++) {
+    for (let i = 0; i < top.length - 1; i++) {
+      // Each face on its own, so that the edges stay crisp
+      const corner = (u: number, v: number): [number, number, number] => {
+        const [ring, z] = rings[r + Math.round(v)];
+        const [x, y] = ring[i + Math.round(u)];
+        return [x, y, z];
+      };
+      const face = surface(corner, 1, 1);
+      b.add('paint', face, undefined, r === 1 ? 0x8b9396 : 0x7e8689);
+      face.dispose();
+    }
+  }
+  const slot = new THREE.ShapeGeometry(roundRect(new THREE.Shape(), { z0: -0.1, z1: 0.1, y0: -0.045, y1: 0.045 }, 0, 0.035), 4);
+  for (const side of [1, -1]) {
+    for (const o of [-1.7, -1.02, -0.34, 0.34, 1.02, 1.7]) {
+      d.add('paint', slot, at(side * 1.221, 3.55, zc + o, 0, side * (Math.PI / 2), 0).multiply(at(0, 0, 0, -0.149)), 0x0b0e10);
+    }
+  }
+  slot.dispose();
+  for (const o of [-1.1, 0, 1.1]) {
+    const fan = new THREE.CylinderGeometry(0.36, 0.36, 0.05, 24);
+    d.add('dark', fan, at(0, 3.93, zc + o), 0x1c2022);
+    fan.dispose();
+    for (let k = 0; k < 4; k++) d.box('paint', 0.68, 0.012, 0.02, at(0, 3.962, zc + o, 0, (k * Math.PI) / 4), 0x9aa1a3);
+  }
+}
+
 /** Someone on board: where they stand, or where their hips rest when seated. */
 /** Riders this near a close-up camera are drawn in full. */
 const CLOSE_M = 5.5;
@@ -503,37 +812,43 @@ function buildCoach(index: 0 | 1 | 2): CoachGeos {
   const tail = bays[0] - DOOR_HALF;
   if (tail - zRear > 1.4) windows.push({ z0: zRear + 0.5, z1: tail - 0.4, y0: WIN_LOW, y1: WIN_HIGH });
   if (!cab) windows.push({ z0: -(tail - 0.4), z1: -(zRear + 0.5), y0: WIN_LOW, y1: WIN_HIGH });
-  const cabDoor: Hole | null = cab ? { z0: 7.75, z1: 8.45, y0: FLOOR, y1: DOOR_TOP } : null;
-  const cabWin: Hole | null = cab ? { z0: 7.88, z1: 8.32, y0: 1.95, y1: 2.8 } : null;
+  /** Where the steel body ends at the front. */
+  const zSteel = cab ? CAB_Z : zFront;
   const doorHoles: Hole[] = doors.map((z) => ({ z0: z - DOOR_HALF, z1: z + DOOR_HALF, y0: FLOOR - 0.02, y1: DOOR_TOP }));
-  const holes = [...windows, ...doorHoles, ...(cabWin ? [cabWin] : [])];
+  const holes = [...windows, ...doorHoles];
 
+  const lampDisc = new THREE.CylinderGeometry(0.042, 0.042, 0.02, 14);
   for (const side of [1, -1] as const) {
-    b.add('steel', sidePanel(zRear, zFront, 0.9, 3.1, holes, side));
-    // Black band above the doors, then the grey roof
-    b.add('paint', sidePanel(zRear, zFront, 3.1, 3.33, [], side), undefined, 0x14181b);
-    b.add('paint', sidePanel(zRear, zFront, 3.33, 3.73, [], side), undefined, 0x8f979a);
-    b.box('paint', 0.03, 0.05, zFront - zRear, at(side * 1.415, 0.96, (zFront + zRear) / 2), 0x3b4346);
+    b.add('steel', sidePanel(zRear, zSteel, 0.9, 3.1, holes, side));
+    // The joint between the upper and lower sheets
+    b.add('paint', sidePanel(zRear, zSteel, 1.692, 1.702, doorHoles, side, -0.002), undefined, 0x6d7578);
+    // Black band above the doors, with the gutter along the edge of the roof
+    b.add('paint', sidePanel(zRear, zSteel, 3.1, 3.33, [], side), undefined, 0x14181b);
+    b.box('steel', 0.03, 0.022, zSteel - zRear, at(side * (halfWidth(3.335) + 0.004), 3.335, (zSteel + zRear) / 2), 0xc4cacc);
+    b.box('paint', 0.03, 0.05, zSteel - zRear, at(side * 1.415, 0.96, (zSteel + zRear) / 2), 0x3b4346);
     for (const w of windows) {
-      addWindowFrame(b, w, side, 0.012);
+      addWindowFrame(b, w, side, 0, 0.09);
       b.add('glass', glazing(w, side, 0.025));
-      b.box('paint', 0.05, WIN_HIGH - WIN_LOW, 0.05, at(side * 1.425, (WIN_LOW + WIN_HIGH) / 2, (w.z0 + w.z1) / 2), 0x0f1315);
     }
-    if (cabWin && cabDoor) {
-      addWindowFrame(b, cabWin, side, 0.012);
-      b.add('paint', glazing(cabWin, side, 0.03), undefined, 0x10181c);
-      for (const z of [cabDoor.z0, cabDoor.z1]) b.box('paint', 0.02, 1.95, 0.02, at(side * 1.442, 2.1, z), 0x3a4144);
-      b.box('steel', 0.05, 0.9, 0.035, at(side * 1.49, 1.75, cabDoor.z0 - 0.12));
-      b.box('dark', 0.14, 0.05, 0.6, at(side * 1.4, 0.74, 8.1), 0x3b4144);
+    if (cab) {
+      b.add('mask', cabSide(side));
+      // Grab rails on both sides of the crew's door, and the step under it
+      const rail = new THREE.CylinderGeometry(0.016, 0.016, 1.15, 8);
+      for (const z of [CREW_DOOR.z0 - 0.14, CREW_DOOR.z1 + 0.14]) {
+        b.add('steel', rail, at(side * 1.505, 1.86, z));
+        for (const y of [1.3, 2.42]) b.box('steel', 0.07, 0.03, 0.03, at(side * 1.475, y, z));
+      }
+      rail.dispose();
+      b.box('dark', 0.14, 0.05, 0.6, at(side * 1.38, 0.64, 8.1), 0x3b4144);
     }
     // Shut doors on the side away from the platform
-    if (side !== platformSide) for (const z of doors) for (const dir of [1, -1] as const) addLeaf(b, z, dir, side);
+    if (side !== platformSide) for (const z of doors) for (const dir of [1, -1] as const) addLeaf(b, z, dir, side, false);
     for (const z of doors) {
       // Door surround, threshold and the indicator lamp over it
       for (const o of [-DOOR_HALF, DOOR_HALF]) b.box('paint', 0.07, DOOR_TOP - FLOOR, 0.03, at(side * 1.43, 2.09, z + o), 0x23282b);
       b.box('paint', 0.09, 0.04, DOOR_HALF * 2, at(side * 1.42, DOOR_TOP, z), 0x23282b);
       b.box('steel', 0.12, 0.05, DOOR_HALF * 2 + 0.1, at(side * 1.42, FLOOR - 0.03, z));
-      b.box('amber', 0.03, 0.05, 0.12, at(side * 1.405, 3.2, z));
+      b.add('amber', lampDisc, at(side * (halfWidth(3.215) + 0.004), 3.215, z, 0, 0, Math.PI / 2 + side * 0.3));
       b.box(
         'intDoorLamp',
         0.032,
@@ -549,9 +864,11 @@ function buildCoach(index: 0 | 1 | 2): CoachGeos {
       b.add('sign', g, at(side * (halfWidth(y) + out), y, z, 0, side * (Math.PI / 2), 0).multiply(at(0, 0, 0, -ny)));
       g.dispose();
     };
-    for (const z of [zRear + 0.65, bays[bays.length - 1] + 1.3]) flat(0.56, 0.19, `num${index}` as SignKey, 3.21, z, 0.012);
+    for (const z of [zRear + 0.65, bays[bays.length - 1] + 1.3]) flat(0.64, 0.213, `num${index}` as SignKey, 3.215, z, 0.012);
     flat(1.5, 0.125, `label${index}` as SignKey, 1.5, (bays[1] + bays[2]) / 2, 0.006);
   }
+
+  lampDisc.dispose();
 
   // Lining, floor and ceiling
   for (const side of [1, -1] as const) {
@@ -564,11 +881,17 @@ function buildCoach(index: 0 | 1 | 2): CoachGeos {
   b.box('inside', 1.75, 0.04, zi - zRear, at(0, 3.29, (zi + zRear) / 2), 0xeef0ec);
   if (cab) b.box('inside', 2.66, 2.1, 0.06, at(0, FLOOR + 1.05, 6.95), 0xdde1de);
   // Coach end walls around the gangway
+  const arch = [[halfWidth(3.175), 3.175], ...SECTION.filter(([, y]) => y > 3.2)].map(([x, y]) => new THREE.Vector2(Math.max(0, x - 0.012), y - 0.012));
+  const endCap = new THREE.ExtrudeGeometry(
+    new THREE.Shape([...arch, ...arch.slice(0, -1).reverse().map((p) => new THREE.Vector2(-p.x, p.y))]),
+    { depth: 0.07, bevelEnabled: false }
+  );
   for (const z of cab ? [zRear] : [zRear, zFront]) {
     for (const sx of [-1, 1]) b.box('paint', 0.58, 2.4, 0.07, at(sx * 1.155, 2.12, z), 0x9aa2a4);
-    b.box('paint', 2.6, 0.45, 0.07, at(0, 3.4, z), 0x8f979a);
+    b.add('paint', endCap, at(0, 0, z - 0.035), 0x8f979a);
     b.box('dark', 2.5, 0.35, 0.12, at(0, 0.95, z), 0x23282a);
   }
+  endCap.dispose();
 
   // Seats run lengthways between the doors, with poles and strap hangers over them
   windows.forEach((w, i) => {
@@ -619,61 +942,65 @@ function buildCoach(index: 0 | 1 | 2): CoachGeos {
   b.box('dark', 2.62, 0.12, zFront - zRear - 0.1, at(0, 0.87, (zFront + zRear) / 2), 0x23282a);
   for (const z of [HALF_BOGIE_M, -HALF_BOGIE_M]) addBogie(d, z);
 
-  // Roof: ribbed dark fairings, two air-conditioning units with fans
-  const roofEnd = cab ? 8.6 : 10.2;
-  for (const side of [1, -1]) {
-    b.box('paint', 0.05, 0.34, roofEnd + 10.2, at(side * 1.02, 3.74, (roofEnd - 10.2) / 2, 0, 0, side * 0.32), 0x2b3032);
-    for (let z = -10; z < roofEnd; z += 0.42) d.box('paint', 0.03, 0.3, 0.05, at(side * 1.055, 3.75, z, 0, 0, side * 0.32), 0x43494c);
-  }
-  for (const z of [-5.4, 4.6]) {
-    b.box('paint', 1.7, 0.3, 3.3, at(0, 3.84, z), 0xaab1b3);
-    for (const fz of [-0.95, 0, 0.95]) {
-      const fan = new THREE.CylinderGeometry(0.33, 0.33, 0.05, 20);
-      d.add('dark', fan, at(0, 4.0, z + fz), 0x1c2022);
-      fan.dispose();
-      for (let k = 0; k < 4; k++) d.box('paint', 0.62, 0.012, 0.02, at(0, 4.03, z + fz, 0, (k * Math.PI) / 4), 0x9aa1a3);
-    }
-  }
+  // Roof: corrugated steel, with an air-conditioning unit over each half of the coach
+  b.add('roof', roofSheet(zRear, zSteel));
+  for (const z of [-5.4, 3.9]) addRoofUnit(b, d, z);
 
   if (cab) {
     const skin = noseSkin();
     b.add('mask', skin);
     skin.dispose();
-    const dest = signUv(nosePatch(-0.62, 0.62, 3.0, 3.19, 0.012), 'dest');
+    // The nose draws to a point at the crown: this closes the gap between that and the roof
+    const crown = surface(
+      (u, v) => (v === 0 ? [0.86 * (1 - 2 * u), roofY(Math.abs(0.86 * (1 - 2 * u))), NOSE_Z - 0.01] : [0, 3.732, NOSE_Z + noseReach(3.73)]),
+      16,
+      1,
+      () => [(MASK.nose + MASK.side / 2) / MASK.w, maskV(3.65)]
+    );
+    b.add('mask', crown);
+    crown.dispose();
+    const dest = signUv(nosePatch(-0.62, 0.62, 3.01, 3.2, 0.012), 'dest');
     b.add('sign', dest);
     dest.dispose();
-    const name = signUv(nosePatch(-0.36, 0.36, 1.62, 1.87, 0.012), 'name');
+    const name = signUv(nosePatch(-0.36, 0.36, 1.74, 1.99, 0.012), 'name');
     b.add('sign', name);
     name.dispose();
-    const lamp = new THREE.SphereGeometry(0.042, 10, 7);
     for (const s of [-1, 1]) {
-      for (let i = 0; i < 9; i++) {
-        const t = i / 8;
-        const x = s * (0.66 + t * 0.52);
-        const y = 1.31 + t * 0.47;
-        b.add(index === 0 ? 'head' : 'tail', lamp, at(x, y, noseZ(x, y, -0.005)));
+      for (const pts of LAMP_LINES) {
+        const curve = new THREE.CatmullRomCurve3(pts.map(([x, y]) => new THREE.Vector3(s * x, y, noseZ(x, y, 0.006))));
+        const tube = new THREE.TubeGeometry(curve, 20, 0.017, 6);
+        b.add(index === 0 ? 'head' : 'tail', tube);
+        tube.dispose();
       }
       // Wipers parked across the screen
       const p = (x: number, y: number) => new THREE.Vector3(x, y, noseZ(x, y, 0.035));
-      d.beam('dark', p(s * 0.12, 1.98), p(s * 0.72, 2.2), 0.03, 0.02, 0x0a0c0d);
-      d.beam('dark', p(s * 0.32, 2.1), p(s * 0.92, 2.24), 0.022, 0.03, 0x0a0c0d);
+      d.beam('dark', p(s * 0.12, 1.99), p(s * 0.7, 2.14), 0.03, 0.02, 0x0a0c0d);
+      d.beam('dark', p(s * 0.32, 2.08), p(s * 0.84, 2.2), 0.022, 0.03, 0x0a0c0d);
     }
-    lamp.dispose();
-    const eye = new THREE.SphereGeometry(0.05, 10, 7);
-    b.add(index === 0 ? 'head' : 'tail', eye, at(0, 3.36, noseZ(0, 3.36, -0.01)));
+    // The round lamp in its black ring, on the upper edge of the surround; at the tail it is out
+    const ring = new THREE.CylinderGeometry(0.105, 0.12, 0.2, 24);
+    b.add('dark', ring, at(0, 3.52, noseZ(0, 3.52) - 0.02, Math.PI / 2), 0x14181a);
+    ring.dispose();
+    const eye = new THREE.SphereGeometry(0.075, 14, 8);
+    const eyeAt = at(0, 3.52, noseZ(0, 3.52) + 0.035);
+    if (index === 0) b.add('head', eye, eyeAt);
+    else b.add('dark', eye, eyeAt, 0x6b7072);
     eye.dispose();
-    // Automatic coupler and anti-climber
-    d.box('dark', 0.34, 0.34, 0.5, at(0, 0.72, NOSE_Z + 1.78), 0x3e4548);
-    const cone = new THREE.CylinderGeometry(0.06, 0.12, 0.16, 14);
-    d.add('dark', cone, at(0.08, 0.72, NOSE_Z + 2.09, Math.PI / 2), 0x8f9698);
+    // Automatic coupler in the hollow of the bumper: a plate with a cone and a cup
+    const face = NOSE_Z + 1.68;
+    d.box('dark', 0.24, 0.24, 0.7, at(0, 0.66, face - 0.36), 0x2c3235);
+    d.box('dark', 0.5, 0.32, 0.1, at(0, 0.66, face), 0x6d7375);
+    const cone = new THREE.CylinderGeometry(0.05, 0.105, 0.15, 16);
+    d.add('dark', cone, at(-0.12, 0.66, face + 0.12, Math.PI / 2), 0x8f9698);
     cone.dispose();
-    for (const y of [0.98, 1.05]) d.box('dark', 1.5, 0.035, 0.12, at(0, y, NOSE_Z + 1.8), 0x171b1d);
-    d.box('dark', 2.2, 0.28, 0.12, at(0, 0.3, NOSE_Z + 1.2), 0x24292b);
+    const cup = new THREE.CylinderGeometry(0.105, 0.105, 0.02, 20);
+    d.add('dark', cup, at(0.12, 0.66, face + 0.05, Math.PI / 2), 0x0c0e0f);
+    cup.dispose();
   }
 
   const leaves = ([1, -1] as const).map((dir) => {
     const l = new GeoBatch();
-    for (const z of doors) addLeaf(l, z, dir, platformSide);
+    for (const z of doors) addLeaf(l, z, dir, platformSide, true);
     return l.geometries(true);
   }) as CoachGeos['leaves'];
   return { body: b.geometries(true), detail: d.geometries(true), leaves, riders };
@@ -698,7 +1025,11 @@ export function createMetroTrainKit(): MetroTrainKit {
   const geos = [buildCoach(0), buildCoach(1), buildCoach(2)];
   const bellowsGeo = buildBellows();
   const maskTex = makeMaskTexture();
+  const maskRough = makeMaskRoughness();
   const steelTex = makeSteelTexture();
+  const roofTex = makeRoofTexture(false);
+  const roofRelief = makeRoofTexture(true);
+  const shadeTex = makeShadeTexture();
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
   /** Lit from within: glows with its own vertex colour. */
   const glow = (m: THREE.MeshStandardMaterial) => {
@@ -713,15 +1044,17 @@ export function createMetroTrainKit(): MetroTrainKit {
   const mats: Record<string, THREE.Material> = {};
   const steel = std({ map: steelTex, color: 0xd3d8da, roughness: 0.34, metalness: 0.72, envMapIntensity: 1.1, vertexColors: true, side: THREE.DoubleSide });
   const paint = std({ roughness: 0.42, metalness: 0.15, vertexColors: true });
+  const roof = std({ map: roofTex, normalMap: roofRelief, color: 0xc3c9cb, roughness: 0.42, metalness: 0.6 });
+  const shade = new THREE.MeshBasicMaterial({ color: 0x000000, map: shadeTex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
   const dark = std({ roughness: 0.72, metalness: 0.35, vertexColors: true });
   const inside = glow(std({ roughness: 0.75, metalness: 0, vertexColors: true, emissive: 0xffffff, emissiveIntensity: 0.3 }));
   const strip = std({ color: 0xffffff, emissive: 0xf6faff, emissiveIntensity: 1 });
   const glass = std({ color: 0x0c1519, roughness: 0.06, metalness: 0.4, transparent: true, opacity: 0.62, depthWrite: false });
-  const mask = std({ map: maskTex, roughness: 0.24, metalness: 0.12, side: THREE.DoubleSide });
+  const mask = std({ map: maskTex, roughnessMap: maskRough, roughness: 1, metalness: 0.12, side: THREE.DoubleSide });
   const amber = std({ color: 0x3b2204, emissive: 0xff8c14, emissiveIntensity: 0 });
   const head = new THREE.MeshBasicMaterial({ color: 0xf4f8ff });
   const tail = new THREE.MeshBasicMaterial({ color: 0xc81e1e });
-  Object.assign(mats, { steel, paint, dark, inside, strip, glass, mask, amber, head, tail });
+  Object.assign(mats, { steel, paint, roof, shade, dark, inside, strip, glass, mask, amber, head, tail });
 
   // Soft halo so lamps read as lit at a distance after dark
   const haloTex = canvasTexture(64, 64, (ctx) => {
@@ -746,8 +1079,8 @@ export function createMetroTrainKit(): MetroTrainKit {
   ): void {
     for (const [key, g] of set) {
       const m = new THREE.Mesh(g, key === 'sign' ? sign : (overrides?.[key] ?? mats[key]));
-      m.castShadow = shadows && (key === 'steel' || key === 'paint' || key === 'mask' || key === 'dark');
-      m.receiveShadow = key === 'steel' || key === 'paint' || key === 'mask';
+      m.castShadow = shadows && (key === 'steel' || key === 'paint' || key === 'mask' || key === 'dark' || key === 'roof');
+      m.receiveShadow = key === 'steel' || key === 'paint' || key === 'mask' || key === 'roof';
       if (key === 'glass') m.renderOrder = 2;
       m.matrixAutoUpdate = false;
       parent.add(m);
@@ -824,7 +1157,7 @@ export function createMetroTrainKit(): MetroTrainKit {
     const coaches: THREE.Group[] = [];
     const details: THREE.Group[] = [];
     const ownCabins: THREE.Group[] = [];
-    const leaves: Array<{ group: THREE.Group; dir: number; out: number }> = [];
+    const leaves: Array<{ group: THREE.Group; shade?: THREE.Object3D; dir: number; out: number }> = [];
     geos.forEach((g, i) => {
       const coach = new THREE.Group();
       coach.rotation.order = 'YXZ';
@@ -843,13 +1176,13 @@ export function createMetroTrainKit(): MetroTrainKit {
       g.leaves.forEach((set, k) => {
         const leaf = new THREE.Group();
         meshes(leaf, set, sign, false);
-        leaves.push({ group: leaf, dir: k === 0 ? 1 : -1, out: i === 2 ? -1 : 1 });
+        leaves.push({ group: leaf, shade: leaf.children.find((c) => c instanceof THREE.Mesh && c.material === shade), dir: k === 0 ? 1 : -1, out: i === 2 ? -1 : 1 });
         body.add(leaf);
       });
       if (i !== 1) {
         for (const x of [-0.95, 0.95]) {
           const h = new THREE.Sprite(i === 0 ? headHalo : tailHalo);
-          h.position.set(x, 1.55, noseZ(x, 1.55, 0.12));
+          h.position.set(x, 1.32, noseZ(x, 1.32, 0.12));
           h.scale.setScalar(i === 0 ? 2.6 : 1.3);
           body.add(h);
         }
@@ -904,7 +1237,10 @@ export function createMetroTrainKit(): MetroTrainKit {
       // Leaves plug out of the body side, then slide along it
       const plug = Math.min(1, progress / 0.18);
       const slide = Math.max(0, (progress - 0.12) / 0.88);
-      for (const l of leaves) l.group.position.set(l.out * plug * 0.055, 0, l.dir * slide * 0.66);
+      for (const l of leaves) {
+        l.group.position.set(l.out * plug * LEAF.out, 0, l.dir * slide * LEAF.slide);
+        if (l.shade) l.shade.visible = progress > 0;
+      }
     }
     setDoors(0);
 
@@ -945,7 +1281,7 @@ export function createMetroTrainKit(): MetroTrainKit {
         ...[...g.detail].filter(([key]) => key === 'dark' || key === 'paint').map(([key, geo]) => ({ key, geo, small: true })),
       ];
       for (const { key, geo, small } of parts) {
-        if (key === 'sign' || key === 'strip' || key === 'inside' || key === 'intDoorLamp') continue;
+        if (key === 'sign' || key === 'strip' || key === 'inside' || key === 'intDoorLamp' || key === 'shade') continue;
         const mesh = new THREE.InstancedMesh(geo, key === 'head' || key === 'tail' ? unlit : mats[key], frames[i].length);
         own.forEach((f, k) => mesh.setMatrixAt(k, f));
         if (small) {
@@ -1002,7 +1338,7 @@ export function createMetroTrainKit(): MetroTrainKit {
     }
     bellowsGeo.dispose();
     for (const m of [...Object.values(mats), headHalo, tailHalo]) m.dispose();
-    for (const t of [maskTex, steelTex, haloTex]) t.dispose();
+    for (const t of [maskTex, maskRough, steelTex, roofTex, roofRelief, shadeTex, haloTex]) t.dispose();
   }
 
   return { createTrain, createParked, setRiders, setCloseUp, setLookUp, setWeather, setCabinLight, dispose };

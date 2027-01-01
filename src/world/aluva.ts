@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import { GeoBatch, at, frameAt, type PathLike, type Profile } from './geoKit';
+import { grimeMap, paintGrime } from './grime';
 import type { MallSystem } from './malls';
 import { SiteMaterials, word, type Ctx, type Zone } from './siteKit';
 
@@ -51,6 +52,7 @@ const stationName = (ctx: Ctx): void => {
   ctx.fillStyle = '#123c46';
   ctx.font = '700 54px "Noto Sans Malayalam", "Malayalam Sangam MN", sans-serif';
   ctx.fillText('ആലുവ മെട്രോ', 640, 88, 340);
+  paintGrime(ctx, { seed: 51, amount: 0.7 });
 };
 
 const chevrons = (ctx: Ctx): void => {
@@ -65,6 +67,7 @@ const chevrons = (ctx: Ctx): void => {
     ctx.lineTo(x + 32, 64);
     ctx.fill();
   }
+  paintGrime(ctx, { seed: 52, amount: 0.9 });
 };
 
 export function buildAluva(spline: TrackSpline): MallSystem {
@@ -94,8 +97,8 @@ export function buildAluva(spline: TrackSpline): MallSystem {
   Object.assign(mats, {
     louvre: std({ map: louvre, roughness: 0.55, metalness: 0.3 }),
     roof: std({ map: ribs, roughness: 0.45, metalness: 0.35, side: THREE.DoubleSide }),
-    white: std({ color: 0xeef1f0, roughness: 0.55 }),
-    concrete: std({ color: 0xb9b8b1, roughness: 0.9 }),
+    white: std({ map: grimeMap(0.5), color: 0xeef1f0, roughness: 0.55 }),
+    concrete: std({ map: grimeMap(0.5), color: 0xb9b8b1, roughness: 0.9 }),
     floor: std({ color: 0x8d9496, roughness: 0.7 }),
     ceiling: lit(std({ color: 0xdfe5e4, roughness: 0.8, side: THREE.DoubleSide }), 0.05, 0.3, 0.75, 0xfff0d0),
     glass: std({ color: 0xa9cdc8, roughness: 0.08, metalness: 0.3, transparent: true, opacity: 0.36, depthWrite: false, side: THREE.DoubleSide }),

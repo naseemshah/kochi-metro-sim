@@ -4,6 +4,7 @@ import { buildLineSigns, type LineSigns } from './lineSigns';
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import type { StationData, WeatherMode } from '../types';
+import { boltedSteel, dirtyPaint, grimeMap, paintGrime, paintedSteel } from './grime';
 import { portalLegs } from './nh544';
 import { makeConcretePbrSet } from './pbrTextures';
 import { addPierColumn, addPierPart, makePierTexture, makePlateTexture, plateKit } from './pierLook';
@@ -172,6 +173,8 @@ function makePanelTexture(): THREE.CanvasTexture {
     ctx.fillStyle = '#12264f';
     for (let i = 0; i < 4; i++) ctx.fillRect(0, i * 128, 128, 5);
     ctx.fillRect(62, 0, 3, 512);
+    // Across the picture is down the wall
+    paintGrime(ctx, { seed: 20, tiled: true, runs: 'across' });
   }, true);
 }
 
@@ -290,6 +293,13 @@ export function buildViaduct(
   const pierTex = makePierTexture();
   const plateTex = makePlateTexture();
   const panelTex = makePanelTexture();
+  // Brake dust settles on the covers of the third rails, close beside the wheels
+  const coverTex = dirtyPaint('#ffffff', 21, 256, 3);
+  coverTex.repeat.set(3, 0.8);
+  const steelTex = paintedSteel();
+  steelTex.repeat.set(0.25, 0.25);
+  const boltTex = boltedSteel();
+  boltTex.repeat.set(1 / 0.6, 1 / 0.6);
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
   const mats = {
     concrete: stained(std({
@@ -306,16 +316,18 @@ export function buildViaduct(
     bedFar: std({ map: trackBedTex, color: 0xe2dfd6, roughness: 0.9, metalness: 0 }),
     railHead: std({ color: 0xdfe5ea, roughness: 0.18, metalness: 0.95 }),
     railWeb: std({ color: 0x54382a, roughness: 0.78, metalness: 0.4 }),
-    third: std({ color: 0x9a9d9a, roughness: 0.55, metalness: 0.25 }),
-    galv: std({ color: 0xa8b0b2, roughness: 0.45, metalness: 0.6 }),
+    third: std({ map: coverTex, color: 0x9a9d9a, roughness: 0.55, metalness: 0.25 }),
+    galv: std({ map: grimeMap(), color: 0xa8b0b2, roughness: 0.45, metalness: 0.6 }),
     cable: std({ color: 0x23272a, roughness: 0.8, metalness: 0.1 }),
     pier: stained(std({ map: pierTex, roughness: 0.95, metalness: 0 })),
     plate: std({ map: plateTex, roughness: 0.6, metalness: 0 }),
     lamp: std({ color: 0xfff8dc, emissive: 0xffe7a8, emissiveIntensity: 0.2 }),
     clip: std({ color: 0x2c2724, roughness: 0.7, metalness: 0.5 }),
-    bridgeSteel: std({ color: 0xc3c6c0, vertexColors: true, roughness: 0.55, metalness: 0.35 }),
-    bridgeDeck: std({ color: 0x7b7f7c, roughness: 0.75, metalness: 0.3 }),
-    paint: std({ vertexColors: true, roughness: 0.7, metalness: 0 }),
+    bridgeSteel: std({ map: steelTex, color: 0xaeb4b4, vertexColors: true, roughness: 0.38, metalness: 0.5 }),
+    bridgePlate: std({ map: boltTex, color: 0xa6acac, roughness: 0.42, metalness: 0.5 }),
+    bridgeDeck: std({ map: steelTex, color: 0x989e9e, roughness: 0.6, metalness: 0.4 }),
+    bridgeLed: std({ color: 0xe8ecec, emissive: 0xfff6ea, emissiveIntensity: 0, roughness: 0.4 }),
+    paint: std({ map: grimeMap(0.5), vertexColors: true, roughness: 0.7, metalness: 0 }),
     panels: std({ map: panelTex, roughness: 0.42, metalness: 0.1 }),
   };
 
@@ -477,7 +489,8 @@ export function buildViaduct(
       }
     }
     for (const p of piers) if ((p.s >= from || from === 0) && p.s < to) addPier(b, p, true);
-    return b.build(mats);
+    if (TRUSS_BRIDGE.from >= from && TRUSS_BRIDGE.from < to) addTruss(b, true);
+    return b.build(mats, ['bridgeLed']);
   }
 
   // --- Full detail -----------------------------------------------------------------------------
@@ -544,14 +557,15 @@ export function buildViaduct(
       if (z > a) addCrossoverRails(b, x.path, a, z, [line, oppositeLine]);
     }
     yield;
-    return b.build(mats, ['railHead', 'cable', 'lamp', 'deck', 'plate']);
+    return b.build(mats, ['railHead', 'cable', 'lamp', 'deck', 'plate', 'bridgeLed']);
   }
 
   /**
    * The bridge itself is straight and the track curves through it, as on the real span: ten bays,
-   * raked end posts, lattice over the tracks, pale grey paint.
+   * raked end posts, lattice over the tracks, pale grey paint. A strip of lights runs along every member
+   * of both trusses, on the outside. From `far` only the trusses themselves are drawn.
    */
-  function addTruss(b: GeoBatch): void {
+  function addTruss(b: GeoBatch, far = false): void {
     const { from, to } = TRUSS_BRIDGE;
     const mid = (from + to) / 2;
     const end = (s: number) => {
@@ -575,26 +589,58 @@ export function buildViaduct(
         .addScaledVector(fwd, (len * i) / bays)
         .addScaledVector(right, shift + side * half);
     const S = 'bridgeSteel';
+    /** The lights stand this far out from the middle of a truss, clear of the plates at its joints. */
+    const ledOut = 0.33;
+    /** A member `deep` metres across the truss and `tall` in its plane: a box, or two flanges and a web. */
+    const member = (side: number, p: THREE.Vector3, q: THREE.Vector3, deep: number, tall: number, flanged: boolean) => {
+      const along = q.clone().sub(p);
+      const long = along.length();
+      along.divideScalar(long);
+      const m = new THREE.Matrix4().makeBasis(right, along.clone().cross(right), along);
+      m.setPosition(p.clone().add(q).multiplyScalar(0.5));
+      const part = (key: string, w: number, h: number, x: number) => b.box(key, w, h, long, m.clone().multiply(at(x, 0, 0)));
+      if (flanged && !far) {
+        for (const x of [-1, 1]) part(S, 0.04, tall, (x * (deep - 0.04)) / 2);
+        part(S, deep - 0.08, 0.05, 0);
+      } else part(S, deep, tall, 0);
+      part('bridgeLed', ledOut - deep / 2, 0.09, side * (ledOut + deep / 2) * 0.5);
+    };
     for (const side of [-1, 1]) {
-      b.beam(S, P(0, side, low), P(bays, side, low), 0.5, 0.62);
-      b.beam(S, P(1, side, high), P(bays - 1, side, high), 0.5, 0.55);
-      b.beam(S, P(0, side, low), P(1, side, high), 0.5, 0.5);
-      b.beam(S, P(bays, side, low), P(bays - 1, side, high), 0.5, 0.5);
+      member(side, P(0, side, low), P(bays, side, low), 0.5, 0.62, false);
+      member(side, P(1, side, high), P(bays - 1, side, high), 0.5, 0.55, false);
+      member(side, P(0, side, low), P(1, side, high), 0.5, 0.5, false);
+      member(side, P(bays, side, low), P(bays - 1, side, high), 0.5, 0.5, false);
       for (let i = 1; i < bays; i++) {
-        b.beam(S, P(i, side, low), P(i, side, high), 0.34, 0.4, 0xf4f6f2);
+        member(side, P(i, side, low), P(i, side, high), 0.46, 0.4, true);
         // Diagonals fall towards midspan from both ends
         const right2 = i < bays / 2 ? i + 1 : i - 1;
-        if (i !== bays / 2) b.beam(S, P(i, side, high), P(right2, side, low), 0.36, 0.3);
+        if (i !== bays / 2) member(side, P(i, side, high), P(right2, side, low), 0.46, 0.34, true);
       }
-      const plate = (i: number, up: number) => {
-        const m = new THREE.Matrix4().makeBasis(right, new THREE.Vector3(0, 1, 0), fwd.clone().negate());
-        m.setPosition(P(i, side, up).addScaledVector(right, side * 0.27));
-        b.box(S, 0.03, 1.15, 1.5, m, 0xb4b8b2);
+      if (far) continue;
+      /** A plate on both faces of a truss, `tall` and `long`, turned to lie along a member. */
+      const plate = (key: string, p: THREE.Vector3, along: THREE.Vector3, tall: number, long: number, face = 0.25) => {
+        const m = new THREE.Matrix4().makeBasis(right, along.clone().cross(right), along);
+        for (const x of [-face, face]) b.box(key, 0.03, tall, long, m.clone().setPosition(p.clone().addScaledVector(right, x)));
       };
-      for (let i = 0; i <= bays; i++) plate(i, low + 0.25);
-      for (let i = 1; i < bays; i++) plate(i, high - 0.25);
-      for (const u of [0.2, 0.65, 1.1]) b.beam('galv', P(0, side * 0.93, u), P(bays, side * 0.93, u), 0.05);
+      // The joints: plates that reach from the chords into the truss, flush with their outer edges
+      for (let i = 1; i < bays; i++) {
+        plate(S, P(i, side, low + 0.52), fwd, 0.5, 1.25, 0.225);
+        plate(S, P(i, side, high - 0.5), fwd, 0.5, 1.25, 0.225);
+        for (const t of [0.24, 0.76]) plate('bridgePlate', P(i, side, low + (high - low) * t), new THREE.Vector3(0, 1, 0), 0.3, 0.6, 0.225);
+      }
+      // Bolted splices along the chords and at both ends of the raked posts
+      for (let i = 0; i < bays; i++) {
+        plate('bridgePlate', P(i + 0.5, side, low), fwd, 0.45, 0.6);
+        if (i > 0 && i < bays - 1) plate('bridgePlate', P(i + 0.5, side, high), fwd, 0.4, 0.6);
+      }
+      for (const [foot, head] of [[P(0, side, low), P(1, side, high)], [P(bays, side, low), P(bays - 1, side, high)]]) {
+        for (const t of [0.14, 0.88]) plate('bridgePlate', foot.clone().lerp(head, t), head.clone().sub(foot).normalize(), 0.38, 0.6);
+      }
+      // Railing of the walkway
+      for (const u of [0.05, 0.4, 0.75, 1.1]) b.beam('galv', P(0, side * 0.9, u), P(bays, side * 0.9, u), 0.05);
+      for (let i = 0; i <= bays * 3; i++) b.beam('galv', P(i / 3, side * 0.9, -0.74), P(i / 3, side * 0.9, 1.12), 0.06);
     }
+    if (far) return;
     for (let i = 0; i <= bays; i++) b.beam('bridgeDeck', P(i, -1, low - 0.15), P(i, 1, low - 0.15), 0.4, 0.75);
     for (const r of [-0.62, -0.2, 0.2, 0.62]) b.beam('bridgeDeck', P(0, r, low), P(bays, r, low), 0.3, 0.5);
     for (let i = 0; i < bays; i++) {
@@ -753,7 +799,7 @@ export function buildViaduct(
   group.add(signs.group);
 
   // --- Buffer stops ---------------------------------------------------------------------------------
-  const buffer = std({ color: 0xc8202b, roughness: 0.5, metalness: 0.2 });
+  const buffer = std({ map: grimeMap(), color: 0xc8202b, roughness: 0.5, metalness: 0.2 });
   const buildBuffers = (s: number, dir: 1 | -1): THREE.Group => {
     const b = new GeoBatch();
     for (const off of [0, opposite(s)]) {
@@ -773,6 +819,7 @@ export function buildViaduct(
 
   function setWeather(mode: WeatherMode, wet = rainOf(mode)): void {
     mats.lamp.emissiveIntensity = byWeather(mode, wet, 0.2, 1.4, 2.8);
+    mats.bridgeLed.emissiveIntensity = byWeather(mode, wet, 0, 0.5, 3);
     mixHex(mats.concrete.color, 0xc4c1b8, 0x98978f, wet);
     mats.concrete.roughness = mix(1, 0.6, wet);
     mixHex(mats.pier.color, 0xffffff, 0xc6c4be, wet);
@@ -780,7 +827,7 @@ export function buildViaduct(
     mixHex(mats.deck.color, 0xa9a69d, 0x74736d, wet);
     mats.deck.roughness = mix(0.95, 0.35, wet);
     mats.plinth.roughness = mix(0.92, 0.45, wet);
-    mats.bridgeSteel.roughness = mix(0.55, 0.3, wet);
+    mats.bridgeSteel.roughness = mix(0.38, 0.25, wet);
     mats.paint.roughness = mix(0.7, 0.45, wet);
     mats.panels.roughness = mix(0.42, 0.2, wet);
   }
@@ -801,6 +848,9 @@ export function buildViaduct(
     plateTex.dispose();
     plates.dispose();
     panelTex.dispose();
+    coverTex.dispose();
+    steelTex.dispose();
+    boltTex.dispose();
     buffer.dispose();
     signs.dispose();
     Object.values(mats).forEach((m) => m.dispose());

@@ -678,8 +678,11 @@ function wayQuad(way: Way, w: number, h: number): THREE.BufferGeometry {
   return g;
 }
 
-/** A board that hangs across the way to a flight, read from either side. `m` is at the floor, facing along it. */
-export function addWayBoard(b: GeoBatch, m: THREE.Matrix4, way: Way, hangFrom: number): void {
+/**
+ * A board that hangs across the way to a flight, read from either side. `m` is at the floor, facing along it.
+ * `hangFrom` is the height over that floor of what it hangs from, `x` metres to the right.
+ */
+export function addWayBoard(b: GeoBatch, m: THREE.Matrix4, way: Way, hangFrom: (x: number) => number): void {
   const y = 2.62;
   const [w, h] = [1.26, 0.36];
   block(b, 'black', m, centred(0, w / 2 + 0.025), centred(y, h / 2 + 0.025), centred(0, 0.03));
@@ -687,5 +690,5 @@ export function addWayBoard(b: GeoBatch, m: THREE.Matrix4, way: Way, hangFrom: n
   b.add('way', quad, m.clone().multiply(at(0, y, 0.034)));
   b.add('way', quad, m.clone().multiply(at(0, y, -0.034, 0, Math.PI)));
   quad.dispose();
-  for (const x of [-0.45, 0.45]) block(b, 'steel', m, centred(x, 0.02), [y + h / 2, hangFrom], centred(0, 0.02));
+  for (const x of [-0.45, 0.45]) block(b, 'steel', m, centred(x, 0.02), [y + h / 2, hangFrom(x)], centred(0, 0.02));
 }

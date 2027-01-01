@@ -15,6 +15,7 @@ import {
 import type { TrackSpline } from '../sim/spline';
 import type { StationData } from '../types';
 import { platformZone } from './corridor';
+import { grimeMap } from './grime';
 import { addPierColumn, addPierPart } from './pierLook';
 import { WALL_RUN_M } from './rainStains';
 import { GeoBatch, at, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
@@ -484,7 +485,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     }
     return b;
   })();
-  const buffer = new THREE.MeshStandardMaterial({ color: 0xc8202b, roughness: 0.5, metalness: 0.2 });
+  const buffer = new THREE.MeshStandardMaterial({ map: grimeMap(), color: 0xc8202b, roughness: 0.5, metalness: 0.2 });
   const end = endGroup.build({ ...(mats as unknown as Record<string, THREE.Material>), buffer });
   group.add(end);
 

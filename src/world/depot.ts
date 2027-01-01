@@ -24,6 +24,7 @@ import {
 import { buildYardSouth, type YardExit } from '../sim/yardExit';
 import { MAINLINE_RAIL, YARD_BOUNDARY, type YardTrackName } from '../sim/yardOsm';
 import { COACH_LAYOUT, HALF_BOGIE_M } from './corridor';
+import { dirtyPaint, grimeMap, paintGrime } from './grime';
 import type { MetroTrainKit } from './metroTrain';
 import type { TrackMaterials } from './trackShapes';
 import { buildTrainWash } from './trainWash';
@@ -186,13 +187,13 @@ export function* buildMuttomDepotSteps(main: TrackSpline, route: YardRoute, opts
   const earthMat = std({ map: tex(speckle('#77785c', 104, 26, [2, 6, -20], 3600)), roughness: 1, side: DS });
   const pavingMat = std({ color: 0x8d8f8c, roughness: 0.93, side: DS });
   const sleeperMat = std({ color: 0xa3a19a, roughness: 0.92 });
-  const thirdRailMat = std({ color: 0xd8d3c4, roughness: 0.6 });
+  const thirdRailMat = std({ map: tex(grimeMap(0.25, 2)), color: 0xd8d3c4, roughness: 0.6 });
   const blueMat = std({ map: cladTex, color: 0x3f79b5, roughness: 0.55, metalness: 0.2, side: DS });
   const paleMat = std({ color: 0xe4e2da, roughness: 0.82, side: DS });
   const washPanelMat = std({ color: 0xc3c9c8, roughness: 0.6, side: DS });
   const roofMat = std({ map: cladTex, color: 0xaeb9c0, roughness: 0.55, metalness: 0.3, side: DS });
   const solarMat = std({ map: tex(solarTexture()), roughness: 0.3, metalness: 0.4, side: DS });
-  const steelMat = std({ color: 0x8e999f, roughness: 0.55, metalness: 0.55 });
+  const steelMat = std({ map: tex(grimeMap(0.5)), color: 0x8e999f, roughness: 0.55, metalness: 0.55 });
   const glassMat = std({ color: 0x1f4a57, roughness: 0.16, metalness: 0.6, emissive: new THREE.Color(0xffd79a) });
   const lampMat = std({ color: 0xfff8dc, emissive: new THREE.Color(0xffe6b8) });
   const redMat = std({ color: 0xd03a32, roughness: 0.55 });
@@ -779,7 +780,7 @@ export function* buildMuttomDepotSteps(main: TrackSpline, route: YardRoute, opts
   }
   const stabled = opts.trains.createParked(frames);
   yardGroup.add(stabled.group);
-  const darkMat = std({ color: 0x14181b, roughness: 0.9 });
+  const darkMat = std({ map: tex(dirtyPaint('#14181b', 43, 256, 2)), roughness: 0.9 });
 
   // ---------------------------------------------------------------- signals and boards
   const lens = geo(new THREE.CircleGeometry(0.14, 16));
@@ -832,6 +833,7 @@ export function* buildMuttomDepotSteps(main: TrackSpline, route: YardRoute, opts
         ctx.font = `700 ${Math.round(h * 0.2)}px Inter, "Noto Sans Malayalam", sans-serif`;
         ctx.fillText(sub, w / 2, h * 0.76, w - 40);
       }
+      paintGrime(ctx, { seed: w + h + text.length, amount: 0.75 });
     });
 
   const RED_ON = 0xff3b30;

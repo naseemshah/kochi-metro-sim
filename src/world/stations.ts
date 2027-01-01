@@ -8,7 +8,8 @@ import type { TrackSpline } from '../sim/spline';
 import { DOOR_OFFSETS_M, PLATFORM_TOP_M, PLATFORM_WIDTH_M, platformEdgeAt, platformZone } from './corridor';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, ribbonSteps, seededRandom, type Profile } from './geoKit';
 import { buildPassengers, type PassengerSystem } from './passengers';
-import { PIER_COLOR } from './pierLook';
+import { ROOF_TILE_M, dirtyPaint, grimeMap, paintGrime, roofGrimeMap } from './grime';
+import { makePierTexture } from './pierLook';
 import { EXIT_LANE_HALF_M, QUEUE_M, YELLOW_LINE_M } from './platformRules';
 import {
   LIFT_HALF_M,
@@ -304,8 +305,23 @@ function makeRoofTextures(): { map: THREE.CanvasTexture; glow: THREE.CanvasTextu
   return { map, glow };
 }
 
+/** Sixteen tiles of 128 pixels in one picture, with dirt across them all, so that it does not repeat on each. */
+function dirtyTiles(tile: (ctx: CanvasRenderingContext2D) => void, seed: number): THREE.CanvasTexture {
+  const t = canvasTexture(512, 512, (ctx) => {
+    for (let i = 0; i < 16; i++) {
+      ctx.save();
+      ctx.translate((i % 4) * 128, Math.floor(i / 4) * 128);
+      tile(ctx);
+      ctx.restore();
+    }
+    paintGrime(ctx, { seed, amount: 0.65, tiled: true, runs: 'across' });
+  }, true);
+  t.repeat.set(0.25, 0.25);
+  return t;
+}
+
 function makeSolarTexture(): THREE.CanvasTexture {
-  return canvasTexture(128, 128, (ctx) => {
+  return dirtyTiles((ctx) => {
     ctx.fillStyle = '#c4ccd0';
     ctx.fillRect(0, 0, 128, 128);
     ctx.fillStyle = '#10233f';
@@ -319,18 +335,18 @@ function makeSolarTexture(): THREE.CanvasTexture {
       ctx.lineTo(124, i);
       ctx.stroke();
     }
-  }, true);
+  }, 31);
 }
 
 /** White aluminium composite panels on the concourse. One tile is 1.5 m. */
 function makePanelTexture(): THREE.CanvasTexture {
-  return canvasTexture(128, 128, (ctx) => {
+  return dirtyTiles((ctx) => {
     ctx.fillStyle = '#dfe3e3';
     ctx.fillRect(0, 0, 128, 128);
     ctx.fillStyle = 'rgba(90,100,104,0.65)';
     ctx.fillRect(0, 0, 2, 128);
     ctx.fillRect(0, 0, 128, 2);
-  }, true);
+  }, 32);
 }
 
 /** Lush vertical garden foliage texture wrapping Kochi Metro concrete station piers! */
@@ -437,6 +453,7 @@ function makeSignSheet(st: StationData): THREE.CanvasTexture {
     ctx.fillStyle = '#12343a';
     text(st.name, 512, 72, 84, 960, 800);
     text(`${st.nameMl}   ${st.nameHi}`, 512, 154, 50, 960);
+    paintGrime(ctx, { seed: 33 + st.index, amount: 0.7, area: [0, 0, 1024, 200] });
 
     // Navy name board on posts
     ctx.fillStyle = NAVY;
@@ -535,6 +552,8 @@ function ledQuad(w: number, h: number, platform: 1 | 2): THREE.BufferGeometry {
 }
 
 export const BAY_M = 7.5;
+/** The lower chord of the roof's arches is this far inside the roof. */
+const LOWER_CHORD_M = 0.95;
 /** Floor of the concourse below the rails. */
 const CONCOURSE_FLOOR_M = 5.9;
 
@@ -593,6 +612,8 @@ export function* buildStationsSteps(
     panel: makePanelTexture(),
     garden: makeVerticalGardenTexture(),
     way: makeWayTexture(),
+    pier: makePierTexture(),
+    slab: dirtyPaint('#ffffff', 34),
   };
   const roofTex = makeRoofTextures();
   const signTextures: THREE.Texture[] = [roofTex.map, roofTex.glow];
@@ -621,21 +642,24 @@ export function* buildStationsSteps(
     stainless: lit({ color: 0xb9c0c2, roughness: 0.28, metalness: 0.8 }),
     teal: lit({ color: 0x118c8a, roughness: 0.45, metalness: 0.15 }),
     roofIn: std({ map: roofTex.map, emissive: 0xffffff, emissiveMap: roofTex.glow, emissiveIntensity: 0.9, roughness: 0.7 }),
-    roofOut: std({ color: 0xc9d0cf, roughness: 0.45, metalness: 0.35 }),
+    roofOut: std({ map: roofGrimeMap(), color: 0xc9d0cf, roughness: 0.45, metalness: 0.35 }),
     solar: std({ map: tex.solar, roughness: 0.18, metalness: 0.5 }),
     panel: std({ map: tex.panel, roughness: 0.42, metalness: 0.2 }),
     glass: std({ color: 0x35545c, roughness: 0.08, metalness: 0.7, emissive: 0xffe2ab, emissiveIntensity: 0 }),
     clear: std({ color: 0xcfe4e6, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.25, depthWrite: false }),
     garden: std({ map: tex.garden, roughness: 0.95 }),
-    concrete: std({ color: 0xb7b4ab, roughness: 0.95 }),
+    concrete: std({ map: tex.slab, color: 0xb7b4ab, roughness: 0.95 }),
     // As the piers of the viaduct: see pierLook.ts
-    pier: std({ color: PIER_COLOR, roughness: 0.95 }),
+    pier: std({ map: tex.pier, roughness: 0.95 }),
     led: std({ color: 0xffffff, emissive: 0xf4fbff, emissiveIntensity: 1, roughness: 0.4 }),
     blob: people.shadowMaterial,
     yellow: lit({ color: 0xe9bd2c, roughness: 0.6 }),
     tread: lit({ color: 0x4b5054, roughness: 0.45, metalness: 0.5 }),
     way: lit({ map: tex.way, roughness: 0.5 }),
   };
+  tex.slab.repeat.set(0.25, 0.25);
+  // Only the edge of the roof and bands outside are teal. At night they glow in their plain colour.
+  mats.teal.map = grimeMap(0.5);
   const drives = makeDrives();
   const movingMats = {
     stainless: drives.material(mats.stainless),
@@ -746,6 +770,17 @@ export function* buildStationsSteps(
         offset: (s) => lat(side, s, 0),
       });
     };
+    // --- What hangs over the platforms reaches up to this ---------------------------------------------
+    const halfSpan = spline.getTrackCentreAt(mid) / 2 + edge(mid) + W + 0.9;
+    const eave = 5.35;
+    const roofRise = 3.1;
+    const R = (halfSpan * halfSpan + roofRise * roofRise) / (2 * roofRise);
+    /** Height of the roof `d` metres back from the edge of a platform, or of an arch `drop` metres inside it. */
+    const roofOver = (s: number, d: number, drop: number): number => {
+      const x = spline.getTrackCentreAt(s) / 2 + edge(s) + d;
+      if (under) return x < STATION_CEILING.middleHalf ? STATION_CEILING.middle : STATION_CEILING.side;
+      return eave + roofRise - R + Math.sqrt((R - drop) ** 2 - x * x);
+    };
     const bar = (r0: number, r1: number, u0: number, u1: number): Profile => [[r0, u1], [r1, u1], [r1, u0], [r0, u0]];
 
     const frames: number[] = [];
@@ -813,7 +848,7 @@ export function* buildStationsSteps(
           detail.beam(
             'steel',
             new THREE.Vector3(0, 4.45, 0).applyMatrix4(spot(side, s, d, 0)),
-            new THREE.Vector3(0, 6.6, 0).applyMatrix4(spot(side, s, d, 0)),
+            new THREE.Vector3(0, roofOver(s, d, LOWER_CHORD_M), 0).applyMatrix4(spot(side, s, d, 0)),
             0.035
           );
         }
@@ -826,15 +861,15 @@ export function* buildStationsSteps(
             const here = s + bay * f;
             if (inFlight(here) || within(here, ways.lift, 1.2)) continue;
             detail.box('led', 0.6, 0.05, bay * 0.3, spot(side, s + bay * f, W - 1.7, 5.57));
-            detail.box('black', 0.42, 0.06, bay * 0.42, spot(side, s + bay * f, W - 2.6, 5.54));
+            detail.box('black', 0.42, 0.1, bay * 0.42, spot(side, s + bay * f, W - 2.6, 5.56));
           }
           if (!inFlight(s)) detail.box('white', 1.8, 0.14, 0.24, spot(side, s, W - 1.9, 5.52));
-          // Fire-hose & SOS emergency beacon cabinet at every third bay
+          // Fire-hose & SOS emergency beacon cabinet on the wall at every third bay
           if (k % 3 === 1 && !inFlight(s + bay * 0.5) && !within(s + bay * 0.5, ways.lift, 0.6)) {
-            const em = spot(side, s + bay * 0.5, W - 0.18, T);
+            const em = spot(side, s + bay * 0.5, W - 0.06, T);
             detail.box('stainless', 0.24, 1.35, 0.78, em.clone().multiply(at(0, 0.85, 0)));
             detail.box('teal', 0.26, 0.18, 0.74, em.clone().multiply(at(0, 1.42, 0)));
-            detail.box('led', 0.14, 0.14, 0.14, em.clone().multiply(at(0, 1.72, 0)));
+            detail.box('led', 0.14, 0.14, 0.14, em.clone().multiply(at(0, 1.59, 0)));
           }
           return;
         }
@@ -861,7 +896,9 @@ export function* buildStationsSteps(
         detail.add(mat, quads[q], m.clone().multiply(at(0, 0, deep / 2 + 0.012)));
         detail.add(mat, quads[q], m.clone().multiply(at(0, 0, -deep / 2 - 0.012, 0, Math.PI)));
         for (const x of w > 0.7 ? [-w * 0.36, w * 0.36] : [0]) {
-          detail.box('steel', 0.05, 4.6 - up, 0.05, m.clone().multiply(at(x, (4.6 - up + h) / 2, 0)));
+          // Up to the sheets of the roof, which slope from one rod to the next
+          const rod = roofOver(s, d + side * x, 0.1) - up - h / 2;
+          detail.box('steel', 0.05, rod, 0.05, m.clone().multiply(at(x, (h + rod) / 2, 0)));
         }
       };
       const along = (f: number) => from + (to - from) * f;
@@ -905,7 +942,8 @@ export function* buildStationsSteps(
         }
         if (f.kind === 'stairs') addStairs(detail, m, { x0: -half + 0.02, x1: half - 0.02, rise, run, glass: under });
         else for (const x of [1, -1]) addEscalator(detail, moving, m, { x: (x * half) / 2, width: half - 0.02, rise, run, up: x === track });
-        addWayBoard(detail, spot(side, f.startS - f.dir * 0.5, middle - 0.15, T), f.kind, under ? STATION_CEILING.side - T : 3.5);
+        const boardS = f.startS - f.dir * 0.5;
+        addWayBoard(detail, spot(side, boardS, middle - 0.15, T), f.kind, (x) => under ? STATION_CEILING.side - T : roofOver(boardS, middle - 0.15 + side * x, 0.1) - T);
       }
       addLift(detail, moving, spot(side, ways.liftS, middle, under ? T + rise : T), {
         size: [2 * LIFT_HALF_M, 2 * half],
@@ -947,7 +985,7 @@ export function* buildStationsSteps(
         const benchS = beside(f, 1.1);
         const b = spot(side, benchS, W - 0.62, T);
         detail.box('stainless', 0.46, 0.04, 1.9, b.clone().multiply(at(0, 0.45, 0)));
-        detail.box('stainless', 0.04, 0.42, 1.9, b.clone().multiply(at(side * 0.24, 0.72, 0, 0, 0, side * -0.12)));
+        detail.box('stainless', 0.04, 0.5, 1.9, b.clone().multiply(at(side * 0.235, 0.68, 0, 0, 0, side * -0.12)));
         for (const z of [-0.7, -0.23, 0.23, 0.7]) {
           const seatS = benchS + z;
           const intersectsSupport = frames.some((s) => Math.abs(s - seatS) < 1.1);
@@ -969,6 +1007,8 @@ export function* buildStationsSteps(
         const m = spot(side, frames[k], W - 0.8, 3.35);
         detail.add('white', domeGeo, m);
         detail.box('white', 0.09, 0.09, 0.3, m.clone().multiply(at(0, 0.18, 0.24, 0.2)));
+        // Arm from the column
+        detail.box('white', 0.42, 0.06, 0.26, m.clone().multiply(at(side * 0.19, 0.13, 0.05)));
       }
 
       // The platform is hollow; a wall closes it at both ends, down to the deck and past the deck's edge
@@ -1027,20 +1067,17 @@ export function* buildStationsSteps(
       opts.surfaceHalls?.(st.code).forEach((hall, k) => addSurfaceHall(shell, detail, moving, hall, k === 1));
     } else {
     // --- Roof: a shallow arch on lattice trusses ---------------------------------------------------
-    const halfSpan = spline.getTrackCentreAt(mid) / 2 + edge(mid) + W + 0.9;
-    const eave = 5.35;
-    const rise = 3.1;
-    const R = (halfSpan * halfSpan + rise * rise) / (2 * rise);
     const arc = (t: number, drop = 0): [number, number] => {
       const a = Math.asin(halfSpan / R) * t;
-      return [(R - drop) * Math.sin(a), eave + rise - R + (R - drop) * Math.cos(a)];
+      return [(R - drop) * Math.sin(a), eave + roofRise - R + (R - drop) * Math.cos(a)];
     };
     const N = 16;
     const curve = (drop: number): Profile => Array.from({ length: N + 1 }, (_, k) => arc((k / N) * 2 - 1, drop));
     const arcLen = 2 * R * Math.asin(halfSpan / R);
     const roofSteps = ribbonSteps(spline, Math.max(1, from - 1.5), Math.min(spline.totalLengthM - 1, to + 1.5), 6);
     const over = { offset: centre };
-    shell.ribbon('roofOut', spline, roofSteps, curve(0), over);
+    // Each station shows another stretch of the picture
+    shell.ribbon('roofOut', spline, roofSteps, curve(0), { ...over, uv: [1 / arcLen, 1 / ROOF_TILE_M], v0: i * 7.3 });
     shell.ribbon('roofIn', spline, roofSteps, curve(0.1).reverse(), { ...over, uv: [1 / arcLen, 1 / bay], v0: from });
     for (const [t0, t1] of [[-0.62, -0.2], [0.2, 0.62]]) {
       const panel: Profile = Array.from({ length: 5 }, (_, k) => arc(t0 + ((t1 - t0) * k) / 4, -0.12));
@@ -1051,17 +1088,20 @@ export function* buildStationsSteps(
       const [x, y] = arc(t, 0.2);
       detail.ribbon('steel', spline, roofSteps, bar(x - 0.05, x + 0.05, y - 0.08, y + 0.08), { ...over, closed: true });
     }
+    // The lower chords end at the walls; only the rafters go on to the eaves
+    const toWall = Math.asin((halfSpan - 0.9) / (R - LOWER_CHORD_M)) / Math.asin(halfSpan / R);
     for (const s of frames) {
       const m = frameAt(spline, s, centre(s), 0);
+      const low = (t: number) => pt(t * toWall, LOWER_CHORD_M);
       const pt = (t: number, drop: number) => new THREE.Vector3(...arc(t, drop), 0).applyMatrix4(m);
       const K = 14;
       for (let k = 0; k < K; k++) {
         const t0 = (k / K) * 2 - 1;
         const t1 = ((k + 1) / K) * 2 - 1;
         shell.beam('steel', pt(t0, 0.3), pt(t1, 0.3), 0.14, 0.14);
-        detail.beam('steel', pt(t0, 0.95), pt(t1, 0.95), 0.11, 0.11);
-        detail.beam('steel', pt(t0, 0.95), pt((t0 + t1) / 2, 0.3), 0.06, 0.06);
-        detail.beam('steel', pt((t0 + t1) / 2, 0.3), pt(t1, 0.95), 0.06, 0.06);
+        detail.beam('steel', low(t0), low(t1), 0.11, 0.11);
+        detail.beam('steel', low(t0), pt((t0 + t1) / 2, 0.3), 0.06, 0.06);
+        detail.beam('steel', pt((t0 + t1) / 2, 0.3), low(t1), 0.06, 0.06);
       }
     }
     for (const s of [roofSteps[0], roofSteps[roofSteps.length - 1]]) {
@@ -1118,7 +1158,8 @@ export function* buildStationsSteps(
     for (const [a, b] of [[from, cFrom], [cTo, to]]) {
       for (let s = a + 6; s < b - 2; s += 12) {
         const m = frameAt(spline, s, centre(s), 0);
-        shell.box('pier', 15.6, 1.3, 1.8, m.clone().multiply(at(0, -1.45, 0)));
+        // Up to the underside of the deck
+        shell.box('pier', 15.6, 1.42, 1.8, m.clone().multiply(at(0, -1.39, 0)));
         shell.box('pier', 2 * STATION_PIER_HALF_M, y - 2, 1.8, m.clone().multiply(at(0, -(y + 2) / 2, 0)));
       }
     }

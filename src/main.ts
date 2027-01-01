@@ -954,7 +954,6 @@ export async function startGame(home: Home): Promise<void> {
     return { ...c, permittedSpeedKmh: c.staticLimitKmh, overspeedWarning: false, brakeSoon: false, interventionActive: false };
   }
 
-  /** The run as the rules of a challenge see it. */
   /** Grey Morning runs kilometres from the Blue Line and in smoke: nothing of what stands there is ever seen. */
   const farInSmoke = (): boolean => challenges.showing === 'greymorning' && trip.scope === 'pinkReturn';
   const blueWorld = [viaduct.group, scenery.group, depot3d.group, landmarks.group, street.group, ...(railway ? [railway.group] : []), ...(periyar?.groups ?? [])];
@@ -979,6 +978,7 @@ export async function startGame(home: Home): Promise<void> {
     pinkScenery.prewarm(toPinkC(sim.s), rig.camera);
   }
 
+  /** The run as the rules of a challenge see it. */
   function rulesContext(): RulesContext {
     return {
       sim, stations: activeStations, targetIdx: targetStationIdx,

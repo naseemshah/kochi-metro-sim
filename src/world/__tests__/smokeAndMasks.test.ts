@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { MASKED_SHARE, maskGeometry, wearsMask } from '../faceMask';
@@ -7,7 +8,7 @@ import { BANK, bankSpots, puffSpots } from '../stationSmoke';
 
 interface Lod { count: number; tris: number; pos: number; nor: number; idx: number }
 const { people } = JSON.parse(readFileSync('public/people/people.json', 'utf8')) as { people: { name: string; neck: [number, number, number]; lod: Lod[] }[] };
-const raw = readFileSync('public/people/people.bin');
+const raw = gunzipSync(readFileSync('public/people/people.bin.gzip'));
 const bin = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer;
 function figure(l: Lod): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();

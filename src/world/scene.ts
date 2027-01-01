@@ -764,6 +764,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
 
   const SMOKE = {
     fog: [new THREE.Color('#dccfb8'), new THREE.Color('#8c7b66')],
+    fill: [new THREE.Color('#80d4dc'), new THREE.Color('#b0a088')],
     zenith: [new THREE.Color('#3f86c4'), new THREE.Color('#6e6253')],
     horizon: [new THREE.Color('#e9dcc0'), new THREE.Color('#94836d')],
     sky: [new THREE.Color('#ffead0'), new THREE.Color('#e2c8a4')],
@@ -792,6 +793,8 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     tint(skyUniforms.uHorizonTint.value as THREE.Color, SMOKE.horizon);
     tint(hemiLight.color, SMOKE.sky);
     hemiLight.intensity *= mix(0.85, 0.95, smoke);
+    // Or wet stains on the deck gleam blue in the brown
+    tint(fillLight.color, SMOKE.fill);
     // It breaks through late, and then warm
     const through = (1 - smoke) ** 1.5;
     sunLight.color.lerp(MORNING_TINT, 0.9);

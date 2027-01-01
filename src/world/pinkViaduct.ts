@@ -15,7 +15,8 @@ import {
 import type { TrackSpline } from '../sim/spline';
 import type { StationData } from '../types';
 import { platformZone } from './corridor';
-import { addPierColumn } from './pierLook';
+import { addPierColumn, addPierPart } from './pierLook';
+import { WALL_RUN_M } from './rainStains';
 import { GeoBatch, at, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
 import { buildLineSigns, type LineSigns } from './lineSigns';
 import {
@@ -245,19 +246,20 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
         b.ribbon('concrete', path, steps(f, Math.min(to, w), max), (c) => halfTrough(Math.max(-1.5, Math.abs(lat(side, c)) - BLUE_SLAB_M), side), {
           closed: true,
           caps: true,
+          rainRunM: WALL_RUN_M,
         });
       }
       const wStart = Math.max(f, w);
       if (to > wStart) {
         const allSteps = steps(wStart, to, max);
         for (const run of stepsOutside(allSteps, crossZone)) {
-          b.ribbon('concrete', path, run, (c) => trough(innerAt(side, c), side), { closed: true, caps: true });
+          b.ribbon('concrete', path, run, (c) => trough(innerAt(side, c), side), { closed: true, caps: true, rainRunM: WALL_RUN_M });
         }
         // Open the central inner web wall across the Infopark crossover so tracks cross unobstructed
         const cx0 = Math.max(wStart, crossZone.from);
         const cx1 = Math.min(to, crossZone.to);
         if (cx1 > cx0) {
-          b.ribbon('concrete', path, steps(cx0, cx1, max), (c) => halfTrough(innerAt(side, c), side), { closed: true, caps: true });
+          b.ribbon('concrete', path, steps(cx0, cx1, max), (c) => halfTrough(innerAt(side, c), side), { closed: true, caps: true, rainRunM: WALL_RUN_M });
         }
       }
     }
@@ -284,7 +286,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     const h = top - ground + 1.2;
     addPierColumn(b, far ? columnFar : column, foot.clone().multiply(at(0, -1.2, 0)), h, 1.2);
     if (far) return;
-    b.box('pier', 3.0, 0.9, 3.0, foot.clone().multiply(at(0, -0.2, 0)));
+    addPierPart(b, top + 1.5, ground, () => b.box('pier', 3.0, 0.9, 3.0, foot.clone().multiply(at(0, -0.2, 0))));
   };
   const single = (path: PathLike, c: number): void => {
     const p = path.sampleAt(c);
@@ -298,14 +300,14 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
         .makeBasis(new THREE.Vector3(near.rx, 0, near.rz), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-near.rz, 0, near.rx))
         .setPosition(near.x + near.rx * r, y, near.z + near.rz * r);
     const beam = (r0: number, r1: number) => (b: GeoBatch) =>
-      b.box('pier', r1 - r0, 1.5, 2.0, across((r0 + r1) / 2, top - 0.75));
+      addPierPart(b, top, 0, () => b.box('pier', r1 - r0, 1.5, 2.0, across((r0 + r1) / 2, top - 0.75)));
     const stand = (r: number): void => void feet.push({ x: near.x + near.rx * r, z: near.z + near.rz * r });
     if (Math.abs(a.lat) >= ROAD_EDGE_M) {
       feet.push({ x: p.x, z: p.z });
       piers.push({
         c,
         build: (b, far) => {
-          b.add('pier', head, m.clone().multiply(new THREE.Matrix4().makeScale(0.74, 1, 1)));
+          addPierPart(b, top, 0, () => b.add('pier', head, m.clone().multiply(new THREE.Matrix4().makeScale(0.74, 1, 1))));
           addColumn(b, m, top - 1.5, 0, far);
         },
       });
@@ -339,7 +341,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     piers.push({
       c,
       build: (b, far) => {
-        b.add('pier', head, m.clone().multiply(new THREE.Matrix4().makeScale(wide, 1, 1)));
+        addPierPart(b, low + SOFFIT, ground, () => b.add('pier', head, m.clone().multiply(new THREE.Matrix4().makeScale(wide, 1, 1))));
         // Where one track is still a little higher it stands on a pedestal
         for (const [path, p] of [[O, at0], [B, other]] as const) {
           if (p.y - low > 0.05) b.box('pier', 2.6, p.y - low, 1.6, frameAt(path, c, 0, SOFFIT - (p.y - low) / 2));

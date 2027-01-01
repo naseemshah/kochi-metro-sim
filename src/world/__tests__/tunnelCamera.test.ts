@@ -74,6 +74,18 @@ describe('cameras in the airport tunnel', () => {
     });
   }
 
+  it('brings the chase view over the track on the ramp before it comes down', () => {
+    for (const { route, toAirport } of [ways.out, ways.back]) {
+      const t = airportTunnel(line, route.spline, route.cAt, toAirport);
+      for (let c = 0; c < line.endC; c += 5) {
+        const s = route.sAt(c);
+        if (t.depthAt(s) > 0 || c >= line.rampC) expect(t.overAt(s)).toBe(1);
+        // Up on the viaduct it stands beside the track, as on the other lines
+        if (line.railAt(c) > 9.1) expect(t.overAt(s)).toBe(0);
+      }
+    }
+  });
+
   it('leaves the views in the open alone', () => {
     const t = airportTunnel(line, line.out.spline, line.out.cAt, true);
     for (let c = 0; c < line.rampC; c += 50) expect(t.depthAt(line.out.sAt(c))).toBe(0);

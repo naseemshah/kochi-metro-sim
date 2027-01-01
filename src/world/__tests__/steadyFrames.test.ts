@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
 import { dryness } from '../asphalt';
-import { SHARES, SteadyFrames, targetMs } from '../steadyFrames';
+import { inFront, SHARES, SteadyFrames, targetMs } from '../steadyFrames';
 
 /** Plays `sec` seconds on a computer that takes `cost(share)` ms for a frame, and returns the shares seen. */
 function play(s: SteadyFrames, sec: number, cost: (share: number) => number, cap = 60): number[] {
@@ -68,6 +68,29 @@ describe('steady frames', () => {
     play(s, 20, pixels(50));
     s.reset();
     expect(s.share).toBe(1);
+  });
+});
+
+describe('a covered window', () => {
+  const page = (hidden: boolean, focus: boolean) => ({ hidden, hasFocus: () => focus });
+
+  it('is told from the one in use, also where the browser calls it visible', () => {
+    expect(inFront(page(false, true))).toBe(true);
+    expect(inFront(page(false, false))).toBe(false);
+    expect(inFront(page(true, true))).toBe(false);
+  });
+
+  it('leaves the resolution as it was, and help still comes afterwards', () => {
+    const s = new SteadyFrames();
+    play(s, 20, pixels(28));
+    const before = s.share;
+    for (let i = 0; i < 400; i++) {
+      if (inFront(page(false, false))) s.note(300, 60);
+      else s.rest();
+    }
+    expect(s.share).toBe(before);
+    play(s, 20, pixels(50));
+    expect(s.share).toBeLessThan(before);
   });
 });
 

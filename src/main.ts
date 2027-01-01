@@ -56,7 +56,7 @@ import { CabControls } from './ui/cabControls';
 import { HudController, type HudCallbacks, type HudUpdateData } from './ui/hud';
 import { TouchControls } from './ui/touchControls';
 import { PHONE, PhoneStage, viewPoint, viewSize } from './phone';
-import { SteadyFrames } from './world/steadyFrames';
+import { inFront, SteadyFrames } from './world/steadyFrames';
 import { buildHighway } from './world/nh544';
 import { buildNorthRoad, loadNorthData } from './world/northRoad';
 import { buildPeriyar } from './world/periyar';
@@ -2265,7 +2265,7 @@ export async function startGame(home: Home): Promise<void> {
     if (resting) return;
 
     // The Diwali show has its own way to ease off
-    if (!currentGraphics.autoResolution || inLaunch || isPaused || diwaliView) steady.rest();
+    if (!currentGraphics.autoResolution || inLaunch || isPaused || diwaliView || !inFront(document)) steady.rest();
     else if (steady.note(frameMs, fpsCap)) rig.setResolution(steady.share);
 
     friendRace.frame(sim);

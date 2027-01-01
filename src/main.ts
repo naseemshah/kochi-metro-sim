@@ -883,7 +883,6 @@ export async function startGame(home: Home): Promise<void> {
       doorClosingAnnouncing = true;
       finishDoorClosing = shutDoors;
       sound.triggerAnnouncement('doors_closing', undefined, 'left', {
-        englishOnly: true,
         onComplete: shutDoors,
       });
     } else {
@@ -1366,7 +1365,7 @@ export async function startGame(home: Home): Promise<void> {
   }
 
   // UI Controllers
-  const settings = new SettingsDrawer(uiRoot, currentGraphics, {
+  const settings = new SettingsDrawer(uiRoot, currentGraphics, sound.langMode, {
     onChangeWeather: (w) => {
       if (challenges.engaged) return challenges.say('This challenge sets its own weather.');
       applyWeatherAll(w);
@@ -2425,7 +2424,7 @@ export async function startGame(home: Home): Promise<void> {
         }
         if (distToSt <= 95 && distToSt > 10 && !st.isYard && announcedDoorsOpenIdx !== st.index) {
           announcedDoorsOpenIdx = st.index;
-          if (tripService().riders) sound.triggerAnnouncement('doors_open', st, 'left', { englishOnly: true });
+          if (tripService().riders) sound.triggerAnnouncement('doors_open', st, 'left');
         }
 
         // The guard stands at the head end of the platform: two short blasts to

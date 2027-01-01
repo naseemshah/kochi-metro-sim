@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PLATFORM_MESSAGES, platformClips } from '../../audio/platformPa';
-import { announcementClips, buildAnnouncement } from '../../audio/announcements';
+import { announcementClips, buildAnnouncement, parseLangMode } from '../../audio/announcements';
 import { buildPinkLine } from '../pinkLine';
 import { serviceAt } from '../service';
 import { TrackSpline, buildNorthboundTrackData, buildReversedStations, buildSouthboundTrackData } from '../spline';
@@ -194,31 +194,39 @@ describe('Weather', () => {
 describe('Platform announcements', () => {
   it('has a clip for every message and language', () => {
     for (const m of PLATFORM_MESSAGES) {
-      const clips = platformClips(m, 'trilingual');
+      const clips = platformClips(m, 'ml_en_hi');
       expect(clips.length).toBe(4);
       for (const c of clips) expect(fs.existsSync(path.join('public/audio', `${c}.mp3`))).toBe(true);
     }
-    expect(platformClips('yellow_line', 'english')).toEqual(['platform/chime', 'platform/yellow_line_en']);
+    expect(platformClips('yellow_line', 'ml_en')).toEqual(['platform/chime', 'platform/yellow_line_ml', 'platform/yellow_line_en']);
+    expect(platformClips('yellow_line', 'ml')).toEqual(['platform/chime', 'platform/yellow_line_ml']);
     expect(platformClips('yellow_line', 'off')).toEqual([]);
   });
 });
 
 describe('In-train destination announcements', () => {
-  it('has every clip the game can ask for, in both language modes', () => {
+  it('speaks Malayalam and English unless one of the other choices was kept', () => {
+    for (const old of [undefined, null, 'trilingual', 'english']) expect(parseLangMode(old)).toBe('ml_en');
+    for (const mode of ['ml', 'ml_en', 'ml_en_hi', 'off']) expect(parseLangMode(mode)).toBe(mode);
+  });
+
+  it('has every clip the game can ask for, in every choice of languages', () => {
+    const modes = ['ml', 'ml_en', 'ml_en_hi'] as const;
     const stops = [...south, ...trips.between('JLSD', 'INFO')!.stations];
     expect(new Set(stops.map((st) => st.code)).size).toBe(35);
     for (const st of stops) {
       for (const kind of ['next', 'arriving'] as const) {
         const said = buildAnnouncement(kind, { ...st, isTerminal: true }, 'left');
-        for (const clip of [...announcementClips(said, false), ...announcementClips(said, true)]) {
+        for (const clip of modes.flatMap((m) => announcementClips(said, m))) {
           expect(fs.existsSync(path.resolve(`public/audio/${clip}.mp3`)), clip).toBe(true);
         }
       }
     }
-    // The doors are always announced in English
+    // The doors are announced in one language
     for (const kind of ['doors_open', 'doors_closing'] as const) {
-      const [clip] = announcementClips(buildAnnouncement(kind, stops[0]), true);
-      expect(fs.existsSync(path.resolve(`public/audio/${clip}.mp3`)), clip).toBe(true);
+      const clips = modes.flatMap((m) => announcementClips(buildAnnouncement(kind, stops[0]), m));
+      expect(clips).toEqual([`${kind}_ml`, `${kind}_en`, `${kind}_en`]);
+      for (const clip of clips) expect(fs.existsSync(path.resolve(`public/audio/${clip}.mp3`)), clip).toBe(true);
     }
   });
 

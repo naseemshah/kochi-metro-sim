@@ -7,7 +7,6 @@ import { makeEcho } from './railSignals';
 
 /** Spoken by the clips in public/audio/platform/, made by scripts/build-platform-pa.py. */
 export const PLATFORM_MESSAGES = ['yellow_line', 'let_off', 'mind_gap', 'bags'] as const;
-const LANGS = ['ml', 'en', 'hi'] as const;
 
 const FIRST_WAIT_SEC = 0.8;
 const PAUSE_SEC = 11;
@@ -16,8 +15,7 @@ const LEVEL = 0.42;
 /** The clips to play for one message, in order. */
 export function platformClips(message: string, mode: AnnouncementLangMode): string[] {
   if (mode === 'off') return [];
-  const langs = mode === 'english' ? (['en'] as const) : LANGS;
-  return ['platform/chime', ...langs.map((l) => `platform/${message}_${l}`)];
+  return ['platform/chime', ...mode.split('_').map((l) => `platform/${message}_${l}`)];
 }
 
 interface Options {

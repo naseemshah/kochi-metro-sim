@@ -370,7 +370,6 @@ const REGION = {
   stop: [890, 400, 110, 130],
   plat1: [0, 460, 150, 270],
   plat2: [150, 460, 150, 270],
-  hood: [300, 460, 340, 60],
   flag1: [300, 520, 60, 110],
   flag2: [360, 520, 60, 110],
 } as const;
@@ -507,11 +506,6 @@ function makeSignSheet(st: StationData): THREE.CanvasTexture {
       ctx.fillStyle = '#fff';
       text(String(n), f + 30, 551, 32, 40);
     }
-    // Hood over the LED boards
-    ctx.fillStyle = NAVY;
-    ctx.fillRect(300, 460, 340, 60);
-    ctx.fillStyle = LIME;
-    ctx.fillRect(632, 460, 8, 60);
     // Label on the third-rail cover
     ctx.fillStyle = '#d3242b';
     ctx.fillRect(420, 520, 220, 50);
@@ -555,7 +549,7 @@ export const STATION_CEILING = { side: 5.6, middle: 6.3, middleHalf: 4.7 } as co
  * Built from photographs of the real platforms: polished blue-grey granite with a flamed edge and a
  * thin yellow line, short lengths of guiding tile, round grey-green columns on stone plinths,
  * tubular arches under a corrugated roof with skylight strips, grey panels in black frames with
- * white louvres above, amber LED boards under navy hoods, navy and lime platform signs.
+ * white louvres above, amber LED boards, navy and lime platform signs.
  */
 /** All stations of a line, one a step. */
 export function* buildStationsSteps(
@@ -658,7 +652,6 @@ export function* buildStationsSteps(
     entry: signQuad(3.1, 0.6, 'wall'),
     pid1: ledQuad(2.5, 0.51, 1),
     pid2: ledQuad(2.5, 0.51, 2),
-    hood: signQuad(2.3, 0.4, 'hood'),
     board: signQuad(1.05, 0.64, 'board'),
     noEntry: signQuad(0.8, 0.32, 'noEntry'),
     clock: signQuad(0.8, 0.28, 'clock'),
@@ -878,14 +871,8 @@ export function* buildStationsSteps(
       };
       const planterS = [0.055, 0.29, 0.66, 0.955].map((f) => beside(f, 0.5));
       for (const f of [0.1, 0.5, 0.9]) hang(no === 1 ? 'plat1' : 'plat2', 0.62, 1.12, along(f), 1.7, 3.55);
-      // LED train describers with a navy hood above
-      for (const f of [0.24, 0.76]) {
-        const s = along(f);
-        hang(no === 1 ? 'pid1' : 'pid2', 2.5, 0.51, s, 2.25, 3.35, 0.2, 'describer');
-        const hood = spot(side, s, 2.25, 3.84);
-        detail.box('navy', 2.3, 0.4, 0.12, hood);
-        for (const z of [1, -1]) detail.add('sign', quads.hood, hood.clone().multiply(at(0, 0, z * 0.072, 0, z === 1 ? 0 : Math.PI)));
-      }
+      // LED train describers
+      for (const f of [0.24, 0.76]) hang(no === 1 ? 'pid1' : 'pid2', 2.5, 0.51, along(f), 2.25, 3.35, 0.2, 'describer');
       const head = side === 1 ? from : to;
       hang('clock', 0.8, 0.28, head + side * 4, 1.5, 3.3);
 

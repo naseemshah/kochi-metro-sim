@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { CHALLENGES } from '../../challenges/registry';
 import type { StationData, StationScore } from '../../types';
-import { GOALS, LEVELS, challengeLevel, createStationLevels, levelAt, type TripRecord } from '../levels';
+import { GOALS, LEVELS, challengeLevel, createStationLevels, levelAt, levelInfo, type TripRecord } from '../levels';
 import { lastOpen, nextTrip } from '../nextTrip';
 import { ProgressStore } from '../store';
 import { bestStop, tipFor } from '../tips';
 
 const blue = (JSON.parse(readFileSync('public/data/stations.json', 'utf8')) as StationData[]).map((s) => s.code);
-const pink = ['PLJN', 'INFO'];
+const pink = ['PLJN', 'CVSJ', 'INFO'];
 const air = ['THOT', 'AIRP'];
 const levels = createStationLevels(blue, pink, air);
 
@@ -48,6 +48,15 @@ describe('levels', () => {
     expect(new Set(named).size).toBe(named.length);
     for (const c of CHALLENGES.filter((x) => x.play && !x.unavailable)) expect(named).toContain(c.id);
     expect(challengeLevel('diwali')).toBe(1);
+  });
+
+  it('opens Coach 2 Calling with the Pink Line, and at once where everything is open', () => {
+    expect(levelInfo(challengeLevel('coach2')).points).toBe(3000);
+    const at = (points: number, all = false): boolean => {
+      const storage = memory({ kochi_metro_progress_v1: JSON.stringify({ points, started: true }) });
+      return new ProgressStore(levels, { storage, all }).opensChallenge('coach2');
+    };
+    expect([at(2999), at(3000), at(0, true)]).toEqual([false, true, true]);
   });
 
   it('keeps the ends of every challenge that starts the trip within reach of its level', () => {

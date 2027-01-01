@@ -52,6 +52,8 @@ export interface StationsSystem {
   loadPassengers: () => Promise<void>;
   /** People for the inside of the trains, once loaded. */
   riders: PassengerSystem['riders'];
+  figures: PassengerSystem['figures'];
+  setKeepClear: PassengerSystem['setKeepClear'];
   loadFaces: PassengerSystem['loadFaces'];
   updatePassengers: (
     dt: number,
@@ -532,7 +534,7 @@ function ledQuad(w: number, h: number, platform: 1 | 2): THREE.BufferGeometry {
   return g;
 }
 
-const BAY_M = 7.5;
+export const BAY_M = 7.5;
 /** Floor of the concourse below the rails. */
 const CONCOURSE_FLOOR_M = 5.9;
 
@@ -1270,7 +1272,7 @@ export function* buildStationsSteps(
     signTextures.forEach((t) => t.dispose());
   }
 
-  return { group, lamps, setWeather, setPower, setLampLight: (k) => { lampLight = k; }, updateLights, setPlayerTrain, loadPassengers: people.load, riders: people.riders, loadFaces: people.loadFaces, updatePassengers, dispose };
+  return { group, lamps, setWeather, setPower, setLampLight: (k) => { lampLight = k; }, updateLights, setPlayerTrain, loadPassengers: people.load, riders: people.riders, figures: people.figures, setKeepClear: people.setKeepClear, loadFaces: people.loadFaces, updatePassengers, dispose };
 }
 
 export const buildStations = (...args: Parameters<typeof buildStationsSteps>): StationsSystem => finish(buildStationsSteps(...args));

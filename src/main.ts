@@ -40,6 +40,7 @@ import { buildFirstTrainScene, type FirstTrainScene } from './world/firstTrainSc
 import type { FaceKit } from './world/passengers';
 import { VIEWS, buildDiwaliScene, type DiwaliScene, type DiwaliView } from './world/diwaliScene';
 import { buildRaceScene, type RaceScene } from './world/raceScene';
+import { buildCoach2Scene, type Coach2Scene } from './world/coach2Scene';
 import { buildCorridorScene, type CorridorScene } from './world/corridorScene';
 import type { FrontageData } from './world/frontagePlan';
 import { buildStreetscape } from './world/streetscape';
@@ -81,6 +82,8 @@ import { blueDistance } from './world/pinkPlan';
 import { PINK_FLYOVER_C } from './world/pinkRoad';
 import { BLADE_M } from './world/switchPoints';
 import { ChallengeController } from './challenges/controller';
+import { IntercomVoice } from './audio/intercom';
+import { Coach2Rules, VOICE_LINES } from './challenges/rules/coach2';
 import { CorridorRules } from './challenges/rules/corridor';
 import { DIWALI } from './challenges/rules/diwali';
 import { FirstTrainRules } from './challenges/rules/firsttrain';
@@ -89,7 +92,7 @@ import { GhostBook } from './challenges/ghost';
 import { NoPowerRules, emergencyLight } from './challenges/rules/nopower';
 import { RaceRules, bendsOf, startLights } from './challenges/rules/race';
 import { TeaRules } from './challenges/rules/tea';
-import type { RulesContext, SkyState, StoryShot, TrainTrouble } from './challenges/types';
+import type { CallKey, ChallengeId, RulesContext, SkyState, StoryShot, TrainTrouble } from './challenges/types';
 import { challenge } from './challenges/registry';
 import { reducedMotion } from './ui/challengeKit';
 import { DiwaliBar } from './ui/diwaliBar';
@@ -709,7 +712,8 @@ export async function startGame(home: Home): Promise<void> {
 
   /** Standing at JLN Stadium on the track towards Aluva, or approaching the junction in non-stop mode. */
   function canChooseLine(): boolean {
-    if (inLaunch || runFinished || !trip.north || trip.scope === 'yard' || trip.airC || !progress.opensStation('INFO')) return false;
+    // A challenge sets its own way
+    if (challenges.engaged || inLaunch || runFinished || !trip.north || trip.scope === 'yard' || trip.airC || !progress.opensStation('INFO')) return false;
     if (currentPick.nonStop) {
       const w = toWorldS(sim.s);
       return !trip.pinkC ? w <= pinkLine.toeS + 1400 && w > pinkLine.toeS + 5 : w > pinkLine.toeS + 5;
@@ -1015,6 +1019,14 @@ export async function startGame(home: Home): Promise<void> {
     }
     sound.hornDown();
     if (!inLaunch) challenges.takesKey('horn', rulesContext());
+  }
+
+  /** A key of the intercom, where the challenge has one. */
+  function pressCallKey(key: CallKey): boolean {
+    if (inLaunch || isPaused || !challenges.press(key, rulesContext())) return false;
+    sound.unlock();
+    sound.playNotchClick();
+    return true;
   }
 
   function toggleDoorsAction(): void {
@@ -1502,9 +1514,16 @@ export async function startGame(home: Home): Promise<void> {
     targetStationIdx = Math.max(0, activeStations.findIndex((st) => st.s >= s - 20));
     for (let i = 0; i < 6; i++) scenery.update(toWorldS(s), 0, 0, on.north);
     viaduct.update(toWorldS(s), 8);
+    if (!on.pinkC) return;
+    pinkViaduct.update(toPinkC(s), 8);
+    void pinkScenery.load().then(() => {
+      if (trip === on) pinkScenery.prewarm(toPinkC(sim.s), rig.camera);
+    });
   }
 
   let closeUpToken = 0;
+  /** When the intercom last buzzed. */
+  let buzzedAt = -10;
   /** Heads to put on the riders round a story camera, once the train stands in its place. */
   let closeUpWaiting: { kit: FaceKit | null; at: THREE.Vector3 } | null = null;
 
@@ -1531,13 +1550,14 @@ export async function startGame(home: Home): Promise<void> {
     shotSightM = shot.sightM ?? null;
     shotSky = shot.sky ?? null;
     skyAtOnce = true;
-    const on = shot.on === 'rescueOut' ? rescueTrack.out : shot.on === 'rescueTow' ? rescueTrack.tow : shot.on === 'return' ? returnTrip : null;
-    if (Math.abs(sim.s - shot.trainS) > 1 || !inLaunch || (on ? trip !== on : trip.scope !== 'full')) stageTrain(shot.trainS, on ?? trips.standard('full'));
+    const onPink = shot.on === 'pink' || shot.on === 'pinkReturn' ? trips.standard(shot.on) : null;
+    const on = shot.on === 'rescueOut' ? rescueTrack.out : shot.on === 'rescueTow' ? rescueTrack.tow : shot.on === 'return' ? returnTrip : onPink;
+    if (Math.abs(sim.s - shot.trainS) > 1 || !inLaunch || (on ? trip.scope !== on.scope || (!onPink && trip !== on) : trip.scope !== 'full')) stageTrain(shot.trainS, on ?? trips.standard('full'));
     endCloseUp();
     const token = closeUpToken;
     if (shot.aboard) {
       void stations3d.loadFaces().then((kit) => {
-        if (token === closeUpToken) closeUpWaiting = { kit, at: spotAt(shot.from, southboundSpline) };
+        if (token === closeUpToken) closeUpWaiting = { kit, at: spotAt(shot.from, onPink?.spline ?? southboundSpline) };
       });
     }
     stageCab = !!shot.cab;
@@ -1561,7 +1581,7 @@ export async function startGame(home: Home): Promise<void> {
       director = towardsTheBox(shot.sec);
       return;
     }
-    const [from, to, look, lookTo] = [shot.from, shot.to, shot.look, shot.lookTo ?? shot.look].map((spot) => spotAt(spot, shot.aboard ? southboundSpline : forwardSpline));
+    const [from, to, look, lookTo] = [shot.from, shot.to, shot.look, shot.lookTo ?? shot.look].map((spot) => spotAt(spot, onPink?.spline ?? (shot.aboard ? southboundSpline : forwardSpline)));
     const still = reducedMotion();
     let t = 0;
     const at = new THREE.Vector3();
@@ -1620,6 +1640,22 @@ export async function startGame(home: Home): Promise<void> {
 
   /** The line towards Aluva, for a story that is told there. */
   const returnTrip = trips.standard('return');
+  const intercomVoice = new IntercomVoice({
+    mixer: () => sound.mixer,
+    muted: () => sound.isMuted,
+    speaking: (on) => sound.quietenAnnouncements(on),
+  });
+  let voicesAsked = false;
+  let coach2Scene: Coach2Scene | null = null;
+  /** The people who wait on the platforms of Coach 2 Calling. */
+  function coach2World(): Coach2Scene {
+    if (!coach2Scene) {
+      const pink = trips.standard('pink');
+      coach2Scene = buildCoach2Scene(pink.spline, pink.stations, pinkStations3d.figures, pinkStations3d.setKeepClear);
+      rig.scene.add(coach2Scene.group);
+    }
+    return coach2Scene;
+  }
   let corridorScene: CorridorScene | null = null;
   /** The wet slopes, the work zone and the box, made when Green Corridor first needs them. */
   function corridorWorld(): CorridorScene {
@@ -1879,7 +1915,8 @@ export async function startGame(home: Home): Promise<void> {
       return rules;
     },
   });
-  const challenges: ChallengeController = new ChallengeController(uiRoot, allStations, {
+  const challenges: ChallengeController = new ChallengeController(uiRoot, [allStations, trips.standard('pink').stations], {
+    onCallKey: pressCallKey,
     world: { rescue: rescueTrack, trip: (from, to, nonStop) => trips.between(from, to, nonStop)!, blue: southboundSpline, stations: raceStations, ghosts },
     raceFriend: () => toMultiplayer(),
     announce: announceSoon,
@@ -2082,11 +2119,20 @@ export async function startGame(home: Home): Promise<void> {
       case 'KeyF':
         if (!e.repeat) launchOwn(0, diwaliView === 'cab' ? 0.45 : 0.25);
         break;
+      case 'KeyT':
+        if (!e.repeat) pressCallKey('T');
+        break;
       case 'Digit1':
-        chooseLine('blue');
+        if (!pressCallKey('1')) chooseLine('blue');
         break;
       case 'Digit2':
-        chooseLine('pink');
+        if (!pressCallKey('2')) chooseLine('pink');
+        break;
+      case 'Digit3':
+        pressCallKey('3');
+        break;
+      case 'Digit4':
+        pressCallKey('4');
         break;
       case 'KeyM':
         toggleMute();
@@ -2684,6 +2730,17 @@ export async function startGame(home: Home): Promise<void> {
       firstTrainScene?.update(null, elapsedRenderSec);
       rig.setDawnSight(inLaunch ? shotSightM : null);
     }
+    if (!challenges.playing) intercomVoice.end();
+    else if (!isPaused) intercomVoice.update(challenges.voice, challenges.ringing);
+    if (challenges.playing && challenges.rules instanceof Coach2Rules) {
+      if (!voicesAsked && sound.mixer) {
+        voicesAsked = true;
+        intercomVoice.load(VOICE_LINES.map((l) => l.id));
+      }
+      const w = coach2World();
+      w.update(challenges.rules, renderS, sim.doorProgress, simDt, rig.camera.position);
+      trainUpdatePayload.camera ??= w.camera() ?? undefined;
+    } else coach2Scene?.update(null, 0, 0, 0, rig.camera.position);
     if (onCorridor) {
       corridorWorld().update(true, challenges.rules instanceof CorridorRules ? challenges.rules : null, simDt, elapsedRenderSec);
     } else corridorScene?.update(false, null, 0, 0);
@@ -2696,7 +2753,7 @@ export async function startGame(home: Home): Promise<void> {
     // The rain stays outside the tunnel
     const rainHere = rainK * (1 - trainDark);
     train3d.cab.setRain(rainHere);
-    if (trainUpdatePayload.camera) rescueWorld().couplerView(couplerCamera.from, couplerCamera.look);
+    if (onRescue && trainUpdatePayload.camera) rescueWorld().couplerView(couplerCamera.from, couplerCamera.look);
 
     cabControls.noTip = challenges.unprotected || firstDrive.on;
     cabControls.setMode(
@@ -2831,6 +2888,10 @@ export async function startGame(home: Home): Promise<void> {
     if (!inLaunch && nowMs - lastHudUpdate > 50) {
       lastHudUpdate = nowMs;
       challenges.draw(rulesContext());
+      if (challenges.ringing && !isPaused && elapsedPlayerSec - buzzedAt > 1.7) {
+        buzzedAt = elapsedPlayerSec;
+        sound.playIntercomBuzz();
+      }
       const startS = activeStations[0].s;
       const endS = activeStations[activeStations.length - 1].s;
       const routeProgress = Math.max(0, Math.min(1, (sim.s - startS) / Math.max(1, endS - startS)));
@@ -2909,7 +2970,7 @@ export async function startGame(home: Home): Promise<void> {
   if (import.meta.env.DEV) {
     // Dev-only inspection handle (stripped from production builds)
     (window as unknown as Record<string, unknown>).__km = {
-      rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkScenery, pinkLine, airLine, airportWorld, chooseLine, changeTrack, challenges, landmarks, sound, hud, THREE, forwardSpline, allStations,
+      rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkScenery, pinkLine, airLine, airportWorld, chooseLine, changeTrack, challenges, coach2World, intercomVoice, landmarks, sound, hud, THREE, forwardSpline, allStations,
       get sim() { return sim; }, get gameSpeed() { return gameSpeed(); }, get pace() { return pace; }, changeSpeed,
       get diwali() { return diwali; }, setDiwaliView, takePicture, launchOwn, get pictures() { return pictures; },
       trips, startTrip, reds, applyWeatherAll, backToLaunch, launch, progress, firstDrive, startFirstDrive,
@@ -2917,6 +2978,9 @@ export async function startGame(home: Home): Promise<void> {
       setNotch: (n: Notch) => { currentMode = 'drive'; manualNotch = n; },
       setFreeCam: (fn: (() => void) | null) => { freeCam = fn; },
     };
+    // ?unlock=1&challenge=coach2 opens the page at a challenge, also at one that is not finished
+    const linked = qp.get('challenge') as ChallengeId | null;
+    if (linked) whenReady(() => challenges.openPage(linked));
   }
 
   // Picked while the last of the world was being made

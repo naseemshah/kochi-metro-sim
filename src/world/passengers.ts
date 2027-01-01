@@ -83,6 +83,27 @@ export interface FaceKit {
 /** The same spots and seed give the same people; `close` gives them the detail to be seen from a few metres. */
 export type MakeRiders = (spots: RiderSpot[], seed: number, close?: boolean) => THREE.BufferGeometry;
 
+/** One person with a skeleton, for somebody else to move about. */
+export interface Figure {
+  /** Stands on y = 0 and faces +Z. */
+  root: THREE.Group;
+  bones: Record<string, THREE.Bone>;
+  /** `phase` is where in the stride, `k` how much of it; the arms hang or swing. */
+  stride: (phase: number, k: number) => void;
+  /** Full detail from near by. */
+  detail: (near: boolean) => void;
+}
+/** Anybody by the name in people.json, with the clothes dyed; null leaves them as they are. */
+export type MakeFigure = (name: string, dye: number | null) => Figure;
+
+/** Ground kept free of the crowd: within `r` of the line from a to b. With `doors`, nobody uses the doors there either. */
+export interface KeepClear {
+  a: THREE.Vector3;
+  b: THREE.Vector3;
+  r: number;
+  doors?: boolean;
+}
+
 export interface PassengerSystem {
   shadowMaterial: THREE.MeshBasicMaterial;
   /** Crowd and guard for one platform. `seats` are where a seated person's hips go. */
@@ -102,6 +123,9 @@ export interface PassengerSystem {
   load: () => Promise<void>;
   /** One mesh of low-detail people for the inside of a coach; null until loaded. */
   riders: () => { make: MakeRiders; material: THREE.Material } | null;
+  /** People to be moved one by one; null until loaded. */
+  figures: () => MakeFigure | null;
+  setKeepClear: (zones: KeepClear[]) => void;
   /** Heads fine enough to fill the screen. Fetched on the first call, which only a close-up makes. */
   loadFaces: () => Promise<FaceKit | null>;
   setWeather: (mode: WeatherMode, wet?: number) => void;
@@ -283,10 +307,31 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
   sctx.fillRect(0, 0, 64, 64);
   const shadowTex = new THREE.CanvasTexture(shadowCanvas);
   const shadowMaterial = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.8, depthWrite: false });
+  // The shadows of the waiting crowd are part of the platform: where nobody may stand, they go as well
+  const ZONES = 12;
+  const uZones = { value: Array.from({ length: ZONES * 2 }, () => new THREE.Vector4()) };
+  const ownShadow = shadowMaterial.clone();
+  shadowMaterial.onBeforeCompile = (sh) => {
+    sh.uniforms.uZones = uZones;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vAt;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vAt;\nuniform vec4 uZones[${ZONES * 2}];`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        for (int i = 0; i < ${ZONES}; i++) {
+          vec4 a = uZones[i * 2];
+          vec2 ab = uZones[i * 2 + 1].xz - a.xz;
+          vec2 ap = vAt.xz - a.xz;
+          float k = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
+          if (a.w > 0.0 && abs(vAt.y - a.y) < 2.0) diffuseColor.a *= smoothstep(a.w - 0.05, a.w + 0.3, length(ap - ab * k));
+        }`);
+  };
+  shadowMaterial.customProgramCacheKey = () => 'km-crowd-shadow';
   const blob = new THREE.PlaneGeometry(0.95, 0.95).rotateX(-Math.PI / 2);
   const placements: Placement[] = [];
   const walkers: Walker[] = [];
-  const disposables: { dispose: () => void }[] = [shadowMaterial, shadowTex, blob];
+  const disposables: { dispose: () => void }[] = [shadowMaterial, ownShadow, shadowTex, blob];
   let batch: THREE.BatchedMesh | null = null;
   let people: PersonInfo[] = [];
   let geoIds: [number, number][] = [];
@@ -294,6 +339,7 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
   let lodState: Int8Array = new Int8Array(0);
   let disposed = false;
   let riderKit: ReturnType<PassengerSystem['riders']> = null;
+  let makeFigure: MakeFigure | null = null;
   let fetchFaces: (() => Promise<FaceKit | null>) | null = null;
   let faces: Promise<FaceKit | null> | null = null;
   function loadFaces(): Promise<FaceKit | null> {
@@ -590,12 +636,11 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
         return g;
       })
     );
-    for (let i = 0; i < 12; i++) {
-      const k = i % movers.length;
-      const { bones, skeleton } = makeSkeleton(movers[k]);
+    const figure = (p: PersonInfo, geo: THREE.BufferGeometry, dye: THREE.Color): { root: THREE.Group; mesh: THREE.SkinnedMesh; bones: Record<string, THREE.Bone> } => {
+      const { bones, skeleton } = makeSkeleton(p);
       const material = moving.clone();
       material.color.copy(new THREE.Color(1, 1, 1));
-      const tint = { value: tintFor(movers[k].name, Math.floor(rand() * 1e6)) };
+      const tint = { value: dye };
       shade(material, false);
       const compile = material.onBeforeCompile;
       material.onBeforeCompile = (sh, r) => {
@@ -605,17 +650,38 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
           .replace('varying vec2 vKmMask;', 'varying vec2 vKmMask;\nuniform vec3 kmTint;')
           .replace('#include <roughnessmap_fragment>', 'diffuseColor.rgb *= mix( vec3( 1.0 ), kmTint, step( 0.5, vKmMask.x ) );\n#include <roughnessmap_fragment>');
       };
-      disposables.push(material);
-      const mesh = new THREE.SkinnedMesh(moverGeos[k][0], material);
+      disposables.push(material, skeleton);
+      const mesh = new THREE.SkinnedMesh(geo, material);
       mesh.frustumCulled = false;
       const root = new THREE.Group();
       mesh.add(bones.root);
       mesh.bind(skeleton);
       root.add(mesh);
-      const shadow = new THREE.Mesh(blob, shadowMaterial);
+      const shadow = new THREE.Mesh(blob, ownShadow);
       shadow.position.y = 0.015;
       shadow.renderOrder = 2;
       root.add(shadow);
+      return { root, mesh, bones };
+    };
+    const skinned = new Map<string, THREE.BufferGeometry[]>(movers.map((p, k) => [p.name, moverGeos[k]]));
+    makeFigure = (name, dye) => {
+      const p = people.find((x) => x.name === name)!;
+      let geos = skinned.get(name);
+      if (!geos) {
+        geos = p.lod.map((l) => {
+          const g = readGeometry(bin, l);
+          addSkin(g, p);
+          disposables.push(g);
+          return g;
+        });
+        skinned.set(name, geos);
+      }
+      const { root, mesh, bones } = figure(p, geos[0], dye === null ? new THREE.Color(1, 1, 1) : new THREE.Color(dye).multiplyScalar(1.3));
+      return { root, bones, stride: (phase, k) => pose({ bones, phase }, k), detail: (near) => void (mesh.geometry = geos![near ? 0 : 1]) };
+    };
+    for (let i = 0; i < 12; i++) {
+      const k = i % movers.length;
+      const { root, mesh, bones } = figure(movers[k], moverGeos[k][0], tintFor(movers[k].name, Math.floor(rand() * 1e6)));
       root.visible = false;
       group.add(root);
       const alighting = i % 3 === 2;
@@ -641,7 +707,7 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
   }
 
   /** Hips, knees and elbows over one stride; `k` fades the whole gait in and out. */
-  function pose(w: Walker, k: number): void {
+  function pose(w: Pick<Walker, 'bones' | 'phase'>, k: number): void {
     for (const [side, o] of [['L', 0], ['R', Math.PI]] as const) {
       const a = w.phase + o;
       const swing = Math.sin(a);
@@ -667,6 +733,34 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
     waiting = on;
   }
 
+  let keepClear: KeepClear[] = [];
+  const closest = new THREE.Vector3();
+  const lane = new THREE.Line3();
+  function setKeepClear(zones: KeepClear[]): void {
+    keepClear = zones;
+    for (let i = 0; i < ZONES; i++) {
+      const z = zones[i];
+      uZones.value[i * 2].set(z?.a.x ?? 0, z?.a.y ?? 0, z?.a.z ?? 0, z ? z.r : 0);
+      uZones.value[i * 2 + 1].set(z?.b.x ?? 0, z?.b.y ?? 0, z?.b.z ?? 0, 0);
+    }
+    sinceLod = 1;
+  }
+  const inZone = (p: THREE.Vector3, z: KeepClear): boolean => {
+    lane.set(z.a, z.b).closestPointToPoint(p, true, closest);
+    return Math.abs(closest.y - p.y) < 2 && Math.hypot(closest.x - p.x, closest.z - p.z) < z.r;
+  };
+  /** Whether a walk along this path would lead through the place of somebody at work. */
+  function inTheWay(path: ReturnType<typeof walkPath>, side: 1 | -1): boolean {
+    const zones = keepClear.filter((z) => z.doors);
+    if (!zones.length) return false;
+    return path.slice(1).some((q, i) => [0, 0.25, 0.5, 0.75, 1].some((k) => {
+      const s = path[i].s + (q.s - path[i].s) * k;
+      const p = spline.sampleAt(s);
+      const lat = lateral(side, s, path[i].d + (q.d - path[i].d) * k);
+      return zones.some((z) => inZone(pos.set(p.x + p.rx * lat, p.y + PLATFORM_TOP_M, p.z + p.rz * lat), z));
+    }));
+  }
+
   function updateCrowd(worldS: number, eye: THREE.Vector3): void {
     if (!batch) return;
     for (let i = 0; i < placements.length; i++) {
@@ -675,6 +769,7 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       if (waiting && Math.abs(pl.s - worldS) < VISIBLE_M + 160) {
         const d = pos.setFromMatrixPosition(pl.matrix).distanceTo(eye);
         want = d < FULL_DETAIL_M ? 0 : d < VISIBLE_M ? 1 : -1;
+        if (want >= 0 && keepClear.some((z) => inZone(pos, z))) want = -1;
       }
       if (want === lodState[i]) continue;
       lodState[i] = want;
@@ -725,7 +820,7 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
       a.walk = stepWalk(a, path, before, dt, openFor, doorProgress);
       const moving = a.walk > before;
       const { s, d, leg: i } = pointOn(path, a.walk);
-      a.root.visible = d > ABOARD_M + 0.05 && (riders || !a.alighting);
+      a.root.visible = d > ABOARD_M + 0.05 && (riders || !a.alighting) && !(keepClear.length && inTheWay(path, berth.side));
       if (!a.root.visible) continue;
       const pose0 = spline.sampleAt(s);
       const lat = lateral(berth.side, s, d);
@@ -748,9 +843,8 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
   function dispose(): void {
     disposed = true;
     batch?.dispose();
-    walkers.forEach((w) => w.mesh.skeleton.dispose());
     disposables.forEach((d) => d.dispose());
   }
 
-  return { shadowMaterial, addCrowd, load, riders: () => riderKit, loadFaces, setWaiting, setWeather, group, update, dispose };
+  return { shadowMaterial, addCrowd, load, riders: () => riderKit, figures: () => makeFigure, setKeepClear, loadFaces, setWaiting, setWeather, group, update, dispose };
 }

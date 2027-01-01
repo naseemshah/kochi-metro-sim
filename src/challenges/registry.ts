@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The eleven challenges, as data, from the simplest to the most complex.
+// The twelve challenges, as data, from the simplest to the most complex.
 import { BOAT, BoatRules } from './rules/boat';
+import { COACH2, Coach2Rules } from './rules/coach2';
 import { FIRST_TRAIN, FirstTrainRules } from './rules/firsttrain';
 import { RESCUE, RescueRules } from './rules/rescue';
 import { EDAVAPATHI, EdavapathiRules, MAX_POINTS } from './rules/edavapathi';
@@ -290,6 +291,45 @@ export const CHALLENGES: ChallengeInfo[] = [
     },
   },
   {
+    id: 'coach2', name: 'Coach 2 Calling', group: 'medium',
+    line: 'Every coach has a button. Today they all press it.',
+    place: 'JLN Stadium to Civil Station Jn', minutes: '10 min', skill: 'Listening',
+    hard: ['You drive and listen at the same time', 'Callers speak Malayalam, Hindi or English', `Help needs ${COACH2.helpSec} seconds to reach the platform`],
+    tale: 'Monday, the morning rush. Six stops, six calls, and one that cannot wait.',
+    stretch: ['JLSD', 'CVSJ'],
+    medals: { bronze: `${COACH2.medals.bronze} of 100`, silver: `${COACH2.medals.silver} of 100`, gold: `${COACH2.medals.gold} of 100` },
+    play: {
+      story: [
+        {
+          lines: ['JLN Stadium, 8.40 on a Monday morning.', 'Hundreds of people are on this train.'],
+          weather: 'day', on: 'pink', trainS: 259, sec: 13,
+          from: [300, -15, 17.5], to: [286, -9, 15.4], look: [250, -2, 13.8],
+        },
+        {
+          lines: ['There is a button by every door, for emergencies.', 'It rings in your cab.'],
+          weather: 'day', on: 'pink', trainS: 259, sec: 12, cab: true,
+          from: [259, 0, 15], to: [259, 0, 15], look: [300, 0, 14],
+        },
+        {
+          lines: ['Latha: “Nobody presses it for fun. Somebody needs you.”', '“Listen first. Then drive.”'],
+          weather: 'day', on: 'pink', trainS: 1835, sec: 12,
+          from: [1900, 26, 27], to: [1885, 20, 25], look: [1810, 0, 22],
+        },
+      ],
+      briefing: {
+        goal: 'Six stops to Civil Station Junction. Answer every call, and get the right help to the right platform in time.',
+        rules: [
+          'A call comes in while you drive. The train does not stop for it.',
+          'Some callers must be told what to do. Some need a person waiting at a station.',
+          `<b>Help needs ${COACH2.helpSec} seconds.</b> If the next station is too close, ask the one after.`,
+        ],
+        keys: [['T', 'Answer'], ['1 to 4', 'Choose a reply']],
+      },
+      setup: { from: 'JLSD', to: 'CVSJ', north: true, weather: 'day', doorsOpen: true },
+      createRules: ({ trip }) => new Coach2Rules(trip('JLSD', 'CVSJ')),
+    },
+  },
+  {
     id: 'rescue', name: 'Rescue from CUSAT', group: 'medium',
     line: 'Tow a failed train home.',
     place: 'Yard, CUSAT, yard', minutes: '25 min', skill: 'Heavy train',
@@ -503,10 +543,13 @@ export const CHALLENGES: ChallengeInfo[] = [
   },
 ];
 
+/** Not finished yet: shown only while developing. */
+export const DRAFTS: ChallengeInfo[] = [];
+
 /** Medals that can be won in all, each silver counting as two and each gold as three. */
 export const MEDAL_TOTAL = CHALLENGES.filter((c) => c.medals).length * 3;
 
-export const challenge = (id: ChallengeId): ChallengeInfo => CHALLENGES.find((c) => c.id === id)!;
+export const challenge = (id: ChallengeId): ChallengeInfo => (CHALLENGES.find((c) => c.id === id) ?? DRAFTS.find((c) => c.id === id))!;
 
 /** The next one that can be played, in the order they are listed. `open` leaves out those that are still locked. */
 export function nextChallenge(id: ChallengeId, open: (id: ChallengeId) => boolean = () => true): ChallengeInfo | null {

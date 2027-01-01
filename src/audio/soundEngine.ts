@@ -35,6 +35,8 @@ interface HornBlast {
   gain: GainNode;
 }
 
+const PA_VOLUME = 0.88;
+
 /**
  * Procedural Web Audio synthesizer + STRICT FIFO Trilingual Kochi Metro PA System.
  * - Guarantees ZERO overlapping announcements: every cue waits for the active clip to finish + 0.55s pause.
@@ -76,6 +78,7 @@ export class SoundEngine {
   private paPlaying = false;
   private paAbortToken = 0;
   private currentAudioEl: HTMLAudioElement | null = null;
+  private paVolume = PA_VOLUME;
   private missingCustomKeys = new Set<string>();
   private captionClearTimer: number | null = null;
 
@@ -239,6 +242,12 @@ export class SoundEngine {
     return this.ctx && this.masterGain ? { ctx: this.ctx, out: this.masterGain } : null;
   }
 
+  /** Announcements step back while somebody is on the intercom. */
+  quietenAnnouncements(quiet: boolean): void {
+    this.paVolume = quiet ? 0.16 : PA_VOLUME;
+    if (this.currentAudioEl) this.currentAudioEl.volume = this.paVolume;
+  }
+
   setPaused(paused: boolean): void {
     if (paused) this.cutHorn();
     if (this.ctx) {
@@ -379,7 +388,7 @@ export class SoundEngine {
       if (token !== this.paAbortToken || this.muted) return false;
       return await new Promise<boolean>((resolve) => {
         const audio = new Audio(url);
-        audio.volume = 0.88;
+        audio.volume = this.paVolume;
         this.currentAudioEl = audio;
         audio.onended = () => {
           if (this.currentAudioEl === audio) this.currentAudioEl = null;
@@ -544,6 +553,15 @@ export class SoundEngine {
   playNotchClick(): void {
     if (!this.ctx || this.muted) return;
     this.playTone(320, 0.035, 0.045, 'triangle', 0);
+  }
+
+  /** The buzzer of the intercom in the cab, twice. */
+  playIntercomBuzz(): void {
+    if (!this.ctx || this.muted) return;
+    for (const at of [0, 0.34]) {
+      this.playTone(880, 0.22, 0.07, 'square', at);
+      this.playTone(662, 0.22, 0.05, 'square', at);
+    }
   }
 
   /**

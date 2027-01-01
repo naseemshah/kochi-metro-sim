@@ -904,6 +904,57 @@
   font-size: 15px;
   color: #fff;
 }
+/* The intercom takes the place of the panel for as long as somebody is on the line */
+.phone #challenge-panel:has(~ #intercom:not(.hidden)) {
+  display: none;
+}
+.phone #intercom {
+  left: 50%;
+  top: calc(102px + env(safe-area-inset-top, 0px));
+  width: 440px;
+  max-width: calc(100% - 300px);
+  max-height: none;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  transform: translateX(-50%);
+}
+.phone #intercom > div:first-child,
+.phone #intercom .ic-key,
+.phone #intercom .ic-hint {
+  display: none;
+}
+.phone #intercom .ic-coaches > div {
+  height: 24px;
+}
+.phone #intercom > p {
+  font-size: 15px;
+}
+.phone #intercom > .ic-native {
+  margin-bottom: -4px;
+  font-size: 12px;
+}
+.phone #intercom .ic-options {
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: none;
+}
+.phone #intercom .ic-options > button {
+  min-height: 44px;
+  justify-content: center;
+  padding: 4px 6px;
+  text-align: center;
+}
+.phone #intercom .ic-stations > button {
+  min-height: 44px;
+  padding-block: 2px;
+}
+.phone #intercom .ic-gauges {
+  flex-direction: row;
+  gap: 14px;
+}
+.phone #intercom .ic-gauges > div {
+  flex: 1;
+}
 .phone #challenge-message {
   top: auto;
   bottom: 112px;

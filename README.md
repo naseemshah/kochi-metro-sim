@@ -44,7 +44,7 @@ Trips run between any two stations on the same line, in either direction. Depot 
 
 - A short guided first drive, from Cochin University to Edappally.
 - Five levels that open the lines in stages. Points come from stops, goals and challenge medals. The rules are in [levels.ts](src/progress/levels.ts) and [store.ts](src/progress/store.ts).
-- Eight challenges: Diwali Sky, Catch the Boat, The Chaya Test, First Train Out, No Power, Edavapathi, Rescue from CUSAT and Green Corridor. They are defined in [registry.ts](src/challenges/registry.ts).
+- Nine challenges: Diwali Sky, Catch the Boat, The Chaya Test, First Train Out, No Power, Coach 2 Calling, Edavapathi, Rescue from CUSAT and Green Corridor. They are defined in [registry.ts](src/challenges/registry.ts).
 - Progress is stored in the browser. There are no accounts.
 
 Night Race and two-player races are in the code but switched off for now.

@@ -45,6 +45,7 @@ import { buildCorridorScene, type CorridorScene } from './world/corridorScene';
 import type { FrontageData } from './world/frontagePlan';
 import { buildStreetscape } from './world/streetscape';
 import { createMetroTrainKit } from './world/metroTrain';
+import { fetchPeopleEarly } from './world/passengers';
 import { buildTrain } from './world/train';
 import { buildScenerySteps, type OsmCorridorData } from './world/scenery';
 import { buildRailwaySteps, loadRailwayData } from './world/railway';
@@ -149,6 +150,8 @@ export async function startGame(home: Home): Promise<void> {
     loadNorthData(),
     fetch('/data/frontage.json').then((r) => (r.ok ? (r.json() as Promise<FrontageData>) : null)).catch(() => null),
   ]);
+  // The largest download. It comes right after the files that the building of the world waits for, not among them.
+  void worldFiles.then(fetchPeopleEarly);
   const yardSignals = { yard: new YardInterlocking(yardRoute), yardOut: new YardInterlocking(yardExit.signals) };
   /** Its route starts further back than the ordinary one, so the yard is at higher chainages. */
   const rescueToYard = yardRoute.stopS - rescueTrack.stopS;

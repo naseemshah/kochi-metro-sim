@@ -16,6 +16,7 @@ import { SiteMaterials, grain, word, type Ctx } from './siteKit';
 import { MEDIAN_HALF_M, ROAD_CENTRE_M, roadHalfAt } from './roadPlan';
 import { hashCell, smoothstep, valueNoise } from './vegRandom';
 import { isNight, isRain } from '../sim/weather';
+import { asphalt as drying } from './asphalt';
 
 const WATER_Y = -4.6;
 export const HIGHWAY_START = -625;
@@ -228,8 +229,8 @@ export function buildPeriyar(road: NorthRoad, metro: TrackSpline, map: OsmCorrid
   }, 0.12);
 
   Object.assign(mats, {
-    asphalt: std({ map: asphalt, roughness: 0.88 }),
-    slip: std({ color: 0x3a3f44, roughness: 0.9 }),
+    asphalt: drying(std({ map: asphalt, roughness: 0.88 })),
+    slip: drying(std({ color: 0x3a3f44, roughness: 0.9 })),
     paving: std({ color: 0x9a968c, roughness: 0.92 }),
     kerb: std({ map: along('#e9e7df', '#22252a'), roughness: 0.8 }),
     warn: std({ map: along('#f0b81a', '#1c1e21'), roughness: 0.8 }),

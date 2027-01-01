@@ -12,6 +12,7 @@ import type { RiderSpot } from './metroTrain';
 import { SEGMENTS, STADIUM_CENTRE, WALL_M, rim } from './jlnStadium';
 import { SiteMaterials, type Ctx, type Zone } from './siteKit';
 import { buildParkedVehicles, type VehicleKind } from './vehicles';
+import { asphalt } from './asphalt';
 
 /** Name arch over Stadium Road; the two carriageways pass either side of its middle post. */
 const ARCH = { x: -5427, z: 12237 };
@@ -279,7 +280,7 @@ export function buildJlnRound(y: number, groundAt: (x: number, z: number) => num
       c.fillRect(i * 32 + 1, j * 32 + 1, 30, 30);
     }
   }, true), roughness: 0.92 });
-  m.asphalt = std({ color: 0x3b4248, roughness: 0.92 });
+  m.asphalt = asphalt(std({ color: 0x3b4248, roughness: 0.92 }));
   m.kerb = std({ side: THREE.DoubleSide, map: tex(64, 16, (c) => {
     c.fillStyle = '#e9e9e4';
     c.fillRect(0, 0, 64, 16);

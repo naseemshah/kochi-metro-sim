@@ -479,7 +479,7 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
 
   const species = KINDS.slice(0, 6) as unknown as TreeSpecies[];
   const nearPools = species.map((s) => new PlantPool(plants.trees[s].near, nearMat, 32, `veg-near-${s}`, true));
-  const midPools = species.map((s) => new PlantPool(plants.trees[s].mid, midMat, 128, `veg-mid-${s}`, false));
+  const midPools = species.map((s) => new PlantPool(plants.trees[s].mid, midMat, 128, `veg-mid-${s}`, true));
   const farShapes: FarShape[] = ['umbrella', 'dome', 'palm'];
   const farPools = farShapes.map((s) => new PlantPool(plants.far[s], farMat, 512, `veg-far-${s}`, false));
   const shrubPool = new PlantPool(plants.shrub, shrubMat, 512, 'veg-shrub', false);
@@ -742,7 +742,7 @@ export function buildVegetation(opts: VegetationOptions): VegetationSystem {
         const d2 = (p.x - eye.x) ** 2 + (p.z - eye.z) ** 2;
         if (p.kind >= KIND.shrub && p.kind !== KIND.grove && d2 > shrub1) continue;
         // Trees just out of view still throw shadows into it.
-        if (!visible(p.x, p.midY, p.z, p.bound + (d2 < near1 ? 12 : 4))) continue;
+        if (!visible(p.x, p.midY, p.z, p.bound + (d2 < mid1 ? 12 : 4))) continue;
         if (p.kind === KIND.grove) grovePool.push(p, p.scale, p.tall);
         else if (p.kind === KIND.shrub) shrubPool.push(p, p.scale, p.tall);
         else if (p.kind === KIND.banana) bananaPool.push(p, p.scale, p.tall);

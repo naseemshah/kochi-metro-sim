@@ -26,6 +26,7 @@ import { SiteMaterials } from './siteKit';
 import { buildStreetscape, type Streetscape } from './streetscape';
 import { hashCell } from './vegRandom';
 import { buildVegetation, type VegetationSystem } from './vegetation';
+import { asphalt } from './asphalt';
 
 export interface PinkScenery {
   group: THREE.Group;
@@ -86,7 +87,7 @@ export function buildPinkScenery(opts: PinkSceneryOptions): PinkScenery {
   Object.assign(site.mats, {
     concrete: site.std({ vertexColors: true, roughness: 0.92 }),
     paint: site.std({ vertexColors: true, roughness: 0.7, metalness: 0.05 }),
-    asphalt: site.std({ color: 0x34383c, roughness: 0.94 }),
+    asphalt: asphalt(site.std({ color: 0x34383c, roughness: 0.94 })),
     lamp: site.lit(site.std({ color: 0xfff3d6 }), 0, 1.2, 3, 0xffdf9f),
   });
   /** The Blue Line's house walls and roofs, painted house by house. */

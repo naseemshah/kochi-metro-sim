@@ -56,6 +56,7 @@ import { CabControls } from './ui/cabControls';
 import { HudController, type HudCallbacks, type HudUpdateData } from './ui/hud';
 import { TouchControls } from './ui/touchControls';
 import { PHONE, PhoneStage, viewPoint, viewSize } from './phone';
+import { SteadyFrames } from './world/steadyFrames';
 import { buildHighway } from './world/nh544';
 import { buildNorthRoad, loadNorthData } from './world/northRoad';
 import { buildPeriyar } from './world/periyar';
@@ -122,6 +123,7 @@ const DEFAULT_GRAPHICS: GraphicsSettings = {
   maxFps: 60,
   detailPct: 100,
   shadows: true,
+  autoResolution: true,
 };
 
 /** Builds the world behind the first screen, then runs the game in it. */
@@ -510,8 +512,12 @@ export async function startGame(home: Home): Promise<void> {
 
   let liveWeather: LiveWeatherInfo | null = null;
 
+  const steady = new SteadyFrames();
+
   function applyGraphicsAll(g: GraphicsSettings): void {
     currentGraphics = { ...g };
+    steady.reset();
+    rig.setResolution(1);
     rig.applyGraphics(currentGraphics);
     const effChunkRadius = currentGraphics.powerSaver
       ? 2
@@ -2230,7 +2236,8 @@ export async function startGame(home: Home): Promise<void> {
 
     // A slow frame must not slow the train: the simulation catches up on real elapsed time and
     // only gives up on long stalls (tab switched away, laptop asleep).
-    const frameDt = Math.min(0.5, (nowMs - lastFrameMs) / 1000);
+    const frameMs = nowMs - lastFrameMs;
+    const frameDt = Math.min(0.5, frameMs / 1000);
     lastFrameMs = nowMs;
 
     syncPhoneStage();
@@ -2256,6 +2263,10 @@ export async function startGame(home: Home): Promise<void> {
     const resting = isPaused && !satelliteMap.root.classList.contains('hidden') && canvasSize === drawnSize;
     drawnSize = canvasSize;
     if (resting) return;
+
+    // The Diwali show has its own way to ease off
+    if (!currentGraphics.autoResolution || inLaunch || isPaused || diwaliView) steady.rest();
+    else if (steady.note(frameMs, fpsCap)) rig.setResolution(steady.share);
 
     friendRace.frame(sim);
     // Between stops the world runs at the speed the player picked. What the player does does not: the

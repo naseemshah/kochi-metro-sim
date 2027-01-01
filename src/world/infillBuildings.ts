@@ -29,8 +29,10 @@ export interface InfillSystem {
   dispose(): void;
 }
 
-/** Detailed models, which also cast shadows, up to this distance; the sun's shadow map ends there too. */
+/** Detailed models up to this distance. */
 const NEAR_M = 125;
+/** Beyond this the sun's shadow map has ended, straight ahead as well. */
+const SHADOW_M = 200;
 const FAR_M = 1500;
 const FORECOURT_FAR_M = 700;
 const FORECOURT_Y = 0.07;
@@ -226,10 +228,10 @@ export function buildInfillBuildings(source: InfillSource, preplanned?: InfillBu
   const models = buildInfillModels();
   const court = buildForecourt();
   const near = models.map((m, i) => new Pool(m.near, material, 24, `infill-near-${INFILL_KINDS[i]}`, true));
-  const far = models.map((m, i) => new Pool(m.far, material, 96, `infill-far-${INFILL_KINDS[i]}`, false));
+  const far = models.map((m, i) => new Pool(m.far, material, 96, `infill-far-${INFILL_KINDS[i]}`, true));
   const courts = new Pool(court, material, 64, 'infill-forecourt', false);
   const pools = [...near, ...far, courts];
-  for (const p of near) p.mesh.customDepthMaterial = depth;
+  for (const p of [...near, ...far]) p.mesh.customDepthMaterial = depth;
   for (const p of pools) group.add(p.mesh);
 
   const colour = new THREE.Color();
@@ -339,7 +341,7 @@ export function buildInfillBuildings(source: InfillSource, preplanned?: InfillBu
         if (d2 > FAR_M * FAR_M) continue;
         const close = d2 < NEAR_M * NEAR_M;
         // Houses just out of view still throw shadows into it.
-        if (!visible(p, close ? 14 : 4)) continue;
+        if (!visible(p, d2 < SHADOW_M * SHADOW_M ? 14 : 4)) continue;
         (close ? near : far)[p.kind].push(p.data);
         if (p.forecourt && d2 < FORECOURT_FAR_M * FORECOURT_FAR_M) courts.push(p.forecourt);
       }

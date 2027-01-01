@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import type { TrackSpline } from '../sim/spline';
 import { mix } from '../sim/weather';
+import { asphalt } from './asphalt';
 import { canvasTexture, ribbonSteps, seededRandom } from './geoKit';
 import { heightCanvasToNormalMap } from './pbrTextures';
 import { FOUR_LANE_HALF_M, INNER_LANE_M, LANES_FROM_M, LANE_M, ROAD_CENTRE_M, ROAD_GAPS, TWO_LANE, hasRoad, isTwoLane, roadHalfAt, roadRiseAt } from './roadPlan';
@@ -67,7 +68,7 @@ export function createRoadSurface(spline: TrackSpline): RoadSurface {
   const mats = ([1, 2] as const).map((lanes) => {
     const map = paint(lanes);
     map.anisotropy = 8;
-    return new THREE.MeshStandardMaterial({ map, normalMap, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.92, metalness: 0.05, side: THREE.DoubleSide });
+    return asphalt(new THREE.MeshStandardMaterial({ map, normalMap, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.92, metalness: 0.05, side: THREE.DoubleSide }));
   });
 
   function build(from: number, to: number): THREE.Mesh[] {

@@ -28,6 +28,7 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 /** Looking round the cab and working its controls with a mouse or finger. */
 export class CabControls {
   readonly look: CabLook = { yaw: 0, pitch: REST_PITCH };
+  private deskNear = false;
   private readonly goal: CabLook = { yaw: 0, pitch: REST_PITCH };
   private mode: 'on' | 'paused' | 'off' = 'off';
   private active = false;
@@ -129,6 +130,11 @@ export class CabControls {
     this.look.yaw += (this.goal.yaw - this.look.yaw) * k;
     this.look.pitch += (this.goal.pitch - this.look.pitch) * k;
     this.centreBtn.classList.toggle('hidden', !this.lookingAway);
+  }
+
+  /** The gaze is down on the desk, where the small lettering is and little of the scenery. */
+  get atDesk(): boolean {
+    return (this.deskNear = this.look.pitch < (this.deskNear ? -0.5 : -0.6));
   }
 
   private get lookingAway(): boolean {

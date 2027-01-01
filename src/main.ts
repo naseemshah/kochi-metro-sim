@@ -2436,7 +2436,7 @@ export async function startGame(home: Home): Promise<void> {
 
     // Nothing moves behind the satellite map, so the last picture of the world stays up. Drawing it again,
     // blurred, would take the frames that dragging and zooming the map need. A resize clears it.
-    rig.setCabView(cameraMode === 'cab' && !inLaunch);
+    rig.setDeskView(cameraMode === 'cab' && !inLaunch && cabControls.atDesk);
     const canvasSize = `${canvas.width} ${canvas.height}`;
     const resting = isPaused && !satelliteMap.root.classList.contains('hidden') && canvasSize === drawnSize;
     drawnSize = canvasSize;

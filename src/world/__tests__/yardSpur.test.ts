@@ -60,7 +60,7 @@ describe('the start of the yard spur', () => {
     const northFrom = route.worldS(from) + 10;
     const mat = new THREE.MeshStandardMaterial();
     const mats = Object.fromEntries(
-      ['concrete', 'deck', 'plinth', 'railHead', 'railWeb', 'third', 'galv', 'cable', 'pier', 'lamp', 'clip'].map((k) => [k, mat.clone()])
+      ['concrete', 'deck', 'bed', 'slab', 'paint', 'plinth', 'railHead', 'railWeb', 'third', 'galv', 'cable', 'pier', 'lamp', 'clip'].map((k) => [k, mat.clone()])
     ) as unknown as TrackMaterials;
     const spur = buildYardSpur(
       {
@@ -74,24 +74,53 @@ describe('the start of the yard spur', () => {
       },
       mats
     );
+    // With the small things on its deck, built a piece at a time as the eye passes
+    for (let d = 0; d <= 400; d += 200) {
+      const p = drive.at(d);
+      for (let k = 0; k < 60; k++) spur.update(new THREE.Vector3(p.x, p.y + 3, p.z));
+    }
 
     const tracks: Array<{ x: number; y: number; z: number }> = [];
     for (let s = route.turnoutFwdS - 150; s < route.turnoutFwdS + 200; s += 0.5) tracks.push(main.sampleAt(s), north(s));
     for (let s = route.turnoutS - 150; s < route.turnoutS + 200; s += 0.5) tracks.push(route.spline.sampleAt(s));
     for (let s = exit.turnoutS - 200; s < exit.turnoutS + 150; s += 0.5) tracks.push(exit.spline.sampleAt(s));
 
+    const SQUARE_M = 4;
+    const square = (x: number, z: number): string => `${Math.floor(x / SQUARE_M)},${Math.floor(z / SQUARE_M)}`;
+    const squares = new Map<string, typeof tracks>();
+    for (const t of tracks) {
+      const key = square(t.x, t.z);
+      squares.set(key, [...(squares.get(key) ?? []), t]);
+    }
+
     let seen = 0;
     let nearest = Infinity;
+    let small = 0;
+    let nearestSmall = Infinity;
     spur.group.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh || ![mats.concrete, mats.galv, mats.cable].includes(mesh.material as THREE.MeshStandardMaterial)) return;
+      if (!mesh.isMesh || ![mats.concrete, mats.galv, mats.cable, mats.slab, mats.paint].includes(mesh.material as THREE.MeshStandardMaterial)) return;
       const pos = mesh.geometry.attributes.position;
+      // Sleeves of the third rail and the walkway lie lower than the coaches, as on the main line
+      const loose = [mats.slab, mats.paint].includes(mesh.material as THREE.MeshStandardMaterial);
       for (let i = 0; i < pos.count; i++) {
-        for (const t of tracks) {
-          if (pos.getY(i) < t.y + 0.2 || pos.getY(i) > t.y + 4) continue;
-          const dist = Math.hypot(pos.getX(i) - t.x, pos.getZ(i) - t.z);
-          if (dist < 4) seen++;
-          nearest = Math.min(nearest, dist);
+        const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+        // Only the tracks of the squares round about, as there are many corners to go through
+        for (let gx = -1; gx <= 1; gx++) {
+          for (let gz = -1; gz <= 1; gz++) {
+            for (const t of squares.get(square(x + gx * SQUARE_M, z + gz * SQUARE_M)) ?? []) {
+              if (y < t.y + (loose ? 0.3 : 0.2) || y > t.y + 4) continue;
+              const dist = Math.hypot(x - t.x, z - t.z);
+              if (dist >= 4) continue;
+              if (loose) {
+                small++;
+                nearestSmall = Math.min(nearestSmall, dist);
+              } else {
+                seen++;
+                nearest = Math.min(nearest, dist);
+              }
+            }
+          }
         }
       }
     });
@@ -99,5 +128,7 @@ describe('the start of the yard spur', () => {
     expect(seen).toBeGreaterThan(100);
     // A coach is 1.45 m to each side of the track's centre
     expect(nearest).toBeGreaterThan(1.7);
+    expect(small).toBeGreaterThan(100);
+    expect(nearestSmall).toBeGreaterThan(1.55);
   });
 });

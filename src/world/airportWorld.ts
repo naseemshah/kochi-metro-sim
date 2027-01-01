@@ -5,7 +5,7 @@
 // the first time a train runs there and shown only then, so the Blue Line keeps its real end at Aluva.
 import * as THREE from 'three';
 import { AIRPORT_STOPS, type AirportLine } from '../sim/airportLine';
-import { PLATFORM_LENGTH_M } from '../sim/berth';
+import { PLATFORM_LENGTH_M, starterSignalS } from '../sim/berth';
 import { smooth01 } from '../sim/yardRoute';
 import type { WeatherMode } from '../types';
 import { isRain, rainOf } from '../sim/weather';
@@ -44,6 +44,7 @@ import {
   type TrackMaterials,
 } from './trackShapes';
 import { TrackProximityIndex, nearAnyRail } from './trackMerge';
+import { BED_TILE_M, buildTrackKit } from './trackKit';
 import { addCrossoverRails } from './viaduct';
 import { addWallCables } from './wallCables';
 
@@ -65,6 +66,8 @@ const NEAR_M = 560;
 const FAR_M = 3200;
 const DETAIL_M = 140;
 const SLAB: Profile = [[-4.35, -0.42], [4.35, -0.42], [4.35, -0.7], [-4.35, -0.7]];
+/** The same a hair lower, under the picture of its stained top: as on the Blue Line. */
+const SLAB_UNDER_BED: Profile = SLAB.map(([r, u]) => [r, u > -0.5 ? u - 0.015 : u]);
 
 /** Upper half of the tunnel, from the foot of the right wall over the top to the foot of the left one. */
 export function vaultProfile(grow = 0): Profile {
@@ -155,6 +158,8 @@ export interface AirportWorld {
   setWeather: (mode: WeatherMode) => void;
   /** Down in the tunnel the stations are lit as they are at night, whatever the hour. */
   setUnderground: (on: boolean) => void;
+  /** Whether the small things on the deck are drawn: walkways, cables, conduits, gates, cabinets. */
+  setKit: (on: boolean) => void;
   dispose: () => void;
 }
 
@@ -355,7 +360,10 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
         b.ribbon('concrete', M, cs, farDeck, { closed: true, rainRunM: WALL_RUN_M });
         continue;
       }
-      b.ribbon('deck', M, cs, SLAB, { closed: true, caps: true });
+      // Rain and algae only reach it in the open
+      const open = !far && kind !== 'tunnel' && !zone?.under;
+      b.ribbon('deck', M, cs, open ? SLAB_UNDER_BED : SLAB, { closed: true, caps: true });
+      if (open) b.ribbon('bed', M, cs, [[-4.24, -0.42], [4.24, -0.42]], { uv: [1 / 8.48, 1 / BED_TILE_M] });
       if (zone) continue;
       if (kind === 'viaduct' || kind === 'ramp') {
         for (const side of [1, -1] as const) {
@@ -475,7 +483,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
       }
     }
     if (X.from < to && X.to > from) addCrossoverRails(b, crossing, Math.max(from, X.from), Math.min(to, X.to), tracks);
-    return b.build(mats, ['railHead', 'cable', 'lamp', 'tunnelLamp', 'lining', 'deck']);
+    return b.build(mats, ['railHead', 'cable', 'lamp', 'tunnelLamp', 'lining', 'deck', 'bed']);
   }
 
   interface Chunk {
@@ -605,8 +613,29 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   });
   group.add(signs.group);
 
+  // What lies about on the deck. Walkways only where there are edge walls: the tunnel has one of its own
+  const signalC = line.axis.stations.flatMap((st) => [starterSignalS(st, false), starterSignalS(st, true)].map(line.axis.cAt));
+  const kit = buildTrackKit({
+    line: tracks[0],
+    from: startC,
+    to: line.endC - 5,
+    centre: () => -half,
+    opposite: () => -line.trackCentreM,
+    wallAt: (_, c) => c > startC && onViaduct(c) && !zoneAt(c),
+    leaving: () => false,
+    bare: () => false,
+    platforms: zones,
+    points: [{ from: X.from, to: X.to, path: crossing }],
+    signals: signalC,
+    joints: piers.map((p) => p.c),
+    third: (side, c) => (c > X.from - 2.5 && c < X.to + 2.5 ? null : side === 1 ? -THIRD_RAIL_M : THIRD_RAIL_M - line.trackCentreM),
+    materials: { slab: track.slab, paint: track.paint, railWeb: track.railWeb, railHead: track.railHead },
+  });
+  group.add(kit.group);
+
   function update(c0: number, budget = 1): void {
     placeFastenings(c0);
+    kit.update(c0, budget > 1);
     let left = budget;
     const ordered = chunks.map((k) => ({ k, d: Math.max(0, k.from - c0, c0 - k.to) })).sort((p, q) => p.d - q.d);
     for (const { k, d } of ordered) {
@@ -651,9 +680,10 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     brackets.dispose();
     stations.dispose();
     signs.dispose();
+    kit.dispose();
   }
 
-  return { group, stations, signs, update, setWeather, setUnderground, dispose };
+  return { group, stations, signs, update, setWeather, setUnderground, setKit: kit.setOn, dispose };
 }
 
 /** How dark it is round a viewpoint: 0 in the open, 1 well inside the tunnel. */

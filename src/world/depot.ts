@@ -24,9 +24,11 @@ import {
 import { buildYardSouth, type YardExit } from '../sim/yardExit';
 import { MAINLINE_RAIL, YARD_BOUNDARY, type YardTrackName } from '../sim/yardOsm';
 import { COACH_LAYOUT, HALF_BOGIE_M } from './corridor';
+import { GeoBatch, type Profile } from './geoKit';
 import { dirtyPaint, grimeMap, paintGrime } from './grime';
 import type { MetroTrainKit } from './metroTrain';
 import type { TrackMaterials } from './trackShapes';
+import { WALL_RUN_M } from './rainStains';
 import { buildTrainWash } from './trainWash';
 import { buildYardSpur } from './yardSpur';
 import { isNight, isRain } from '../sim/weather';
@@ -72,6 +74,8 @@ export interface DepotSystem {
   openViaductSteps: (piece: THREE.Object3D, fromS: number, toS: number) => Generator<void, void>;
   update: (f: DepotFrame) => void;
   setWeather: (mode: WeatherMode) => void;
+  /** Whether the small things on the ramp's deck are drawn. */
+  setKit: (on: boolean) => void;
   dispose: () => void;
 }
 
@@ -475,6 +479,8 @@ export function* buildMuttomDepotSteps(main: TrackSpline, route: YardRoute, opts
   }
 
   // ---------------------------------------------------------------- spur viaduct
+  /** The walls of the washer's slab, which the rain marks like those of the ramp. */
+  const slabWalls = new GeoBatch();
   for (const { l, i, slab } of spurs) {
     const dy = i * 0.006;
     // Washer slab: open outer edge with a railing, solid wall below, closed off at both ends
@@ -482,7 +488,12 @@ export function* buildMuttomDepotSteps(main: TrackSpline, route: YardRoute, opts
     const inside = i === 0 ? 4.6 : -4.6;
     const top: Array<[number, number]> = [[Math.min(edge, inside), -0.29 - dy], [Math.max(edge, inside), -0.29 - dy]];
     spurB.apron.ribbon(l, slab[0], slab[1], 2.5, top, { uvPerM: 0.2 });
-    spurB.concrete.ribbon(l, slab[0], slab[1], 2.5, [[edge, -0.29], [edge, -99]], { groundY: 0 });
+    const n = Math.ceil((slab[1] - slab[0]) / 2.5);
+    const along = Array.from({ length: n + 1 }, (_, k) => slab[0] + ((slab[1] - slab[0]) * k) / n);
+    slabWalls.ribbon('concrete', { sampleAt: l.at }, along, (d) => {
+      const wall: Profile = [[edge, -0.29], [edge, -l.at(d).y]];
+      return edge > 0 ? wall : wall.reverse();
+    }, { rainRunM: WALL_RUN_M });
     for (const h of [0.35, 0.85]) {
       spurB.steel.ribbon(l, slab[0], slab[1], 2.5, [[edge - 0.03, h], [edge - 0.03, h + 0.06], [edge + 0.03, h + 0.06], [edge + 0.03, h]], { closed: true });
     }
@@ -735,6 +746,9 @@ export function* buildMuttomDepotSteps(main: TrackSpline, route: YardRoute, opts
     yardB.lamp.box(p.x, 17.6, p.z, 2.6, 0.4, 0.7, YARD_YAW);
   }
 
+  const slabSides = slabWalls.build({ concrete: opts.track.concrete });
+  slabSides.traverse((o) => o instanceof THREE.Mesh && geo(o.geometry as THREE.BufferGeometry));
+  spurGroup.add(slabSides);
   addBucket(spurGroup, spurB.concrete, concreteMat);
   addBucket(spurGroup, spurB.apron, apronMat);
   addBucket(spurGroup, spurB.steel, steelMat);
@@ -983,7 +997,7 @@ export function* buildMuttomDepotSteps(main: TrackSpline, route: YardRoute, opts
     textures.forEach((t) => t.dispose());
   }
 
-  return { group, exclusionZones, fitIntoWorld, wallOpening, openViaduct, openViaductSteps, update, setWeather, dispose };
+  return { group, exclusionZones, fitIntoWorld, wallOpening, openViaduct, openViaductSteps, update, setWeather, setKit: spur.setKit, dispose };
 }
 
 export const buildMuttomDepot = (...args: Parameters<typeof buildMuttomDepotSteps>): DepotSystem => finish(buildMuttomDepotSteps(...args));

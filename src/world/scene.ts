@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
 import { chaseInTunnel, tracksideInTunnel, tracksideLook, tunnelAnchor, type TunnelTrack } from './tunnelCamera';
-import { viewSize } from '../phone';
+import { PHONE, viewSize } from '../phone';
 import type { CameraMode, GraphicsSettings, SplinePose, WeatherMode } from '../types';
 import type { TrackSpline } from '../sim/spline';
 import { buildProceduralEnvMap } from './pbrTextures';
@@ -44,6 +44,8 @@ export interface SceneRig {
   /** Points those two lights at the brightest bursts. Only while there is no moon. `open` is 1 under the sky and 0 under a roof. */
   lightFromBursts: (bursts: readonly [BurstLight, BurstLight], open: number) => void;
   applyGraphics: (g: GraphicsSettings) => void;
+  /** Draws with this share of the quality's resolution along each side, 1 for all of it. */
+  setResolution: (share: number) => void;
   attachTerrain: (geo: LoadedGeoLayers, spline: TrackSpline, cut?: (material: THREE.Material) => void, corridor?: GroundCorridor) => void;
   updateEnvironment: (dt: number, focusPos: THREE.Vector3, elapsedSec: number) => void;
   updateCamera: (
@@ -110,6 +112,24 @@ function makeFallbackGroundTexture(): THREE.CanvasTexture {
 
 /** Where the near and far slices of a frame meet, in metres from the camera. */
 const SLICE_M = 25;
+
+/** Where the light comes from, as seen from the middle of the shadow map. */
+const SUN_FROM = {
+  // From the side and a little ahead on the way south: light from behind the camera hides every shadow
+  day: new THREE.Vector3(-144, 126, 58),
+  grey: new THREE.Vector3(88, 122, -68),
+  night: new THREE.Vector3(-60, 90, -55),
+};
+/** Daylight under an open sky, where the sun does most of the work, and under full cloud, where the sky does. */
+const DAYLIGHT = {
+  // The sky light is warm here for the light that sunny ground throws back; without it all shade is navy
+  open: { sun: 5, hemi: 1, env: 0.6, fill: 0.12, exposure: 0.92, tint: new THREE.Color('#ffe6c2'), sky: new THREE.Color('#ffead0') },
+  cloud: { sun: 2.35, hemi: 1.02, env: 1, fill: 0.5, exposure: 1.06, tint: new THREE.Color('#fff1d4'), sky: new THREE.Color('#d2efff') },
+};
+/** The shadow map lies this far ahead of the camera: shadows behind it are not seen. */
+const SHADOW_AHEAD_M = 70;
+/** Fewer pixels than this for each one of the page, along a side, look like a fault. */
+const LEAST_RATIO = 0.7;
 
 export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   const renderer = new THREE.WebGLRenderer({
@@ -434,30 +454,44 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
 
   let tunnelDarkness = 0;
 
+  const sunFrom = new THREE.Vector3();
+
+  /** Sun and sky for a dry day; `cover` is the share of the sky in cloud. */
+  function setDaylight(cover: number): void {
+    const { open, cloud } = DAYLIGHT;
+    const k = THREE.MathUtils.smoothstep(cover, 0.5, 0.95);
+    sunLight.color.lerpColors(open.tint, cloud.tint, k);
+    sunLight.intensity = mix(open.sun, cloud.sun, k);
+    hemiLight.color.lerpColors(open.sky, cloud.sky, k);
+    hemiLight.intensity = mix(open.hemi, cloud.hemi, k);
+    fillLight.intensity = mix(open.fill, cloud.fill, k);
+    scene.environmentIntensity = mix(open.env, cloud.env, k);
+    renderer.toneMappingExposure = mix(open.exposure, cloud.exposure, k);
+  }
+
   function applyWeather(mode: WeatherMode): void {
     weather = mode;
     tunnelDarkness = 0;
+    sunFrom.copy(mode === 'day' ? SUN_FROM.day : isNight(mode) ? SUN_FROM.night : SUN_FROM.grey);
+    scene.environmentIntensity = 1;
     if (mode === 'day') {
-      const sDir = new THREE.Vector3(0.48, 0.44, -0.46).normalize();
+      const sDir = SUN_FROM.day.clone().normalize();
       skyUniforms.uSunDir.value.copy(sDir);
-      skyUniforms.uZenithTint.value.set('#185bb0');
+      skyUniforms.uZenithTint.value.set('#2a6fc0');
       skyUniforms.uHorizonTint.value.set('#dfedf4');
-      skyUniforms.uCloudCover.value = 0.28;
+      skyUniforms.uCloudCover.value = 0.5;
       skyUniforms.uCloudDark.value = 0.05;
       skyUniforms.uTurbidity.value = 1.45;
       skyUniforms.uNightAmt.value = 0.0;
       skyUniforms.uRainAmt.value = 0.0;
       skyUniforms.uWindVec.value.set(0.014, 0.007);
 
-      fog.color.set('#cfe4ea');
-      fog.density = 0.00058 / Math.max(0.55, currentDetailScale);
-      hemiLight.color.set('#d2efff');
+      fog.color.set('#cbe2ec');
+      // Thick enough to take the ground into the sky before the horizon, where it would end in a grey line
+      fog.density = 0.00082 / Math.max(0.55, currentDetailScale);
       hemiLight.groundColor.set('#445842');
-      hemiLight.intensity = 1.02;
-      sunLight.color.set('#fff1d4');
-      sunLight.intensity = 2.35;
       fillLight.color.set('#80d4dc');
-      fillLight.intensity = 0.5;
+      setDaylight(skyUniforms.uCloudCover.value);
       groundMat.color.set('#8ea094');
       groundMat.roughness = 0.94;
       groundMat.metalness = 0.02;
@@ -467,7 +501,6 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
       }
       stars.visible = false;
       rainMesh.visible = false;
-      renderer.toneMappingExposure = 1.06;
       rebuildEnvMap('#2168b2', '#dcebf0', '#3d5242', '#fff3d1', sDir);
     } else if (mode === 'night') {
       const sDir = new THREE.Vector3(-0.38, 0.44, -0.45).normalize();
@@ -577,17 +610,25 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   }
 
   let currentDetailScale = 1.0;
+  let fullRatio = renderer.getPixelRatio();
+  let share = 1;
+
+  function setResolution(to: number): void {
+    share = to;
+    renderer.setPixelRatio(Math.min(fullRatio, Math.max(LEAST_RATIO, fullRatio * share)));
+  }
 
   function applyGraphics(g: GraphicsSettings): void {
     const effQuality = g.powerSaver ? 'performance' : g.quality;
     const maxPr = effQuality === 'performance' ? 1.0 : effQuality === 'balanced' ? 1.5 : 2.0;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPr));
+    fullRatio = Math.min(window.devicePixelRatio || 1, maxPr);
+    setResolution(share);
     renderer.setSize(...viewSize(), false);
 
     const useShadows = !g.powerSaver && g.shadows && effQuality !== 'performance';
     renderer.shadowMap.enabled = useShadows;
     sunLight.castShadow = useShadows;
-    const shRes = effQuality === 'ultra' ? 2048 : 1024;
+    const shRes = PHONE && effQuality !== 'ultra' ? 1024 : 2048;
     if (sunLight.shadow.mapSize.x !== shRes) {
       sunLight.shadow.mapSize.set(shRes, shRes);
       sunLight.shadow.map?.dispose();
@@ -678,6 +719,8 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     const wet = wetnessIn(rain);
     const tint = (to: THREE.Color, pair: THREE.Color[]) => to.lerpColors(pair[0], pair[1], rain);
     const sDir = skyUniforms.uSunDir.value.set(0.32, 0.56, -0.25).normalize();
+    sunFrom.copy(SUN_FROM.grey);
+    scene.environmentIntensity = 1;
     // Under a dark sky there is no blue to reflect, whether it rains yet or not
     rebuildEnvMap('#334750', '#6d858c', '#24332c', '#d0e2e6', sDir);
     tint(skyUniforms.uZenithTint.value as THREE.Color, STORM.zenith);
@@ -749,6 +792,8 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     dawnSightM = sightM;
     const t = Math.max(0, Math.min(1, (sightM - 120) / (300 - 120)));
     skyUniforms.uSunDir.value.set(0.76, 0.05 + 0.14 * t, 0.38).normalize();
+    sunFrom.copy(isNight(weather) ? SUN_FROM.night : SUN_FROM.grey);
+    scene.environmentIntensity = 1;
     skyUniforms.uZenithTint.value.copy(DAWN_ZENITH_DARK).lerp(DAWN_ZENITH_LIGHT, t);
     skyUniforms.uHorizonTint.value.copy(DAWN_HORIZON_DARK).lerp(DAWN_HORIZON_LIGHT, t);
     skyUniforms.uCloudCover.value = 0.62 - 0.14 * t;
@@ -885,6 +930,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     const rad = (info.windDirDeg * Math.PI) / 180;
     const speedFactor = Math.max(0.008, Math.min(0.05, info.windSpeedKmh * 0.0012));
     skyUniforms.uWindVec.value.set(Math.sin(rad) * speedFactor, Math.cos(rad) * speedFactor);
+    if (weather === 'day') setDaylight(skyUniforms.uCloudCover.value);
     windVec.set(Math.sin(rad) * Math.max(1.8, info.windSpeedKmh * 0.3), Math.cos(rad) * Math.max(1.2, info.windSpeedKmh * 0.2));
   }
 
@@ -916,27 +962,27 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   const sunBack = new THREE.Vector3();
   const sunRight = new THREE.Vector3();
   const sunUp = new THREE.Vector3();
+  const shadowMid = new THREE.Vector3();
 
   function updateEnvironment(dt: number, focusPos: THREE.Vector3, elapsedSec: number): void {
     skyUniforms.uTime.value = elapsedSec;
     skyDome.position.copy(focusPos);
     stars.position.copy(focusPos);
 
-    const sunOffsetX = newMoon ? burstFrom.x : isNight(weather) ? -60 : 88;
-    const sunOffsetY = newMoon ? burstFrom.y : isNight(weather) ? 90 : 122;
-    const sunOffsetZ = newMoon ? burstFrom.z : isNight(weather) ? -55 : -68;
+    const from = newMoon ? burstFrom : sunFrom;
+    camera.getWorldDirection(shadowMid).setY(0).multiplyScalar(SHADOW_AHEAD_M).add(focusPos);
     // Move the shadow map in whole texels, or every shadow edge crawls while the camera moves
-    sunBack.set(sunOffsetX, sunOffsetY, sunOffsetZ).normalize();
+    sunBack.copy(from).normalize();
     sunRight.crossVectors(UP, sunBack).normalize();
     sunUp.crossVectors(sunBack, sunRight);
     const texel = (2 * shSize) / sunLight.shadow.mapSize.x;
-    const a = focusPos.dot(sunRight);
-    const b = focusPos.dot(sunUp);
+    const a = shadowMid.dot(sunRight);
+    const b = shadowMid.dot(sunUp);
     const target = sunLight.target.position
-      .copy(focusPos)
+      .copy(shadowMid)
       .addScaledVector(sunRight, Math.round(a / texel) * texel - a)
       .addScaledVector(sunUp, Math.round(b / texel) * texel - b);
-    sunLight.position.set(target.x + sunOffsetX, target.y + sunOffsetY, target.z + sunOffsetZ);
+    sunLight.position.copy(target).add(from);
 
     if (storm ? storm.rain > 0.02 : isRain(weather)) {
       const posArr = rainGeo.attributes.position.array as Float32Array;
@@ -1129,6 +1175,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
     setNewMoon,
     lightFromBursts,
     applyGraphics,
+    setResolution,
     attachTerrain,
     updateEnvironment,
     updateCamera,

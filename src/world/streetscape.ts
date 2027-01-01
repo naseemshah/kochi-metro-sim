@@ -13,6 +13,7 @@ import { MEDIAN_HALF_M, NO_ROAD, ROAD_BRIDGES, hasRoad, onRoadBridge, roadHalfAt
 import { BRIDGE_COLUMNS, BRIDGE_DEPTH_M, COLUMN_RIGHT_M, PARAPET_M, bridgeRoad } from './roadBridges';
 import { OVERBRIDGE, OVERBRIDGE_PIERS, overbridge } from './southRoad';
 import { byWeather, mix, rainOf } from '../sim/weather';
+import { asphalt } from './asphalt';
 
 /**
  * Everything built beside the road under the viaduct: kerbs, footpaths, shopfronts, overhead
@@ -388,7 +389,7 @@ export function buildStreetscape(spline: TrackSpline, stations: StationData[], o
     kerb: std({ map: kerbTex, roughness: 0.85 }),
     paving: std({ map: pavingTex, roughness: 0.95 }),
     atlas: std({ map: atlas, emissive: 0xffffff, emissiveMap: atlas, emissiveIntensity: 0.12, roughness: 0.5 }),
-    asphalt: std({ color: 0x33373b, roughness: 0.95 }),
+    asphalt: asphalt(std({ color: 0x33373b, roughness: 0.95 })),
     concrete: std({ color: 0xb9b6ac, roughness: 0.95 }),
     lamp: std({ color: 0xfff3d6, emissive: 0xffdf9f, emissiveIntensity: 0 }),
   };

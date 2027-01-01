@@ -92,6 +92,14 @@ export class SettingsDrawer {
             <input id="g-shadows" type="checkbox" class="accent-teal-400 w-4 h-4 cursor-pointer" />
           </label>
 
+          <label class="flex items-center justify-between rounded-xl bg-black/30 border border-white/10 px-3 py-2 cursor-pointer">
+            <div>
+              <div class="text-xs font-bold text-white">Automatic Resolution</div>
+              <div class="text-[10px] text-slate-400">A softer picture when the game runs slowly</div>
+            </div>
+            <input id="g-autores" type="checkbox" class="accent-teal-400 w-4 h-4 cursor-pointer" />
+          </label>
+
           <div>
             <div class="text-[10px] font-bold uppercase tracking-widest text-teal-300 mb-1.5">Max FPS Cap</div>
             <div class="grid grid-cols-6 gap-1 bg-black/35 rounded-xl p-1 text-[11px] font-bold">
@@ -225,6 +233,10 @@ export class SettingsDrawer {
       this.graphics.shadows = (e.target as HTMLInputElement).checked;
       this.emitGraphics();
     });
+    this.root.querySelector<HTMLInputElement>('#g-autores')?.addEventListener('change', (e) => {
+      this.graphics.autoResolution = (e.target as HTMLInputElement).checked;
+      this.emitGraphics();
+    });
     this.root.querySelectorAll<HTMLButtonElement>('[data-fps]').forEach((b) => {
       b.addEventListener('click', () => {
         this.graphics.maxFps = Number(b.dataset.fps) as GraphicsSettings['maxFps'];
@@ -287,6 +299,8 @@ export class SettingsDrawer {
     if (ps) ps.checked = this.graphics.powerSaver;
     const sh = this.root.querySelector<HTMLInputElement>('#g-shadows');
     if (sh) sh.checked = this.graphics.shadows;
+    const ar = this.root.querySelector<HTMLInputElement>('#g-autores');
+    if (ar) ar.checked = this.graphics.autoResolution;
     const det = this.root.querySelector<HTMLInputElement>('#g-detail');
     if (det) det.value = String(this.graphics.detailPct);
     const dv = this.root.querySelector('#g-detail-val');

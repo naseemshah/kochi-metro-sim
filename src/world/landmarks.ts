@@ -20,6 +20,7 @@ import { buildVyttilaFlyover, flyoverZones } from './vyttilaFlyover';
 import { GeoBatch, at } from './geoKit';
 import type { TrackSpline } from '../sim/spline';
 import { byWeather, rainOf } from '../sim/weather';
+import { asphalt } from './asphalt';
 
 export interface LandmarkSystem {
   group: THREE.Group;
@@ -376,7 +377,7 @@ export function buildCorridorLandmarks(
   // Shared materials
   const concreteMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xcbd0d2, roughness: 0.86, metalness: 0.05 }));
   const concreteDarkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x7b8387, roughness: 0.9 }));
-  const asphaltMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2a2f34, roughness: 0.88 }));
+  const asphaltMat = asphalt(trackMat(new THREE.MeshStandardMaterial({ color: 0x2a2f34, roughness: 0.88 })));
   const steelMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.38, metalness: 0.72 }));
   const tileRoofMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x9d422d, roughness: 0.78 }));
   const whiteWallMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f7, roughness: 0.68 }));

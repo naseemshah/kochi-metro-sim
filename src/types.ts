@@ -11,6 +11,8 @@ export interface GraphicsSettings {
   maxFps: 30 | 45 | 60 | 90 | 120 | 0; // 0 = Unlimited
   detailPct: number; // 50..150
   shadows: boolean;
+  /** Fewer pixels while the game runs slowly. */
+  autoResolution: boolean;
 }
 
 /** Master controller notch: -4=EB, -3=B3, -2=B2, -1=B1, 0=N, 1=P1, 2=P2, 3=P3 */

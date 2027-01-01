@@ -10,6 +10,7 @@ import { GeoBatch, at, frameAt, type Profile } from './geoKit';
 import type { MallSystem } from './malls';
 import { SiteMaterials, polyPath, word, type Pt, type Zone } from './siteKit';
 import { createProceduralVehicle, type VehicleKind } from './vehicles';
+import { asphalt } from './asphalt';
 
 /** Middle between the two carriageways, north to south. */
 const COURSE: Pt[] = [
@@ -105,7 +106,7 @@ export function buildVyttilaFlyover(): Flyover {
   });
   const mats = Object.assign(site.mats, {
     paint: std({ vertexColors: true, roughness: 0.75 }),
-    asphalt: std({ color: 0x3a3d40, roughness: 0.92 }),
+    asphalt: asphalt(std({ color: 0x3a3d40, roughness: 0.92 })),
     kerb: std({ map: stripes('#f0efe9', '#1b1c1e', 0), roughness: 0.8 }),
     chevron: std({ map: stripes('#f2c21d', '#16171a', 40), roughness: 0.75 }),
     board: lit(std({ map: nhBoard, emissiveMap: nhBoard, roughness: 0.5 }), 0.05, 0.25, 0.7),

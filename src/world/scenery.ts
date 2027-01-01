@@ -35,6 +35,7 @@ import { drawHighway } from './nh544Road';
 import { HIGHWAY_APART, INNER_LANE_M, LANE_M, MEDIAN_HALF_M, ROAD_BRIDGES, ROAD_CENTRE_M, hasRoad, roadHalfAt, roadRiseAt } from './roadPlan';
 import { roadsBesideBridges } from './roadBridges';
 import { DETOUR, NO_MEDIAN, buildSouthRoad } from './southRoad';
+import { asphalt, setAsphaltWeather } from './asphalt';
 import { createRoadSurface } from './roadSurface';
 import { createTrafficFlow } from './traffic';
 import type { PeriyarSystem } from './periyar';
@@ -539,7 +540,7 @@ export function* buildScenerySteps(
 
   // Paired PBR Material Library
   const asphaltPbr = makeAsphaltPbrSet(256);
-  const mainRoadMat = new THREE.MeshStandardMaterial({
+  const mainRoadMat = asphalt(new THREE.MeshStandardMaterial({
     map: asphaltPbr.map,
     normalMap: asphaltPbr.normalMap,
     normalScale: new THREE.Vector2(1.0, 1.0),
@@ -547,25 +548,25 @@ export function* buildScenerySteps(
     roughness: 1.0,
     metalness: 0.05,
     side: THREE.DoubleSide,
-  });
+  }));
   /** The road under the viaduct, with its own lanes; `mainRoadMat` is the Pink Line's. */
   const roadSurface = createRoadSurface(spline);
-  const osmMinorRoadMat = new THREE.MeshStandardMaterial({
+  const osmMinorRoadMat = asphalt(new THREE.MeshStandardMaterial({
     color: 0x3b4248,
     normalMap: asphaltPbr.normalMap,
     normalScale: new THREE.Vector2(0.45, 0.45),
     roughness: 0.9,
     metalness: 0.04,
     side: THREE.DoubleSide,
-  });
-  const osmMajorRoadMat = new THREE.MeshStandardMaterial({
+  }));
+  const osmMajorRoadMat = asphalt(new THREE.MeshStandardMaterial({
     color: 0x2c333a,
     normalMap: asphaltPbr.normalMap,
     normalScale: new THREE.Vector2(0.65, 0.65),
     roughness: 0.84,
     metalness: 0.06,
     side: THREE.DoubleSide,
-  });
+  }));
   const parkMat = new THREE.MeshStandardMaterial({
     color: 0x285b35,
     roughness: 0.96,
@@ -1138,6 +1139,7 @@ export function* buildScenerySteps(
     front?.setWeather(mode, windowLight, wet);
     vegetation.setWeather(mode, wet);
     const night = isNight(mode);
+    setAsphaltWeather(night, wet);
     lampBulbMat.emissiveIntensity = byWeather(mode, wet, 0.18, 2.2, 3.8);
     bldgWallMats.forEach((m) => {
       if (night || wet) m.emissive.setHex(0xffffff);

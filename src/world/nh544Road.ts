@@ -15,6 +15,7 @@ import { FOUR_LANE_HALF_M, HIGHWAY_APART, LANE_M, MEDIAN_HALF_M, ROAD_CENTRE_M, 
 import type { OsmCorridorData } from './scenery';
 import { SiteMaterials, grain } from './siteKit';
 import type { TrackSpline } from '../sim/spline';
+import { asphalt as drying } from './asphalt';
 import { smoothstep } from './vegRandom';
 
 const PIECE_M = 230;
@@ -68,14 +69,14 @@ function runs(list: number[], ok: (s: number) => boolean): number[][] {
 export function drawHighway(highway: Highway, metro: TrackSpline, others: OsmCorridorData['roads']): HighwayDrawing {
   const site = new SiteMaterials();
   const { std, tex, lit } = site;
-  const asphalt = std({
+  const asphalt = drying(std({
     map: tex(256, 256, (ctx) => {
       ctx.fillStyle = '#31363b';
       ctx.fillRect(0, 0, 256, 256);
       grain(ctx, 256, 256, 2600, 0.05, 544);
     }, true),
     roughness: 0.92, metalness: 0.05,
-  });
+  }));
   const mats = Object.assign(site.mats, {
     asphalt,
     line: std({ color: 0xd9dcd8, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),

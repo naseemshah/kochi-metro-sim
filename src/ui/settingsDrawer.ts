@@ -29,7 +29,7 @@ export class SettingsDrawer {
   private assignedEl!: HTMLElement;
   private cb: SettingsCallbacks;
 
-  constructor(container: HTMLElement, initialGraphics: GraphicsSettings, cb: SettingsCallbacks) {
+  constructor(container: HTMLElement, initialGraphics: GraphicsSettings, announcements: AnnouncementLangMode, cb: SettingsCallbacks) {
     this.graphics = { ...initialGraphics };
     this.cb = cb;
 
@@ -38,6 +38,7 @@ export class SettingsDrawer {
     this.root.innerHTML = this.template();
     container.appendChild(this.root);
     this.assignedEl = this.root.querySelector('#settings-trainset-label')!;
+    this.root.querySelector<HTMLSelectElement>('#settings-pa-mode')!.value = announcements;
     this.bind();
     this.refreshGraphicsUI();
     this.refreshTabUI();
@@ -147,10 +148,11 @@ export class SettingsDrawer {
           </div>
 
           <div>
-            <label class="block text-[10px] font-bold uppercase tracking-widest text-teal-300 mb-1.5">In-Train PA Announcements</label>
+            <label for="settings-pa-mode" class="block text-[10px] font-bold uppercase tracking-widest text-teal-300 mb-1.5">Announcements</label>
             <select id="settings-pa-mode" class="w-full rounded-xl bg-slate-900/90 border border-white/15 px-3 py-2 text-xs font-semibold text-white cursor-pointer outline-none focus:border-teal-400">
-              <option value="trilingual" class="bg-slate-900">Trilingual (ML · EN · HI)</option>
-              <option value="english" class="bg-slate-900">English Only</option>
+              <option value="ml" class="bg-slate-900">Malayalam only</option>
+              <option value="ml_en" class="bg-slate-900">English + Malayalam</option>
+              <option value="ml_en_hi" class="bg-slate-900">English + Malayalam + Hindi</option>
               <option value="off" class="bg-slate-900">Off</option>
             </select>
           </div>

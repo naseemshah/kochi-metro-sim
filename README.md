@@ -54,7 +54,7 @@ Night Race and two-player races are in the code but switched off for now.
 - Buildings, roads, water and terrain come from open map data. Landmarks such as LuLu Mall, JLN Stadium and Vyttila Mobility Hub are modelled in code.
 - The first row of buildings along the track follows notes made by eye, in [docs/front-row.md](docs/front-row.md). Ordinary shops have invented names.
 - Day or night, with or without rain. Unless you choose the weather yourself, it follows live conditions in Kochi from Open-Meteo.
-- Announcements in Malayalam, English and Hindi.
+- Announcements in Malayalam and English. The settings (Esc) also offer Malayalam only, or Hindi as well.
 - An offline Sentinel-2 satellite map with the lines, stations and your train.
 
 The game runs on laptops, desktops and tablets. Phones get a message asking to open it on a laptop.

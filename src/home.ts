@@ -4,7 +4,7 @@
 // is many times larger and is only fetched once this can be seen. What is clicked before then waits for it.
 import './style.css';
 import { COUNTS_VISITS, cookieAnswer } from './analytics';
-import type { AnnouncementLangMode } from './audio/announcements';
+import { parseLangMode, type AnnouncementLangMode } from './audio/announcements';
 import { SoundEngine } from './audio/soundEngine';
 import { ChallengeStore } from './challenges/store';
 import { FIRST_DRIVE } from './onboarding/coach';
@@ -117,7 +117,7 @@ async function buildHome(loader: RideLoader) {
   };
 
   const sound = new SoundEngine();
-  sound.langMode = prefs.paMode ?? 'trilingual';
+  sound.langMode = parseLangMode(prefs.paMode);
   sound.setMuted(prefs.muted ?? false);
   const keep = (part: SavedPrefs): void => {
     Object.assign(prefs, part);

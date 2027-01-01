@@ -3,6 +3,7 @@ import type { StationData } from '../types';
 import {
   announcementClips,
   buildAnnouncement,
+  DEFAULT_LANG_MODE,
   type AnnouncementKind,
   type AnnouncementLangMode,
   type AnnouncementPayload,
@@ -18,13 +19,11 @@ interface QueuedAnnouncement {
   kind: AnnouncementKind;
   payload: AnnouncementPayload;
   precedeWithDoorChime: boolean;
-  englishOnly: boolean;
   onComplete?: () => void;
 }
 
 export interface AnnouncementOptions {
   precedeWithDoorChime?: boolean;
-  englishOnly?: boolean;
   onComplete?: () => void;
 }
 
@@ -39,7 +38,7 @@ interface HornBlast {
 /**
  * Procedural Web Audio synthesizer + STRICT FIFO Trilingual Kochi Metro PA System.
  * - Guarantees ZERO overlapping announcements: every cue waits for the active clip to finish + 0.55s pause.
- * - Plays pre-made ML/EN/HI (or English-only) MP3 files from `/audio/`, never the browser's own speech voices.
+ * - Plays pre-made MP3 files in the chosen languages from `/audio/`, never the browser's own speech voices.
  * - Soft, studio-clean acoustic bell chime fallback (replace `/audio/chime_*.mp3` with a real recorded chenda anytime!).
  */
 export class SoundEngine {
@@ -80,7 +79,7 @@ export class SoundEngine {
   private missingCustomKeys = new Set<string>();
   private captionClearTimer: number | null = null;
 
-  langMode: AnnouncementLangMode = 'trilingual';
+  langMode: AnnouncementLangMode = DEFAULT_LANG_MODE;
   onCaption: CaptionListener | null = null;
 
   get isMuted(): boolean {
@@ -92,7 +91,7 @@ export class SoundEngine {
   }
 
   set announcementsEnabled(v: boolean) {
-    this.langMode = v ? 'trilingual' : 'off';
+    this.langMode = v ? DEFAULT_LANG_MODE : 'off';
   }
 
   unlock(): void {
@@ -589,7 +588,6 @@ export class SoundEngine {
       kind,
       payload,
       precedeWithDoorChime: Boolean(opts.precedeWithDoorChime),
-      englishOnly: Boolean(opts.englishOnly),
       onComplete: opts.onComplete,
     });
     if (!this.paPlaying) {
@@ -604,7 +602,7 @@ export class SoundEngine {
 
     while (this.paQueue.length > 0 && token === this.paAbortToken) {
       const item = this.paQueue.shift()!;
-      const { kind, payload, precedeWithDoorChime, englishOnly, onComplete } = item;
+      const { kind, payload, precedeWithDoorChime, onComplete } = item;
 
       // Update live trilingual caption strictly when THIS clip actually begins speaking!
       this.onCaption?.(payload);
@@ -625,7 +623,7 @@ export class SoundEngine {
 
         // 2. The spoken clips
         let played = false;
-        for (const key of announcementClips(payload, englishOnly || this.langMode === 'english')) {
+        for (const key of announcementClips(payload, this.langMode)) {
           if (token !== this.paAbortToken || this.muted) break;
           played = (await this.playAudioFile(key, token)) || played;
         }

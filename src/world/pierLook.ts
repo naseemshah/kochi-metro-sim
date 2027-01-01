@@ -4,10 +4,8 @@
 // shutter ended, and on the main line a round yellow plate with the pier's number.
 import * as THREE from 'three';
 import { GeoBatch, at, canvasTexture, seededRandom } from './geoKit';
+import { blotch, paintGrime } from './grime';
 import { PIER_RUN_M, dustAt, pierStain, reachAt } from './rainStains';
-
-/** The concrete's mean colour. The daylight in the game is bluish, so this is warmer than it looks there. */
-export const PIER_COLOR = 0xb4a28c;
 
 const COLUMN_R = 0.95;
 /** Height of one pour. */
@@ -26,29 +24,13 @@ export function makePierTexture(): THREE.CanvasTexture {
   const tex = canvasTexture(S, S, (ctx) => {
     const rand = seededRandom(564);
     const lift = (S * LIFT_M) / TILE_M;
-    // No two pours come out quite the same
+    // No two pours come out quite the same. The daylight in the game is bluish, so this is warmer than it looks there.
     ['#bba892', '#b09e89'].forEach((c, i) => {
       ctx.fillStyle = c;
       ctx.fillRect(0, i * lift, S, lift);
     });
-    /** Soft blotch, drawn again past the edges so that the tile has no seam. */
-    const blotch = (x: number, y: number, rx: number, ry: number, rgb: string, a: number) => {
-      for (const dx of [-S, 0, S]) {
-        for (const dy of [-S, 0, S]) {
-          ctx.save();
-          ctx.translate(x + dx, y + dy);
-          ctx.scale(rx, ry);
-          const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-          g.addColorStop(0, `rgba(${rgb},${a})`);
-          g.addColorStop(1, `rgba(${rgb},0)`);
-          ctx.fillStyle = g;
-          ctx.fillRect(-1, -1, 2, 2);
-          ctx.restore();
-        }
-      }
-    };
     for (let i = 0; i < 46; i++) {
-      blotch(rand() * S, rand() * S, 24 + rand() * 70, 18 + rand() * 60, rand() < 0.5 ? '92,86,72' : '206,198,176', 0.14 + rand() * 0.18);
+      blotch(ctx, S, S, rand() * S, rand() * S, 24 + rand() * 70, 18 + rand() * 60, rand() < 0.5 ? '92,86,72' : '206,198,176', 0.14 + rand() * 0.18);
     }
     for (let i = 0; i < 2600; i++) {
       ctx.fillStyle = rand() < 0.5 ? 'rgba(104,100,90,0.13)' : 'rgba(222,217,203,0.13)';
@@ -116,6 +98,9 @@ export function makePlateTexture(): THREE.CanvasTexture {
     ctx.stroke();
     ctx.font = 'bold 84px Arial, sans-serif';
     for (let d = 0; d < 10; d++) ctx.fillText(String(d), (d + 0.5) * CELL.w, 128 + CELL.h / 2);
+    // The digits lie on the disc, so only what is around them gets streaks
+    paintGrime(ctx, { seed: 565, amount: 0.9, area: [0, 0, 128, 128] });
+    paintGrime(ctx, { seed: 566, amount: 0.5, area: [0, 128, 512, 128], tiled: true, runs: 'none' });
   });
 }
 

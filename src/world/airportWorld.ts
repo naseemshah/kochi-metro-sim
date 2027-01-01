@@ -16,6 +16,7 @@ import { PLAIN_ROAD_FROM_C, planAirportPiers, type AirportPier } from './airport
 import { HIGHWAY_ON, leavesHighwayC } from './airportRoad';
 import { CARRIAGEWAY_HALF, type NorthRoad } from './northRoad';
 import { addPierColumn, addPierPart } from './pierLook';
+import { grimeMap } from './grime';
 import { WALL_RUN_M } from './rainStains';
 import { PIT } from './stationAccess';
 import { STATION_CEILING, buildStations, type StationsSystem } from './stations';
@@ -254,7 +255,7 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
     asphalt: std({ map: asphalt, roughness: 0.9 }),
     verge: std({ color: 0x5f7a4a, roughness: 1 }),
     kerb: std({ color: 0xb8b6ad, roughness: 0.9 }),
-    buffer: std({ color: 0xc8202b, roughness: 0.5, metalness: 0.2 }),
+    buffer: std({ map: grimeMap(), color: 0xc8202b, roughness: 0.5, metalness: 0.2 }),
   };
   const mats = { ...(track as unknown as Record<string, THREE.Material>), ...own };
 

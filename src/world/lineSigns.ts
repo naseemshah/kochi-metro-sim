@@ -10,6 +10,7 @@ import type { StationData } from '../types';
 import { platformZone } from './corridor';
 import type { WallOpening } from './wallCables';
 import { GeoBatch, at, canvasTexture, frameAt } from './geoKit';
+import { dirtyPaint, paintGrime } from './grime';
 
 /** What a signal shows: amber only counts down to the start of a race. */
 export interface SignalLights {
@@ -82,6 +83,7 @@ function makeSpeedSignTexture(limitKmh: number): THREE.CanvasTexture {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(String(limitKmh), 64, 67);
+  paintGrime(ctx, { seed: limitKmh, amount: 0.75 });
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -126,7 +128,9 @@ export function buildLineSigns(
   // --- Starter signals, one per direction at each station -----------------------------------------
   const signals: LineSignal[] = [];
   const sigMats: THREE.Material[] = [];
-  const sigBody = new THREE.MeshStandardMaterial({ color: 0x11161c, roughness: 0.5, metalness: 0.5 });
+  // Dust is paler than the black paint, so the paint is in the picture too
+  const bodyTex = dirtyPaint('#11161c', 41, 256, 2);
+  const sigBody = new THREE.MeshStandardMaterial({ map: bodyTex, roughness: 0.5, metalness: 0.5 });
   const mTex = canvasTexture(64, 64, (ctx) => {
     ctx.fillStyle = '#090d12';
     ctx.fillRect(0, 0, 64, 64);
@@ -135,6 +139,7 @@ export function buildLineSigns(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('M', 32, 34);
+    paintGrime(ctx, { seed: 42, amount: 0.8 });
   });
   const mMat = new THREE.MeshBasicMaterial({ map: mTex });
   sigMats.push(sigBody, mMat);
@@ -160,7 +165,7 @@ export function buildLineSigns(
     mesh.visible = false;
     return { key, mesh };
   });
-  const textures: THREE.Texture[] = [mTex, haloTex];
+  const textures: THREE.Texture[] = [bodyTex, mTex, haloTex];
   const sigShell = (() => {
     const b = new GeoBatch();
     b.box('galv', 0.12, 4.0, 0.12, at(0, 1.6, 0));

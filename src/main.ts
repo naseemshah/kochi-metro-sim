@@ -2625,9 +2625,9 @@ export async function startGame(home: Home): Promise<void> {
       pinkStations3d.setPlayerTrain(train, !pinkUp);
       airWorld?.stations.setPlayerTrain(train, !airUp);
     }
-    stations3d.updateLights(worldS, currentWeather);
-    pinkStations3d.updateLights(pinkS, currentWeather);
-    airWorld?.stations.updateLights(airS, currentWeather);
+    stations3d.updateLights(worldS, currentWeather, elapsedRenderSec, challenges.alone ? [] : scenery.aiTrains);
+    pinkStations3d.updateLights(pinkS, currentWeather, elapsedRenderSec);
+    airWorld?.stations.updateLights(airS, currentWeather, elapsedRenderSec);
     // Only the line the train is on has people making for its doors
     const nobody = { ...service, boarding: false };
     const onPink = pinkI >= 0;

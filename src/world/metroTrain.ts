@@ -6,6 +6,7 @@ import type { FaceKit, RiderMasks } from './passengers';
 import { COACH_LAYOUT, HALF_BOGIE_M } from './corridor';
 import { GeoBatch, at, canvasTexture, seededRandom } from './geoKit';
 import { byWeather, isNight, mix, rainOf } from '../sim/weather';
+import { mirrorSkyline, shadeCoach, type CoachShape } from './trainFinish';
 
 /**
  * Three-coach Kochi Metro train, shared by the player's train and every passing train.
@@ -223,8 +224,26 @@ function bumperLift(x: number, y: number): number {
   const hollow = (1 - smooth(0.66, 0.74, Math.abs(x))) * (1 - smooth(0.87, 0.93, y)) * smooth(0.31, 0.37, y);
   return proud - 0.45 * hollow;
 }
+/**
+ * Which way the nose faces, from its formula with the kinks of the two outlines rounded off. Normals taken from
+ * the triangles follow every kink, and the sun's gleam then runs over the shell in waves.
+ */
+function noseNormal(x: number, y: number, z: number): THREE.Vector3 {
+  const e = 0.16;
+  const rounded = (f: (y: number) => number): [number, number] => {
+    const [lo, hi] = [Math.max(SKIRT_Y, y - e), Math.min(3.73, y + e)];
+    return [Math.max(0.05, (f(lo) + 2 * f(y) + f(hi)) / 4), (f(hi) - f(lo)) / (hi - lo)];
+  };
+  const [w, dw] = rounded(noseWidth);
+  const [l, dl] = rounded(noseReach);
+  const q = Math.min(1, Math.abs(x) / w);
+  const r = Math.min(1, Math.max(0, (z - NOSE_Z) / l));
+  const a = 3.2 * q ** 2.2;
+  const b = 2.1 * r ** 1.1;
+  return new THREE.Vector3((Math.sign(x) * a) / w, -(a * q * dw) / w - (b * r * dl) / l, b / l).normalize();
+}
 function noseSkin(): THREE.BufferGeometry {
-  return surface(
+  const g = surface(
     (u, v) => {
       const y = v < 0.94 ? SKIRT_Y + (v / 0.94) * (3.62 - SKIRT_Y) : 3.62 + ((v - 0.94) / 0.06) * 0.11;
       const a = (1 - u * 2) * (Math.PI / 2);
@@ -236,6 +255,17 @@ function noseSkin(): THREE.BufferGeometry {
     76,
     ([, y], u) => [(u * MASK.nose) / MASK.w, maskV(y)]
   );
+  const { position, normal } = g.attributes;
+  const own = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    const y = position.getY(i);
+    // The bumper has edges of its own
+    const k = smooth(0.98, 1.06, y);
+    if (k === 0) continue;
+    own.fromBufferAttribute(normal, i).lerp(noseNormal(position.getX(i), y, position.getZ(i)), k).normalize();
+    normal.setXYZ(i, own.x, own.y, own.z);
+  }
+  return g;
 }
 /** One side of the moulded cab behind the nose, from the sill up over the roof. */
 function cabSide(side: 1 | -1): THREE.BufferGeometry {
@@ -258,8 +288,14 @@ function nosePatch(x0: number, x1: number, y0: number, y1: number, lift: number)
   }, 10, 3);
 }
 
-/** The moulded cab: turquoise shell, black V-shaped screen, black sides with the cab door, grey apron. */
-function makeMaskTexture(): THREE.CanvasTexture {
+/** Outlines on the nose that both of its pictures need. */
+const SURROUND: Array<[number, number]> = [[0, 3.53], [0.38, 3.51], [0.72, 3.42], [0.99, 3.23], [1.13, 2.97], [1.14, 2.7], [1.07, 2.38], [0.93, 2.07], [0.7, 1.78], [0.4, 1.56], [0.1, 1.44], [0, 1.43]];
+
+/**
+ * The moulded cab: turquoise shell, black V-shaped screen, black sides with the cab door, grey apron. `rough` gives
+ * the same outlines as roughness, in the green channel: glass, then lacquer, then a matt bumper and skirt.
+ */
+function makeMaskTexture(rough = false): THREE.CanvasTexture {
   type Pt = [number, number];
   const Y = (y: number) => (1 - maskV(y)) * MASK.h;
   /** A point of the nose as seen from the front. */
@@ -278,7 +314,9 @@ function makeMaskTexture(): THREE.CanvasTexture {
   const BLACK = '#0d1114';
   const APRON = '#262c31';
 
-  return canvasTexture(MASK.w, MASK.h, (ctx) => {
+  const SHRINK = rough ? 0.5 : 1;
+  const texture = canvasTexture(MASK.w * SHRINK, MASK.h * SHRINK, (ctx) => {
+    ctx.scale(SHRINK, SHRINK);
     /** Closed outline with rounded corners, followed in short steps because the picture is unrolled. */
     const path = (pts: Pt[], to: (p: Pt) => Pt, r = 0.12) => {
       ctx.beginPath();
@@ -322,6 +360,17 @@ function makeMaskTexture(): THREE.CanvasTexture {
       ctx.stroke();
     };
 
+    if (rough) {
+      const matt = (k: number) => `rgb(0,${Math.round(255 * k)},0)`;
+      ctx.fillStyle = matt(0.17);
+      ctx.fillRect(0, 0, MASK.w, MASK.h);
+      path(both(SURROUND), front, 0.16);
+      fill(matt(0.05));
+      ctx.fillStyle = matt(0.78);
+      ctx.fillRect(0, Y(0.99), MASK.w, MASK.h);
+      return;
+    }
+
     ctx.fillStyle = TURQUOISE;
     ctx.fillRect(0, 0, MASK.w, MASK.h);
 
@@ -337,19 +386,16 @@ function makeMaskTexture(): THREE.CanvasTexture {
       ctx.restore();
     }
 
-    // Screen surround, and the glass with a soft sky gradient
-    path(both([[0, 3.53], [0.38, 3.51], [0.72, 3.42], [0.99, 3.23], [1.13, 2.97], [1.14, 2.7], [1.07, 2.38], [0.93, 2.07], [0.7, 1.78], [0.4, 1.56], [0.1, 1.44], [0, 1.43]]), front, 0.16);
+    // Screen surround, and the glass
+    path(both(SURROUND), front, 0.16);
     fill(BLACK);
     line('rgba(0,0,0,0.5)', 3);
     path(both([[0, 3.33], [0.42, 3.31], [0.76, 3.22], [0.97, 3.05], [1.03, 2.84], [1.0, 2.55], [0.87, 2.1], [0.4, 2.06], [0, 2.05]]), front, 0.1);
     const sky = ctx.createLinearGradient(0, Y(3.33), 0, Y(2.05));
-    sky.addColorStop(0, '#141d21');
-    sky.addColorStop(0.3, '#1d292f');
-    sky.addColorStop(0.32, '#3a4a50');
-    sky.addColorStop(0.46, '#2b393f');
-    sky.addColorStop(0.48, '#1c272c');
-    sky.addColorStop(0.86, '#263238');
-    sky.addColorStop(1, '#3a464b');
+    // Only what shows through the glass: the sky in it is mirrored, not painted
+    sky.addColorStop(0, '#0e1417');
+    sky.addColorStop(0.7, '#141c20');
+    sky.addColorStop(1, '#1f292d');
     fill(sky);
     line('rgba(150,168,172,0.3)', 2);
     // The mark of the metro at the foot of the surround
@@ -405,18 +451,8 @@ function makeMaskTexture(): THREE.CanvasTexture {
     fill('#c9cfd0');
     ctx.restore();
   });
-}
-
-/** How rough the moulding is by height, in the green channel: a matt bumper and skirt under the gloss of the shell. */
-function makeMaskRoughness(): THREE.CanvasTexture {
-  const t = canvasTexture(4, 256, (ctx) => {
-    ctx.fillStyle = `rgb(0,${Math.round(255 * 0.24)},0)`;
-    ctx.fillRect(0, 0, 4, 256);
-    ctx.fillStyle = `rgb(0,${Math.round(255 * 0.78)},0)`;
-    ctx.fillRect(0, (1 - maskV(0.99)) * 256, 4, 256);
-  });
-  t.colorSpace = THREE.NoColorSpace;
-  return t;
+  if (rough) texture.colorSpace = THREE.NoColorSpace;
+  return texture;
 }
 
 const CREW_DOOR = { z0: 7.75, z1: 8.45 };
@@ -474,12 +510,13 @@ function makeSteelTexture(): THREE.CanvasTexture {
   return canvasTexture(256, 256, (ctx) => {
     ctx.fillStyle = '#e4e8e9';
     ctx.fillRect(0, 0, 256, 256);
+    // The grain is finer than the eye can part from a few metres away, so it is faint
     const r = seededRandom(3);
     for (let y = 0; y < 256; y++) {
-      ctx.fillStyle = r() < 0.5 ? `rgba(255,255,255,${r() * 0.18})` : `rgba(70,84,90,${r() * 0.11})`;
+      ctx.fillStyle = r() < 0.5 ? `rgba(255,255,255,${r() * 0.06})` : `rgba(70,84,90,${r() * 0.035})`;
       ctx.fillRect(0, y, 256, 1);
     }
-    ctx.fillStyle = 'rgba(70,82,88,0.4)';
+    ctx.fillStyle = 'rgba(70,82,88,0.28)';
     ctx.fillRect(0, 0, 1, 256);
   }, true);
 }
@@ -596,7 +633,7 @@ function addWindowFrame(b: GeoBatch, h: Hole, side: 1 | -1, out: number, deep: n
     b.add(key, g, undefined, color);
     g.dispose();
   };
-  ring('paint', 0.034, 0.004, 0.09, 0.008, 0xdde2e3);
+  ring('paint', 0.034, 0.004, 0.09, 0.008, 0x9da5a8);
   ring('paint', 0.006, -0.028, 0.09, 0.006, 0x0c1012);
   const t = 0.024;
   const mid = (h.y0 + h.y1) / 2;
@@ -731,30 +768,34 @@ function roofY(x: number): number {
 }
 
 /** The corrugated sheet from gutter to gutter; its ribs run along the coach. */
-function roofSheet(z0: number, z1: number): THREE.BufferGeometry {
+function roofSheet(z0: number, z1: number, breaks: number[]): THREE.BufferGeometry {
   const half: Array<[number, number]> = [[halfWidth(3.33), 3.33], ...SECTION.filter(([, y]) => y > 3.34)];
   const line = [...half, ...half.slice(0, -1).reverse().map(([x, y]): [number, number] => [-x, y])];
   const along = [0];
   for (let i = 1; i < line.length; i++) along.push(along[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
   const n = line.length - 1;
+  const zs = [z0, ...breaks.filter((z) => z > z0 && z < z1).sort((p, q) => p - q), z1];
   return surface(
     (u, v) => {
       const [x, y] = line[Math.round(u * n)];
-      return [x, y, z0 + (z1 - z0) * v];
+      return [x, y, zs[Math.round(v * (zs.length - 1))]];
     },
     n,
-    1,
+    zs.length - 1,
     (p, u) => [along[Math.round(u * n)] / (RIB_M * 8), p[2] * 0.4]
   );
 }
+
+/** The air-conditioning units: their middles along the coach, and half their length with a ramp at each end. */
+const UNIT = { at: [-5.4, 3.9], half: 2.57, ramp: 0.42 };
 
 /** Steel housing of an air-conditioning unit: upright sides with small openings, ramps at both ends, fans on top. */
 function addRoofUnit(b: GeoBatch, d: GeoBatch, zc: number): void {
   const half: Array<[number, number]> = [[1.235, 3.42], [1.19, 3.72], [1.06, 3.86], [0.6, 3.92], [0, 3.93]];
   const top = [...half, ...half.slice(0, -1).reverse().map(([x, y]): [number, number] => [-x, y])];
   const flat = top.map(([x]): [number, number] => [x, roofY(Math.abs(x)) - 0.012]);
-  const L = 2.15;
-  const rings: Array<[Array<[number, number]>, number]> = [[flat, zc - L - 0.42], [top, zc - L], [top, zc + L], [flat, zc + L + 0.42]];
+  const L = UNIT.half - UNIT.ramp;
+  const rings: Array<[Array<[number, number]>, number]> = [[flat, zc - UNIT.half], [top, zc - L], [top, zc + L], [flat, zc + UNIT.half]];
   for (let r = 0; r < 3; r++) {
     for (let i = 0; i < top.length - 1; i++) {
       // Each face on its own, so that the edges stay crisp
@@ -947,8 +988,9 @@ function buildCoach(index: 0 | 1 | 2): CoachGeos {
   for (const z of [HALF_BOGIE_M, -HALF_BOGIE_M]) addBogie(d, z);
 
   // Roof: corrugated steel, with an air-conditioning unit over each half of the coach
-  b.add('roof', roofSheet(zRear, zSteel));
-  for (const z of [-5.4, 3.9]) addRoofUnit(b, d, z);
+  const edges = UNIT.at.flatMap((z) => [-1, 1].flatMap((e) => [0, 0.25, 0.5].map((o) => z + e * (UNIT.half + o))));
+  b.add('roof', roofSheet(zRear, zSteel, [...edges, -10.15, 10.15]));
+  for (const z of UNIT.at) addRoofUnit(b, d, z);
 
   if (cab) {
     const skin = noseSkin();
@@ -1002,12 +1044,13 @@ function buildCoach(index: 0 | 1 | 2): CoachGeos {
     cup.dispose();
   }
 
+  const shape: CoachShape = { cab, units: UNIT.at, unitHalf: UNIT.half };
   const leaves = ([1, -1] as const).map((dir) => {
     const l = new GeoBatch();
     for (const z of doors) addLeaf(l, z, dir, platformSide, true);
-    return l.geometries(true);
+    return shadeCoach(l.geometries(true), shape);
   }) as CoachGeos['leaves'];
-  return { body: b.geometries(true), detail: d.geometries(true), leaves, riders };
+  return { body: shadeCoach(b.geometries(true), shape), detail: shadeCoach(d.geometries(true), shape), leaves, riders };
 }
 
 /** Folded gangway bellows with a floor plate, one unit long in Z so it can be stretched to fit. */
@@ -1029,7 +1072,7 @@ export function createMetroTrainKit(): MetroTrainKit {
   const geos = [buildCoach(0), buildCoach(1), buildCoach(2)];
   const bellowsGeo = buildBellows();
   const maskTex = makeMaskTexture();
-  const maskRough = makeMaskRoughness();
+  const maskRough = makeMaskTexture(true);
   const steelTex = makeSteelTexture();
   const roofTex = makeRoofTexture(false);
   const roofRelief = makeRoofTexture(true);
@@ -1046,15 +1089,15 @@ export function createMetroTrainKit(): MetroTrainKit {
     return m;
   };
   const mats: Record<string, THREE.Material> = {};
-  const steel = std({ map: steelTex, color: 0xd3d8da, roughness: 0.34, metalness: 0.72, envMapIntensity: 1.1, vertexColors: true, side: THREE.DoubleSide });
+  const steel = mirrorSkyline(std({ map: steelTex, color: 0xb9c5cd, roughness: 0.34, metalness: 0.72, vertexColors: true, side: THREE.DoubleSide }));
   const paint = std({ roughness: 0.42, metalness: 0.15, vertexColors: true });
-  const roof = std({ map: roofTex, normalMap: roofRelief, color: 0xc3c9cb, roughness: 0.42, metalness: 0.6 });
+  const roof = std({ map: roofTex, normalMap: roofRelief, color: 0xc3c9cb, roughness: 0.42, metalness: 0.6, vertexColors: true });
   const shade = new THREE.MeshBasicMaterial({ color: 0x000000, map: shadeTex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
   const dark = std({ roughness: 0.72, metalness: 0.35, vertexColors: true });
   const inside = glow(std({ roughness: 0.75, metalness: 0, vertexColors: true, emissive: 0xffffff, emissiveIntensity: 0.3 }));
   const strip = std({ color: 0xffffff, emissive: 0xf6faff, emissiveIntensity: 1 });
-  const glass = std({ color: 0x0c1519, roughness: 0.06, metalness: 0.4, transparent: true, opacity: 0.62, depthWrite: false });
-  const mask = std({ map: maskTex, roughnessMap: maskRough, roughness: 1, metalness: 0.12, side: THREE.DoubleSide });
+  const glass = mirrorSkyline(std({ color: 0x0c1519, roughness: 0.06, metalness: 0.4, transparent: true, opacity: 0.62, depthWrite: false }), 1.3);
+  const mask = mirrorSkyline(std({ map: maskTex, roughnessMap: maskRough, roughness: 1, metalness: 0.12, vertexColors: true, side: THREE.DoubleSide }), 1.7);
   const amber = std({ color: 0x3b2204, emissive: 0xff8c14, emissiveIntensity: 0 });
   const head = new THREE.MeshBasicMaterial({ color: 0xf4f8ff });
   const tail = new THREE.MeshBasicMaterial({ color: 0xc81e1e });
@@ -1382,6 +1425,8 @@ export function createMetroTrainKit(): MetroTrainKit {
     head.color.setHex(0xf4f8ff).multiplyScalar(night ? 1.6 : 1.1);
     tail.color.setHex(night ? 0xff2a1c : 0xc81e1e);
     steel.roughness = mix(0.34, 0.2, wet);
+    // After dark there is little for the sides to mirror, and they must not sink into the night
+    steel.color.setHex(0xb9c5cd).multiplyScalar(night ? 1.35 : 1);
   }
 
   function dispose(): void {

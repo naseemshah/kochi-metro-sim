@@ -9,6 +9,7 @@ import type { RiderSpot } from './metroTrain';
 import { ABOARD_M, EXIT_LANE_HALF_M, QUEUE_M, STAND_BACK_M, pointOn, stepWalk, walkPath } from './platformRules';
 import { WELL_M, within, type Range } from './stationAccess';
 import { byWeather, rainOf } from '../sim/weather';
+import { PEOPLE_BASE, peopleData, type LodInfo, type PersonInfo } from './peopleData';
 
 /**
  * The people are sculpted by tools/people (Blender) and shipped as one small binary and two texture
@@ -25,25 +26,6 @@ const CLOTHES = [
   0xb98fae, 0x8b8f94, 0x3c4148, 0xc9a58a, 0x4b8a8c, 0xe3c7c7,
 ];
 const SAREES = [0xa8324a, 0x2f7d6b, 0xd08a2e, 0x6a3f86, 0x2f5fa0, 0xc9506e, 0x7f9f4a, 0xe0cfa8, 0x8a2f5f, 0x3f8fa8];
-
-interface LodInfo {
-  count: number;
-  tris: number;
-  pos: number;
-  nor: number;
-  uv: number;
-  mask: number;
-  idx: number;
-}
-interface PersonInfo {
-  name: string;
-  walk: boolean;
-  sit: boolean;
-  floor: number;
-  neck: [number, number, number];
-  bones: Record<string, [number, number, number][]>;
-  lod: LodInfo[];
-}
 
 interface Placement {
   matrix: THREE.Matrix4;
@@ -175,8 +157,8 @@ async function loadPicture(url: string): Promise<THREE.Texture> {
 
 let pictures: Promise<[THREE.Texture, THREE.Texture]> | null = null;
 /** Colour and relief of all people. The stations of every line share them, so they are kept once loaded. */
-function peoplePictures(base: string): Promise<[THREE.Texture, THREE.Texture]> {
-  pictures ??= Promise.all([loadPicture(`${base}people_colour.webp`), loadPicture(`${base}people_normal.webp`)]).then(
+function peoplePictures(): Promise<[THREE.Texture, THREE.Texture]> {
+  pictures ??= Promise.all([loadPicture(`${PEOPLE_BASE}people_colour.webp`), loadPicture(`${PEOPLE_BASE}people_normal.webp`)]).then(
     ([map, normalMap]) => {
       map.colorSpace = THREE.SRGBColorSpace;
       map.anisotropy = 4;
@@ -189,6 +171,12 @@ function peoplePictures(base: string): Promise<[THREE.Texture, THREE.Texture]> {
     }
   );
   return pictures;
+}
+
+/** Asks for the people before the first station needs them. What fails here is tried again, and reported, by the stations. */
+export function fetchPeopleEarly(): void {
+  peopleData().catch(() => {});
+  peoplePictures().catch(() => {});
 }
 
 /** Degrees each of these holds the head down, over a phone; the rest look about level. */
@@ -511,14 +499,10 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
   };
 
   async function load(): Promise<void> {
-    const base = `${import.meta.env.BASE_URL}people/`;
-    const [index, bin, [map, normalMap]] = await Promise.all([
-      fetch(`${base}people.json`).then((r) => r.json() as Promise<{ people: PersonInfo[] }>),
-      fetch(`${base}people.bin`).then((r) => r.arrayBuffer()),
-      peoplePictures(base),
-    ]);
+    const [figures, [map, normalMap]] = await Promise.all([peopleData(), peoplePictures()]);
     if (disposed) return;
-    people = index.people;
+    const { bin } = figures;
+    people = figures.people;
     const still = new THREE.MeshStandardMaterial({ map, normalMap, roughness: 0.8, metalness: 0 });
     const moving = new THREE.MeshStandardMaterial({ map, normalMap, roughness: 0.8, metalness: 0, vertexColors: false });
     shade(still, true);
@@ -615,10 +599,10 @@ export function buildPassengers(spline: TrackSpline): PassengerSystem {
 
     fetchFaces = async () => {
       const [list, raw, skin, bumps] = await Promise.all([
-        fetch(`${base}faces.json`).then((r) => r.json() as Promise<{ faces: FaceInfo[] }>),
-        fetch(`${base}faces.bin`).then((r) => r.arrayBuffer()),
-        loadPicture(`${base}faces_colour.webp`),
-        loadPicture(`${base}faces_normal.webp`),
+        fetch(`${PEOPLE_BASE}faces.json`).then((r) => r.json() as Promise<{ faces: FaceInfo[] }>),
+        fetch(`${PEOPLE_BASE}faces.bin`).then((r) => r.arrayBuffer()),
+        loadPicture(`${PEOPLE_BASE}faces_colour.webp`),
+        loadPicture(`${PEOPLE_BASE}faces_normal.webp`),
       ]);
       skin.colorSpace = THREE.SRGBColorSpace;
       skin.anisotropy = 8;

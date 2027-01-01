@@ -6,11 +6,12 @@
     Blender -b --python build_people.py -- <out_dir> face <public_dir> <name> [<name> ...]
     Blender -b --python build_people.py -- <out_dir> packfaces <public_dir>
 
-`figure` writes one .npz plus its baked images; `pack` joins them into people.bin, people.json and
+`figure` writes one .npz plus its baked images; `pack` joins them into people.bin.gzip, people.json and
 the two texture sheets the game loads. `face` bakes a head and its hair alone, finely enough to fill the
 screen, and works out which triangles of the packed figure it stands in for; `packfaces` joins those into
 faces.bin, faces.json and two more sheets, which the game fetches only for a close-up. `run.sh` does the lot.
 """
+import gzip
 import json
 import os
 import sys
@@ -423,6 +424,7 @@ def build(name, out):
     print(f"BUILT {name} tears {holes} hi {len(lods[0][1])} tris lo {len(lods[1][1])} sculpt {t1 - t0:.0f}s bake {time.time() - t1:.0f}s", flush=True)
 
 
+PEOPLE_BIN = "people.bin.gzip"
 FACES = [n for n in CAST if n != "guard" and not n.startswith("walk") and not n.endswith("_suitcase")]
 FACE_TRIS = {"head": 5000, "hair": 2400, "glasses": 700, "earrings": 200}
 FACE_STEP = {"head": 0.0013, "hair": 0.0018}
@@ -431,7 +433,7 @@ FACE_STEP = {"head": 0.0013, "hair": 0.0018}
 def figure_without_head(public, name, near):
     """Triangles of the packed figure that are left once its own head and hair are taken off."""
     entry = next(p for p in json.load(open(os.path.join(public, "people.json")))["people"] if p["name"] == name)
-    raw, l = open(os.path.join(public, "people.bin"), "rb").read(), entry["lod"][0]
+    raw, l = gzip.open(os.path.join(public, PEOPLE_BIN), "rb").read(), entry["lod"][0]
     pos = np.frombuffer(raw, "<i2", l["count"] * 3, l["pos"]).reshape(-1, 3) / 32767 * 2
     tri = np.frombuffer(raw, "<u2", l["tris"] * 3, l["idx"]).reshape(-1, 3).astype("i8")
     # Pieces joined by position, since vertices are split along texture seams
@@ -601,7 +603,8 @@ def pack(out, public):
             })
         index["people"].append(entry)
     os.makedirs(public, exist_ok=True)
-    open(os.path.join(public, "people.bin"), "wb").write(bytes(blob))
+    # Packed here, as web hosts do not pack binary files on the way; without the time, so the same people give the same file
+    open(os.path.join(public, PEOPLE_BIN), "wb").write(gzip.compress(bytes(blob), 9, mtime=0))
     json.dump(index, open(os.path.join(public, "people.json"), "w"), separators=(",", ":"))
     save_sheet("people_colour.webp", colour, 88, public)
     save_sheet("people_normal.webp", normal, 86, public)

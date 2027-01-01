@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { TrackSpline } from '../sim/spline';
 import type { StationData } from '../types';
-import { platformEnds } from '../sim/berth';
+import { NOSE_TO_PLATFORM_END_M, platformEnds } from '../sim/berth';
 
 /** Half the width of a coach body over its door leaves. */
 export const CAR_HALF_WIDTH_M = 1.45;
@@ -83,3 +83,16 @@ export const HALF_BOGIE_M = 7.4;
 
 /** Distance of every door behind the front of the train. */
 export const DOOR_OFFSETS_M = COACH_LAYOUT.flatMap((c) => c.doors.map((d) => c.centre - d));
+
+/**
+ * Places painted on the floor for boarding, as distances behind the front of a stopped train: one at
+ * every door, then on at the same spacing to the other end of a platform that reaches `backM` behind
+ * the front, where the last is as far from the end as the first is from its own.
+ */
+export function floorMarkOffsets(backM: number): number[] {
+  const last = DOOR_OFFSETS_M[DOOR_OFFSETS_M.length - 1];
+  const spacing = (last - DOOR_OFFSETS_M[0]) / (DOOR_OFFSETS_M.length - 1);
+  const rest = backM - NOSE_TO_PLATFORM_END_M - DOOR_OFFSETS_M[0] - last;
+  const n = Math.max(0, Math.round(rest / spacing));
+  return [...DOOR_OFFSETS_M, ...Array.from({ length: n }, (_, i) => last + (rest * (i + 1)) / n)];
+}

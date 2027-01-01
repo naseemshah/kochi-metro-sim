@@ -412,7 +412,7 @@ p.home-about {
   text-underline-offset: 3px;
 }
 
-#home-controls {
+.home-dialog {
   margin: auto;
   width: min(520px, calc(100vw - 28px));
   max-height: calc(100vh - 28px);
@@ -423,10 +423,10 @@ p.home-about {
   background: #ffffff;
   color: var(--ink);
 }
-#home-controls::backdrop {
+.home-dialog::backdrop {
   background: rgb(8 33 43 / 0.6);
 }
-#home-controls h2 {
+.home-dialog h2 {
   margin: 0 0 8px;
   font-size: 28px;
   line-height: 1.2;
@@ -468,7 +468,7 @@ p.home-about {
   color: var(--ink);
   font-size: 18px;
 }
-#home-controls-close {
+.home-dialog-close {
   width: 100%;
   min-height: 52px;
   margin-top: 10px;
@@ -477,6 +477,73 @@ p.home-about {
   background: var(--teal);
   color: #ffffff;
   font-size: 21px;
+}
+
+#home-credits {
+  width: min(720px, calc(100vw - 28px));
+}
+#home-credits h2:focus {
+  outline: none;
+}
+#home-credits p {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+#home-credits h3 {
+  margin: 22px 0 0;
+  font-size: 20px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+#home-credits ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#home-credits li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  padding: 8px 0 4px;
+  border-bottom: 1px solid #d5e4e4;
+  font-size: 17px;
+  line-height: 1.35;
+}
+.credits-what > span {
+  display: block;
+  color: var(--muted);
+}
+.credits-terms {
+  flex: none;
+  max-width: 38%;
+  text-align: right;
+  font-size: 15px;
+  color: var(--muted);
+}
+#home-credits a {
+  color: var(--teal);
+  font-weight: 700;
+  text-underline-offset: 3px;
+}
+#home-credits a:hover {
+  text-decoration: underline;
+}
+#home-credits p a {
+  text-decoration: underline;
+}
+#home-credits a:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+/* The list is long: Close stays in reach, and the white round it hides the list down to the edge */
+#home-credits .home-dialog-close {
+  position: sticky;
+  bottom: 0;
+  margin-top: 22px;
+  box-shadow: 0 0 0 10px #ffffff, 0 16px 0 10px #ffffff;
 }
 
 /* Not enough room for one row: From and To above, conditions and Start below */

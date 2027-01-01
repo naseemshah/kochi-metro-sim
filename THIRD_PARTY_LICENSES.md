@@ -28,8 +28,10 @@ upstream license as documented below:
 | Live Weather API (`src/world/weatherApi.ts`) | [Open-Meteo.com](https://open-meteo.com/) | **CC BY 4.0** | Attribution required (`Weather: Open-Meteo.com`) |
 | `data/raw/dpr_profiles.json`, `data/processed/trainsets.json` | Public engineering figures & river trainset names from Kochi Metro DPR (Aug 2011) | Factual data (attributed) | Keep unofficial prototype disclaimer |
 | `public/audio/terminal*.mp3`, `doors_*_en.mp3`, `stations/*.mp3`, `platform/*_{ml,en,hi}.mp3` | Synthesized neural speech generated via `edge-tts` (Microsoft Edge Read Aloud service) | **Caution — Not GPL-3.0!** | Subject to Microsoft service terms; **not covered by GPL-3.0-or-later**. Before strict GPL-only redistribution, replace with locally generated open-weights TTS (e.g. Piper / Coqui) or your own recorded clips |
-| npm packages (`three`, `vite`, `tailwindcss`, `vitest`) | Respective authors | **MIT** | Fully compatible with GPL-3.0-or-later |
+| npm packages (`three`, `vite`, `tailwindcss`, `@tailwindcss/vite`, `vitest`, `tsx`, `@types/node`, `@types/three`) | Respective authors | **MIT** | Fully compatible with GPL-3.0-or-later |
 | npm package (`typescript`) | Microsoft | **Apache-2.0** | Fully compatible with GPL-3.0-or-later |
+| Fonts [Manjari](https://smc.org.in/fonts/manjari), [Noto Sans Malayalam](https://github.com/notofonts/malayalam), [Inter](https://rsms.me/inter/) | Swathanthra Malayalam Computing; The Noto Project; Rasmus Andersson | **OFL-1.1** | Loaded from Google Fonts, not bundled |
+| Tools used to make the data, people and sound (Blender, OpenVDB, GDAL, FFmpeg, NumPy, PyWorld, edge-tts, Overpass API) | Respective authors | Their own licences, named on the game's Credits page (`src/ui/credits.ts`) | Only used to prepare files; not part of the game |
 
 ## Trademarks, Landmarks & Fan Prototype Notice
 

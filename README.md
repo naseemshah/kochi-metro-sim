@@ -4,16 +4,16 @@ Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and
 
 > Unofficial fan prototype for entertainment only. Not affiliated with Kochi Metro Rail Limited (KMRL) or any building or brand owner shown. No official KMRL logos, Tata Elxsi station murals, or copyrighted KMRL audio recordings are included.
 
-![Home page: choose where from, where to and the weather, with the Periyar behind](docs/screenshots/launch.jpg)
+![Home page: choose where from, where to and the weather, with a train on the viaduct behind](docs/screenshots/launch.webp)
 
 ## Screenshots
 
 | | |
 | --- | --- |
-| ![Cab view approaching Edappally and LuLu Mall](docs/screenshots/cab-edappally.jpg)<br>Cab view approaching Edappally | ![Night cab view on MG Road past Centre Square Mall](docs/screenshots/night-cab.jpg)<br>Night cab view past Centre Square Mall |
-| ![Edappally station, skywalk, LuLu Mall, and Kochi Marriott](docs/screenshots/edappally-lulu.jpg)<br>Edappally station, skywalk, and LuLu Mall | ![Train crossing the steel truss bridge before Thrippunithura](docs/screenshots/truss-bridge.jpg)<br>Steel truss bridge and Choice Paradise |
-| ![Muttom Yard train washer and depot sheds](docs/screenshots/muttom-yard.jpg)<br>Muttom Yard spur and train washer | ![Aluva dead-end spur and glazed footbridge](docs/screenshots/aluva.jpg)<br>Aluva dead end and highway footbridge |
-| ![NH 544 crossing the Periyar on the Marthanda Varma bridges](docs/screenshots/river-bridge.jpg)<br>Marthanda Varma bridges over the Periyar | ![Cab view in the monsoon with a train passing](docs/screenshots/monsoon-cab.jpg)<br>Monsoon cab view with a passing train |
+| ![Cab view approaching Edappally and LuLu Mall](docs/screenshots/cab-edappally.webp)<br>Cab view approaching Edappally | ![Night cab view approaching Maharaja's College](docs/screenshots/night-cab.webp)<br>Night cab view approaching Maharaja's College |
+| ![Edappally station, skywalk, LuLu Mall, and Kochi Marriott](docs/screenshots/edappally-lulu.webp)<br>Edappally station, skywalk, and LuLu Mall | ![Train crossing the steel truss bridge before Thrippunithura](docs/screenshots/truss-bridge.webp)<br>Steel truss bridge before Thrippunithura |
+| ![Muttom Yard train washer and depot sheds](docs/screenshots/muttom-yard.webp)<br>Muttom Yard spur and train washer | ![Aluva dead-end spur and glazed footbridge](docs/screenshots/aluva.webp)<br>Aluva dead end and highway footbridge |
+| ![NH 544 crossing the Periyar on the Marthanda Varma bridges](docs/screenshots/river-bridge.jpg)<br>Marthanda Varma bridges over the Periyar | ![Cab view in the monsoon, with the wipers going](docs/screenshots/monsoon-cab.webp)<br>Monsoon cab view |
 
 <img src="docs/screenshots/map.jpg" width="480" alt="Satellite map in the game: the Blue Line, the Pink Line and the proposed airport link, with their stations">
 

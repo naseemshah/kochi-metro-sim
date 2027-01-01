@@ -8,6 +8,7 @@ import type { PickRules, PickSide, PickState, TripPick } from '../sim/tripPick';
 import { isNight, isRain, weatherOf } from '../sim/weather';
 import { YARD_STATION_CODE } from '../sim/yardRoute';
 import type { StationData, TrainsetInfo, WeatherMode } from '../types';
+import { creditsHtml } from './credits';
 import { HomeBackdrop } from './homeBackdrop';
 import { LevelCard } from './levelCard';
 import { StationPicker } from './stationPicker';
@@ -234,7 +235,7 @@ export class LaunchOverlay {
       this.startCityCycle();
     } else {
       this.stopCityCycle();
-      this.q<HTMLDialogElement>('#home-controls').close();
+      this.root.querySelectorAll<HTMLDialogElement>('.home-dialog').forEach((d) => d.close());
     }
   }
 
@@ -277,6 +278,7 @@ export class LaunchOverlay {
         <nav class="home-links">
           <button type="button" id="home-map">Map</button>
           <button type="button" id="home-keys">Controls</button>
+          <button type="button" id="home-credits-open">Credits</button>
           <a id="home-code" href="${CODE_URL}" target="_blank" rel="noopener" aria-label="Source code on GitHub" title="Source code on GitHub">${GITHUB_MARK}</a>
         </nav>
       </header>
@@ -305,11 +307,16 @@ export class LaunchOverlay {
         </div>
       </div>
       <footer class="home-foot">Unofficial fan prototype, not affiliated with KMRL. Map data from OpenStreetMap, Microsoft, Copernicus and ESA. Weather from Open-Meteo.${this.cb.onCookies ? ' <button type="button" id="home-cookies">Cookie choices</button>' : ''}</footer>
-      <dialog id="home-controls" aria-labelledby="home-controls-title">
+      <dialog id="home-controls" class="home-dialog" aria-labelledby="home-controls-title">
         <h2 id="home-controls-title">Controls</h2>
         <dl>${KEYS.map(([k, what]) => `<div><dt>${k}</dt><dd>${what}</dd></div>`).join('')}</dl>
         <button type="button" id="home-first-drive">Take the first drive again, with Latha</button>
-        <button type="button" id="home-controls-close">Close</button>
+        <button type="button" class="home-dialog-close">Close</button>
+      </dialog>
+      <dialog id="home-credits" class="home-dialog" aria-labelledby="home-credits-title">
+        <h2 id="home-credits-title" tabindex="-1" autofocus>Credits</h2>
+        ${creditsHtml(CODE_URL)}
+        <button type="button" class="home-dialog-close">Close</button>
       </dialog>`;
   }
 
@@ -351,18 +358,22 @@ export class LaunchOverlay {
     this.root.querySelector('#home-cookies')?.addEventListener('click', () => this.cb.onCookies?.());
     this.q('#home-map').addEventListener('click', () => this.cb.onOpenMap());
     const keys = this.q<HTMLDialogElement>('#home-controls');
-    this.q('#home-keys').addEventListener('click', () => {
-      keys.showModal();
-      // Focus lands on Close, which on a phone would scroll the title away
-      keys.scrollTop = 0;
+    const open = (d: HTMLDialogElement): void => {
+      d.showModal();
+      // Focus can land on a button further down, which on a phone would scroll the title away
+      d.scrollTop = 0;
+    };
+    this.q('#home-keys').addEventListener('click', () => open(keys));
+    this.q('#home-credits-open').addEventListener('click', () => open(this.q<HTMLDialogElement>('#home-credits')));
+    this.root.querySelectorAll<HTMLDialogElement>('.home-dialog').forEach((d) => {
+      d.querySelector('.home-dialog-close')!.addEventListener('click', () => d.close());
+      d.addEventListener('click', (e) => {
+        if (e.target === d) d.close();
+      });
     });
-    this.q('#home-controls-close').addEventListener('click', () => keys.close());
     this.q('#home-first-drive').addEventListener('click', () => {
       keys.close();
       this.cb.onFirstDrive?.();
-    });
-    keys.addEventListener('click', (e) => {
-      if (e.target === keys) keys.close();
     });
   }
 

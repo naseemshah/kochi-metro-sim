@@ -178,6 +178,12 @@ describe('touchPrompt', () => {
     expect(touchPrompt(base({ notch: 0 }))).toEqual({ text: 'Tap Power to drive' });
   });
 
+  it('warns of a red signal between stations before anything about the stop', () => {
+    expect(touchPrompt(base({ speedKmh: 45, redAheadM: 300 }))).toEqual({ text: 'Red signal ahead' });
+    expect(touchPrompt(base({ speedKmh: 45, redAheadM: 300, brakeSoon: true, notch: 1 }))).toEqual({ text: 'Red signal. Brake now', need: 'brake' });
+    expect(touchPrompt(base({ speedKmh: 0, redAheadM: 20 }))).toEqual({ text: 'Wait for the green signal' });
+  });
+
   it('handles driving prompts: ATO, brake now, past stop, stopping bar, and speed limits', () => {
     expect(touchPrompt(base({ speedKmh: 30, atoEnabled: true }))).toEqual({
       action: { do: 'drive', label: 'Drive it yourself' },

@@ -349,7 +349,7 @@ export class TouchControls {
     this.el('[data-limit]').style.left = `${Math.max(8.7, Math.min(91.3, share(d.permittedKmh)))}%`;
     this.el('[data-fill]').style.width = `${share(d.speedKmh)}%`;
     this.el('[data-line-label]').setAttribute('aria-label', `Speed limit ${limit} km/h`);
-    this.el('[data-signal]').classList.toggle('on', d.signalState === 'red' && !d.finished);
+    this.el('[data-signal]').classList.toggle('on', (d.signalState === 'red' || d.redAheadM != null) && !d.finished);
 
     const eb = d.notch === -4;
     const still = d.speedKmh <= 0.5 && !d.doorsOpen && !d.doorsClosing;

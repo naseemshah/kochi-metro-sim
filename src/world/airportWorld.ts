@@ -11,7 +11,7 @@ import type { WeatherMode } from '../types';
 import { isRain, rainOf } from '../sim/weather';
 import { DEAD_END_M } from './aluva';
 import { GeoBatch, at, canvasTexture, disposeGroup, frameAt, type PathLike, type Profile } from './geoKit';
-import { buildLineSigns, type LineSigns } from './lineSigns';
+import { BOARD_RADIUS_M, ON_WALL, buildLineSigns, type BoardMount, type LineSigns } from './lineSigns';
 import { PLAIN_ROAD_FROM_C, planAirportPiers, type AirportPier } from './airportPiers';
 import { HIGHWAY_ON, leavesHighwayC } from './airportRoad';
 import { CARRIAGEWAY_HALF, type NorthRoad } from './northRoad';
@@ -53,6 +53,8 @@ const SPRING_M = 2.4;
 const CROWN_M = 6.1;
 /** The cutting's walls stand this much above the street. */
 const COPING_M = 1.0;
+/** Speed boards between walls stand on the floor, close against the side. */
+const IN_TUNNEL: BoardMount = { lateralM: WALL_M - BOARD_RADIUS_M - 0.03, upM: 1.95, footM: -0.42 };
 const LAMP_SPACING_M = 10;
 const STATION_HALF_M = 8.4;
 
@@ -595,7 +597,9 @@ export function buildAirportWorld(line: AirportLine, track: TrackMaterials, lamp
   });
   group.add(stations.group);
   // With Aluva, whose platform had no signal towards the north
-  const signs = buildLineSigns(spline, line.axis.stations, track.galv, { boardsFrom: line.axis.sAt(startC), turnback: true });
+  const signs = buildLineSigns(spline, line.axis.stations, track.galv, {
+    boardMount: (s) => (onViaduct(line.axis.cAt(s)) ? ON_WALL : IN_TUNNEL), boardsFrom: line.axis.sAt(startC), turnback: true,
+  });
   group.add(signs.group);
 
   function update(c0: number, budget = 1): void {

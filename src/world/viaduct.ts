@@ -47,6 +47,7 @@ import {
   tube,
   type TrackMaterials,
 } from './trackShapes';
+import { homeSignals } from '../sim/stationPoints';
 import { byWeather, mix, rainOf } from '../sim/weather';
 import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
 import { addWallCables, type WallOpening } from './wallCables';
@@ -64,7 +65,7 @@ export interface ViaductSystem {
   /** Builds and drops detail around the viewpoint. Call every frame with the train's chainage. */
   update: (worldS: number, budget?: number) => void;
   updateSignals: LineSigns['update'];
-  signs: Pick<LineSigns, 'setLesson' | 'lightsOf'>;
+  signs: Pick<LineSigns, 'setLesson' | 'holdHome' | 'lightsOf'>;
   /** Hides Aluva's north buffer stops when carrying on onto the Airport line. */
   setNorthOpen: (open: boolean) => void;
   /** Leaves the edge wall out where other tracks leave the deck. Call before the first `update`. */
@@ -746,7 +747,7 @@ export function buildViaduct(
     } while (performance.now() < deadline);
   }
 
-  const signs = buildLineSigns(spline, stations, mats.galv);
+  const signs = buildLineSigns(spline, stations, mats.galv, { homes: homeSignals(stations) });
   group.add(signs.group);
 
   // --- Buffer stops ---------------------------------------------------------------------------------
@@ -813,7 +814,10 @@ export function buildViaduct(
     setNorthOpen: (open) => {
       northBuffer.visible = !open;
     },
-    openWalls: (list) => (openings = list),
+    openWalls: (list) => {
+      openings = list;
+      signs.clearOpenings(list);
+    },
     onChunkBuilt: (fn) => (chunkBuilt = fn),
     dispose,
   };

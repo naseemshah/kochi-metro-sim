@@ -488,6 +488,14 @@ export function buildYardRoute(main: TrackSpline, stations: StationData[], fromC
 }
 
 /**
+ * Stopping point to give the ATP for a red signal at `redS`, if that comes before the station. The ATP
+ * tolerates a 14 m overrun of its target and drops it after that, so a signal target is set back
+ * by a little more and then kept inside the window: a train standing at a red stays held.
+ */
+export const stopAtRed = (redS: number, trainS: number, stationS: number): number =>
+  Math.min(stationS, Math.max(redS - 17, trainS - 13.9999));
+
+/**
  * Route setting for the depot move. Each signal holds red until the train is close, then clears
  * once the points ahead are set. While one is red it limits how far the train may run.
  */
@@ -525,13 +533,9 @@ export class YardInterlocking {
     return this.signals.find((s) => !s.clear && s.s > trainS) ?? null;
   }
 
-  /**
-   * Stopping point to give the ATP: the station, or a red signal if that comes first. The ATP
-   * tolerates a 14 m overrun of its target and drops it after that, so a signal target is set back
-   * by a little more and then kept inside the window: a train standing at a red stays held.
-   */
+  /** Stopping point to give the ATP: the station, or a red signal if that comes first. */
   atpTargetS(trainS: number, stationS: number): number {
     const red = this.nextRed(trainS);
-    return red ? Math.min(stationS, Math.max(red.s - 17, trainS - 13.9999)) : stationS;
+    return red ? stopAtRed(red.s, trainS, stationS) : stationS;
   }
 }

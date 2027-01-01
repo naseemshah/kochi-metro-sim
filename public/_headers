@@ -3,10 +3,13 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-# The pictures of the first screen keep their names. A changed one is seen after a day at the latest.
+# The pictures of the first screen keep their names. For a day they are not asked for again; for a month after
+# that the kept one is shown at once, and a changed one fetched meanwhile is seen the next time.
 /home/*
-  Cache-Control: public, max-age=86400
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000
 
-# So do those of the first drive and the levels.
+# So do those of the first drive, the levels and the challenges.
 /onboarding/*
-  Cache-Control: public, max-age=86400
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000
+/challenges/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000

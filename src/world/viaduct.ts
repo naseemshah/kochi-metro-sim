@@ -53,7 +53,7 @@ import { starterSignalS } from '../sim/berth';
 import { homeSignals } from '../sim/stationPoints';
 import { byWeather, mix, rainOf } from '../sim/weather';
 import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
-import { BED_TILE_M, buildTrackKit, makeBedTextures } from './trackKit';
+import { BED_TILE_M, buildTrackKit, makeBedTextures, type Turnout } from './trackKit';
 import { addWallCables, type WallOpening } from './wallCables';
 
 /** A track that crosses from one side of the deck to the other, followed by forward chainage. */
@@ -281,7 +281,9 @@ export function buildViaduct(
   stations: StationData[] = [],
   crossovers: CrossoverPath[] = [],
   /** Stretch of the Aluva-bound track, the surveyed one, whose outer rail is a moving switch blade, drawn elsewhere. */
-  blade: Zone | null = null
+  blade: Zone | null = null,
+  /** Where the tracks of other lines leave this one. */
+  turnouts: readonly Turnout[] = []
 ): ViaductSystem {
   const group = new THREE.Group();
   group.name = 'viaduct';
@@ -741,6 +743,7 @@ export function buildViaduct(
     bare: (s) => kindAt(s) === 'truss',
     platforms,
     points: crossovers,
+    turnouts,
     signals: [...homeSignals(stations).map((h) => h.s), ...stations.flatMap((st) => [starterSignalS(st, false), starterSignalS(st, true)])],
     materials: { slab: mats.slab, paint: mats.paint, railWeb: mats.railWeb, railHead: mats.railHead },
   });

@@ -6,6 +6,7 @@ import type { FaceKit, RiderMasks } from './passengers';
 import { COACH_LAYOUT, HALF_BOGIE_M } from './corridor';
 import { GeoBatch, at, canvasTexture, seededRandom } from './geoKit';
 import { byWeather, isNight, mix, rainOf } from '../sim/weather';
+import { litByHall } from './hallLight';
 import { mirrorSkyline, shadeCoach, type CoachShape } from './trainFinish';
 
 /**
@@ -1089,15 +1090,15 @@ export function createMetroTrainKit(): MetroTrainKit {
     return m;
   };
   const mats: Record<string, THREE.Material> = {};
-  const steel = mirrorSkyline(std({ map: steelTex, color: 0xb9c5cd, roughness: 0.34, metalness: 0.72, vertexColors: true, side: THREE.DoubleSide }));
-  const paint = std({ roughness: 0.42, metalness: 0.15, vertexColors: true });
-  const roof = std({ map: roofTex, normalMap: roofRelief, color: 0xc3c9cb, roughness: 0.42, metalness: 0.6, vertexColors: true });
+  const steel = litByHall(mirrorSkyline(std({ map: steelTex, color: 0xb9c5cd, roughness: 0.34, metalness: 0.72, vertexColors: true, side: THREE.DoubleSide })));
+  const paint = litByHall(std({ roughness: 0.42, metalness: 0.15, vertexColors: true }));
+  const roof = litByHall(std({ map: roofTex, normalMap: roofRelief, color: 0xc3c9cb, roughness: 0.42, metalness: 0.6, vertexColors: true }));
   const shade = new THREE.MeshBasicMaterial({ color: 0x000000, map: shadeTex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
-  const dark = std({ roughness: 0.72, metalness: 0.35, vertexColors: true });
+  const dark = litByHall(std({ roughness: 0.72, metalness: 0.35, vertexColors: true }));
   const inside = glow(std({ roughness: 0.75, metalness: 0, vertexColors: true, emissive: 0xffffff, emissiveIntensity: 0.3 }));
   const strip = std({ color: 0xffffff, emissive: 0xf6faff, emissiveIntensity: 1 });
-  const glass = mirrorSkyline(std({ color: 0x0c1519, roughness: 0.06, metalness: 0.4, transparent: true, opacity: 0.62, depthWrite: false }), 1.3);
-  const mask = mirrorSkyline(std({ map: maskTex, roughnessMap: maskRough, roughness: 1, metalness: 0.12, vertexColors: true, side: THREE.DoubleSide }), 1.7);
+  const glass = litByHall(mirrorSkyline(std({ color: 0x0c1519, roughness: 0.06, metalness: 0.4, transparent: true, opacity: 0.62, depthWrite: false }), 1.3));
+  const mask = litByHall(mirrorSkyline(std({ map: maskTex, roughnessMap: maskRough, roughness: 1, metalness: 0.12, vertexColors: true, side: THREE.DoubleSide }), 1.7));
   const amber = std({ color: 0x3b2204, emissive: 0xff8c14, emissiveIntensity: 0 });
   const head = new THREE.MeshBasicMaterial({ color: 0xf4f8ff });
   const tail = new THREE.MeshBasicMaterial({ color: 0xc81e1e });

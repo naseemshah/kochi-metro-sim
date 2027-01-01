@@ -34,6 +34,7 @@ import {
 } from './trackShapes';
 import { addPierColumn, addPierPart } from './pierLook';
 import { WALL_RUN_M } from './rainStains';
+import { BED_TILE_M, buildTrackKit } from './trackKit';
 import { addWallCables } from './wallCables';
 import type { Line } from './yardGeometry';
 import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
@@ -64,6 +65,8 @@ export interface YardSpur {
   /** The main viaduct's wall is left out between these two places: where the spur's own takes over, and where it starts again. */
   mainWallOpen: [{ x: number; z: number }, { x: number; z: number }];
   update: (eye: THREE.Vector3) => void;
+  /** Whether the small things on the deck are drawn: walkways, cables, conduits. */
+  setKit: (on: boolean) => void;
   dispose: () => void;
 }
 
@@ -83,7 +86,25 @@ export const WALL_RESTART_M = 6.72;
 /** Below this rail height the ramp stands on solid walls instead of piers. */
 const SOLID_BELOW_M = 4.5;
 const ROAD_EDGE_M = 13.5;
+/** The picture of the deck is this wide, with each track this far from its nearer edge. */
+const BED_W_M = 8.48;
+const BED_TRACK_M = 2.39;
+/** Half the width of the strip in the middle of the picture that no rail has stained. */
+const BED_FOLD_M = 0.5;
+/** Only from this distance between the tracks on does each lie on its own half of that picture. */
+const BED_APART_M = 3.2;
 const DETAIL_M = 150;
+
+/** Which of these points is nearest. */
+function nearestD(pts: ReadonlyArray<{ x: number; z: number }>, x: number, z: number): number {
+  let best = Infinity;
+  let at = 0;
+  pts.forEach((q, i) => {
+    const d2 = (q.x - x) ** 2 + (q.z - z) ** 2;
+    if (d2 < best) [best, at] = [d2, i];
+  });
+  return at;
+}
 
 export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
   const { drive, south, driveFoot, southFoot, slab } = plan;
@@ -165,7 +186,31 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
     return driveFoot;
   })();
   for (const run of runs(0, driveFoot, (d) => !onSlab(d) && deckR(d) - deckL(d) > 0.1, slab)) {
-    b.ribbon('deck', D, run, (d) => [[deckL(d), DECK_TOP], [deckR(d), DECK_TOP], [deckR(d), DECK_BOTTOM], [deckL(d), DECK_BOTTOM]], capped);
+    b.ribbon('deck', D, run, (d) => [[deckL(d), DECK_TOP - 0.015], [deckR(d), DECK_TOP - 0.015], [deckR(d), DECK_BOTTOM], [deckL(d), DECK_BOTTOM]], capped);
+  }
+  // Its stained top, as on the main line: the picture follows the tracks, which move apart
+  const bedL = (d: number): number => Math.max(deckL(d), -WALL_M);
+  const bedUv: [number, number] = [1 / BED_W_M, 1 / BED_TILE_M];
+  const apart = (d: number): boolean => gap(d) >= BED_APART_M;
+  const onDeck = (d: number): boolean => !onSlab(d) && deckR(d) - deckL(d) > 0.1;
+  const apartD = Array.from({ length: Math.floor(driveFoot) }, (_, d) => d).find(apart) ?? driveFoot;
+  for (const run of runs(0, apartD, onDeck, slab)) {
+    b.ribbon('bed', D, run, (d) => [[bedL(d), DECK_TOP], [wallR(d), DECK_TOP]], { uv: bedUv, u0: (d) => (BED_TRACK_M + bedL(d)) / BED_W_M });
+  }
+  // Past this far from a track the picture would show the other one, its dirt and its puddles, where none is
+  const midway = (d: number): number => Math.min(BED_W_M / 2 - BED_TRACK_M, gap(d) / 2);
+  for (const run of runs(apartD, driveFoot, onDeck, slab)) {
+    b.ribbon('bed', D, run, (d) => [[bedL(d), DECK_TOP], [midway(d), DECK_TOP]], { uv: bedUv, u0: (d) => (BED_TRACK_M + bedL(d)) / BED_W_M });
+    b.ribbon('bed', D, run, (d) => [[gap(d) - midway(d), DECK_TOP], [wallR(d), DECK_TOP]], { uv: bedUv, u0: (d) => 1 - (BED_TRACK_M + midway(d)) / BED_W_M });
+    // The wide gap gets the plain strip from the middle of the picture, folded to and fro so that no seam shows
+    const widest = Math.max(...run.map((d) => gap(d) - 2 * midway(d)));
+    for (let k = 0; k * BED_FOLD_M < widest; k++) {
+      const at = (i: number) => (d: number): number => Math.min(midway(d) + i * BED_FOLD_M, gap(d) - midway(d));
+      const [from, to] = [at(k), at(k + 1)];
+      b.ribbon('bed', D, run, (d) => [[from(d), DECK_TOP], [to(d), DECK_TOP]], {
+        uv: [(k % 2 ? -1 : 1) / BED_W_M, 1 / BED_TILE_M], u0: 0.5 + (k % 2 ? BED_FOLD_M / BED_W_M : 0),
+      });
+    }
   }
 
   // ---------------------------------------------------------------- edge walls, handrails, cables
@@ -211,6 +256,7 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
   }
   const head = hammerheadGeometry();
   const column = columnGeometry();
+  const pierD: number[] = [];
   for (let d = Math.max(38, Math.ceil(wallStartD + 20)); d < solidFrom - 8; ) {
     const mid = gap(d) / 2;
     const width = gap(d) + 4.4;
@@ -223,6 +269,7 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
       d += 1;
       continue;
     }
+    pierD.push(d);
     const part = (draw: () => void): void => addPierPart(b, p.y + GIRDER_BOTTOM, 0, draw);
     if (push > 0.5) {
       const l = mid - width / 2;
@@ -250,6 +297,8 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
   spurRef.addSampled(0, (d) => plan.mainNorth.at(d), 0, plan.mainNorth.lengthM, 1);
   spurRef.addSampled(1, (d) => drive.at(d), 0, Math.min(driveFoot, 160), 1);
 
+  /** Where the driven track (0) and the second one (1) have a third rail. */
+  const thirdOn = [(_: number): boolean => false, (_: number): boolean => false];
   const clipAt: THREE.Matrix4[] = [];
   const bracketAt: THREE.Matrix4[] = [];
   ([[D, driveFoot, mainRef, 110], [S, southFoot, spurRef, 90]] as const).forEach(([path, foot, ref, mergeM], line) => {
@@ -277,6 +326,7 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
       const p = path.sampleAt(d);
       return plan.trackDist(p.x + p.rx * THIRD_RAIL_M, p.z + p.rz * THIRD_RAIL_M, line) > 1.9;
     };
+    thirdOn[line] = open;
     for (const run of runs(0, foot, open)) {
       b.ribbon('third', path, run, thirdCover(THIRD_RAIL_M), closed);
       b.ribbon('railHead', path, run, contactRail(THIRD_RAIL_M), closed);
@@ -286,7 +336,7 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
 
   const group = new THREE.Group();
   group.name = 'yard-spur';
-  const body = b.build({ ...mats }, ['railHead', 'cable', 'lamp', 'deck']);
+  const body = b.build({ ...mats }, ['railHead', 'cable', 'lamp', 'deck', 'bed']);
   group.add(body);
 
   // Fastenings and brackets only matter close up, so they follow the viewpoint
@@ -298,9 +348,66 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
     group.add(mesh);
     return { mesh, all };
   });
+
+  // What lies about on the deck. It is laid against the driven track's own direction, so that this one has
+  // the other to its left, as everywhere else
+  const E: PathLike = {
+    sampleAt: (s) => {
+      const p = drive.at(driveFoot - s);
+      return { x: p.x, y: p.y, z: p.z, rx: -p.rx, rz: -p.rz };
+    },
+  };
+  const southD = (d: number): number => {
+    const p = drive.at(d);
+    return nearestD(southPts, p.x, p.z) / 2;
+  };
+  const firstD = (from: number, ok: (d: number) => boolean): number => {
+    for (let d = from; d < driveFoot; d += 0.5) if (ok(d)) return d;
+    return driveFoot;
+  };
+  /** Clear of the main line's own rails; and the two tracks clear of each other. */
+  const kitFromD = firstD(0, (d) => mainLat(d) > 3.6);
+  const splitD = firstD(Math.max(0, plan.branchStartD - 4), (d) => gap(d) > 1.7);
+  const entangled = (d: number): boolean => d > plan.branchStartD - 4 && d < splitD;
+  // Each wall has a walkway once it stands at its full distance from the track
+  const walkR = Math.max(wallStartD + 20, splitD);
+  const kit = buildTrackKit({
+    line: E,
+    from: 0,
+    to: driveFoot - kitFromD,
+    centre: (s) => -gap(driveFoot - s) / 2,
+    opposite: (s) => -gap(driveFoot - s),
+    wall: (side, s) => (side === 1 ? WALL_M : wallR(driveFoot - s) - gap(driveFoot - s)) + gap(driveFoot - s) / 2,
+    wallAt: (side, s) => {
+      const d = driveFoot - s;
+      return d < driveFoot - 0.5 && !onSlab(d) && (side === 1 ? leftClear(d) : d > walkR);
+    },
+    leaving: (side, s) => entangled(driveFoot - s) || (side === -1 && driveFoot - s < splitD),
+    bare: (s) => onSlab(driveFoot - s),
+    platforms: [],
+    points: [],
+    signals: [],
+    joints: pierD.map((d) => driveFoot - d),
+    third: (side, s) => {
+      const d = driveFoot - s;
+      if (side === 1) return thirdOn[0](d) ? -THIRD_RAIL_M : null;
+      return thirdOn[1](southD(d)) ? -gap(d) - THIRD_RAIL_M : null;
+    },
+    materials: { slab: mats.slab, paint: mats.paint, railWeb: mats.railWeb, railHead: mats.railHead },
+  });
+  group.add(kit.group);
+
   const last = new THREE.Vector3(Infinity, 0, 0);
   const pos = new THREE.Vector3();
+  const drivePts = Array.from({ length: Math.ceil(driveFoot / 10) + 1 }, (_, i) => drive.at(Math.min(driveFoot, i * 10)));
+  /** Distance along `E` of the place nearest to the eye, or far off it. */
+  const placeOf = (eye: THREE.Vector3): number => {
+    const i = nearestD(drivePts, eye.x, eye.z);
+    const away = Math.hypot(drivePts[i].x - eye.x, drivePts[i].z - eye.z);
+    return driveFoot - Math.min(driveFoot, i * 10) + (away > 60 ? (i === 0 ? away : -away) : 0);
+  };
   function update(eye: THREE.Vector3): void {
+    kit.update(placeOf(eye));
     if (last.distanceTo(eye) < 20) return;
     last.copy(eye);
     for (const { mesh, all } of near) {
@@ -314,6 +421,7 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
 
   function dispose(): void {
     disposeGroup(body);
+    kit.dispose();
     for (const { mesh } of near) {
       mesh.geometry.dispose();
       mesh.dispose();
@@ -327,5 +435,5 @@ export function buildYardSpur(plan: SpurPlan, mats: TrackMaterials): YardSpur {
     D.sampleAt(firstBeyond(WALL_RESTART_M)),
   ];
 
-  return { group, mainWallOpen, update, dispose };
+  return { group, mainWallOpen, update, setKit: kit.setOn, dispose };
 }

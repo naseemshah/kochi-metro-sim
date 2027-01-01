@@ -130,6 +130,42 @@ describe('small things on the Pink Line', () => {
   });
 });
 
+describe('small things along other layouts of the tracks', () => {
+  const none = { points: [], signals: [] };
+
+  it('can be laid for one track alone, with its wall where it stands', () => {
+    const k = kit({ ...none, sides: [1], wall: (side) => (side === 1 ? 5 : 1.5), centre: () => 0, opposite: () => 0 });
+    k.update(9300, true);
+    const low = corners(k.group).filter((c) => c.up < 1);
+    expect(low.length).toBeGreaterThan(1000);
+    expect(low.filter((c) => c.right < -1.55 || c.right > 5.1).slice(0, 5)).toEqual([]);
+    expect(low.some((c) => c.right > 4.5)).toBe(true);
+  });
+
+  it('have no sleeves where a track has no third rail', () => {
+    const sleeves = (third: TrackKitOptions['third']): number => {
+      const k = kit({ ...none, third });
+      k.update(9300, true);
+      return corners(k.group).filter((c) => Math.abs(c.right - 2.4) < 0.12 && c.up > 0.17 && c.up < 0.25).length;
+    };
+    expect(sleeves(() => 2.4)).toBeGreaterThan(sleeves(() => null));
+  });
+
+  it('have a machine beside a turnout, clear of the trains', () => {
+    const count = (turnouts: TrackKitOptions['turnouts']) => {
+      const k = kit({ ...none, turnouts });
+      k.update(9300, true);
+      return corners(k.group).filter((c) => Math.abs(c.s - 9300) < 8);
+    };
+    const without = count([]);
+    for (const side of [1, -1] as const) {
+      const near = count([{ s: 9300, side, way: -1 }]);
+      expect(near.length).toBeGreaterThan(without.length);
+      expect(near.filter((c) => c.up > 0.3 && c.up < 3.9 && [0, APART].some((m) => Math.abs(c.right - m) < 1.55)).slice(0, 5)).toEqual([]);
+    }
+  });
+});
+
 describe('cabinets beside points', () => {
   it('keep clear of signals and platforms', () => {
     expect(cabinetSpots({ from: 100, to: 150 }, [], [])).toEqual([96, 154]);

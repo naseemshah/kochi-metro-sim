@@ -40,7 +40,7 @@ import {
 import { BLADE_M, buildSwitchPoints } from './switchPoints';
 import { addCrossoverRails, stepsOutside } from './viaduct';
 import { addWallCables, chainageBeside, type WallOpening } from './wallCables';
-import { BED_TILE_M, buildTrackKit } from './trackKit';
+import { BED_TILE_M, buildTrackKit, type DeckShape } from './trackKit';
 import { cutViaductForTracks, cutViaductForTracksSteps, type Line } from './yardGeometry';
 import { WALL_RESTART_M, WALL_TAKEOVER_M } from './yardSpur';
 import { TrackProximityIndex, emitMergedMetroTrack, nearAnyRail } from './trackMerge';
@@ -256,38 +256,37 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     const crossZone = { from: X.from - 2, to: X.to + 2 };
     const floor = bed ? UNDER_BED : FLOOR;
     /** The stained top of the deck, from the foot of one web to the other. */
-    const addBed = (path: PathLike, side: 1 | -1, run: number[], foot: number): void => {
+    const addBed = (path: PathLike, side: 1 | -1, run: number[], inner: (c: number) => number): void => {
       if (!bed) return;
-      const inner = (c: number): number => innerAt(side, c) - foot;
       b.ribbon('bed', path, run, (c) => (side === 1 ? [[-inner(c), FLOOR], [WEB_IN_M, FLOOR]] : [[-WEB_IN_M, FLOOR], [inner(c), FLOOR]]), {
         uv: [1 / BED_W_M, 1 / BED_TILE_M],
         // Both start at the outer web, where the picture has its algae
-        u0: side === 1 ? 1 - (WEB_IN_M + inner(run[0])) / BED_W_M : 0,
+        u0: side === 1 ? (c) => 1 - (WEB_IN_M + inner(c)) / BED_W_M : 0,
       });
     };
     for (const side of [1, -1] as const) {
       const path = side === 1 ? O : B;
       const [f, w] = [Math.max(from, start[side]), webFrom[side]];
       if (f < Math.min(to, w)) {
-        b.ribbon('concrete', path, steps(f, Math.min(to, w), max), (c) => halfTrough(Math.max(-1.5, Math.abs(lat(side, c)) - BLUE_SLAB_M), side), {
-          closed: true,
-          caps: true,
-          rainRunM: WALL_RUN_M,
-        });
+        // From the edge of the Blue Line's slab
+        const inner = (c: number): number => Math.max(-1.5, Math.abs(lat(side, c)) - BLUE_SLAB_M);
+        const run = steps(f, Math.min(to, w), max);
+        b.ribbon('concrete', path, run, (c) => halfTrough(inner(c), side, floor), { closed: true, caps: true, rainRunM: WALL_RUN_M });
+        addBed(path, side, run, inner);
       }
       const wStart = Math.max(f, w);
       if (to > wStart) {
         const allSteps = steps(wStart, to, max);
         for (const run of stepsOutside(allSteps, crossZone)) {
           b.ribbon('concrete', path, run, (c) => trough(innerAt(side, c), side, floor), { closed: true, caps: true, rainRunM: WALL_RUN_M });
-          addBed(path, side, run, WEB_FOOT_M);
+          addBed(path, side, run, (c) => innerAt(side, c) - WEB_FOOT_M);
         }
         // Open the central inner web wall across the Infopark crossover so tracks cross unobstructed
         const cx0 = Math.max(wStart, crossZone.from);
         const cx1 = Math.min(to, crossZone.to);
         if (cx1 > cx0) {
           b.ribbon('concrete', path, steps(cx0, cx1, max), (c) => halfTrough(innerAt(side, c), side, floor), { closed: true, caps: true, rainRunM: WALL_RUN_M });
-          addBed(path, side, steps(cx0, cx1, max), 0);
+          addBed(path, side, steps(cx0, cx1, max), (c) => innerAt(side, c));
         }
       }
     }
@@ -303,7 +302,8 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
   }
   const head = new THREE.ExtrudeGeometry(headShape, { depth: 2.0, bevelEnabled: false }).translate(0, 0, -1);
 
-  type Pier = { c: number; build: (b: GeoBatch, far: boolean) => void };
+  /** `side` is the track that it carries, if only one. */
+  type Pier = { c: number; side?: 1 | -1; build: (b: GeoBatch, far: boolean) => void };
   const piers: Pier[] = [];
   const feet: Array<{ x: number; z: number }> = [];
   /** Round column from the street up to `top`, `m` being a level frame at any height. */
@@ -334,6 +334,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
       feet.push({ x: p.x, z: p.z });
       piers.push({
         c,
+        side: path === O ? 1 : -1,
         build: (b, far) => {
           addPierPart(b, top, 0, () => b.add('pier', head, m.clone().multiply(new THREE.Matrix4().makeScale(0.74, 1, 1))));
           addColumn(b, m, top - 1.5, 0, far);
@@ -344,6 +345,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
       columns.forEach(stand);
       piers.push({
         c,
+        side: path === O ? 1 : -1,
         build: (b, far) => {
           beam(from, to)(b);
           for (const r of columns) addColumn(b, across(r, 0), top - 1.2, 0, far);
@@ -548,38 +550,63 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     clips.instanceMatrix.needsUpdate = brackets.instanceMatrix.needsUpdate = true;
   }
 
-  // What lies about on the deck, from where both tracks run side by side
-  const kit = buildTrackKit({
-    line: O,
-    from: PINK_PAIRED_C,
-    to: PINK_END_C - 4,
-    centre: () => -PINK_TRACK_CENTRE_M / 2,
-    opposite: () => -PINK_TRACK_CENTRE_M,
-    wallAt: (_, c) => !zones.some((z) => near0(c, z)),
+  // What lies about on the deck: on both tracks where they run side by side, and before that on each by itself,
+  // from where its girder is clear of the Blue Line
+  const common = {
     leaving: () => false,
     bare: () => false,
-    platforms: zones,
-    points: [{ from: X.from, to: X.to, path: crossRails }],
     signals: [],
-    // The webs of the two girders stand between the tracks, and the cables lie lower on the outer ones
-    deck: {
-      wallM: PINK_TRACK_CENTRE_M / 2 + WEB_IN_M,
-      walkTop: -0.04,
-      cablesUp: PINK_CABLE_UPS[1],
-      pole: { at: PINK_TRACK_CENTRE_M / 2 + HANDRAIL_M - 0.12, up: WEB_TOP },
-      jointS: 606 % PIER_M,
-      cabinets: false,
-    },
     materials: { slab: mats.slab, paint: mats.paint, railWeb: mats.railWeb, railHead: mats.railHead },
+  };
+  /** The webs of the two girders stand between the tracks, and the cables lie lower on the outer ones. */
+  const deckShape = (middleM: number): DeckShape => ({
+    wallM: middleM + WEB_IN_M,
+    walkTop: -0.04,
+    cablesUp: PINK_CABLE_UPS[1],
+    pole: { at: middleM + HANDRAIL_M - 0.12, up: WEB_TOP },
+    jointS: 606 % PIER_M,
+    cabinets: false,
   });
-  group.add(kit.group);
+  const kits = [
+    buildTrackKit({
+      ...common,
+      line: O,
+      from: PINK_PAIRED_C,
+      to: PINK_END_C - 4,
+      centre: () => -PINK_TRACK_CENTRE_M / 2,
+      opposite: () => -PINK_TRACK_CENTRE_M,
+      wallAt: (_, c) => !zones.some((z) => near0(c, z)),
+      platforms: zones,
+      points: [{ from: X.from, to: X.to, path: crossRails }],
+      deck: deckShape(PINK_TRACK_CENTRE_M / 2),
+    }),
+    ...([1, -1] as const).map((side) =>
+      buildTrackKit({
+        ...common,
+        line: side === 1 ? O : B,
+        from: webFrom[side],
+        to: PINK_PAIRED_C,
+        centre: () => 0,
+        opposite: () => 0,
+        sides: [side],
+        wallAt: (at) => at === side,
+        wall: (at, c) => (at === side ? WEB_IN_M : innerAt(side, c) - WEB_FOOT_M),
+        third: (_, c) => (c > webFrom[side] + 6 ? -side * THIRD_RAIL_M : null),
+        platforms: [],
+        points: [],
+        joints: piers.filter((p) => p.side !== -side).map((p) => p.c),
+        deck: deckShape(0),
+      })
+    ),
+  ];
+  kits.forEach((kit) => group.add(kit.group));
 
   const signs = buildLineSigns(axis.spline, stations, mats.galv, { boardMount: () => ON_GIRDER, boardsFrom: axis.sAt(PINK_PAIRED_C), turnback: true });
   group.add(signs.group);
 
   function update(c0: number, budget = 1): void {
     placeFastenings(c0);
-    kit.update(c0, budget > 1);
+    kits.forEach((kit) => kit.update(c0, budget > 1));
     let left = budget;
     const ordered = chunks.map((k) => ({ k, d: Math.max(0, k.from - c0, c0 - k.to) })).sort((p, q) => p.d - q.d);
     for (const { k, d } of ordered) {
@@ -660,7 +687,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
     clips.dispose();
     brackets.dispose();
     points.dispose();
-    kit.dispose();
+    kits.forEach((kit) => kit.dispose());
     signs.dispose();
   }
 
@@ -683,7 +710,7 @@ export function buildPinkViaduct(pink: PinkLine, blue: TrackSpline, stations: St
       update(c, budget);
     },
     setPoints: points.set,
-    setKit: kit.setOn,
+    setKit: (on) => kits.forEach((kit) => kit.setOn(on)),
     dispose,
   };
 }

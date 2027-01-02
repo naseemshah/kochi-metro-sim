@@ -20,6 +20,7 @@ OUT, SHOT = sys.argv[sys.argv.index("--") + 1:][:2]
 DRAFT = "draft" in sys.argv
 RNG = np.random.default_rng(11)
 SKIN = (0.335, 0.178, 0.104)
+AQUA = 0x78c3d2                 # the shirt that the drivers of Kochi Metro wear, sleeves rolled up; the trousers are black
 
 
 class Face(Head):
@@ -295,7 +296,7 @@ MAT["plate"] = principled("plate", Base_Color=(.72, .72, .70, 1), Metallic=.9, R
 MAT["button"] = principled("button", Base_Color=(.62, .70, .78, 1), Roughness=.25)[0]
 MAT["white"] = principled("white", Base_Color=(.80, .80, .78, 1), Roughness=.35, Coat_Weight=.6)[0]
 MAT["teal"] = principled("teal", Base_Color=(*lin(0x0a7d82), 1), Roughness=.55)[0]
-MAT["navy"] = principled("navy", Base_Color=(*lin(0x18243f), 1), Roughness=.75, Sheen_Weight=.3)[0]
+MAT["dark"] = principled("dark", Base_Color=(*lin(0x14161a), 1), Roughness=.75, Sheen_Weight=.3)[0]
 
 
 def add_mesh(name, pts, quads, mat, col=None):
@@ -323,7 +324,7 @@ def curves(name, strands, radii, mat):
 
 # ---------------------------------------------------------------- uniform
 def shirt_paint(p, fig):
-    c = cloth(lin(0x9cc3e0), .02)(p, fig)
+    c = cloth(lin(AQUA), .02)(p, fig)
     x, y, z = p[..., 0] - fig.at_x(p[..., 1]), p[..., 1], p[..., 2]
     fr = smooth(.02, .04, z)
     seam = np.exp(-((np.abs(x) - .0135) / .0011) ** 2) * smooth(1.40, 1.385, y)
@@ -333,10 +334,11 @@ def shirt_paint(p, fig):
     return np.clip(c * (1 - .30 * seam * fr)[..., None], 0, 1)
 
 
-shirt = lambda p: F_.shirt(p, "short", True, .0125)
+shirt = lambda p: smin(smin(F_.shirt(p, "short", True, .0125), F_.rolled(p, -1), .012), F_.rolled(p, 1), .012)
+ELBOWS = np.array([F_.limbs["arm", s][1] for s in (1, -1)])
 trousers = lambda p: F_.trousers(p, .45)
-garments = [G("shirt", shirt, TOP, shirt_paint, 0, True, 0, .0016 if not DRAFT else .0022),
-            G("trousers", trousers, LEGS if pose == "stand" else ([-.26, .38, -.22], [.26, 1.05, .62]), cloth(lin(0x18243f), .05), 0, True, 0, .003),
+garments = [G("shirt", shirt, (np.minimum(TOP[0], ELBOWS.min(0) - .12), np.maximum(TOP[1], ELBOWS.max(0) + .12)), shirt_paint, 0, True, 0, .0016 if not DRAFT else .0022),
+            G("trousers", trousers, LEGS if pose == "stand" else ([-.26, .38, -.22], [.26, 1.05, .62]), cloth(lin(0x17181c), .05), 0, True, 0, .003),
             G("belt", F_.belt, ([-.22, .95, -.18], [.22, 1.02, .2]), flat((.012, .011, .011)), 0, False, 0, .002)]
 if pose == "stand" and SHOT == "full": garments += feet(F_, "shoe", ((.012, .011, .012), (.01, .01, .01)))
 H0 = F_.head
@@ -413,22 +415,7 @@ for y in np.arange(1.03, 1.375, .072):
     o.location = f2w(p) + B(n) * .0006; o.rotation_euler = Vector(B(n)).to_track_quat("Z", "Y").to_euler()
     b = o.modifiers.new("b", "BEVEL"); b.width = .0008; b.segments = 3; o.data.materials.append(MAT["button"]); o.data.shade_smooth()
 p, n = front_of(shirt, F_.at_x(np.float32(1.292)) - .068, 1.292); n = n * [1, .2, 1]; n /= np.linalg.norm(n)
-plate("badge", p + n * .0022, n, .056, .015, .0025, MAT["navy"]); text("LATHA", p, n, .0105, MAT["white"], off=.0050)
-for s in (1, -1):   # epaulettes, two gold bars for a senior hand
-    sh = F_.limbs["arm", s][0]
-    a, b_ = F_.neck + np.array([s * .066, -.012, -.006]), sh + np.array([s * .004, .05, .002])
-    ys = np.linspace(1.52, 1.30, 1200)
-    def top(x, z):
-        d = shirt(np.stack([np.full_like(ys, x), ys, np.full_like(ys, z)], -1).astype("f4")); return ys[int(np.argmax(d < 0))]
-    n_ = 26; xs = np.linspace(a[0], b_[0], n_); rows = []
-    for i, x in enumerate(xs):
-        w = .021 * min(1, .55 + (i / 5) * .45) if i < 5 else .021
-        rows.append([[x, top(x, z) + .0028, z] for z in np.linspace(-w, w, 9) - .010])
-    P = np.array(rows).reshape(-1, 3); Q = [[i * 9 + j, i * 9 + j + 1, i * 9 + j + 10, i * 9 + j + 9] for i in range(n_ - 1) for j in range(8)]
-    o = add_mesh("ep", f2w(P), np.array(Q), MAT["navy"]); m = o.modifiers.new("s", "SOLIDIFY"); m.thickness = .003; m.offset = 0
-    for k in (17, 20):
-        P2 = np.array(rows)[k:k + 2] + [0, .0022, 0]; P2 = P2.reshape(-1, 3)
-        o = add_mesh("bar", f2w(P2), np.array([[j, j + 1, j + 10, j + 9] for j in range(8)]), MAT["gold"]); m = o.modifiers.new("s", "SOLIDIFY"); m.thickness = .0014; m.offset = 0
+plate("badge", p + n * .0022, n, .056, .015, .0025, MAT["dark"]); text("LATHA", p, n, .0105, MAT["white"], off=.0050)
 
 # ---------------------------------------------------------------- eyes
 def eye_mat():

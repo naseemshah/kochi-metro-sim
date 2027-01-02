@@ -27,14 +27,14 @@ export interface PeopleData {
 
 export const PEOPLE_BASE = `${import.meta.env?.BASE_URL ?? '/'}people/`;
 
-async function get(url: string): Promise<Response> {
+export async function getFile(url: string): Promise<Response> {
   const file = await fetch(url);
   if (!file.ok) throw new Error(`${url}: ${file.status}`);
   return file;
 }
 
 /** The file is packed by us, as web hosts do not pack binary files on the way. */
-async function unpacked(file: Response): Promise<ArrayBuffer> {
+export async function unpacked(file: Response): Promise<ArrayBuffer> {
   const raw = await file.arrayBuffer();
   const start = new Uint8Array(raw, 0, 2);
   // A host that knows the ending may have had the browser unpack it already
@@ -51,8 +51,8 @@ let data: Promise<PeopleData> | null = null;
 /** All figures. The stations of every line share them, so they are fetched once and kept. */
 export function peopleData(): Promise<PeopleData> {
   data ??= Promise.all([
-    get(`${PEOPLE_BASE}people.json`).then((r) => r.json() as Promise<{ people: PersonInfo[] }>),
-    get(`${PEOPLE_BASE}people.bin.gzip`).then(unpacked),
+    getFile(`${PEOPLE_BASE}people.json`).then((r) => r.json() as Promise<{ people: PersonInfo[] }>),
+    getFile(`${PEOPLE_BASE}people.bin.gzip`).then(unpacked),
   ]).then(
     ([{ people }, bin]) => ({ people, bin }),
     (err: unknown) => {

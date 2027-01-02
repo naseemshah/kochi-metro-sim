@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Notch, WeatherMode } from '../types';
+import { loadCabDriver, type CabDriver } from './cabDriver';
 import { createCabLight } from './cabLight';
 import {
   DESK, LEFT, LEVER, LEVER_ANGLE, NAME_PLATE, NOTCHES, PLATE, REGIONS, RIGHT, SIDE_SCREEN, TOP, WING, cabPrintTexture, slotY, uvAt, type At, type Region,
@@ -86,7 +87,7 @@ export interface CabCockpit {
   wake: () => void;
   placeCamera: (camera: THREE.PerspectiveCamera, look: CabLook, speedMs: number, elapsedSec: number) => void;
   /** Call once the camera is final, just before drawing. */
-  syncLight: (camera: THREE.Camera) => void;
+  syncLight: (camera: THREE.Camera, renderer?: THREE.WebGLRenderer, sun?: THREE.DirectionalLight) => void;
   setWeather: (mode: WeatherMode) => void;
   /** Rain on the windscreen, 0 to 1. */
   setRain: (k: number) => void;
@@ -96,6 +97,10 @@ export interface CabCockpit {
   setTea: (tea: TeaGlassState | null, dt: number) => void;
   /** Where the glass stands, in the world. */
   teaAt: (target: THREE.Vector3) => THREE.Vector3;
+  /** Call before the cab is first drawn. */
+  prepare: (renderer: THREE.WebGLRenderer) => void;
+  /** Fetches the driver and sits them down. The cab can be used without. */
+  seatDriver: () => Promise<void>;
   dispose: () => void;
 }
 
@@ -489,10 +494,57 @@ const CENTRE_Y = 0.134;
 /** Front of a side screen. It is flat and the desk curves, so it stands out from it. */
 const sideFrame = (s: 1 | -1) => fasciaFrame(s * 0.9, 0.5, 0.034);
 
+/**
+ * Soft shade that things leave on the pale panel where they keep the light of the windows off it. It never
+ * changes, so it is worked out once, as how dark each corner of a thin sheet over the panel is.
+ */
+function contactShade(): THREE.BufferGeometry {
+  /** Half sizes, how far the shade reaches and how dark it gets; places are metres along the desk and up the panel. */
+  const items: Array<{ at: At; half: At; reach: number; dark: number }> = [
+    { at: [PLATE.left + PLATE.w / 2, PLATE_V + PLATE.h / 2], half: [PLATE.w / 2, PLATE.h / 2], reach: 0.014, dark: 0.34 },
+    { at: [PLATE.right + PLATE.w / 2, PLATE_V + PLATE.h / 2], half: [PLATE.w / 2, PLATE.h / 2], reach: 0.014, dark: 0.34 },
+    { at: [0, CENTRE_Y], half: [0.16, 0.118], reach: 0.03, dark: 0.5 },
+    { at: [-0.674, FASCIA_LEN / 2 + 0.006], half: [0.02, 0.098], reach: 0.046, dark: 0.62 },
+    { at: [-0.632, FASCIA_LEN / 2 - 0.055], half: [0.004, 0.066], reach: 0.02, dark: 0.34 },
+    { at: [-0.9, FASCIA_LEN / 2], half: [0.14, 0.108], reach: 0.06, dark: 0.6 },
+    { at: [0.9, FASCIA_LEN / 2], half: [0.14, 0.108], reach: 0.06, dark: 0.6 },
+  ];
+  const ds = steps(-DESK_END + 0.01, DESK_END - 0.01, 320);
+  const ms = steps(0.001, FASCIA_LEN - 0.001, 40);
+  const shade = (d: number, m: number) => {
+    let light = 1;
+    for (const { at: [x, y], half, reach: r, dark } of items) {
+      const dx = Math.abs(d - x) - half[0];
+      // The light comes from above, so more of the shade lies below
+      const dy = Math.abs(m + r * 0.16 - y) - half[1];
+      const far = Math.hypot(Math.max(0, dx), Math.max(0, dy)) + Math.min(0, Math.max(dx, dy));
+      light *= 1 - dark * (1 - smooth(-r * 0.4, r, far)) ** 1.6;
+    }
+    return 1 - light;
+  };
+  const dark = ms.map((m) => ds.map((d) => shade(d, m)));
+  const g = sheet(ms.map((m) => ds.map((d) => v3(0, 0, 0).setFromMatrixPosition(fasciaFrame(d, m / FASCIA_LEN, 0.0009)))), EYE, {
+    skip: (i, j) => Math.max(dark[j][i], dark[j][i + 1], dark[j + 1][i], dark[j + 1][i + 1]) < 0.006,
+  });
+  const color = new Float32Array(ds.length * ms.length * 4);
+  dark.flat().forEach((k, i) => (color[i * 4 + 3] = k));
+  g.setAttribute('color', new THREE.BufferAttribute(color, 4));
+  return g;
+}
+
 /** Cap of a push button, its face a little domed. */
 function capShape(): THREE.BufferGeometry {
   const g = new THREE.LatheGeometry([[0.0125, -0.004], [0.0125, 0.0045], [0.0112, 0.0072], [0.007, 0.0084], [0, 0.0088]].map(([r, y]) => new THREE.Vector2(r, y)), 24);
   return g.rotateX(Math.PI / 2);
+}
+/** Round soft shade, lying flat: darkest in the middle. */
+function softSpot(rx: number, ry: number, dark: number): THREE.BufferGeometry {
+  const g = new THREE.RingGeometry(0, 1, 32, 8).scale(rx, ry, 1);
+  const { position } = g.attributes;
+  const color = new Float32Array(position.count * 4);
+  for (let i = 0; i < position.count; i++) color[i * 4 + 3] = dark * (1 - smooth(0, 1, Math.hypot(position.getX(i) / rx, position.getY(i) / ry)));
+  g.setAttribute('color', new THREE.BufferAttribute(color, 4));
+  return g;
 }
 /** Turning knob with a white line; `bar` is the extra length of its grip. */
 function knobShape(bar: number): THREE.BufferGeometry {
@@ -948,6 +1000,10 @@ export function buildCabCockpit(
     if (material === shellMats.trim || material === shellMats.shell || material === shellMats.floor) shadeCab(geometry);
   });
   cab.add(body);
+  // What stands on the desk or is part of it; the worktop itself and the plates lie flat
+  for (const o of body.children as THREE.Mesh[]) {
+    if (['trim', 'shell', 'gloss', 'metal', 'caps'].some((k) => o.material === shellMats[k])) light.shadow.addFixed(o.geometry);
+  }
 
   const mesh = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D = cab, frame?: THREE.Matrix4) => {
     const o = new THREE.Mesh(g, m);
@@ -956,6 +1012,9 @@ export function buildCabCockpit(
     parent.add(o);
     return o;
   };
+
+  const shadeMat = basic({ vertexColors: true, transparent: true, depthWrite: false });
+  mesh(contactShade(), shadeMat).renderOrder = -1;
 
   // Ceiling light bar
   const lampMat = basic({ color: 0x2c3032 });
@@ -1042,11 +1101,11 @@ export function buildCabCockpit(
   // Lights with the emergency brake, and is not pressed
   const ebLampMat = std({ color: 0xb8221c, roughness: 0.3, emissive: 0xb8221c, emissiveIntensity: 0.1 });
   mesh(capGeo, ebLampMat, cab, onRight(RIGHT.emergency));
-  const knobs: Partial<Record<CabAction, THREE.Object3D>> = {};
+  const knobs: Partial<Record<CabAction, THREE.Mesh>> = {};
   const rotary = (frame: THREE.Matrix4, geo: THREE.BufferGeometry, spot: CabHotspot, hit: THREE.BufferGeometry = hitGeo) => {
     const root = mount(frame);
     const mat = std({ vertexColors: true, roughness: 0.42, emissive: 0x2fb7b2, emissiveIntensity: 0 });
-    knobs[spot.action] = mesh(geo, mat, root);
+    light.shadow.addMoving((knobs[spot.action] = mesh(geo, mat, root)));
     target(spot, hit, root, at(0, 0, 0.01));
     register(spot, [{ mat, base: 0, lit: 0 }]);
   };
@@ -1109,7 +1168,10 @@ export function buildCabCockpit(
     const wedge = new THREE.CylinderGeometry(0.0006, 0.0065, 0.016, 4);
     g.add('x', wedge.rotateZ(Math.PI / 2), at(-0.0155, 0, LEVER.depth + 0.004), 0xf0dc1e);
   });
-  mesh(handle, gripMat, lever);
+  light.shadow.addMoving(mesh(handle, gripMat, lever));
+  // The handle stands well clear of the desk, so its shade there is faint and wide
+  const underLever = mesh(softSpot(0.085, 0.05, 0.42), shadeMat, leverRoot, at(0, 0, 0.0016));
+  underLever.renderOrder = -1;
   const leverSpot: CabHotspot = { action: 'lever', label: 'Power / brake (drag)', key: 'W S' };
   const gripHit = target(leverSpot, new THREE.BoxGeometry(0.145, 0.05, 0.05), lever, at(0, 0, LEVER.length));
   // Lessons point at the bar itself, which shows in the driver's resting view; the scale below it does not
@@ -1199,8 +1261,13 @@ export function buildCabCockpit(
     setLamps(st.cabLight && on);
     small.material = cctvOverlayMesh.visible ? cctvMat : tcmsMat;
     const k = 1 - Math.exp(-handDt * 16);
-    leverAngle += ((-LEVER_ANGLE[st.notch] * Math.PI) / 180 - leverAngle) * k;
+    const leverBy = ((-LEVER_ANGLE[st.notch] * Math.PI) / 180 - leverAngle) * k;
+    leverAngle += leverBy;
+    // The last hair of a movement does not show in the shadows
+    if (Math.abs(leverBy) > 2e-4) light.shadow.touch();
     lever.rotation.x = leverAngle;
+    holdLever();
+    underLever.position.y = -Math.sin(leverAngle) * LEVER.length * 0.85 - 0.008;
 
     // Brake cylinder pressure builds and bleeds rather than jumping
     const want = st.notch < 0 ? 0.6 + (-st.notch / 4) * 3.2 : 0;
@@ -1245,7 +1312,9 @@ export function buildCabCockpit(
     ];
     for (const [action, right] of turn) {
       const o = knobs[action]!;
-      o.rotation.z += ((right ? -0.75 : 0.75) - o.rotation.z) * k;
+      const by = ((right ? -0.75 : 0.75) - o.rotation.z) * k;
+      o.rotation.z += by;
+      if (Math.abs(by) > 2e-3) light.shadow.touch();
     }
 
     // Blades finish their sweep before parking
@@ -1259,6 +1328,15 @@ export function buildCabCockpit(
     rainOnGlass.update(wipePhase, dt);
   }
 
+  let driver: CabDriver | null = null;
+  let gone = false;
+  const gripAt = v3(0, 0, 0);
+  function holdLever(): void {
+    if (!driver) return;
+    gripAt.set(0, -Math.sin(leverAngle) * LEVER.length, Math.cos(leverAngle) * LEVER.length - LEVER.depth).applyMatrix4(leverRoot.matrix);
+    driver.hold(gripAt, leverAngle);
+  }
+
   let tea: TeaGlass | null = null;
   // On top of the desk, against the windscreen, clear of the displays and of the track ahead
   const teaSpot = v3(-0.42, 2.352, -0.9);
@@ -1266,6 +1344,8 @@ export function buildCabCockpit(
   const q = new THREE.Quaternion();
   const e = new THREE.Euler(0, 0, 0, 'YXZ');
   const eye = v3(0, 0, 0);
+  const toCab = new THREE.Matrix4();
+  const toSun = v3(0, 0, 0);
 
   return {
     group,
@@ -1314,8 +1394,16 @@ export function buildCabCockpit(
       }
       camera.updateMatrixWorld(true);
     },
-    syncLight: (camera) => {
+    syncLight: (camera, renderer, sun) => {
       camera.updateMatrixWorld();
+      if (renderer && group.visible) {
+        const shines = sun && sun.castShadow && sun.intensity > 0.02;
+        if (shines) {
+          toCab.copy(cab.matrixWorld).invert();
+          toSun.copy(sun.position).sub(sun.target.position).transformDirection(toCab);
+        }
+        light.shadow.update(renderer, shines ? toSun : null, cab);
+      }
       light.sync(camera, cab.matrixWorld);
     },
     setWeather: (mode) => {
@@ -1338,8 +1426,21 @@ export function buildCabCockpit(
       cab.updateWorldMatrix(true, false);
       return target.copy(teaSpot).applyMatrix4(cab.matrixWorld);
     },
+    prepare: light.shadow.prepare,
+    seatDriver: async () => {
+      const made = await loadCabDriver(std({ vertexColors: true, roughness: 0.72, metalness: 0 }));
+      if (gone) return made.dispose();
+      driver = made;
+      holdLever();
+      cab.add(driver.group);
+      light.shadow.addMoving(driver.mesh, driver.pose);
+      light.shadow.touch();
+    },
     dispose: () => {
+      gone = true;
+      driver?.dispose();
       tea?.dispose();
+      light.shadow.dispose();
       disposeGroup(group);
       for (const m of materials) m.dispose();
       for (const t of textures) t.dispose();

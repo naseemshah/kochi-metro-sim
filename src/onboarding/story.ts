@@ -7,7 +7,7 @@ import { esc } from '../ui/kit';
 const PAGES: ReadonlyArray<{ picture: string; at: string; lines: [string, string] }> = [
   { picture: '/onboarding/campus.webp', at: '50% 50%', lines: ['Cochin University station, Monday morning.', 'Your first day as a train operator.'] },
   { picture: '/onboarding/latha-platform.webp', at: '30% 30%', lines: ['Latha has driven this line for years.', 'Today Latha sits beside you, and you drive.'] },
-  { picture: '/onboarding/latha-cab.webp', at: '30% 40%', lines: ['Edappally is two stations away, 2.6 km.', '“I will show you everything once. Then it is your train.”'] },
+  { picture: '/onboarding/latha-cab.webp', at: '14% 40%', lines: ['Edappally is two stations away, 2.6 km.', '“I will show you everything once. Then it is your train.”'] },
 ];
 
 export class FirstStory {

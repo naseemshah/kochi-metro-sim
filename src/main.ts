@@ -465,6 +465,9 @@ export async function startGame(home: Home): Promise<void> {
     landmarks.addDiners(riders.make, riders.material);
   });
   const train3d = buildTrain(currentTrainset, trainKit);
+  train3d.cab.prepare(rig.renderer);
+  // The cab works without its driver, should the file not come
+  const driverSeated = train3d.cab.seatDriver().catch((err: unknown) => console.warn('No driver in the cab:', err));
   await reached(0.41);
   const scenery = await sliced(0.6, buildScenerySteps(
     forwardSpline,
@@ -2432,6 +2435,7 @@ export async function startGame(home: Home): Promise<void> {
       activeSpline
     );
     await passengersReady;
+    await driverSeated;
     const bootWorldS = toWorldS(sim.s);
     stations3d.updateLights(bootWorldS, currentWeather);
     stations3d.updatePassengers(0.016, 0, sim.doorProgress, bootWorldS, trip.north, rig.camera.position, { riders: true, boarding: true });
@@ -3035,7 +3039,7 @@ export async function startGame(home: Home): Promise<void> {
       raceScene?.shakeCamera(rig.camera, cameraMode === 'cab');
     }
     freeCam?.();
-    train3d.cab.syncLight(rig.camera);
+    train3d.cab.syncLight(rig.camera, rig.renderer, rig.sunLight);
 
     depot3d.update({
       camera: rig.camera.position,

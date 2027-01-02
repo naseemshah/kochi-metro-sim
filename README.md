@@ -81,7 +81,9 @@ npm run dev   # Local dev server
 
 ## Deploy
 
-`wrangler.jsonc` targets static deployment on Cloudflare Workers:
+Every merge into `main` goes live at [metrodriving.in](https://metrodriving.in) within a few minutes: Cloudflare builds the branch and publishes it. Each pull request gets a preview at an address of its own, which Cloudflare posts as a comment. GitHub lets a pull request into `main` only once the `Checks` of [ci.yml](.github/workflows/ci.yml) have passed.
+
+To publish by hand, which should seldom be needed (the build on your computer needs the ids under [Visitor counts](#visitor-counts)):
 
 ```bash
 npm run build && npx wrangler deploy
@@ -89,9 +91,13 @@ npm run build && npx wrangler deploy
 
 A small Worker ([worker/index.ts](worker/index.ts)) passes messages between two friends in a race, with one Durable Object for each room. It knows players only by a random number and forgets the room two minutes after both have left. Everything else is served as plain files.
 
-Multiplayer is closed for now. `MULTIPLAYER_OPEN` in [raceTalk.ts](src/net/raceTalk.ts) turns it on or off in the game and on the server together. Before opening it again, set a limit on `/race/` for each visitor in Cloudflare: anyone can open rooms, and each message that a player is ready is saved.
+Multiplayer is closed for now. `MULTIPLAYER_OPEN` in [raceTalk.ts](src/net/raceTalk.ts) turns it on or off in the game and on the server together. Before opening it again, stop [room.ts](worker/room.ts) from saving messages that a player is ready when nothing has changed: anyone can open rooms, and one connection may send 40 messages a second.
 
 [public/_headers](public/_headers) sends the security headers with every file. They also stop other sites from showing the game in a frame.
+
+### The daily limit
+
+On the free plan all Workers of the account share 100,000 requests a day, and once they are used up the home page no longer opens. Files in the folders that `run_worker_first` in `wrangler.jsonc` leaves out do not count. For the rest, a rate limiting rule in Cloudflare (metrodriving.in, Security, Security rules) blocks an address for 10 seconds. It is set to 20 requests in 10 seconds, and in a test on the live site the 20th was the first to be blocked. It names the same folders, so a folder added in one place has to be added in the other. It does not cover the `workers.dev` addresses, which count towards the same limit.
 
 ### The old address
 
@@ -101,7 +107,7 @@ The game moved from `kochi-metro.siddharthshiv2798.workers.dev` to [metrodriving
 - Other pages get a 301 to the same path. Files are still served there, for games that were open during the move.
 - The new address checks what arrives, as anyone can make such a link, and keeps the better of the two if there is progress already ([carry.ts](src/carry.ts)). Before anything of the player's is replaced, the browser asks them. Opening the old address again later changes nothing that is newer. A No to cookies comes along; a Yes is asked for again.
 
-A new thing saved in the browser must be added to `carry.ts` only if it should follow players from the old address. This applies to that exact host name only, not to previews or the copy with everything open. For it, the Worker runs on every path except the folders named in `run_worker_first` in `wrangler.jsonc`. A new folder of large or many files should be added there, as each run counts towards the daily limit of Workers.
+A new thing saved in the browser must be added to `carry.ts` only if it should follow players from the old address. This applies to that exact host name only, not to previews or the copy with everything open. For it, the Worker runs on every path except the folders named in `run_worker_first` in `wrangler.jsonc`. A new folder of large or many files should be added there and to the rule under [The daily limit](#the-daily-limit).
 
 To try a race on one computer, set `MULTIPLAYER_OPEN` to true, run the Worker beside the game and open two windows:
 

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Serves the game's files, and gives two players of a Night Race a room to talk in.
+// Serves the game's files, gives two players of a Night Race a room to talk in, and sends players on from the
+// game's old address.
 import { readCode } from '../src/net/raceTalk';
+import { fromOldAddress } from './oldAddress';
 import { Room, emptyRoom, say, type Out, type RoomState } from './room';
 
 // The few parts of the Workers runtime that are used here
@@ -38,7 +40,7 @@ const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (!url.pathname.startsWith('/race/')) return env.ASSETS.fetch(request);
+    if (!url.pathname.startsWith('/race/')) return fromOldAddress(url) ?? env.ASSETS.fetch(request);
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('A race room takes WebSockets only.', { status: 426 });
     // Only the game itself may use the rooms
     const from = request.headers.get('Origin');

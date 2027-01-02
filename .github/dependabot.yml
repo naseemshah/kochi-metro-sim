@@ -1,0 +1,36 @@
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    # A bad release is usually found within days, so wait before offering one. Security fixes do not wait.
+    cooldown:
+      default-days: 7
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ['*']
+      # Every three.js release can change how the game looks, which the checks cannot see. Drive it before merging.
+      three:
+        patterns: [three, '@types/three']
+      # Major versions are left out, so each comes in a pull request of its own
+      tools:
+        patterns: ['*']
+        exclude-patterns: [three, '@types/three']
+        update-types: [minor, patch]
+    ignore:
+      # Stays at the Node version that ci.yml uses
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']

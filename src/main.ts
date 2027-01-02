@@ -108,6 +108,8 @@ import { FinishCard } from './onboarding/finishCard';
 import { FreeTripCards } from './ui/freeTripCards';
 import { FirstDrive, type Spot } from './onboarding/firstDrive';
 import type { Box } from './onboarding/placeCard';
+import { Rewind } from './onboarding/rewind';
+import { Trail } from './onboarding/trail';
 import { boxOfElements, boxOfObjects } from './onboarding/screenBox';
 import { useUpFreeTrip } from './progress/freeTrip';
 import { levelInfo } from './progress/levels';
@@ -1309,6 +1311,8 @@ export async function startGame(home: Home): Promise<void> {
 
   /** The clock as the train came within reach of each stop, for a second try. */
   const clockBefore: Partial<Record<1 | 2, number>> = {};
+  /** On the way back to before the stop. */
+  let goingBack: { leg: 1 | 2; way: Rewind; trail: Trail | null } | null = null;
 
   function startFirstDrive(): Promise<void> {
     if (settingUp) return Promise.resolve();
@@ -1322,6 +1326,7 @@ export async function startGame(home: Home): Promise<void> {
 
   /** At the platform with the doors open, on a dry day, and with a low limit on the way for the lesson. */
   function beginFirstDrive(): void {
+    setGoingBack(null);
     startTrip('drive', FIRST_DRIVE);
     if (currentWeather !== 'day') showWeather('day');
     const zone = lessonZone(activeStations[1].s);
@@ -1340,12 +1345,45 @@ export async function startGame(home: Home): Promise<void> {
 
   function endFirstDrive(): void {
     viaduct.signs.setLesson(null);
+    setGoingBack(null);
     if (!firstDrive.on) return;
     firstDrive.stop();
     progress.leaveFirstDrive();
   }
 
-  /** Back to a little before the stop, still rolling, as if the train had not been there yet. */
+  function setGoingBack(to: typeof goingBack): void {
+    goingBack?.trail?.remove();
+    goingBack = to;
+    hud.setGoingBack(!!to);
+  }
+
+  /** The player sees the train run back to a little before the stop. It counts as standing meanwhile. */
+  function goBack(leg: 1 | 2): void {
+    sim.speedMs = sim.accelMs2 = sim.demandMs2 = 0;
+    manualNotch = 0;
+    cbtc.reset();
+    const way = new Rewind(sim.s, activeStations[leg].s - RETRY_M, reducedMotion());
+    setGoingBack({ leg, way, trail: way.still ? null : new Trail(canvas) });
+  }
+
+  /** One frame of the way back. */
+  function stepBack(dt: number): void {
+    const { leg, way } = goingBack!;
+    const before = sim.s;
+    way.step(dt);
+    sim.s = prevSimS = way.s;
+    const jumped = way.still && sim.s !== before;
+    // The chase view follows with a delay, which at this speed would leave the train behind
+    if (cameraMode === 'chase' || jumped) rig.cutCamera();
+    if (jumped) buildRound(sim.s);
+    firstDrive.showBack(activeStations[leg].s - sim.s, way.cover, way.still);
+    if (!way.done) return;
+    setGoingBack(null);
+    retryStop(leg);
+    firstDrive.backAgain(leg);
+  }
+
+  /** A little before the stop, rolling, as if the train had not been there yet. */
   function retryStop(leg: 1 | 2): void {
     sim.s = prevSimS = activeStations[leg].s - RETRY_M;
     sim.speedMs = RETRY_MS;
@@ -1362,9 +1400,7 @@ export async function startGame(home: Home): Promise<void> {
     segEbStartCount = sim.ebCount;
     announcedApproachIdx = announcedDoorsOpenIdx = whistledArrivalIdx = -1;
     sound.clearPaQueue();
-    rig.cutCamera();
     steps.reset();
-    buildRound(sim.s);
   }
 
   /** Where a part of the cab or of the HUD is on the screen. */
@@ -1533,7 +1569,8 @@ export async function startGame(home: Home): Promise<void> {
   const firstDrive = new FirstDrive(uiRoot, {
     boxOf: boxOfSpot,
     shutDoors: () => toggleDoorsAction(),
-    retry: retryStop,
+    retry: goBack,
+    skip: () => backToLaunch(),
     click: () => {
       sound.unlock();
       sound.playNotchClick();
@@ -2475,6 +2512,8 @@ export async function startGame(home: Home): Promise<void> {
     if (!currentGraphics.autoResolution || inLaunch || isPaused || diwaliView || !inFront(document)) steady.rest();
     else if (steady.note(frameMs, fpsCap)) rig.setResolution(steady.share);
 
+    if (goingBack && !overlayOpen) stepBack(frameDt);
+
     friendRace.frame(sim);
     // Between stops the world runs at the speed the player picked. What the player does does not: the
     // cameras, the desk and the screens go by `frameDt`
@@ -2946,7 +2985,8 @@ export async function startGame(home: Home): Promise<void> {
 
     scenery.setOtherTrains(!challenges.alone);
     if (!farInSmoke()) {
-      scenery.update(worldS, simDt, elapsedRenderSec, trip.north);
+      // No time passes on the way back, but the world is to be made bit by bit, as on a drive, and not all at once
+      scenery.update(worldS, goingBack ? 1e-6 : simDt, elapsedRenderSec, trip.north);
       railway?.update(worldS);
       landmarks.update(elapsedRenderSec, rig.camera.position);
       periyar?.update(elapsedRenderSec);
@@ -3016,11 +3056,13 @@ export async function startGame(home: Home): Promise<void> {
     }
     // Render real live 3D platform CCTV feed into the right cab screen when at a station!
     // A phone driver looks above the desk, and only sees the screens after dragging the view
-    if (!inLaunch && !(PHONE && cabControls.look.pitch > -0.05)) {
+    // On the way back the station only flies past, and the screen would flicker
+    if (!inLaunch && !goingBack && !(PHONE && cabControls.look.pitch > -0.05)) {
       train3d.renderLiveCctv(rig.renderer, rig.scene, trainUpdatePayload, activeSpline);
     }
     if (diwali) diwali.draw();
     else rig.draw();
+    goingBack?.trail?.add(frameDt, goingBack.way.pace);
     if (wantsPicture) keepPicture();
 
     sound.update(

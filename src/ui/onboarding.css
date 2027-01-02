@@ -132,6 +132,10 @@
 /* --- A free trip ------------------------------------------------------------------------------- */
 /* On the left under the list of keys, clear of the track and of the desk's screens */
 #free-trip { position: fixed; left: 16px; top: 284px; z-index: 9; width: 273px; padding: 14px 16px 13px; pointer-events: none; }
+/* Here the keys are 2.5rem lower, under two rows at the top: see #hud-left in style.css */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  #free-trip { top: 324px; }
+}
 #free-trip h2 { margin: 0; font-size: 20px; }
 #free-trip p { margin-top: 4px; font-size: 17px; }
 #free-trip p .kc-key { margin: 0 3px; }

@@ -14,7 +14,8 @@ export function bestStop(stops: readonly StationScore[]): StationScore | null {
 function advice(s: StationScore): string {
   const at = s.stationName;
   if (s.missed) return `We ran past ${at}. Start braking when the board says 300 m.`;
-  if (s.safetyPts < 25) return `Near ${at} the train had to brake itself. Keep an eye on the speed limit.`;
+  if (s.atpInterventions > 0) return `Near ${at} the train had to brake itself. Keep an eye on the speed limit.`;
+  if (s.emergencyBrakes > 0) return `Near ${at} you used the emergency brake. B3 is enough for a normal stop.`;
   if (s.stopPts < 20) return s.stopErrorM < 0 ? `At ${at}, let the train roll a little further.` : `At ${at}, start braking a little earlier.`;
   if (s.punctualityPts < 22) return s.scheduleDeltaSec > 0 ? `We were late at ${at}. Hold more speed between stations.` : `We were early at ${at}. There is no need to rush.`;
   if (s.comfortPts < 22) return `At ${at}, move the lever one step at a time. It is kinder to people standing.`;

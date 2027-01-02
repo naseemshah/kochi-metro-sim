@@ -123,7 +123,10 @@ export interface StationScore {
   arrivalSec: number;
   departureSec?: number;
   schedSec: number;
+  /** Times the train braked itself on the way here. */
   atpInterventions: number;
+  /** Times the driver used the emergency brake on the way here. */
+  emergencyBrakes: number;
   /** The train ran through without stopping. */
   missed?: boolean;
 }

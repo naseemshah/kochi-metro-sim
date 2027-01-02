@@ -5,8 +5,9 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    // Everything else is served without running the Worker
-    "run_worker_first": ["/race/*"]
+    // Race rooms, and pages: at the old address those lead to the new one (worker/oldAddress.ts). The folders of
+    // files are served without running the Worker.
+    "run_worker_first": ["/*", "!/assets/*", "!/audio/*", "!/challenges/*", "!/data/*", "!/home/*", "!/onboarding/*", "!/people/*"]
   },
   // One room for each race between friends. Rooms keep nothing once both players have left.
   "durable_objects": { "bindings": [{ "name": "RACE_ROOM", "class_name": "RaceRoom" }] },

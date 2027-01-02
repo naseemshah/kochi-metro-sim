@@ -2,6 +2,8 @@
 
 Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and Thrippunithura Terminal (~27.9 km, 25 stations). Built with TypeScript, Vite, Three.js (WebGL2), Tailwind CSS, and the Web Audio API.
 
+**Play it at [metrodriving.in](https://metrodriving.in).** Free, with no account.
+
 > Unofficial fan prototype for entertainment only. Not affiliated with Kochi Metro Rail Limited (KMRL) or any building or brand owner shown. No official KMRL logos, Tata Elxsi station murals, or copyrighted KMRL audio recordings are included.
 
 ![Home page: choose where from, where to and the weather, with a train on the viaduct behind](docs/screenshots/launch.webp)
@@ -63,7 +65,7 @@ The game runs on laptops, desktops and tablets. Phones get a message asking to o
 
 ```bash
 npm install
-npm test      # Vitest suite (75 files, 551 tests)
+npm test      # Vitest suite (96 files, 715 tests)
 npm run build # TypeScript check + production bundle
 npm run dev   # Local dev server
 ```
@@ -85,6 +87,16 @@ npm run build && npx wrangler deploy
 ```
 
 A small Worker ([worker/index.ts](worker/index.ts)) passes messages between two friends in a race, with one Durable Object for each room. It knows players only by a random number and forgets the room two minutes after both have left. Everything else is served as plain files.
+
+### The old address
+
+The game moved from `kochi-metro.siddharthshiv2798.workers.dev` to [metrodriving.in](https://metrodriving.in). Browsers keep saved progress by address, so the same Worker hands it over ([oldAddress.ts](worker/oldAddress.ts)):
+
+- The old home page is now a tiny page that puts what is saved behind the `#` of the link to the new address and goes there. That part of a link is not sent to any server. The query, such as `?start=1&from=ALVA&to=EDAP`, and the code of a race room come along.
+- Other pages get a 301 to the same path. Files are still served there, for games that were open during the move.
+- The new address checks what arrives, as anyone can make such a link, and keeps the better of the two if there is progress already ([carry.ts](src/carry.ts)). Opening the old address again later changes nothing that is newer. A No to cookies comes along; a Yes is asked for again.
+
+A new thing saved in the browser must be added to `carry.ts` only if it should follow players from the old address. This applies to that exact host name only, not to previews or the copy with everything open. For it, the Worker runs on every path except the folders named in `run_worker_first` in `wrangler.jsonc`. A new folder of large or many files should be added there, as each run counts towards the daily limit of Workers.
 
 To try a race on one computer, run the Worker beside the game and open two windows:
 

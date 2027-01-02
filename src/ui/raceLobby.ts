@@ -76,12 +76,12 @@ export class RaceLobby {
       `<button data-act="leave" ${main ? 'data-first' : ''} class="${main ? `${TRIP_BTN_MAIN} flex-1` : TRIP_BTN_SUB}">${label}</button>`;
     switch (v.at) {
       case 'joining':
-        return card(`${heading(`Room ${v.code}`)}<p role="status" class="mt-1 text-[17px] text-[#3b5a62]">${safe(v.text)}</p>`, leave('Leave'));
+        return card(`${heading(`Room ${safe(v.code)}`)}<p role="status" class="mt-1 text-[17px] text-[#3b5a62]">${safe(v.text)}</p>`, leave('Leave'));
       case 'trouble':
         return card(`${heading('No race')}<p role="alert" class="mt-1 text-[17px]">${safe(v.text)}</p>`, leave('Back', true));
       case 'room':
         return card(
-          /* html */ `<div class="flex items-baseline justify-between gap-3">${heading(v.friend ? 'Night Race' : 'Your room is open')}${v.friend ? `<span class="text-[17px] font-bold text-[#3b5a62]">Room ${v.code}</span>` : ''}</div>
+          /* html */ `<div class="flex items-baseline justify-between gap-3">${heading(v.friend ? 'Night Race' : 'Your room is open')}${v.friend ? `<span class="text-[17px] font-bold text-[#3b5a62]">Room ${safe(v.code)}</span>` : ''}</div>
           ${v.friend ? '' : this.invite(v.code)}${this.players(v.me, v.friend)}
           <h3 class="mt-4 text-[15px] font-bold text-[#00696e]">Before you start</h3>
           <ul class="mt-1 list-disc space-y-1 pl-5 text-[15px] leading-snug">${v.rules.map((r) => `<li>${PHONE ? phoneWords(r) : r}</li>`).join('')}</ul>`,
@@ -96,10 +96,10 @@ export class RaceLobby {
   }
 
   private invite(code: string): string {
-    const letters = [...code].map((c) => `<span class="grid h-14 flex-1 place-items-center rounded-[8px] bg-[#08212b] pt-1.5 text-[30px] font-bold leading-none text-white">${c}</span>`).join('');
+    const letters = [...code].map((c) => `<span class="grid h-14 flex-1 place-items-center rounded-[8px] bg-[#08212b] pt-1.5 text-[30px] font-bold leading-none text-white">${safe(c)}</span>`).join('');
     return /* html */ `<p class="mt-1 text-[17px] text-[#3b5a62]">Send your friend the link, or read out the code.</p>
       <div class="mt-3 flex flex-wrap gap-2">
-        <div role="img" aria-label="Room code ${[...code].join(' ')}" class="flex min-w-[15rem] flex-[3] gap-1.5">${letters}</div>
+        <div role="img" aria-label="Room code ${safe([...code].join(' '))}" class="flex min-w-[15rem] flex-[3] gap-1.5">${letters}</div>
         <button data-act="send" data-first class="${TRIP_BTN_MAIN} min-h-14 flex-[2]">${canShare() ? 'Send link' : 'Copy link'}</button>
       </div>`;
   }

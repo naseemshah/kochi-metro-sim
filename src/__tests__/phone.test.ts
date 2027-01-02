@@ -30,8 +30,8 @@ describe('phoneWords', () => {
   });
 
   it('rewrites the rescue coupler screen hint for dragging', () => {
-    expect(phoneWords('The right screen shows the couplers. Touch at 2 km/h or less.')).toBe(
-      'Drag the view up to see the couplers on the right screen. Touch at 2 km/h or less.'
+    expect(phoneWords('The left screen shows the couplers. Touch at 2 km/h or less.')).toBe(
+      'Drag the view up to see the couplers on the left screen. Touch at 2 km/h or less.'
     );
   });
 });

@@ -94,7 +94,7 @@ export function phoneWords(text: string): string {
     .replace(/press T at once, then 2 for a station and 1 for medical help/gi, tap('Answer at once, then Relay to a station and Medical help'))
     .replace(/press T\b/gi, tap('Answer'))
     .replace(/\bput the cursor on\b/gi, tap('on'))
-    .replace(/The right screen shows the couplers\./, 'Drag the view up to see the couplers on the right screen.')
+    .replace(/The left screen shows the couplers\./, 'Drag the view up to see the couplers on the left screen.')
     .replace(/\s*\((?:[A-Z]|[0-9]|Esc)\)/g, '')
     .replace(/\bB([1-3])\b/g, 'Brake $1')
     .replace(/\bP([1-3])\b/g, 'Power $1');

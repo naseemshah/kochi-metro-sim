@@ -1,13 +1,80 @@
 <!doctype html>
-<html lang="en">
+<!-- Without scripts the page to read is shown, which is also what phones get. The script below takes the class away where the game can be played. -->
+<html lang="en" class="use-laptop">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Kochi Metro Simulator, unofficial fan prototype</title>
+    <title>Kochi Metro Game: Free Train Simulator in Your Browser</title>
     <meta
       name="description"
-      content="Drive a Kochi Metro train in your browser: all 25 stations from Aluva to Thrippunithura, by day, at night and in the monsoon. A free, unofficial fan prototype."
+      content="Drive a Kochi Metro train in this free, unofficial game: a simulator of the Blue Line from Aluva to Thrippunithura, by day, at night and in the monsoon. Nothing to install."
     />
+    <!-- public address: only for metrodriving.in. vite.config.ts leaves this part out of the copy with everything open -->
+    <link rel="canonical" href="https://metrodriving.in/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Metro Driving Experience" />
+    <meta property="og:url" content="https://metrodriving.in/" />
+    <meta property="og:title" content="Kochi Metro Game: Free Train Simulator in Your Browser" />
+    <meta property="og:description" content="Drive the Blue Line from Aluva to Thrippunithura, by day, at night and in the monsoon. Free and unofficial." />
+    <meta property="og:image" content="https://metrodriving.in/pages/share.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A turquoise and silver metro train on a viaduct among palm trees, with the words Kochi Metro Game" />
+    <meta property="og:locale" content="en_IN" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://metrodriving.in/#site",
+            "url": "https://metrodriving.in/",
+            "name": "Metro Driving Experience",
+            "alternateName": [
+              "Metro Driving",
+              "Kochi Metro Game",
+              "metrodriving.in"
+            ],
+            "inLanguage": "en"
+          },
+          {
+            "@type": [
+              "VideoGame",
+              "WebApplication"
+            ],
+            "@id": "https://metrodriving.in/#game",
+            "url": "https://metrodriving.in/",
+            "name": "Metro Driving Experience",
+            "alternateName": "Kochi Metro Game",
+            "description": "A free, unofficial train driving simulator of the Kochi Metro in Kerala, India, played in the browser.",
+            "image": "https://metrodriving.in/pages/share.jpg",
+            "screenshot": [
+              "https://metrodriving.in/pages/cab-day.webp",
+              "https://metrodriving.in/pages/cab-rain.webp"
+            ],
+            "genre": "Simulation",
+            "gamePlatform": "Web browser",
+            "playMode": "https://schema.org/SinglePlayer",
+            "applicationCategory": "GameApplication",
+            "operatingSystem": "Any",
+            "browserRequirements": "Needs WebGL 2 and the screen of a laptop, computer or tablet",
+            "inLanguage": "en",
+            "isAccessibleForFree": true,
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "INR"
+            },
+            "isPartOf": {
+              "@id": "https://metrodriving.in/#site"
+            }
+          }
+        ]
+      }
+    </script>
+    <!-- /public address -->
     <link
       rel="icon"
       type="image/svg+xml"
@@ -59,34 +126,11 @@
         /* The first screen is there within a moment; only a slow connection gets to see this */
         animation: km-spin 0.85s linear infinite, km-late 0.3s 1.2s forwards;
       }
-      /* Phones get this in place of the game */
-      #laptop-note {
-        display: none;
-        box-sizing: border-box;
-        max-width: 480px;
-        padding: 24px max(24px, env(safe-area-inset-right)) 24px max(24px, env(safe-area-inset-left));
-        color: #08212b;
-        font-family: 'Manjari', 'Noto Sans Malayalam', system-ui, sans-serif;
-        text-align: center;
-      }
-      .use-laptop #laptop-note { display: block; }
-      .use-laptop .boot-spinner { display: none; }
-      #laptop-note svg { display: block; margin: 0 auto; width: 72px; height: 72px; color: #00696e; }
-      #laptop-note h1 {
-        margin: 12px 0 0;
-        font-size: 32px;
-        line-height: 1.2;
-        font-weight: 700;
-        text-wrap: balance;
-      }
-      #laptop-note p { margin: 12px 0 0; font-size: 18px; line-height: 1.45; text-wrap: balance; }
-      #laptop-note .address {
-        font-weight: 700;
-        color: #00696e;
-        overflow-wrap: anywhere;
-        -webkit-user-select: all;
-        user-select: all;
-      }
+      /* Phones get a page to read in place of the game, and it scrolls */
+      #phone-page { display: none; }
+      .use-laptop #phone-page { display: block; }
+      .use-laptop #app { display: none; }
+      html.use-laptop, .use-laptop body { overflow: visible; overscroll-behavior: auto; background: #ffffff; }
       @keyframes km-late {
         to { opacity: 1; }
       }
@@ -94,14 +138,17 @@
         to { transform: rotate(360deg); }
       }
     </style>
+    <style>/* src/page.css */</style>
     <script>
       // A small touch screen, by the same rule as PHONE in src/phone.ts. src/boot.ts does not start the game there.
+      // A small screen with no pointer at all is a search engine looking at the page as a phone.
       // The build fills in its mode: the copy with everything open can be played on a phone too.
-      if ('%MODE%' !== 'unlocked' && matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) <= 540) {
-        document.documentElement.classList.add('use-laptop');
+      const early = (link) => document.head.append(Object.assign(document.createElement('link'), link));
+      if ('%MODE%' !== 'unlocked' && matchMedia('(pointer: coarse), (pointer: none)').matches && Math.min(innerWidth, innerHeight) <= 540) {
+        early({ rel: 'preload', as: 'image', href: matchMedia('(orientation: portrait)').matches ? '/home/train-day-phone.webp' : '/home/train-day-1920.webp' });
       } else {
+        document.documentElement.classList.remove('use-laptop');
         // What the first screen needs, all at once rather than each after the last
-        const early = (link) => document.head.append(Object.assign(document.createElement('link'), link));
         // The script and style of src/home.ts, by the names that vite.config.ts fills in for a build
         [/* home files */].forEach((href) => early(href.endsWith('.css') ? { rel: 'preload', as: 'style', crossOrigin: '', href } : { rel: 'modulepreload', href }));
         ['track_blue_line', 'stations', 'trainsets'].forEach((name) => early({ rel: 'preload', as: 'fetch', crossOrigin: '', href: `/data/${name}.json` }));
@@ -125,24 +172,140 @@
     </script>
   </head>
   <body class="text-white overflow-hidden select-none">
+    <!-- What phones get, and what search engines read. Its style is src/page.css. Pictures are lazy, so that a laptop does not fetch them. -->
+    <main id="phone-page" class="page">
+      <header class="page-top">
+        <picture>
+          <source media="(orientation: landscape)" srcset="/home/train-day-1920.webp" width="1920" height="1080" />
+          <img src="/home/train-day-phone.webp" width="720" height="1080" loading="lazy" alt="A turquoise and silver metro train on a viaduct, with palm trees behind it" />
+        </picture>
+        <div>
+          <p class="page-name">Metro Driving Experience</p>
+          <h1>Kochi Metro game and train simulator</h1>
+          <p>Free, in your browser. An unofficial fan project.</p>
+        </div>
+      </header>
+      <div class="page-body">
+        <section class="page-card">
+          <h2>Play it on a laptop</h2>
+          <p>The game needs a bigger screen than a phone has. On a laptop, computer or tablet, go to <span class="page-address">metrodriving.in</span></p>
+          <button id="send-link" class="page-button" type="button" hidden>Send the link</button>
+          <p class="page-said" role="status"></p>
+        </section>
+
+        <h2>What it is</h2>
+        <p>A free train driving game set on the Kochi Metro in Kerala. You sit in the cab, drive from station to station, stop at the platform and open the doors.</p>
+        <p>The track, roads and buildings are laid out from open map data. On the way from Aluva to Thrippunithura you pass LuLu Mall at Edappally, JLN Stadium and Vyttila Mobility Hub.</p>
+        <p>There is nothing to install and no account to make.</p>
+        <figure>
+          <img src="/pages/cab-day.webp" width="900" height="648" loading="lazy" alt="View from the driver's cab: the track runs towards Edappally station between tall buildings, above a desk with a speedometer, gauges and buttons" />
+          <figcaption>Coming into Edappally, seen from the cab</figcaption>
+        </figure>
+
+        <h2>How it plays</h2>
+        <ul>
+          <li>You drive with three power notches and three brake notches, or let the autopilot do it.</li>
+          <li>Each stop is scored out of 100 for stopping in the right place, keeping time, comfort and safety.</li>
+          <li>A short guided drive from Cochin University to Edappally teaches the controls.</li>
+          <li>Five levels then open the lines in stages, with ten challenges along the way.</li>
+          <li>It can be day or night, dry or raining. If you do not choose, the weather follows Kochi’s.</li>
+          <li>Announcements are in Malayalam and English.</li>
+        </ul>
+        <figure>
+          <img src="/pages/cab-rain.webp" width="900" height="648" loading="lazy" alt="The same cab in heavy rain, with the wipers moving and Maharaja's College station ahead" />
+          <figcaption>Monsoon rain before Maharaja’s College</figcaption>
+        </figure>
+
+        <h2>Lines and stations</h2>
+        <section class="line">
+          <h3>Blue Line</h3>
+          <p>Aluva to Thrippunithura Terminal, 27.9 km. This is the line that runs today.</p>
+          <details>
+            <summary>All 25 stations</summary>
+            <ol>
+              <li>Aluva</li>
+              <li>Pulinchodu</li>
+              <li>Companypady</li>
+              <li>Ambattukavu</li>
+              <li>Muttom</li>
+              <li>Kalamassery Town</li>
+              <li>Cochin University</li>
+              <li>Pathadipalam</li>
+              <li>Edappally</li>
+              <li>Changampuzha Park</li>
+              <li>Palarivattom</li>
+              <li>JLN Stadium</li>
+              <li>Kaloor</li>
+              <li>Town Hall</li>
+              <li>M. G. Road</li>
+              <li>Maharaja's College</li>
+              <li>Ernakulam South</li>
+              <li>Kadavanthra</li>
+              <li>Elamkulam</li>
+              <li>Vyttila</li>
+              <li>Thykoodam</li>
+              <li>Petta</li>
+              <li>Vadakkekotta</li>
+              <li>SN Junction</li>
+              <li>Thrippunithura Terminal</li>
+            </ol>
+          </details>
+        </section>
+        <section class="line pink">
+          <h3>Pink Line</h3>
+          <p>JLN Stadium to Infopark. The real line is still being built, so details may differ.</p>
+          <details>
+            <summary>All 11 stations</summary>
+            <ol>
+              <li>JLN Stadium</li>
+              <li>Palarivattom Junction</li>
+              <li>Alinchuvadu</li>
+              <li>Chembumukku</li>
+              <li>Vazhakkala</li>
+              <li>Padamughal</li>
+              <li>Civil Station Junction</li>
+              <li>Cochin SEZ</li>
+              <li>Chittethukara</li>
+              <li>KINFRA Park</li>
+              <li>Infopark</li>
+            </ol>
+          </details>
+        </section>
+        <section class="line airport">
+          <h3>Airport Line</h3>
+          <p>Aluva to the airport. This line is only a proposal and is not approved. Its route in the game is our own.</p>
+          <details>
+            <summary>All 9 stations</summary>
+            <ol>
+              <li>Aluva</li>
+              <li>Thottakkattukara</li>
+              <li>Kunnampuram</li>
+              <li>Parambayam</li>
+              <li>Nedumbassery</li>
+              <li>Athani</li>
+              <li>Kariyad</li>
+              <li>Airport Railway Station</li>
+              <li>Airport</li>
+            </ol>
+          </details>
+        </section>
+
+        <h2>Not the official metro</h2>
+        <p>This game is made by a fan, for fun. It has no link to Kochi Metro Rail Limited (KMRL). For real trains, times and tickets, see <a href="https://kochimetro.org/">kochimetro.org</a>.</p>
+
+        <footer class="page-foot">
+          <p>Map data from © OpenStreetMap contributors, Microsoft, Copernicus and ESA. The <a href="https://github.com/siddharth2798/kochi-metro-sim">code is open</a>.</p>
+        </footer>
+      </div>
+    </main>
     <div id="app" class="relative w-screen h-screen overflow-hidden">
       <canvas id="game-canvas" class="block w-full h-full"></canvas>
       <div id="ui-root" class="pointer-events-none fixed inset-0 z-10"></div>
       <!-- Inside #app, so that it turns with the picture on a phone -->
       <div id="boot-loader">
         <div class="boot-spinner"></div>
-        <div id="laptop-note">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5" /><path d="M2 19h20" /></svg>
-          <h1>Please open this on a laptop</h1>
-          <p>Metro Driving Experience needs a bigger screen and a keyboard. On your laptop, go to:</p>
-          <p class="address"></p>
-        </div>
       </div>
     </div>
-    <script>
-      // The whole address, so that a link to a trip or a race still leads there
-      document.querySelector('#laptop-note .address').textContent = (location.host + location.pathname + location.search).replace(/\/$/, '');
-    </script>
     <script type="module" src="/src/boot.ts"></script>
   </body>
 </html>

@@ -1,0 +1,114 @@
+/*
+ * Pages that are read, not played: what phones get at the front address, and 404.html. The build puts this
+ * file into index.html, because a phone should not wait for it and a laptop does not need it. Other pages
+ * link to it.
+ */
+.page {
+  --ink: #08212b;
+  --teal: #00696e;
+  --muted: #3b5a62;
+  --rule: #c9dada;
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
+  background: #ffffff;
+  color: var(--ink);
+  font: 400 18px/1.5 'Manjari', 'Noto Sans Malayalam', system-ui, sans-serif;
+  overflow-wrap: break-word;
+  -webkit-text-size-adjust: 100%;
+}
+.page *, .page ::before, .page ::after { box-sizing: border-box; }
+.page a { color: var(--teal); text-underline-offset: 3px; }
+.page :is(a, button, summary):focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; border-radius: 4px; }
+
+/* The name in the sky above the train, as on the first screen of the game */
+.page-top { position: relative; background: #a9c0d2; }
+.page-top img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: max(58vh, 385px);
+  object-fit: cover;
+  object-position: 50% 0;
+}
+.page-top div {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: max(22px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right)) 48px max(22px, env(safe-area-inset-left));
+  background: linear-gradient(rgb(255 255 255 / 0.66), rgb(255 255 255 / 0.5) 62%, rgb(255 255 255 / 0));
+}
+.page-top p { margin: 0; line-height: 1.35; }
+.page-top .page-name { font-weight: 700; }
+.page h1 { margin: 6px 0 8px; font-size: clamp(31px, 8.6vw, 46px); line-height: 1.12; font-weight: 700; text-wrap: balance; }
+
+.page-body {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 0 max(22px, env(safe-area-inset-right)) 0 max(22px, env(safe-area-inset-left));
+}
+.page h2 { margin: 40px 0 8px; font-size: 26px; line-height: 1.2; font-weight: 700; text-wrap: balance; }
+.page h3 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 700; }
+.page-body p { margin: 0 0 14px; }
+.page-body ul { margin: 0 0 14px; padding-left: 22px; }
+.page-body li { margin-bottom: 8px; }
+.page figure { margin: 26px 0; }
+.page figure img { display: block; width: 100%; height: auto; border-radius: 12px; background: #dbe6ea; }
+.page figcaption { margin-top: 8px; font-size: 16px; line-height: 1.4; color: var(--muted); }
+
+/* What to do next. It lies over the foot of the picture. */
+.page-card {
+  position: relative;
+  margin: -30px -8px 0;
+  padding: 20px 18px 18px;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 10px 32px rgb(8 33 43 / 0.22);
+}
+.page-card h2 { margin: 0 0 6px; }
+.page-card p { margin: 0 0 12px; }
+.page-address { font-weight: 700; color: var(--teal); overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+.page-button {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  padding: 13px 20px 9px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--teal);
+  font: 700 20px/1.5 'Manjari', 'Noto Sans Malayalam', system-ui, sans-serif;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.page .page-button { color: #ffffff; }
+.page-button:hover { background: #00585c; }
+.page-button[hidden] { display: none; }
+.page-card .page-said { margin: 8px 0 0; font-size: 16px; color: var(--muted); }
+.page-card .page-said:empty { display: none; }
+
+/* A line and its stations, drawn as on a metro map */
+.line { --line: #0d9a9a; margin: 18px 0 0; padding-top: 16px; border-top: 1px solid var(--rule); }
+.line.pink { --line: #d6428f; }
+.line.airport { --line: #b97a05; }
+.line h3::before {
+  content: '';
+  display: inline-block;
+  width: 26px;
+  height: 8px;
+  margin-right: 10px;
+  border-radius: 8px;
+  background: var(--line);
+  vertical-align: 0.14em;
+}
+.line p { margin: 4px 0 0; }
+.line summary { display: inline-block; padding: 12px 0 10px; color: var(--teal); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.line summary::-webkit-details-marker { display: none; }
+.line ol { margin: 4px 0 8px; padding: 0; list-style: none; }
+.line li { position: relative; margin: 0; padding: 4px 0 4px 32px; }
+.line li::before { content: ''; position: absolute; left: 7px; top: 0; bottom: 0; width: 6px; background: var(--line); }
+.line li:first-child::before { top: 50%; }
+.line li:last-child::before { bottom: 50%; }
+.line li::after { content: ''; position: absolute; left: 2px; top: calc(50% - 8px); width: 16px; height: 16px; border: 4px solid var(--line); border-radius: 50%; background: #ffffff; }
+
+.page-foot { margin-top: 36px; padding-top: 18px; border-top: 1px solid var(--rule); font-size: 16px; color: var(--muted); }

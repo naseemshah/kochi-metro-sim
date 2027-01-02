@@ -2,7 +2,8 @@
 //
 // The game moved to another address, and a browser keeps what is saved by address. The old one sends it along
 // behind the # of the link (worker/oldAddress.ts), and here it is taken in. Anyone can make such a link, so only
-// what the game itself could have saved gets through. Opening one again changes nothing: the better of the two stays.
+// what the game itself could have saved gets through, and the player is asked before any of theirs is replaced.
+// Opening one again changes nothing: the better of the two stays.
 import { GhostBook } from './challenges/ghost';
 import { ChallengeStore, medalRank } from './challenges/store';
 import { MEDALS, type ChallengeId } from './challenges/types';
@@ -33,6 +34,8 @@ const CHALLENGE_IDS = Object.keys({
 
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
 type Fields = Record<string, unknown>;
+/** Asks the player whether what came may replace theirs, given the points of both. */
+export type AskToReplace = (came: number, here: number) => boolean;
 
 const fields = (v: unknown): Fields => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Fields) : {});
 const oneOf = <T>(v: unknown, list: readonly T[]): T | undefined => list.find((x) => x === v);
@@ -85,11 +88,12 @@ function readPrefs(text: string | undefined): object | null {
   return Object.keys(p).length ? prefs : null;
 }
 
-/** The better medal and the better run of each challenge, from either side. */
-function joinChallenges(text: string, here: string | null): string {
+/** The better medal and the better run of each challenge, from either side, and whether any of the player's own gave way. */
+function joinChallenges(text: string, here: string | null): { joined: string; replaces: boolean } {
   const came = fields(parsed(text));
   const ours = new ChallengeStore({ getItem: () => here, setItem: () => undefined });
   const all: Fields = { ...fields(parsed(here)) };
+  let replaces = false;
   for (const id of CHALLENGE_IDS) {
     if (!Object.hasOwn(came, id)) continue;
     const c = fields(came[id]);
@@ -99,14 +103,17 @@ function joinChallenges(text: string, here: string | null): string {
     const best = score !== undefined && plain ? { figure: b.figure, caption: b.caption, score } : null;
     const medal = oneOf(c.medal, MEDALS) ?? null;
     const old = ours.get(id);
+    const higher = medalRank(medal) > medalRank(old.medal);
+    const further = !!best && (!old.best || best.score > old.best.score);
+    replaces ||= (higher && !!old.medal) || (further && !!old.best);
     all[id] = {
-      medal: medalRank(medal) > medalRank(old.medal) ? medal : old.medal,
-      best: best && (!old.best || best.score > old.best.score) ? best : old.best,
+      medal: higher ? medal : old.medal,
+      best: further ? best : old.best,
       storySeen: old.storySeen || c.storySeen === true,
       seen: old.seen || c.seen === true,
     };
   }
-  return JSON.stringify(all);
+  return { joined: JSON.stringify(all), replaces };
 }
 
 /** What came along, by the names it was saved under. Null if the link is damaged or too long. */
@@ -121,45 +128,65 @@ function unpack(load: string): Record<string, string> | null {
   }
 }
 
-function takeIn(came: Record<string, string>, storage: Storage): void {
-  const put = (key: string, value: unknown): void => storage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
+function takeIn(came: Record<string, string>, storage: Storage, ask: AskToReplace): void {
+  // Nothing is saved before it is known whether the player has to be asked
+  const changes = new Map<string, string>();
+  let replaces = false;
+  const put = (key: string, value: unknown): void => void changes.set(key, typeof value === 'string' ? value : JSON.stringify(value));
 
   const progress = readProgress(came[PROGRESS]);
   const ours = readProgress(storage.getItem(PROGRESS) ?? undefined) ?? { points: 0, started: false };
   // One or the other as a whole: the points belong to the stops and goals they were given for
   const further = !!progress && (progress.points > ours.points || (progress.points === ours.points && progress.started && !ours.started));
-  if (further) put(PROGRESS, progress);
+  if (further) {
+    put(PROGRESS, progress);
+    replaces = ours.points > 0;
+  }
 
   // The game saves its settings whenever it starts, so having some here does not mean they were chosen
   const prefs = readPrefs(came[PREFS]);
   if (prefs && (further || storage.getItem(PREFS) === null)) put(PREFS, prefs);
 
-  if (came[CHALLENGES]) put(CHALLENGES, joinChallenges(came[CHALLENGES], storage.getItem(CHALLENGES)));
+  if (came[CHALLENGES]) {
+    const { joined, replaces: some } = joinChallenges(came[CHALLENGES], storage.getItem(CHALLENGES));
+    put(CHALLENGES, joined);
+    replaces ||= some;
+  }
 
   for (const [key, text] of Object.entries(came)) {
-    if (BEST.test(key) && /^(\d{1,2}|100)$/.test(text) && Number(text) > Number(storage.getItem(key) || '0')) put(key, text);
+    const mine = Number(storage.getItem(key) || '0');
+    if (!BEST.test(key) || !/^(\d{1,2}|100)$/.test(text) || Number(text) <= mine) continue;
+    put(key, text);
+    replaces ||= mine > 0;
   }
 
   const ghost = new GhostBook({ getItem: () => came[GHOST] ?? null, setItem: () => undefined }).best;
-  if (ghost && ghost.totalSec > 0 && ghost.s.length <= MAX_GHOST) new GhostBook(storage).offer(ghost);
+  if (ghost && ghost.totalSec > 0 && ghost.s.length <= MAX_GHOST) {
+    const book = new GhostBook({ getItem: (key) => storage.getItem(key), setItem: put });
+    const had = !!book.best;
+    if (book.offer(ghost)) replaces ||= had;
+  }
 
   const facts = words(parsed(came[FACTS]), /^[\w-]{1,30}$/, 100);
   if (facts.length && storage.getItem(FACTS) === null) put(FACTS, facts);
   if (came[CAB_HINT] === '1') put(CAB_HINT, '1');
   // Only a no. A yes could have been put into the link by someone else, so the player is asked once more.
   if (came[COOKIES] === 'no' && storage.getItem(COOKIES) === null) put(COOKIES, 'no');
+
+  if (replaces && !ask(progress?.points ?? 0, ours.points)) return;
+  changes.forEach((value, key) => storage.setItem(key, value));
 }
 
 /**
  * Takes in what a link brought. Returns what is to stay behind the # in the address bar, the code of a race room
  * or nothing, or null for a link that brought nothing and can stay as it is.
  */
-export function carryIn(hash: string, storage: Storage | null): string | null {
+export function carryIn(hash: string, storage: Storage | null, ask: AskToReplace = () => false): string | null {
   if (!hash.startsWith(CARRY_MARK)) return null;
   const [load, ...rest] = hash.slice(CARRY_MARK.length).split('&');
   const came = unpack(load);
   try {
-    if (came && storage) takeIn(came, storage);
+    if (came && storage) takeIn(came, storage, ask);
   } catch {
     // Private windows may refuse to save, and a full one too. The old address still has everything.
   }

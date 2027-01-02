@@ -4,6 +4,7 @@
 import { CHALLENGES, DRAFTS, GROUPS, MEDAL_TOTAL, SOURCES } from '../challenges/registry';
 import type { ChallengeStore } from '../challenges/store';
 import { MEDALS, type ChallengeId, type ChallengeInfo } from '../challenges/types';
+import { MULTIPLAYER_OPEN } from '../net/raceTalk';
 import { challengeLevel, levelInfo } from '../progress/levels';
 import { MEDAL_POINTS, RIDE_POINTS, type ProgressStore } from '../progress/store';
 import type { StationData } from '../types';
@@ -189,15 +190,14 @@ export class ChallengesPage {
       </div>
       <div class="flex shrink-0 flex-col gap-2 border-t border-[#d5e4e4] bg-[#eef5f5] p-3">
         <button data-main class="${TRIP_BTN_MAIN}" ${open ? '' : 'disabled'}>${main}</button>
-        ${c.friend ? `<button data-friend disabled class="${TRIP_BTN_SUB} disabled:cursor-not-allowed disabled:bg-[#e3eceb] disabled:text-[#3b5a62] disabled:opacity-60">Race a friend · Unavailable for now</button>` : ''}
+        ${c.friend ? `<button data-friend ${MULTIPLAYER_OPEN ? '' : 'disabled'} class="${TRIP_BTN_SUB} disabled:cursor-not-allowed disabled:bg-[#e3eceb] disabled:text-[#3b5a62] disabled:opacity-60">Race a friend${MULTIPLAYER_OPEN ? '' : ' · Unavailable for now'}</button>` : ''}
         ${second ? `<button data-second class="${TRIP_BTN_SUB}">${second}</button>` : ''}
       </div>`;
     const story = (): void => this.cb.onStory(id);
     const drive = (): void => this.cb.onDrive(id);
     this.panel.querySelector('[data-main]')!.addEventListener('click', rec.storySeen ? drive : story);
     this.panel.querySelector('[data-second]')?.addEventListener('click', rec.storySeen ? story : drive);
-    // Multiplayer is unavailable for now. To bring it back, use this line again and take `disabled` off the button above.
-    // this.panel.querySelector('[data-friend]')?.addEventListener('click', () => this.cb.onFriend());
+    this.panel.querySelector('[data-friend]')?.addEventListener('click', () => this.cb.onFriend());
     this.panel.querySelector('[data-close]')!.addEventListener('click', () => {
       this.sheet(false);
       this.root.querySelector<HTMLElement>(`[data-card="${id}"]`)?.focus({ preventScroll: true });

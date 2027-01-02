@@ -3,6 +3,9 @@
 // What two games and the race room say to each other. Used by the game and by the server.
 // Nobody signs in: a player is a seat in a room, and a random number that lasts as long as the tab.
 
+/** Whether friends can race each other. While this is off the game offers no rooms, and the server opens none. */
+export const MULTIPLAYER_OPEN: boolean = false;
+
 /** No letters that are mistaken for one another when read out. */
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 export const CODE_LENGTH = 5;

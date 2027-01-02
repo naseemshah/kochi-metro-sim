@@ -42,6 +42,8 @@ body { margin: 0; }
 .guide nav a { display: block; padding: 12px 0 9px; font-weight: 700; }
 .guide-sources { font-size: 16px; }
 
+.guide .guide-start { margin: 14px 0 0; text-align: center; }
+
 @media (max-width: 359px) {
   .stations { font-size: 16px; }
 }

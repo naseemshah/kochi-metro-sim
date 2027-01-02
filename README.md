@@ -65,7 +65,7 @@ The game runs on laptops, desktops and tablets. Phones get a page that describes
 
 ```bash
 npm install
-npm test      # Vitest suite (98 files, 733 tests)
+npm test      # Vitest suite (99 files, 739 tests)
 npm run build # TypeScript check + production bundle
 npm run dev   # Local dev server
 ```
@@ -75,6 +75,7 @@ npm run dev   # Local dev server
 | Parameter | Effect |
 | --- | --- |
 | `?start=1&from=ALVA&to=EDAP` | Starts that trip at once. Add `nonstop=1` to skip the stops between. Ignored for new players and for routes that are still locked. |
+| `?try=pink` | One free trip on a line that may still be locked: `blue`, `pink` or `airport` ([freeTrip.ts](src/progress/freeTrip.ts)). The guide pages link to it. It begins on autopilot, brings no points, opens nothing, and works once in each browser. After that it leads to the home page. |
 | `?weather=night-rain` | Sets the weather: `day`, `night`, `day-rain` or `night-rain`. |
 | `?unlock=1` | Opens every route and challenge. Dev server only. |
 

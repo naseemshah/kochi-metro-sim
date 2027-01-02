@@ -10,6 +10,7 @@ import { ChallengeStore } from './challenges/store';
 import { FIRST_DRIVE } from './onboarding/coach';
 import { FirstStory } from './onboarding/story';
 import { PHONE } from './phone';
+import { freeTrip } from './progress/freeTrip';
 import { createStationLevels, levelInfo } from './progress/levels';
 import { browserStorage, ProgressStore } from './progress/store';
 import { FAILED_AT, buildRescueTrack } from './sim/rescueTrack';
@@ -210,11 +211,15 @@ async function buildHome(loader: RideLoader) {
   // A link into a trip that is not open yet leads to the first screen, and so does every link before the first drive
   const named = { from: qp.get('from') ?? '', to: qp.get('to') ?? '' };
   const route = trips.between(named.from, named.to) ? named : (LINKED_TRIPS[qp.get('route') ?? ''] ?? FIRST_TRIP);
+  // A guide page may lead into one trip on any line, once. The copy with everything open has no use for it.
+  const free = import.meta.env.MODE === 'unlocked' ? null : freeTrip(qp.get('try'), browserStorage());
   const linkedPick: TripPick | null =
-    qp.get('start') === '1' && !progress.isNew && progress.opensTrip(route) ? { ...route, nonStop: qp.get('nonstop') === '1' } : null;
+    free ?? (qp.get('start') === '1' && !progress.isNew && progress.opensTrip(route) ? { ...route, nonStop: qp.get('nonstop') === '1' } : null);
 
   return {
     progress, firstDrive, announce, linkedPick,
+    /** The whole visit is one free trip: leaving it loads the page anew. */
+    onFreeTrip: free !== null,
     loader, allStations, trainsets, forwardSpline, southboundSpline, northboundSpline, yardRoute, yardExit,
     pinkLine, pinkStations, airLine, airStations, reversedStations, rescueTrack, trips, prefs, pickRandomTrainset, trainset, qp, explicitWeather,
     chosen, sound, launch, loaderView, medals, multiplayer, roomCode,

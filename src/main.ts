@@ -105,10 +105,14 @@ import { openNote } from './ui/challengesTab';
 import { TripResult } from './ui/tripResult';
 import { FIRST_DRIVE, LESSON_SEC, RETRY_M, RETRY_MS, lessonZone, type DriveView } from './onboarding/coach';
 import { FinishCard } from './onboarding/finishCard';
+import { FreeTripCards } from './ui/freeTripCards';
 import { FirstDrive, type Spot } from './onboarding/firstDrive';
 import type { Box } from './onboarding/placeCard';
 import { boxOfElements, boxOfObjects } from './onboarding/screenBox';
+import { useUpFreeTrip } from './progress/freeTrip';
+import { levelInfo } from './progress/levels';
 import { lastOpen, nextTrip } from './progress/nextTrip';
+import { browserStorage } from './progress/store';
 import type { TripPoints } from './progress/store';
 import { RED_NEAR_M, RandomReds } from './sim/randomReds';
 import { homeSignals, layStationPoints } from './sim/stationPoints';
@@ -730,7 +734,7 @@ export async function startGame(home: Home): Promise<void> {
   /** Standing at JLN Stadium on the track towards Aluva, or approaching the junction in non-stop mode. */
   function canChooseLine(): boolean {
     // A challenge sets its own way
-    if (challenges.engaged || inLaunch || runFinished || !trip.north || trip.scope === 'yard' || trip.airC || !progress.opensStation('INFO')) return false;
+    if (challenges.engaged || freeCards || inLaunch || runFinished || !trip.north || trip.scope === 'yard' || trip.airC || !progress.opensStation('INFO')) return false;
     if (currentPick.nonStop) {
       const w = toWorldS(sim.s);
       return !trip.pinkC ? w <= pinkLine.toeS + 1400 && w > pinkLine.toeS + 5 : w > pinkLine.toeS + 5;
@@ -1147,6 +1151,16 @@ export async function startGame(home: Home): Promise<void> {
         }, 1800);
         return;
       }
+      if (freeCards) {
+        const end = {
+          from: activeStations[0].name, to: st.name, stops: [...stationScores], autoStops, isNew: progress.isNew,
+          opens: progress.opensTrip(currentPick) ? null : levelInfo(progress.stationLevel(st.code)),
+        };
+        window.setTimeout(() => {
+          if (trip === over && runFinished && !inLaunch) freeCards.finish(end, () => backToLaunch());
+        }, 1800);
+        return;
+      }
       if (!touch) {
         const points = progress.finishTrip({
           stops: stationScores, autoStops, interventions: cbtc.interventionCount, rain: isRain(currentWeather), night: isNight(currentWeather),
@@ -1394,6 +1408,8 @@ export async function startGame(home: Home): Promise<void> {
   }
 
   function backToLaunch(): void {
+    // Loaded anew, so that a new player gets the first drive as on any first visit
+    if (freeCards) return window.location.replace(import.meta.env.BASE_URL);
     endFirstDrive();
     trainKey.begin(null);
     tripResult.hide();
@@ -1512,6 +1528,8 @@ export async function startGame(home: Home): Promise<void> {
   const hud = new HudController(uiRoot, hudCallbacks);
   const tripResult = new TripResult(uiRoot);
   const finishCard = new FinishCard(uiRoot);
+  /** There only on a free trip, and then for as long as the page is open. */
+  const freeCards = home.onFreeTrip ? new FreeTripCards(uiRoot) : null;
   const firstDrive = new FirstDrive(uiRoot, {
     boxOf: boxOfSpot,
     shutDoors: () => toggleDoorsAction(),
@@ -2280,7 +2298,11 @@ export async function startGame(home: Home): Promise<void> {
   }
 
   async function arriveFromLink(pick: TripPick): Promise<void> {
-    startTrip(qp.get('ato') === '1' ? 'ato' : 'drive', pick);
+    startTrip(freeCards || qp.get('ato') === '1' ? 'ato' : 'drive', pick);
+    if (freeCards) {
+      cameraMode = 'cab';
+      useUpFreeTrip(browserStorage());
+    }
     const qs = Number(qp.get('s'));
     if (Number.isFinite(qs) && qs > 0) {
       trainKey.begin(null);
@@ -3091,6 +3113,7 @@ export async function startGame(home: Home): Promise<void> {
       } else {
         hud.update(now);
       }
+      freeCards?.update(currentMode === 'ato', overlayOpen || runFinished);
       if (firstDrive.on) {
         const view = driveView(now);
         if (view.distM < RETRY_M) clockBefore[view.leg] ??= sim.elapsedSec;

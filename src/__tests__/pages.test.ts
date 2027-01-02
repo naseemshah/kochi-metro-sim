@@ -50,6 +50,13 @@ describe('the page that phones and search engines get', () => {
     expect(read('public/sitemap.xml')).toContain(`<loc>${canonical}</loc>`);
     expect(read('public/robots.txt')).toContain('Sitemap: https://metrodriving.in/sitemap.xml');
   });
+
+  it('gives one date of change, to readers and to machines', () => {
+    const day = /<time datetime="([\d-]+)">(.*?)<\/time>/.exec(page)!;
+    expect(new Date(day[1]).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })).toBe(day[2]);
+    expect(html).toContain(`"dateModified": "${day[1]}"`);
+    expect(read('public/sitemap.xml')).toContain(`<loc>https://metrodriving.in/</loc>\n    <lastmod>${day[1]}</lastmod>`);
+  });
 });
 
 describe('sending the link to a laptop', () => {

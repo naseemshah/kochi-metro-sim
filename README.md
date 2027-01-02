@@ -1,6 +1,6 @@
 # Kochi Metro Blue Line Simulator
 
-Browser driving simulator for Kochi Metro's elevated Blue Line between Aluva and Thrippunithura Terminal (~27.9 km, 25 stations). Built with TypeScript, Vite, Three.js (WebGL2), Tailwind CSS, and the Web Audio API.
+Metro Driving Experience is a free, unofficial Kochi Metro game: a train driving simulator that runs in a web browser. It covers the whole Blue Line between Aluva and Thrippunithura Terminal (~27.9 km, 25 stations), the Pink Line that is being built, and a proposed airport line. Built with TypeScript, Vite, Three.js (WebGL2), Tailwind CSS, and the Web Audio API.
 
 **Play it at [metrodriving.in](https://metrodriving.in).** Free, with no account.
 
@@ -110,7 +110,7 @@ npm run dev
 
 ### Search engines and links
 
-The page that phones get is in [index.html](index.html) itself, so search engines can read it without running scripts. Its style is [src/page.css](src/page.css), which [404.html](404.html) uses too. A new page to read goes in `PAGES` in [vite.config.ts](vite.config.ts) and in [public/sitemap.xml](public/sitemap.xml), with its own title, description and canonical link. `tools/share-card/make.sh` makes the picture that links show. The copy with everything open names no public address and asks not to be indexed.
+The page that phones get is in [index.html](index.html) itself, so search engines can read it without running scripts. Its style is [src/page.css](src/page.css), which [404.html](404.html) uses too. A new page to read goes in `PAGES` in [vite.config.ts](vite.config.ts) and in [public/sitemap.xml](public/sitemap.xml), with its own title, description and canonical link. When the words of a page change, change its date too: in the page, in its structured data and in the sitemap. `tools/share-card/make.sh` makes the picture that links show. The copy with everything open names no public address and asks not to be indexed.
 
 ### Visitor counts
 

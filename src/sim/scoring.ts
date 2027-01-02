@@ -70,6 +70,7 @@ export function scoreStationStop(input: ScoreStopInput): StationScore {
     arrivalSec: Math.round(input.arrivalSec),
     schedSec: input.station.schedSec,
     atpInterventions: input.atpInterventionsThisSeg,
+    emergencyBrakes: input.ebCountThisSeg,
   };
 }
 
@@ -90,6 +91,7 @@ export function scoreMissedStop(station: StationData, passedSec: number): Statio
     arrivalSec: Math.round(passedSec),
     schedSec: station.schedSec,
     atpInterventions: 0,
+    emergencyBrakes: 0,
     missed: true,
   };
 }

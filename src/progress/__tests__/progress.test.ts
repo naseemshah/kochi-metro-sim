@@ -5,6 +5,7 @@ import type { StationData, StationScore } from '../../types';
 import { GOALS, LEVELS, challengeLevel, createStationLevels, levelAt, levelInfo, type TripRecord } from '../levels';
 import { lastOpen, nextTrip } from '../nextTrip';
 import { ProgressStore } from '../store';
+import { scoreStationStop } from '../../sim/scoring';
 import { bestStop, tipFor } from '../tips';
 
 const blue = (JSON.parse(readFileSync('public/data/stations.json', 'utf8')) as StationData[]).map((s) => s.code);
@@ -18,7 +19,7 @@ const memory = (start: Record<string, string> = {}) => {
 };
 const stop = (stationCode: string, totalPts: number, over: Partial<StationScore> = {}): StationScore => ({
   stationIndex: 1, stationName: stationCode, stationNameMl: '', stationCode, stopErrorM: 5, scheduleDeltaSec: 40, stopPts: 25,
-  punctualityPts: 25, comfortPts: 25, safetyPts: 25, totalPts, arrivalSec: 0, schedSec: 0, atpInterventions: 0, ...over,
+  punctualityPts: 25, comfortPts: 25, safetyPts: 25, totalPts, arrivalSec: 0, schedSec: 0, atpInterventions: 0, emergencyBrakes: 0, ...over,
 });
 const trip = (stops: StationScore[], over: Partial<TripRecord> = {}): TripRecord => ({
   stops, autoStops: new Set(), interventions: 1, rain: false, night: false, ...over,
@@ -194,6 +195,17 @@ describe('what Latha says', () => {
   it('praises the best stop and names one thing to work on', () => {
     const text = tipFor([stop('Muttom', 83), stop('Ambattukavu', 64, { stopPts: 16, stopErrorM: 4.8 })]);
     expect(text).toBe('Lovely stop at Muttom. At Ambattukavu, start braking a little earlier.');
+  });
+  it('says the train braked itself only when it did', () => {
+    const drive = (atpInterventionsThisSeg: number, ebCountThisSeg: number, offM = 0.4): string => tipFor([scoreStationStop({
+      station: { index: 2, name: 'Companypady', nameMl: '', code: 'CPPY', s: 1000, schedSec: 200 } as StationData,
+      stopPosM: 1000 + offM, arrivalSec: 179, peakAbsJerkMs3: 1.2, atpInterventionsThisSeg, ebCountThisSeg,
+    })]);
+    expect(drive(1, 0)).toContain('had to brake itself');
+    expect(drive(1, 1)).toContain('had to brake itself');
+    expect(drive(0, 1)).toBe('Near Companypady you used the emergency brake. B3 is enough for a normal stop.');
+    // A stop far from the board costs safety points too
+    expect(drive(0, 0, 16)).toBe('At Companypady, start braking a little earlier.');
   });
   it('handles a missed stop, a perfect trip, an empty one and the autopilot', () => {
     expect(tipFor([stop('A', 90), stop('B', 0, { missed: true })])).toContain('ran past B');

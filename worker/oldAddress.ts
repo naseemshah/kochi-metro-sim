@@ -58,7 +58,13 @@ const PAGE = /* html */ `<!doctype html>
 export function fromOldAddress(url: URL): Response | null {
   if (url.hostname !== OLD_HOST) return null;
   if (url.pathname === '/' || url.pathname === '/index.html') {
-    return new Response(PAGE, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    // public/_headers is only for files, so this page brings its own
+    return new Response(PAGE, {
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+        'Content-Security-Policy': "frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin',
+      },
+    });
   }
   // A game still open from before the move goes on fetching its files here, and may not get them from elsewhere
   if (/\.(?!html$)[^/.]+$/.test(url.pathname)) return null;

@@ -26,7 +26,7 @@ type Memory = ReturnType<typeof memory>;
 const json = JSON.stringify;
 const link = (kept: unknown): string => CARRY_MARK + Buffer.from(typeof kept === 'string' ? kept : json(kept)).toString('base64url');
 const take = (kept: unknown, there: Memory = memory()): Memory => {
-  expect(carryIn(link(kept), there)).toBe('');
+  expect(carryIn(link(kept), there, () => true)).toBe('');
   return there;
 };
 const old = (path: string, host = OLD_HOST): Response | null => fromOldAddress(new URL(`https://${host}${path}`));
@@ -200,7 +200,39 @@ describe('progress that is already at the new address', () => {
     store.finishChallenge('tea', 'gold', true);
     there.setItem(S, json({ ...settings, muted: false }));
     const before = new Map(there.all);
-    carryIn(hash, there);
+    const asked: unknown[] = [];
+    carryIn(hash, there, (...points) => asked.push(points) > 0);
     expect(there.all).toEqual(before);
+    expect(asked).toEqual([]);
+  });
+
+  it('is replaced only if the player says so, and a no leaves all of it alone', () => {
+    const run = (score: number) => ({ figure: String(score), caption: '', score });
+    const ghost = (totalSec: number): string => json({ version: 1, totalSec, s: [0, 12], v: [0, 200], f: [0, 0] });
+    const cases: Array<[mine: Record<string, string>, came: Record<string, string>, points: [number, number]]> = [
+      [{ [P]: json({ ...progress, points: 1200 }) }, { [P]: json({ ...progress, points: 9_999_999, stops: [] }), [S]: json(settings), [COOKIES]: 'no' }, [9_999_999, 1200]],
+      [{ [P]: json(progress), [`${BEST}full`]: '70' }, { [`${BEST}full`]: '100' }, [0, 2150]],
+      [{ [C]: json({ tea: { medal: 'bronze', best: run(3) } }) }, { [C]: json({ tea: { medal: 'bronze', best: run(9) } }) }, [0, 0]],
+      [{ [C]: json({ tea: { medal: 'bronze', best: null } }) }, { [C]: json({ tea: { medal: 'gold' } }) }, [0, 0]],
+      [{ kochi_metro_ghost_v1: ghost(300) }, { kochi_metro_ghost_v1: ghost(0.1) }, [0, 0]],
+    ];
+    for (const [mine, came, points] of cases) {
+      const there = memory(mine);
+      const asked: number[][] = [];
+      expect(carryIn(link(came), there, (...p) => asked.push(p) < 0)).toBe('');
+      expect(asked).toEqual([points]);
+      expect(Object.fromEntries(there.all)).toEqual(mine);
+      carryIn(link(came), there);
+      expect(Object.fromEntries(there.all)).toEqual(mine);
+      for (const key of Object.keys(came)) expect(take(came, there).getItem(key)).not.toBe(mine[key] ?? null);
+    }
+  });
+
+  it('is not asked about where nothing of it would be lost', () => {
+    const never = (): boolean => { throw new Error('asked'); };
+    const there = memory({ [P]: json({ points: 0, started: true }), [`${BEST}pink`]: '50' });
+    carryIn(link({ [P]: json(progress), [C]: json(medals), [`${BEST}full`]: '88', [`${BEST}pink`]: '40' }), there, never);
+    expect(JSON.parse(there.getItem(P)!)).toEqual(progress);
+    expect([there.getItem(`${BEST}full`), there.getItem(`${BEST}pink`)]).toEqual(['88', '50']);
   });
 });

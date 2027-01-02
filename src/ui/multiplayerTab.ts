@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The Multiplayer tab on the first screen: make a room for a friend, or go into theirs.
-import { CODE_LENGTH, readCode } from '../net/raceTalk';
+import { CODE_LENGTH, MULTIPLAYER_OPEN, readCode } from '../net/raceTalk';
 import type { LaunchTab } from './launchOverlay';
 
 export interface MultiplayerTab {
@@ -58,7 +58,6 @@ export function multiplayerTab(cb: { make: () => void; join: (code: string) => v
     cb.join(code);
   });
   panel.querySelector('#home-make-room')!.addEventListener('click', () => cb.make());
-  // Multiplayer is unavailable for now. To bring it back, use the first line again in place of the second.
-  // return { tab: { id: 'multiplayer', label: 'Multiplayer', note: 'Race a friend', icon: ICON, panel }, wrong };
-  return { tab: { id: 'multiplayer', label: 'Multiplayer', note: 'Unavailable for now', icon: ICON, panel, unavailable: true }, wrong };
+  const note = MULTIPLAYER_OPEN ? 'Race a friend' : 'Unavailable for now';
+  return { tab: { id: 'multiplayer', label: 'Multiplayer', note, icon: ICON, panel, unavailable: !MULTIPLAYER_OPEN }, wrong };
 }

@@ -1,4 +1,12 @@
 # Read by Cloudflare when it serves the built files.
+# For every file: no other site may show the game in a frame, files are only what they say they are, other sites
+# learn no more than the address of the site, and browsers come back over https only.
+/*
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000
+
 # These names change with their content, so a browser never has to ask again.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable

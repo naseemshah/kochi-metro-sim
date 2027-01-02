@@ -2,6 +2,9 @@
 //
 // The first script of the page. Phones get the page to read in index.html instead of the game, so little more is
 // fetched there. The phone controls are used only in the copy with everything open (`--mode unlocked`).
+
+// First, as the others read what is saved as soon as they are there
+import './moveIn';
 import { COUNTS_VISITS, followAnswer } from './analytics';
 
 const phonePage = document.documentElement.classList.contains('use-laptop') ? document.getElementById('phone-page') : null;

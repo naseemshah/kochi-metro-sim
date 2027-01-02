@@ -96,7 +96,7 @@ Multiplayer is closed for now. `MULTIPLAYER_OPEN` in [raceTalk.ts](src/net/raceT
 
 ### The daily limit
 
-On the free plan all Workers of the account share 100,000 requests a day, and once they are used up the home page no longer opens. Files in the folders that `run_worker_first` in `wrangler.jsonc` leaves out do not count. For the rest, a rate limiting rule in Cloudflare (metrodriving.in, Security, Security rules) blocks an address for 10 seconds after more than 20 requests in 10 seconds. It names the same folders, so a folder added in one place has to be added in the other. It does not cover the `workers.dev` addresses, which count towards the same limit.
+On the free plan all Workers of the account share 100,000 requests a day, and once they are used up the home page no longer opens. Files in the folders that `run_worker_first` in `wrangler.jsonc` leaves out do not count. For the rest, a rate limiting rule in Cloudflare (metrodriving.in, Security, Security rules) blocks an address for 10 seconds. It is set to 20 requests in 10 seconds, and in a test on the live site the 20th was the first to be blocked. It names the same folders, so a folder added in one place has to be added in the other. It does not cover the `workers.dev` addresses, which count towards the same limit.
 
 ### The old address
 

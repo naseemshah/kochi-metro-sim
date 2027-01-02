@@ -9,6 +9,7 @@ import {
   type AnnouncementPayload,
 } from './announcements';
 import { HORN_MIN_SEC, stitchHorn, type StitchedHorn } from './hornStitch';
+import { loopNoise } from './loopNoise';
 import { motorSound, type DriveState } from './motorSound';
 import { blowWhistle, makeEcho } from './railSignals';
 import { WheelSlip, slipSound } from './wheelSlip';
@@ -28,6 +29,8 @@ export interface AnnouncementOptions {
 }
 
 const HORN_LEVEL = 0.95;
+/** How gently the horn dies away once it is let go. */
+const HORN_FADE_SEC = 0.09;
 
 interface HornBlast {
   startedAt: number;
@@ -55,6 +58,7 @@ export class SoundEngine {
   private vvvfGain: GainNode | null = null;
   private regenOsc: OscillatorNode | null = null;
   private regenGain: GainNode | null = null;
+  private regenFilter: BiquadFilterNode | null = null;
   private brakeGain: GainNode | null = null;
   private rumbleGain: GainNode | null = null;
   private rumbleFilter: BiquadFilterNode | null = null;
@@ -113,13 +117,14 @@ export class SoundEngine {
       this.masterGain.gain.value = this.muted ? 0 : 0.44;
       this.masterGain.connect(this.ctx.destination);
 
-      // Stepped Alstom VVVF inverter traction whine
+      // Inverter whine of the motors. The filter only takes the edge off: one that rings at some pitch
+      // would make the note swell and fade as it climbs past
       this.vvvfGain = this.ctx.createGain();
       this.vvvfGain.gain.value = 0;
       const vvvfFilter = this.ctx.createBiquadFilter();
-      vvvfFilter.type = 'bandpass';
-      vvvfFilter.frequency.value = 720;
-      vvvfFilter.Q.value = 1.6;
+      vvvfFilter.type = 'lowpass';
+      vvvfFilter.frequency.value = 1500;
+      vvvfFilter.Q.value = 0.5;
       this.vvvfOsc1 = this.ctx.createOscillator();
       this.vvvfOsc1.type = 'triangle';
       this.vvvfOsc1.frequency.value = 180;
@@ -127,34 +132,31 @@ export class SoundEngine {
       this.vvvfOsc2.type = 'sine';
       this.vvvfOsc2.frequency.value = 360;
       this.vvvfOsc1.connect(vvvfFilter);
-      this.vvvfOsc2.connect(vvvfFilter);
+      const octave = this.ctx.createGain();
+      octave.gain.value = 0.35;
+      this.vvvfOsc2.connect(octave).connect(vvvfFilter);
       vvvfFilter.connect(this.vvvfGain);
       this.vvvfGain.connect(this.masterGain);
       this.vvvfOsc1.start();
       this.vvvfOsc2.start();
 
-      // Electric braking: the motors run as generators, a rougher and deeper note than pulling away
+      // Electric braking: the motors run as generators, a fuller and deeper note than pulling away
       this.regenGain = this.ctx.createGain();
       this.regenGain.gain.value = 0;
-      const regenFilter = this.ctx.createBiquadFilter();
-      regenFilter.type = 'lowpass';
-      regenFilter.frequency.value = 900;
+      this.regenFilter = this.ctx.createBiquadFilter();
+      this.regenFilter.type = 'lowpass';
+      this.regenFilter.frequency.value = 300;
+      this.regenFilter.Q.value = 0.5;
       this.regenOsc = this.ctx.createOscillator();
       this.regenOsc.type = 'sawtooth';
       this.regenOsc.frequency.value = 120;
-      this.regenOsc.connect(regenFilter).connect(this.regenGain).connect(this.masterGain);
+      this.regenOsc.connect(this.regenFilter).connect(this.regenGain).connect(this.masterGain);
       this.regenOsc.start();
 
       // Shared pink/brown noise buffer for rail rumble & monsoon rain
-      const bufSize = this.ctx.sampleRate * 2;
-      const noiseBuf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
-      const data = noiseBuf.getChannelData(0);
-      let b0 = 0;
-      for (let i = 0; i < bufSize; i++) {
-        const white = Math.random() * 2 - 1;
-        b0 = 0.96 * b0 + white * 0.08;
-        data[i] = Math.max(-1, Math.min(1, b0 * 2.4));
-      }
+      const { sampleRate } = this.ctx;
+      const noiseBuf = this.ctx.createBuffer(1, sampleRate * 5, sampleRate);
+      noiseBuf.copyToChannel(loopNoise(sampleRate * 5, sampleRate / 2), 0);
 
       const rumbleSrc = this.ctx.createBufferSource();
       rumbleSrc.buffer = noiseBuf;
@@ -301,6 +303,7 @@ export class SoundEngine {
       !this.vvvfOsc2 ||
       !this.regenOsc ||
       !this.regenGain ||
+      !this.regenFilter ||
       !this.brakeGain ||
       !this.rumbleGain ||
       !this.rumbleFilter ||
@@ -314,14 +317,18 @@ export class SoundEngine {
     this.updatedAt = t;
     const motor = slipSound(motorSound(speedMs, drive), slip);
     this.vvvfOsc1.frequency.setTargetAtTime(motor.powerHz, t, 0.08);
-    this.vvvfOsc2.frequency.setTargetAtTime(motor.powerHz * 1.995, t, 0.08);
-    this.vvvfGain.gain.setTargetAtTime(motor.powerLevel, t, 0.09);
+    this.vvvfOsc2.frequency.setTargetAtTime(motor.powerHz * 2, t, 0.08);
+    // Loudness follows gently, except when the wheels slip: that is meant to surge
+    const ease = slip.kind ? 0.09 : 0.22;
+    this.vvvfGain.gain.setTargetAtTime(motor.powerLevel, t, ease);
     this.regenOsc.frequency.setTargetAtTime(motor.regenHz, t, 0.08);
-    this.regenGain.gain.setTargetAtTime(motor.regenLevel, t, 0.12);
-    this.brakeGain.gain.setTargetAtTime(motor.padLevel, t, 0.1);
+    // Kept a few notes above the hum, so that it does not turn to a buzz as the train slows
+    this.regenFilter.frequency.setTargetAtTime(motor.regenHz * 3, t, 0.08);
+    this.regenGain.gain.setTargetAtTime(motor.regenLevel, t, ease);
+    this.brakeGain.gain.setTargetAtTime(motor.padLevel, t, slip.kind ? 0.1 : 0.25);
 
     const rumbleVol = Math.min(0.24, (speedKmh / 80) * 0.22);
-    this.rumbleGain.gain.setTargetAtTime(speedMs > 0.2 ? rumbleVol : 0, t, 0.12);
+    this.rumbleGain.gain.setTargetAtTime(rumbleVol, t, 0.2);
     this.rumbleFilter.frequency.setTargetAtTime(110 + speedKmh * 3.6, t, 0.12);
 
     this.rainGain.gain.setTargetAtTime(rain * 0.2, t, 0.35);
@@ -458,26 +465,15 @@ export class SoundEngine {
     this.hornBlast = { startedAt: this.ctx.currentTime, source, gain };
   }
 
-  /** Lets go of the horn. A quick tap still gives a proper short toot, and the recording's own echo follows. */
+  /** Lets go of the horn. A quick tap still gives a proper short toot, and the note dies away with its echo. */
   hornUp(): void {
     this.hornHeld = false;
     const blast = this.hornBlast;
-    if (!this.ctx || !this.hornBus || !blast || !this.hornReady) return;
+    if (!this.ctx || !blast) return;
     this.hornBlast = null;
-    const { buffer, horn } = this.hornReady;
     const at = Math.max(this.ctx.currentTime, blast.startedAt + HORN_MIN_SEC);
-    blast.gain.gain.setValueAtTime(HORN_LEVEL, at);
-    blast.gain.gain.linearRampToValueAtTime(0, at + 0.05);
-    blast.source.stop(at + 0.06);
-
-    const tail = this.ctx.createBufferSource();
-    tail.buffer = buffer;
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0, at);
-    gain.gain.linearRampToValueAtTime(HORN_LEVEL, at + 0.05);
-    tail.connect(gain).connect(this.hornBus);
-    tail.onended = () => gain.disconnect();
-    tail.start(at, horn.tailStart);
+    blast.gain.gain.setTargetAtTime(0, at, HORN_FADE_SEC);
+    blast.source.stop(at + HORN_FADE_SEC * 8);
   }
 
   /** Stops the horn with no echo after it: the game was paused, or it is blown again. */

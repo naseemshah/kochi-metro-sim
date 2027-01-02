@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CHALLENGES } from '../challenges/registry';
 import { AIRPORT_STOPS } from '../sim/airportLine';
@@ -40,7 +40,8 @@ describe('the page that phones and search engines get', () => {
   });
 
   it('has an icon that search engines can fetch', () => {
-    for (const text of [html, read('404.html')]) {
+    const guides = readdirSync('guide').map((name) => `guide/${name}`);
+    for (const text of ['index.html', '404.html', ...guides].map(read)) {
       const icons = [...text.matchAll(/<link rel="(?:icon|apple-touch-icon)"[^>]*href="([^"]+)"/g)].map((m) => m[1]);
       expect(icons).toHaveLength(3);
       for (const f of icons) expect(existsSync(`public${f}`), f).toBe(true);

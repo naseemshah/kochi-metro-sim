@@ -89,17 +89,21 @@ npm run build && npx wrangler deploy
 
 A small Worker ([worker/index.ts](worker/index.ts)) passes messages between two friends in a race, with one Durable Object for each room. It knows players only by a random number and forgets the room two minutes after both have left. Everything else is served as plain files.
 
+Multiplayer is closed for now. `MULTIPLAYER_OPEN` in [raceTalk.ts](src/net/raceTalk.ts) turns it on or off in the game and on the server together. Before opening it again, set a limit on `/race/` for each visitor in Cloudflare: anyone can open rooms, and each message that a player is ready is saved.
+
+[public/_headers](public/_headers) sends the security headers with every file. They also stop other sites from showing the game in a frame.
+
 ### The old address
 
 The game moved from `kochi-metro.siddharthshiv2798.workers.dev` to [metrodriving.in](https://metrodriving.in). Browsers keep saved progress by address, so the same Worker hands it over ([oldAddress.ts](worker/oldAddress.ts)):
 
 - The old home page is now a tiny page that puts what is saved behind the `#` of the link to the new address and goes there. That part of a link is not sent to any server. The query, such as `?start=1&from=ALVA&to=EDAP`, and the code of a race room come along.
 - Other pages get a 301 to the same path. Files are still served there, for games that were open during the move.
-- The new address checks what arrives, as anyone can make such a link, and keeps the better of the two if there is progress already ([carry.ts](src/carry.ts)). Opening the old address again later changes nothing that is newer. A No to cookies comes along; a Yes is asked for again.
+- The new address checks what arrives, as anyone can make such a link, and keeps the better of the two if there is progress already ([carry.ts](src/carry.ts)). Before anything of the player's is replaced, the browser asks them. Opening the old address again later changes nothing that is newer. A No to cookies comes along; a Yes is asked for again.
 
 A new thing saved in the browser must be added to `carry.ts` only if it should follow players from the old address. This applies to that exact host name only, not to previews or the copy with everything open. For it, the Worker runs on every path except the folders named in `run_worker_first` in `wrangler.jsonc`. A new folder of large or many files should be added there, as each run counts towards the daily limit of Workers.
 
-To try a race on one computer, run the Worker beside the game and open two windows:
+To try a race on one computer, set `MULTIPLAYER_OPEN` to true, run the Worker beside the game and open two windows:
 
 ```bash
 npx wrangler dev --port 8787 --compatibility-date 2026-10-19

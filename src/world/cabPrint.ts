@@ -502,11 +502,9 @@ function drawBreakers(c: Ctx): void {
   }
 }
 
-function drawName(c: Ctx): void {
+function drawLamps(c: Ctx): void {
   const p = pen(c, REGIONS.name);
   p.fill('#1b1d1f');
-  p.shape(p.box(0.016, 0.009, 0.064, 0.0185), 0.001, '#c9ccca');
-  p.text('ALSTOM', 0.04, 0.0137, 0.0074, '#1d2a30', { weight: 800 });
   for (const [x, color] of [[0.016, '#ffb21e'], [0.04, '#e8ece9'], [0.064, '#8b9090']] as const) p.disc(x, 0.0042, 0.0015, color);
 }
 
@@ -521,6 +519,6 @@ export function cabPrintTexture(): THREE.CanvasTexture {
     drawPlateRight(c);
     drawKeys(c);
     drawBreakers(c);
-    drawName(c);
+    drawLamps(c);
   });
 }

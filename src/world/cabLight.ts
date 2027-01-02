@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as THREE from 'three';
+import { CAST_FUNCTIONS, createCabShadow, type CabShadow } from './cabShadow';
 
 /**
  * Daylight inside the driving cab, worked out per pixel instead of with shadow maps.
@@ -24,6 +25,8 @@ export interface CabLight {
   setLamps: (lamp: number, glow: number) => void;
   /** How bright the sky is that glass mirrors, 0 to 1. */
   setVeil: (k: number) => void;
+  /** What things on the desk throw on it. */
+  shadow: CabShadow;
 }
 
 const FUNCTIONS = /* glsl */ `
@@ -101,7 +104,9 @@ const CRISP = THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )',
 const SUN_CALL = 'getDirectionalLightInfo( directionalLight, directLight );';
 
 export function createCabLight(): CabLight {
+  const shadow = createCabShadow();
   const uniforms = {
+    ...shadow.uniforms,
     uViewToCab: { value: new THREE.Matrix4() },
     uCabLamp: { value: new THREE.Color(0, 0, 0) },
     uCabGlow: { value: new THREE.Color(0, 0, 0) },
@@ -114,7 +119,9 @@ export function createCabLight(): CabLight {
     SUN_CALL,
     `${SUN_CALL}
     #if UNROLLED_LOOP_INDEX == 0
-      float sunIn = cabSun( ( uViewToCab * vec4( - vViewPosition, 1.0 ) ).xyz, normalize( mat3( uViewToCab ) * directLight.direction ) );
+      vec3 sunP = ( uViewToCab * vec4( - vViewPosition, 1.0 ) ).xyz;
+      float sunIn = cabSun( sunP, normalize( mat3( uViewToCab ) * directLight.direction ) );
+      if ( sunIn > 0.003 ) sunIn *= cabCast( sunP, normalize( mat3( uViewToCab ) * nonPerturbedNormal ) );
       directLight.color *= sunIn;
       // Where no sun comes in, the shadow map need not be read
       directLight.visible = sunIn > 0.003;
@@ -128,7 +135,7 @@ export function createCabLight(): CabLight {
         Object.assign(sh.uniforms, uniforms);
         if (crisp) sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', CRISP);
         sh.fragmentShader = sh.fragmentShader
-          .replace('#include <common>', `#include <common>\n${FUNCTIONS}`)
+          .replace('#include <common>', `#include <common>\n${FUNCTIONS}${CAST_FUNCTIONS}`)
           .replace('#include <lights_fragment_begin>', lights)
           .replace('#include <aomap_fragment>', `#include <aomap_fragment>\n${AMBIENT}`);
       };
@@ -137,6 +144,7 @@ export function createCabLight(): CabLight {
   };
 
   return {
+    shadow,
     apply: (mat) => lit(mat, false),
     print: (mat) => lit(mat, true),
     glass: (mat) => {

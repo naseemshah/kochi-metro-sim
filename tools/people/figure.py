@@ -329,6 +329,15 @@ class Figure:
         lap = 0.0075 * smooth(-0.012, 0.0, th - 0.42) * smooth(1.3, 0.8, th)
         return d + hang + pull * 0.8 - lap + self.drape(p, 0.0035, (12, 7, 12), seed)
 
+    def rolled(self, p, s):
+        """Goes over a short sleeve and hides its hem: rolled up to just below the elbow, with a thicker band where the cloth is folded over."""
+        sh, el, wr, _, _ = self.limbs["arm", s]
+        a = (wr - el) / np.linalg.norm(wr - el); end = el + a * 0.062; r = self.arm_r
+        d = chain(p, [sh * 0.55 + el * 0.45, el, end], [.054 * r + .0098, .050 * r + .0098, .042 * r + .0095], 0.02) + self.drape(p, 0.0030, (26, 26, 26), 31)
+        band = chain(p, [end - a * 0.034, end], [.044 * r + .0125, .042 * r + .0125], 0.004)
+        band = smax(band, -((p - V(*(end - a * 0.034))) @ V(*a)), 0.003)
+        return smax(smin(d, band, 0.003), (p - V(*end)) @ V(*a), 0.003)
+
     def kurta(self, p, sleeve="elbow", seed=71):
         y = p[..., 1]
         L = self.skirt_loft("kurta")

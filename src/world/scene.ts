@@ -27,6 +27,7 @@ export interface BurstLight {
 export interface SceneRig {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
+  sunLight: THREE.DirectionalLight;
   camera: THREE.PerspectiveCamera;
   /** Draws the scene as the camera sees it. Use this rather than `renderer.render`, or far surfaces flicker. */
   draw: () => void;
@@ -161,7 +162,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   const camera = new THREE.PerspectiveCamera(
     60,
     window.innerWidth / Math.max(1, window.innerHeight),
-    0.15,
+    0.1, // The driver's own shirt is 20 cm from the eye, and in the corners of the picture this cuts away nearly twice as far
     6500
   );
 
@@ -1234,6 +1235,7 @@ export function createSceneRig(canvas: HTMLCanvasElement): SceneRig {
   return {
     renderer,
     scene,
+    sunLight,
     camera,
     draw,
     get weather() {

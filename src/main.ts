@@ -33,6 +33,7 @@ import { buildViaduct } from './world/viaduct';
 import { buildStationsSteps } from './world/stations';
 import { breathe, finishShadersSteps, graphicsCaughtUp, inSlices, uploadTexturesSteps } from './world/steps';
 import { buildMuttomDepotSteps } from './world/depot';
+import { ClearView } from './world/clearView';
 import { buildCorridorLandmarks } from './world/landmarks';
 import { buildRescueScene, type RescueScene } from './world/rescueScene';
 import { buildTeaStall, type TeaStall } from './world/teaStall';
@@ -540,6 +541,16 @@ export async function startGame(home: Home): Promise<void> {
     }
     return airScenery;
   }
+
+  /** All that can stand between an outside view and the train. What the train runs on itself is left out. */
+  const clearView = new ClearView(() => ({
+    shown: [
+      landmarks.group, street.group, scenery.group, depot3d.group, pinkScenery.group,
+      ...(trip.pinkC ? [viaduct.group] : [pinkViaduct.group]),
+      ...(airScenery ? [airScenery.group] : []),
+    ],
+    always: [...stations3d.group.children, ...pinkStations3d.group.children, ...(airWorld?.stations.group.children ?? [])],
+  }));
 
   let liveWeather: LiveWeatherInfo | null = null;
 
@@ -2389,7 +2400,7 @@ export async function startGame(home: Home): Promise<void> {
       rig.camera.position.set(bootMid.x + Math.sin(0.55) * 54, bootMid.y + 18, bootMid.z - Math.cos(0.55) * 45.9);
       rig.camera.lookAt(bootMid.x, bootMid.y + 2.5, bootMid.z + 6);
     } else {
-      rig.updateCamera(cameraMode, 0.016, bootLead, bootMid, sim.speedMs, placeInCab, Boolean(trip.tow), tunnel());
+      rig.updateCamera(cameraMode, 0.016, bootLead, bootMid, sim.speedMs, placeInCab, Boolean(trip.tow), tunnel(), clearView.follow(activeSpline));
     }
     rig.updateEnvironment(0.016, rig.camera.position, 0);
     train3d.update(
@@ -3018,7 +3029,8 @@ export async function startGame(home: Home): Promise<void> {
         sim.speedMs,
         placeInCab,
         Boolean(trip.tow),
-        tunnel()
+        tunnel(),
+        cameraMode === 'cab' ? undefined : clearView.follow(activeSpline)
       );
       raceScene?.shakeCamera(rig.camera, cameraMode === 'cab');
     }
@@ -3171,7 +3183,7 @@ export async function startGame(home: Home): Promise<void> {
       rig, scenery, train3d, cabControls, stations3d, viaduct, pinkViaduct, pinkStations3d, pinkScenery, pinkLine, airLine, airportWorld, chooseLine, changeTrack, challenges, coach2World, intercomVoice, landmarks, sound, hud, THREE, forwardSpline, allStations,
       get sim() { return sim; }, get gameSpeed() { return gameSpeed(); }, get pace() { return pace; }, changeSpeed,
       get diwali() { return diwali; }, setDiwaliView, takePicture, launchOwn, get pictures() { return pictures; },
-      trips, startTrip, reds, applyWeatherAll, backToLaunch, launch, progress, firstDrive, startFirstDrive,
+      clearView, trips, startTrip, reds, applyWeatherAll, backToLaunch, launch, progress, firstDrive, startFirstDrive,
       get trip() { return { ...trip, targetStationIdx, stationScores, awaitingSignalGreen }; },
       setNotch: (n: Notch) => { currentMode = 'drive'; manualNotch = n; },
       setFreeCam: (fn: (() => void) | null) => { freeCam = fn; },

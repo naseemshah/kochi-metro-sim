@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// What the motors and brakes sound like. Pulling away is a clean whine that climbs with speed; electric
-// braking is a rougher, deeper note that falls with it; the pads take over just before the train stops.
+// What the motors and brakes sound like. Pulling away is one clean whine that climbs evenly from a stand to
+// full speed, with no steps in it; electric braking is a deeper note that falls with the speed; the pads
+// take over just before the train stops.
+import { TRAIN_CONSTANTS, tractionLimitMs2 } from '../sim/physics';
 
 export interface DriveState {
   /** What the motors and brakes do to the train, m/s²: + pulling, - braking. Not its net acceleration. */
@@ -20,22 +22,31 @@ export interface MotorSound {
   padLevel: number;
 }
 
+/** The whine at a stand, and how much it climbs with each km/h. */
+const WHINE_HZ = 192;
+const WHINE_HZ_PER_KMH = 9.5;
 /** Running with next to no effort, the inverters are only just audible. */
-const IDLE = 0.006;
+const IDLE = 0.06;
+const WHINE_LEVEL = 0.1;
+
+const clamp01 = (x: number): number => Math.max(0, Math.min(1, x));
 
 export function motorSound(speedMs: number, drive: DriveState): MotorSound {
   const kmh = speedMs * 3.6;
-  const moving = speedMs > 0.25;
-  const rolling = Math.min(1, speedMs / 1.2);
+  const rolling = clamp01(speedMs / 1.2);
   const braking = drive.effortMs2 < 0;
-  const pull = Math.min(1, Math.max(0, drive.effortMs2));
-  const regen = Math.min(1, Math.max(0, drive.regenMs2));
+  // Against what the motors can give at this speed, or full power would fade as the train gets faster
+  const pull = clamp01(drive.effortMs2 / tractionLimitMs2(speedMs));
+  const regen = clamp01(drive.regenMs2);
+  // The idle note gives way to the brakes little by little, so nothing jumps as the effort passes zero
+  const work = IDLE * clamp01(1 + drive.effortMs2 / 0.2) + (1 - IDLE) * pull;
+  const swell = 0.7 + 0.3 * clamp01(speedMs / TRAIN_CONSTANTS.maxOperatingSpeedMs);
   return {
-    powerHz: kmh < 24 ? 190 + kmh * 18 : 420 + (kmh - 24) * 9.5,
-    powerLevel: moving && !braking && kmh < 78 ? Math.min(0.1, (IDLE + pull * 0.094) * rolling) : 0,
+    powerHz: WHINE_HZ + kmh * WHINE_HZ_PER_KMH,
+    powerLevel: WHINE_LEVEL * work * swell * rolling,
     regenHz: 70 + kmh * 4.2,
-    regenLevel: moving && braking ? regen * 0.085 * rolling : 0,
+    regenLevel: braking ? regen * 0.1 * rolling : 0,
     // The pads are loudest at walking pace, and quiet again as the wheels stop turning
-    padLevel: moving && braking ? Math.min(1, drive.brakeBar / 2) * 0.5 * rolling * Math.max(0.25, 1 - kmh / 40) : 0,
+    padLevel: braking ? Math.min(1, drive.brakeBar / 2) * 0.35 * rolling * Math.max(0.25, 1 - kmh / 40) : 0,
   };
 }

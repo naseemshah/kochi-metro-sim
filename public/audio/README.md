@@ -25,4 +25,4 @@ For legal compliance, this repo does **not** bundle copyrighted official KMRL re
 
 Station and last-stop clips are named here in their default version. The other language choices play the files ending in `_ml` and those with no ending.
 
-The horn recording is one short toot; `src/audio/hornStitch.ts` extends its steady note for as long as the horn is held. A different recording needs its own `STEADY_FROM` and `STEADY_TO` there. The guard's whistle is synthesized in `src/audio/railSignals.ts`. The door messages are in English, or in Malayalam when the player has chosen Malayalam only.
+The horn recording is one short toot; `src/audio/hornStitch.ts` keeps its attack and makes its note afresh, from the pitches heard in the recording, for as long as the horn is held. A different recording needs its own `STEADY_FROM` and `STEADY_TO` there. The guard's whistle is synthesized in `src/audio/railSignals.ts`. The door messages are in English, or in Malayalam when the player has chosen Malayalam only.

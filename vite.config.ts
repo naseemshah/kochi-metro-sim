@@ -28,6 +28,8 @@ function homeFiles(): Plugin {
 
 /** Every page that is built. One that is only read, such as 404.html, links to src/page.css. New ones also go in public/sitemap.xml. */
 const PAGES = ['index.html', '404.html'];
+/** Served at /guide/blue-line and so on. They name the public address, so the copy with everything open goes without them. */
+const GUIDES = ['how-to-drive', 'blue-line', 'pink-line', 'airport-line', 'trains', 'challenges'].map((name) => `guide/${name}.html`);
 
 /**
  * Puts src/page.css into index.html. The copy with everything open must not pass for the public game: it gets
@@ -35,7 +37,7 @@ const PAGES = ['index.html', '404.html'];
  */
 function readPages(): Plugin {
   const STYLE = '/* src/page.css */';
-  const PUBLIC = /\s*<!-- public address[\s\S]*?<!-- \/public address -->/;
+  const PUBLIC = /\s*<!-- public address[\s\S]*?<!-- \/public address -->/g;
   let unlocked = false;
   let out = '';
   return {
@@ -48,9 +50,9 @@ function readPages(): Plugin {
       order: 'pre',
       handler(html, { path }) {
         if (path !== '/index.html') return html;
-        if (!html.includes(STYLE) || !PUBLIC.test(html)) throw new Error('index.html has lost a part that vite.config.ts looks for');
+        if (!html.includes(STYLE) || html.match(PUBLIC)?.length !== 2) throw new Error('index.html has lost a part that vite.config.ts looks for');
         const page = html.replace(STYLE, () => readFileSync(new URL('./src/page.css', import.meta.url), 'utf8'));
-        return unlocked ? page.replace(PUBLIC, '\n    <meta name="robots" content="noindex" />') : page;
+        return unlocked ? page.replace(PUBLIC, '').replace('</title>', '</title>\n    <meta name="robots" content="noindex" />') : page;
       },
     },
     closeBundle() {
@@ -72,12 +74,12 @@ function visitorIds(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [tailwindcss(), readPages(), homeFiles(), visitorIds()],
   build: {
     target: 'es2022',
     sourcemap: false,
-    rollupOptions: { input: PAGES },
+    rollupOptions: { input: mode === 'unlocked' ? PAGES : [...PAGES, ...GUIDES] },
   },
   server: {
     port: 5173,
@@ -90,4 +92,4 @@ export default defineConfig({
   test: {
     exclude: [...configDefaults.exclude, '**/.claude/**'],
   },
-});
+}));

@@ -29,15 +29,14 @@ export function askCookies(place: (notice: HTMLElement) => void): Promise<void> 
   });
 }
 
-/** On the page that asks a phone's owner to open the game on a laptop: the question, then a way back to it. */
+/** On the page that phones get: the question, under what to do next, then a way back to it at the end. */
 export async function askOnPhone(page: HTMLElement): Promise<void> {
+  const foot = page.querySelector('footer')!;
   const again = Object.assign(document.createElement('button'), { type: 'button', className: 'cookie-again', textContent: 'Cookie choices' });
-  const ask = async (): Promise<void> => {
+  again.addEventListener('click', () => {
     again.remove();
-    await askCookies((notice) => page.append(notice));
-    page.append(again);
-  };
-  again.addEventListener('click', () => void ask());
-  if (cookieAnswer()) page.append(again);
-  else await ask();
+    void askCookies((notice) => foot.append(notice)).then(() => foot.append(again));
+  });
+  if (!cookieAnswer()) await askCookies((notice) => page.querySelector('.page-card')!.after(notice));
+  foot.append(again);
 }

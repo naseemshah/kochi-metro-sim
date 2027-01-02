@@ -13,3 +13,7 @@
   Cache-Control: public, max-age=86400, stale-while-revalidate=2592000
 /challenges/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=2592000
+
+# And those of the pages that are read, and the one for links.
+/pages/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000

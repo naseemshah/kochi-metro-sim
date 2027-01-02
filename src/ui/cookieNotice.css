@@ -57,23 +57,21 @@
   transform: translateX(-50%);
 }
 
-/* On a phone. Held sideways, the page is taller than the screen. */
-.use-laptop #boot-loader {
-  overflow-y: auto;
-  place-items: safe center;
+/* On the page that phones get, as a part of it */
+.page .cookie-notice {
+  margin: 18px -8px 0;
+  box-shadow: none;
+  border: 1px solid #c9dada;
 }
-#laptop-note .cookie-notice {
-  margin-top: 28px;
-}
-#laptop-note .cookie-notice p {
+.page .cookie-notice p {
   flex-basis: 200px;
   margin: 0;
   font-size: 17px;
 }
-#laptop-note .cookie-notice div {
+.page .cookie-notice div {
   flex: 1;
 }
-#laptop-note .cookie-notice button {
+.page .cookie-notice button {
   flex: 1;
   min-width: 0;
   padding-inline: 12px;
@@ -81,8 +79,7 @@
 }
 .cookie-again {
   min-height: 44px;
-  margin-top: 20px;
-  padding: 0 12px;
+  padding: 0;
   border: 0;
   background: none;
   color: inherit;

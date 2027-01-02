@@ -1,3 +1,5 @@
+import { readFileSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { configDefaults, defineConfig } from 'vitest/config';
 import type { Plugin } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
@@ -13,12 +15,46 @@ function homeFiles(): Plugin {
     apply: 'build',
     transformIndexHtml: {
       order: 'post',
-      handler(html, { bundle }) {
+      handler(html, { bundle, path }) {
+        if (path !== '/index.html') return html;
         const home = Object.values(bundle ?? {}).find((f) => f.type === 'chunk' && f.moduleIds.some((id) => id.endsWith('/src/home.ts')));
         if (home?.type !== 'chunk' || !html.includes(MARK)) throw new Error('The files of the first screen were not found');
         const files = [home.fileName, ...(home.viteMetadata?.importedCss ?? [])].map((f) => `/${f}`);
         return html.replace(MARK, JSON.stringify(files));
       },
+    },
+  };
+}
+
+/** Every page that is built. One that is only read, such as 404.html, links to src/page.css. New ones also go in public/sitemap.xml. */
+const PAGES = ['index.html', '404.html'];
+
+/**
+ * Puts src/page.css into index.html. The copy with everything open must not pass for the public game: it gets
+ * neither the part of index.html that names the public address, nor the files for search engines.
+ */
+function readPages(): Plugin {
+  const STYLE = '/* src/page.css */';
+  const PUBLIC = /\s*<!-- public address[\s\S]*?<!-- \/public address -->/;
+  let unlocked = false;
+  let out = '';
+  return {
+    name: 'read-pages',
+    configResolved({ mode, root, build }) {
+      unlocked = mode === 'unlocked';
+      out = resolve(root, build.outDir);
+    },
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html, { path }) {
+        if (path !== '/index.html') return html;
+        if (!html.includes(STYLE) || !PUBLIC.test(html)) throw new Error('index.html has lost a part that vite.config.ts looks for');
+        const page = html.replace(STYLE, () => readFileSync(new URL('./src/page.css', import.meta.url), 'utf8'));
+        return unlocked ? page.replace(PUBLIC, '\n    <meta name="robots" content="noindex" />') : page;
+      },
+    },
+    closeBundle() {
+      if (unlocked) ['robots.txt', 'sitemap.xml'].forEach((name) => rmSync(join(out, name), { force: true }));
     },
   };
 }
@@ -37,10 +73,11 @@ function visitorIds(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [tailwindcss(), homeFiles(), visitorIds()],
+  plugins: [tailwindcss(), readPages(), homeFiles(), visitorIds()],
   build: {
     target: 'es2022',
     sourcemap: false,
+    rollupOptions: { input: PAGES },
   },
   server: {
     port: 5173,

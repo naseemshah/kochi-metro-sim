@@ -57,7 +57,7 @@ Night Race and two-player races are in the code but switched off for now.
 - Announcements in Malayalam and English. The settings (Esc) also offer Malayalam only, or Hindi as well.
 - An offline Sentinel-2 satellite map with the lines, stations and your train.
 
-The game runs on laptops, desktops and tablets. Phones get a message asking to open it on a laptop.
+The game runs on laptops, desktops and tablets. Phones get a page that describes the game and sends its link to a laptop.
 
 ## Run locally
 
@@ -96,6 +96,10 @@ npx wrangler dev --port 8787 --compatibility-date 2026-10-19
 npm run dev
 ```
 
+### Search engines and links
+
+The page that phones get is in [index.html](index.html) itself, so search engines can read it without running scripts. Its style is [src/page.css](src/page.css), which [404.html](404.html) uses too. A new page to read goes in `PAGES` in [vite.config.ts](vite.config.ts) and in [public/sitemap.xml](public/sitemap.xml), with its own title, description and canonical link. `tools/share-card/make.sh` makes the picture that links show. The copy with everything open names no public address and asks not to be indexed.
+
 ### Visitor counts
 
 The public build loads Google Analytics and Microsoft Clarity ([analytics.ts](src/analytics.ts)). Their ids are not in the repository. Put them in `.env.production`, which git ignores, or set them as build variables where the game is built:
@@ -111,7 +115,7 @@ Neither service is loaded before the player presses Allow in a small notice ([co
 
 ### A copy with everything open
 
-For yourself: every route and challenge is open from the start, the first day does not play, and phones get the touch controls instead of the note about a laptop. The public game is not changed.
+For yourself: every route and challenge is open from the start, the first day does not play, and phones get the touch controls instead of a page to read. The public game is not changed.
 
 ```bash
 npm run dev:unlocked   # http://localhost:5174
@@ -158,6 +162,7 @@ Anyone with that address can open it, unless you put Cloudflare Access in front.
 - `tools/people/latha.py` — renders the stills of Latha for the first day and the result screen (Blender 5).
 - `scripts/build-satellite-map.sh` — color-composites Sentinel-2 imagery into an offline Web Mercator tile pyramid (requires GDAL).
 - `tools/people/run.sh` — rebuilds the passenger and guard meshes, and the finer heads for close-ups (requires Blender 5).
+- `tools/share-card/make.sh` — makes the picture for links to the game (needs Google Chrome and ffmpeg).
 - `scripts/build-platform-pa.py` — makes the home page's chime and platform announcements (needs numpy, ffmpeg and `uvx edge-tts`).
 
 ## Data & licenses

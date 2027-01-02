@@ -403,7 +403,8 @@ p.home-about {
   font-size: 14px;
   line-height: 1.4;
 }
-#home-cookies {
+#home-cookies,
+.home-foot a {
   padding: 0;
   background: none;
   color: inherit;

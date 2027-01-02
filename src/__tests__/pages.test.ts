@@ -39,6 +39,14 @@ describe('the page that phones and search engines get', () => {
     for (const f of files) expect(existsSync(`public${f}`), f).toBe(true);
   });
 
+  it('has an icon that search engines can fetch', () => {
+    for (const text of [html, read('404.html')]) {
+      const icons = [...text.matchAll(/<link rel="(?:icon|apple-touch-icon)"[^>]*href="([^"]+)"/g)].map((m) => m[1]);
+      expect(icons).toHaveLength(3);
+      for (const f of icons) expect(existsSync(`public${f}`), f).toBe(true);
+    }
+  });
+
   it('describes the game to machines without made-up ratings', () => {
     const data = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html)![1]) as { '@graph': Record<string, unknown>[] };
     expect(data['@graph'].map((g) => g['@type'])).toEqual(['WebSite', ['VideoGame', 'WebApplication']]);

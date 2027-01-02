@@ -65,7 +65,7 @@ The game runs on laptops, desktops and tablets. Phones get a page that describes
 
 ```bash
 npm install
-npm test      # Vitest suite (96 files, 715 tests)
+npm test      # Vitest suite (98 files, 733 tests)
 npm run build # TypeScript check + production bundle
 npm run dev   # Local dev server
 ```
@@ -114,7 +114,7 @@ npm run dev
 
 ### Search engines and links
 
-The page that phones get is in [index.html](index.html) itself, so search engines can read it without running scripts. Its style is [src/page.css](src/page.css), which [404.html](404.html) uses too. A new page to read goes in `PAGES` in [vite.config.ts](vite.config.ts) and in [public/sitemap.xml](public/sitemap.xml), with its own title, description and canonical link. `tools/share-card/make.sh` makes the picture that links show. The copy with everything open names no public address and asks not to be indexed.
+The page that phones get is in [index.html](index.html) itself, so search engines can read it without running scripts. Its style is [src/page.css](src/page.css), which [404.html](404.html) uses too. A new page to read goes in `PAGES` in [vite.config.ts](vite.config.ts) and in [public/sitemap.xml](public/sitemap.xml), with its own title, description and canonical link. The six guides in `guide/` are such pages, served at `/guide/blue-line` and so on. They are plain files with [src/guide.css](src/guide.css) on top; [guides.test.ts](src/__tests__/guides.test.ts) fails when a station, distance, train, challenge, key or level in them no longer matches the game. What they say about the real Pink Line and airport proposal carries the date it was checked, and needs a look now and then. After a change, set the date under the heading and the page's `<lastmod>` in the sitemap to the same day. The copy with everything open goes without them. `tools/share-card/make.sh` makes the picture that links show. The copy with everything open names no public address and asks not to be indexed.
 
 ### Visitor counts
 

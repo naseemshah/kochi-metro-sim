@@ -61,8 +61,9 @@ export class CabControls {
     this.centreBtn.innerHTML = 'Look ahead <kbd class="ml-1 px-1 py-0.5 rounded bg-white/15 font-mono">V</kbd>';
     this.centreBtn.addEventListener('click', () => this.recentre());
     this.hint = document.createElement('div');
+    // No wider than the room between the keys on the left, 289 px with their margin, and the same on the right
     this.hint.className =
-      'hidden pointer-events-none fixed z-20 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 glass-pill rounded-xl px-4 py-2 text-sm font-semibold text-white text-center';
+      'hidden pointer-events-none fixed z-20 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 lg:max-w-[calc(100vw-602px)] glass-pill rounded-xl px-4 py-2 text-sm font-semibold text-white text-center';
     this.hint.textContent = 'Drag to look around, or press V to look down at the desk. Click its controls to use them.';
     container.append(this.tip, this.centreBtn, this.hint);
     try {

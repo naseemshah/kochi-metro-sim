@@ -55,7 +55,7 @@ export interface TrainUpdateInput {
   /** Seconds as the player lives them, also when the game runs faster. */
   playerSec: number;
   runElapsedSec: number;
-  /** A picture for the right screen in place of the platform cameras. */
+  /** A picture for the left screen in place of the platform cameras. */
   camera?: { from: THREE.Vector3; look: THREE.Vector3; title: string; fov?: number };
 }
 

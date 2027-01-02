@@ -296,7 +296,7 @@ export class RescueRules implements ChallengeRules {
         { label: 'To the coupler', value: `${Math.max(0, gap).toFixed(1)} m` },
         { label: 'Speed', value: `${kmh.toFixed(1)} km/h`, tone: kmh <= 2 ? 'good' : kmh <= 4 ? 'warn' : 'bad' },
       );
-      note = 'The right screen shows the couplers. Touch at 2 km/h or less.';
+      note = 'The left screen shows the couplers. Touch at 2 km/h or less.';
     } else {
       if (st.over) rows.push({ label: 'Over the limit', value: `${st.over} ×`, tone: 'bad' });
       note = redNote ?? 'Half power, half brakes, two trains. On the ramp B1 will not hold you.';

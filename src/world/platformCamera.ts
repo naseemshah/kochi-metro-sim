@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Where the camera behind the cab's right screen sits: on the side of the lead coach, looking back along
+// Where the camera behind the cab's left screen sits: on the side of the lead coach, looking back along
 // the train. It travels with the train, so it must fit under everything that hangs over a platform.
 import * as THREE from 'three';
 import { NOSE_TO_PLATFORM_END_M } from '../sim/berth';

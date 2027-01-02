@@ -18,7 +18,7 @@ const STOP_BOARD = { under: 2.95 - 0.63 / 2, reach: 0.34 + 0.54 / 2 };
 const OTHER_BOARDS_UNDER_M = 2.76;
 const NEAR_PLANE_M = 0.2;
 
-describe('the camera behind the right screen of the cab', () => {
+describe('the camera behind the left screen of the cab', () => {
   it('goes under every board and beside the train, all the way into each station', () => {
     for (const st of stations) {
       for (let s = Math.max(20, st.s - 55); s <= st.s + 4; s += 0.5) {

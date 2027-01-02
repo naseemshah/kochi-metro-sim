@@ -33,7 +33,7 @@ const old = (path: string, host = OLD_HOST): Response | null => fromOldAddress(n
 
 /** Runs the page of the old address in a browser with this much saved, and says where it leads. */
 async function leads(kept: Memory | null, search = '', hash = ''): Promise<URL> {
-  const script = /<script>([^]*?)<\/script>/.exec(await old('/')!.text())![1];
+  const script = (await old('/')!.text()).split('<script>')[1].split('</script>')[0];
   let to = '';
   const location = { search, hash, replace: (url: string) => void (to = url) };
   // A browser that keeps nothing throws as soon as it is asked

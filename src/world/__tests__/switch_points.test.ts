@@ -23,7 +23,7 @@ describe('switch points', () => {
   /** Middle of each blade's running surface at a distance from the tips, left one first. */
   const blades = (position: number, d: number, head = right): number[] => {
     const a = head.geometry.attributes.position;
-    const b = head.geometry.morphAttributes.position[0];
+    const b = head.geometry.morphAttributes.position![0];
     const xs: number[] = [];
     for (let i = 0; i < a.count; i++) {
       if (Math.abs(a.getZ(i) + d) < 1e-3) xs.push(a.getX(i) + (b.getX(i) - a.getX(i)) * position);
